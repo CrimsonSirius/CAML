@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.instance.VersionIsolationMode;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.language.LanguageSnapshot;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.DeviceInfo;
@@ -132,6 +133,14 @@ public final class BackendSettings {
 
     public void setGameDirectory(Path directory) throws IOException {
         settingsService.setGameDirectory(directory);
+    }
+
+    public List<GameLocation> gameLocations(Path defaultDirectory) throws IOException {
+        return settingsService.gameLocations(defaultDirectory);
+    }
+
+    public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {
+        settingsService.setGameLocationDisplayName(directory, displayName);
     }
 
     public boolean directoryExists(Path directory) {

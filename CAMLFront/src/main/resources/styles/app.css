@@ -65,6 +65,10 @@
     -fx-background-color: -caml-surface;
 }
 
+.app-instances-page {
+    -fx-background-color: -caml-surface;
+}
+
 .app-download-content {
     -fx-background-color: -caml-surface;
 }

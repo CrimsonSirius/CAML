@@ -19,6 +19,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.settings.WindowState;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.instance.VersionIsolationMode;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
@@ -56,6 +57,7 @@ public final class CAMLApplication extends Application {
     private int savedMaxMemoryMb = SettingsService.DEFAULT_MAX_MEMORY_MB;
     private SystemMemoryInfo systemMemory;
     private Path gameDirectory;
+    private List<GameLocation> gameLocations = List.of();
     private boolean fullVersionIsolation = SettingsService.DEFAULT_VERSION_ISOLATION
             == VersionIsolationMode.FULL;
     private String jvmArguments = SettingsService.DEFAULT_JVM_ARGUMENTS;
@@ -111,6 +113,12 @@ public final class CAMLApplication extends Application {
             logger.warn("无法读取游戏位置设置，使用默认目录 {}", gameDirectory, e);
         }
         try {
+            gameLocations = settingsApi.gameLocations(config.gameDirectory());
+        } catch (IOException e) {
+            gameLocations = List.of(new GameLocation(null, gameDirectory));
+            logger.warn("无法读取游戏位置列表，将使用当前游戏位置", e);
+        }
+        try {
             fullVersionIsolation = settingsApi.versionIsolationMode() == VersionIsolationMode.FULL;
         } catch (IOException e) {
             fullVersionIsolation = SettingsService.DEFAULT_VERSION_ISOLATION
@@ -162,6 +170,7 @@ public final class CAMLApplication extends Application {
         controller = new MainController(backend);
         view = new MainView(
                 stage, controller, savedMaxMemoryMb, systemMemory, gameDirectory,
+                gameLocations,
                 fullVersionIsolation, lastLaunchedInstanceId, javaSelectionMode, selectedJavaPath,
                 autoGameLanguage, jvmArguments,
                 languageSelectionMode, language,

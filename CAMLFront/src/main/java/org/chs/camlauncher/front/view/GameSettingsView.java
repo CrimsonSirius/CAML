@@ -159,7 +159,6 @@ final class GameSettingsView extends VBox {
         setMaxWidth(Double.MAX_VALUE);
         getStyleClass().add("app-settings-content");
         getChildren().addAll(
-                new GameLocationSettingsView(launchSettings, controller),
                 new VersionIsolationSettingsView(launchSettings, onVersionIsolationChanged),
                 languageGroup,
                 javaSettings,

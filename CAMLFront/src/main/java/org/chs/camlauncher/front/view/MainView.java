@@ -13,6 +13,7 @@ import javafx.scene.layout.StackPane;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
@@ -60,10 +61,11 @@ public final class MainView extends StackPane {
     private final HomeView homeView;
     private final DownloadsView downloadsView;
     private final TasksView tasksView;
-    private final StackPane instancesView = new StackPane();
+    private final InstancesView instancesView;
     private final SettingsView settingsView;
     private final CamlPageHost pageHost;
     private final boolean extendedWindow;
+    private final List<GameLocation> gameLocations;
     private CamlTopNav navigation;
     private CamlTopNavItem homeNavItem;
     private CamlTopNavItem downloadsNavItem;
@@ -105,6 +107,7 @@ public final class MainView extends StackPane {
 
     public MainView(Stage stage, MainController controller, int initialMaxMemoryMb,
                     SystemMemoryInfo systemMemory, Path initialGameDirectory,
+                    List<GameLocation> initialGameLocations,
                     boolean fullVersionIsolation, String initialSelectedInstance,
                     JavaSelectionMode initialJavaSelectionMode, Path initialJavaPath,
                     boolean initialAutoGameLanguage, String initialJvmArguments,
@@ -123,13 +126,14 @@ public final class MainView extends StackPane {
                 initialJavaPath,
                 initialAutoGameLanguage,
                 initialJvmArguments
-        ), systemMemory, initialLanguageMode, initialLanguage,
+        ), systemMemory, initialGameLocations, initialLanguageMode, initialLanguage,
                 initialLanguageFallbackMode, initialLanguageFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
     }
 
     private MainView(Stage stage, MainController controller, LaunchSettings launchSettings,
-                     SystemMemoryInfo systemMemory, LanguageSelectionMode initialLanguageMode,
+                     SystemMemoryInfo systemMemory, List<GameLocation> initialGameLocations,
+                     LanguageSelectionMode initialLanguageMode,
                      String initialLanguage,
                      LanguageFallbackMode initialLanguageFallbackMode,
                      String initialLanguageFallbackLocale,
@@ -140,6 +144,9 @@ public final class MainView extends StackPane {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         this.systemMemory = Objects.requireNonNull(systemMemory, "systemMemory");
+        this.gameLocations = initialGameLocations == null
+                ? List.of()
+                : List.copyOf(initialGameLocations);
         this.onLanguageChanged = Objects.requireNonNull(onLanguageChanged, "onLanguageChanged");
         this.onLanguageFallbackChanged = Objects.requireNonNull(
                 onLanguageFallbackChanged, "onLanguageFallbackChanged");
@@ -190,7 +197,7 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings);
         tasksView = new TasksView(downloadsController);
-        instancesView.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        instancesView = new InstancesView(settingsController, launchSettings, gameLocations);
         settingsController.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
         activePage = homeView;
@@ -222,6 +229,7 @@ public final class MainView extends StackPane {
     /** 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。 */
     public MainView recreate() {
         return new MainView(stage, controller, launchSettings.copy(), systemMemory,
+                gameLocations,
                 languageMode, language, languageFallbackMode, languageFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
     }
@@ -406,6 +414,7 @@ public final class MainView extends StackPane {
         homeView.dispose();
         downloadsView.dispose();
         tasksView.dispose();
+        instancesView.dispose();
         settingsView.dispose();
     }
 
