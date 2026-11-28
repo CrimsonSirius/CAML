@@ -25,7 +25,12 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "Home");
         t.put("nav.downloads", "Downloads");
         t.put("nav.tasks", "Tasks");
+        t.put("nav.instances", "Instances");
         t.put("nav.settings", "Settings");
+        t.put("window.minimize", "Minimize");
+        t.put("window.maximize", "Maximize");
+        t.put("window.restore", "Restore");
+        t.put("window.close", "Close");
         t.put("app.subtitle", "Minecraft Launcher");
         t.put("footer.status", "CAML %s · Backend %s · Data directory: %s");
         t.put("footer.backend.ready", "Ready");
@@ -38,7 +43,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "Game running");
         t.put("home.launchFailedTitle", "Game launch failed");
         t.put("home.browseInstances", "Browse instances");
-        t.put("home.manageInstances", "Manage instances");
+        t.put("home.manageInstances", "Manage current instance");
         t.put("home.instance.current", "Current instance: %s");
         t.put("home.instance.current.none", "Current instance: not selected");
         t.put("home.gameDirectory.none", "Game directory: not set");
@@ -338,7 +343,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "No installed instances in the current game directory");
         t.put("instances.picker.count", "%d game instances");
         t.put("instances.picker.scanFailed", "Failed to scan game instances: %s");
-        t.put("instances.manage.title", "Manage instances");
+        t.put("instances.manage.title", "Manage current instance");
         t.put("instances.manage.instance", "Instance: %s");
         t.put("instances.manage.folder", "Instance folder: %s");
         t.put("instances.manage.openFolder", "Open instance folder");

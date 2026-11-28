@@ -34,7 +34,11 @@ public final class CamlIcon extends StackPane {
         SEARCH,
         COPY,
         CHEVRON_DOWN,
-        CHEVRON_UP
+        CHEVRON_UP,
+        MINIMIZE,
+        MAXIMIZE,
+        RESTORE,
+        CLOSE
     }
 
     private static final double DESIGN_SIZE = 24;
@@ -160,6 +164,20 @@ public final class CamlIcon extends StackPane {
             };
             case CHEVRON_UP -> new Shape[]{
                     stroked(new Polyline(7, 15, 12, 10, 17, 15))
+            };
+            case MINIMIZE -> new Shape[]{
+                    stroked(new Line(6, 17, 18, 17))
+            };
+            case MAXIMIZE -> new Shape[]{
+                    stroked(new Rectangle(5, 5, 14, 14))
+            };
+            case RESTORE -> new Shape[]{
+                    stroked(new Rectangle(8, 5, 11, 11)),
+                    stroked(new Rectangle(5, 8, 11, 11))
+            };
+            case CLOSE -> new Shape[]{
+                    stroked(new Line(6, 6, 18, 18)),
+                    stroked(new Line(18, 6, 6, 18))
             };
         };
     }

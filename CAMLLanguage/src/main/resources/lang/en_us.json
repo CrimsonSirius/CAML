@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "Game launch failed",
   "home.launching": "Launching...",
   "home.manageAccounts": "Instance accounts",
-  "home.manageInstances": "Manage instances",
+  "home.manageInstances": "Manage current instance",
   "home.running": "Game running",
   "home.saveLocation.fixDirectory": "Save location: fix the game directory first",
   "home.saveLocation.isolated": " (full version isolation)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "Failed to read instance information: %s",
   "instances.manage.scanning": "Reading instance information...",
   "instances.manage.summary": "%d mods, %d resource packs",
-  "instances.manage.title": "Manage instances",
+  "instances.manage.title": "Manage current instance",
   "instances.picker.count": "%d game instances",
   "instances.picker.empty": "No installed instances in the current game directory",
   "instances.picker.gameDirectory": "Game directory: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "Unknown",
   "nav.downloads": "Downloads",
   "nav.home": "Home",
+  "nav.instances": "Instances",
   "nav.settings": "Settings",
   "nav.tasks": "Tasks",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "Failed",
   "tasks.status.running": "Running",
   "tasks.subtitle": "Downloads and installations",
-  "tasks.title": "Tasks"
+  "tasks.title": "Tasks",
+  "window.close": "Close",
+  "window.maximize": "Maximize",
+  "window.minimize": "Minimize",
+  "window.restore": "Restore"
 }

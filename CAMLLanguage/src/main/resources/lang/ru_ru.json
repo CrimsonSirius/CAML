@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "Ошибка запуска игры",
   "home.launching": "Запуск...",
   "home.manageAccounts": "Учётные записи экземпляров",
-  "home.manageInstances": "Управление сборками",
+  "home.manageInstances": "Управление текущей сборкой",
   "home.running": "Игра запущена",
   "home.saveLocation.fixDirectory": "Каталог сохранений: сначала исправьте каталог игры",
   "home.saveLocation.isolated": " (полная изоляция версий)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "Не удалось прочитать информацию о сборке: %s",
   "instances.manage.scanning": "Чтение информации о сборке...",
   "instances.manage.summary": "Модов: %d, наборов ресурсов: %d",
-  "instances.manage.title": "Управление сборками",
+  "instances.manage.title": "Управление текущей сборкой",
   "instances.picker.count": "Всего сборок: %d",
   "instances.picker.empty": "В текущем каталоге игры нет установленных сборок",
   "instances.picker.gameDirectory": "Каталог игры: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "Неизвестно",
   "nav.downloads": "Загрузки",
   "nav.home": "Главная",
+  "nav.instances": "Сборки",
   "nav.settings": "Настройки",
   "nav.tasks": "Задачи",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "Ошибка",
   "tasks.status.running": "Выполняется",
   "tasks.subtitle": "Загрузки и установки",
-  "tasks.title": "Задачи"
+  "tasks.title": "Задачи",
+  "window.close": "Закрыть",
+  "window.maximize": "Развернуть",
+  "window.minimize": "Свернуть",
+  "window.restore": "Восстановить"
 }

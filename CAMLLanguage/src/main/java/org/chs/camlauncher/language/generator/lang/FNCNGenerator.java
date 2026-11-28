@@ -25,7 +25,12 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "家");
         t.put("nav.downloads", "向下装载们");
         t.put("nav.tasks", "干活们");
+        t.put("nav.instances", "事例们");
         t.put("nav.settings", "安放们");
+        t.put("window.minimize", "缩到最小");
+        t.put("window.maximize", "放到最大");
+        t.put("window.restore", "还原");
+        t.put("window.close", "关掉");
         t.put("app.subtitle", "Minecraft 发射器");
         t.put("footer.status", "CAML %s · 后部末端 %s · 数据簿：%s");
         t.put("footer.backend.ready", "后部末端已开窍");
@@ -38,7 +43,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "比赛运行中");
         t.put("home.launchFailedTitle", "发射失败");
         t.put("home.browseInstances", "吃草事例们");
-        t.put("home.manageInstances", "操纵事例们");
+        t.put("home.manageInstances", "操纵当前事例");
         t.put("home.instance.current", "当前事例：%s");
         t.put("home.instance.current.none", "当前事例：未被揪出");
         t.put("home.gameDirectory.none", "比赛名录：未被安放");
@@ -339,7 +344,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "当前比赛名录里没有打进的例子");
         t.put("instances.picker.count", "总共 %d 个比赛事例");
         t.put("instances.picker.scanFailed", "用光扫比赛事例们失败：%s");
-        t.put("instances.manage.title", "操纵事例们");
+        t.put("instances.manage.title", "操纵当前事例");
         t.put("instances.manage.instance", "事例：%s");
         t.put("instances.manage.folder", "事例窝：%s");
         t.put("instances.manage.openFolder", "撬开事例窝");

@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "发射失败",
   "home.launching": "正在发射中...",
   "home.manageAccounts": "事例账号",
-  "home.manageInstances": "操纵事例们",
+  "home.manageInstances": "操纵当前事例",
   "home.running": "比赛运行中",
   "home.saveLocation.fixDirectory": "拯救位置：请先修理比赛名录",
   "home.saveLocation.isolated": "（完整译本已被孤立法关起来）",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "事例窝翻不开：%s",
   "instances.manage.scanning": "正在翻看事例窝...",
   "instances.manage.summary": "零件 %d 个，贴图包 %d 个",
-  "instances.manage.title": "操纵事例们",
+  "instances.manage.title": "操纵当前事例",
   "instances.picker.count": "总共 %d 个比赛事例",
   "instances.picker.empty": "当前比赛名录里没有打进的例子",
   "instances.picker.gameDirectory": "比赛名录：%s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "不知道",
   "nav.downloads": "向下装载们",
   "nav.home": "家",
+  "nav.instances": "事例们",
   "nav.settings": "安放们",
   "nav.tasks": "干活们",
   "network.httpError": "HTTP %s：%s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "栽了",
   "tasks.status.running": "正忙活",
   "tasks.subtitle": "向下装载与打进的活儿",
-  "tasks.title": "干活"
+  "tasks.title": "干活",
+  "window.close": "关掉",
+  "window.maximize": "放到最大",
+  "window.minimize": "缩到最小",
+  "window.restore": "还原"
 }

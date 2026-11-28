@@ -34,7 +34,12 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "首頁");
         t.put("nav.downloads", "下載");
         t.put("nav.tasks", "任務");
+        t.put("nav.instances", "實例");
         t.put("nav.settings", "設定");
+        t.put("window.minimize", "最小化");
+        t.put("window.maximize", "最大化");
+        t.put("window.restore", "還原");
+        t.put("window.close", "關閉");
         t.put("app.subtitle", "Minecraft 啟動器");
         t.put("footer.status", "CAML %s · 後端%s · 資料目錄: %s");
         t.put("footer.backend.ready", "已就緒");
@@ -58,7 +63,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "遊戲執行中");
         t.put("home.launchFailedTitle", "遊戲啟動失敗");
         t.put("home.browseInstances", "瀏覽遊戲實例");
-        t.put("home.manageInstances", "管理實例");
+        t.put("home.manageInstances", "管理目前實例");
         t.put("home.instance.current", "目前實例：%s");
         t.put("home.instance.current.none", "目前實例：未選擇");
         t.put("home.gameDirectory.none", "遊戲位置：未設定");
@@ -433,7 +438,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "目前遊戲位置沒有已安裝實例");
         t.put("instances.picker.count", "共 %d 個遊戲實例");
         t.put("instances.picker.scanFailed", "掃描遊戲實例失敗：%s");
-        t.put("instances.manage.title", "管理實例");
+        t.put("instances.manage.title", "管理目前實例");
         t.put("instances.manage.instance", "實例：%s");
         t.put("instances.manage.folder", "實例資料夾：%s");
         t.put("instances.manage.openFolder", "開啟實例資料夾");

@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "游戏启动失败",
   "home.launching": "启动中...",
   "home.manageAccounts": "实例账号",
-  "home.manageInstances": "管理实例",
+  "home.manageInstances": "管理当前实例",
   "home.running": "游戏运行中",
   "home.saveLocation.fixDirectory": "存档位置：请先修复游戏位置",
   "home.saveLocation.isolated": "（完全版本隔离）",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "读取实例信息失败：%s",
   "instances.manage.scanning": "正在读取实例信息...",
   "instances.manage.summary": "共 %d 个 Mod，%d 个资源包",
-  "instances.manage.title": "管理实例",
+  "instances.manage.title": "管理当前实例",
   "instances.picker.count": "共 %d 个游戏实例",
   "instances.picker.empty": "当前游戏位置没有已安装实例",
   "instances.picker.gameDirectory": "游戏位置：%s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "未知",
   "nav.downloads": "下载",
   "nav.home": "主页",
+  "nav.instances": "实例",
   "nav.settings": "设置",
   "nav.tasks": "任务",
   "network.httpError": "HTTP %s：%s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "失败",
   "tasks.status.running": "进行中",
   "tasks.subtitle": "下载与安装任务",
-  "tasks.title": "任务"
+  "tasks.title": "任务",
+  "window.close": "关闭",
+  "window.maximize": "最大化",
+  "window.minimize": "最小化",
+  "window.restore": "还原"
 }

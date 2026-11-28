@@ -25,7 +25,12 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "홈");
         t.put("nav.downloads", "다운로드");
         t.put("nav.tasks", "작업");
+        t.put("nav.instances", "인스턴스");
         t.put("nav.settings", "설정");
+        t.put("window.minimize", "최소화");
+        t.put("window.maximize", "최대화");
+        t.put("window.restore", "이전 크기로");
+        t.put("window.close", "닫기");
         t.put("app.subtitle", "Minecraft 런처");
         t.put("footer.status", "CAML %s · 백엔드 %s · 데이터 디렉터리: %s");
         t.put("footer.backend.ready", "준비됨");
@@ -38,7 +43,7 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "게임 실행 중");
         t.put("home.launchFailedTitle", "게임 실행 실패");
         t.put("home.browseInstances", "인스턴스 찾아보기");
-        t.put("home.manageInstances", "인스턴스 관리");
+        t.put("home.manageInstances", "현재 인스턴스 관리");
         t.put("home.instance.current", "현재 인스턴스: %s");
         t.put("home.instance.current.none", "현재 인스턴스: 선택되지 않음");
         t.put("home.gameDirectory.none", "게임 디렉터리: 설정되지 않음");
@@ -338,7 +343,7 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "현재 게임 디렉터리에 설치된 인스턴스가 없습니다");
         t.put("instances.picker.count", "총 %d개의 게임 인스턴스");
         t.put("instances.picker.scanFailed", "게임 인스턴스 검색 실패: %s");
-        t.put("instances.manage.title", "인스턴스 관리");
+        t.put("instances.manage.title", "현재 인스턴스 관리");
         t.put("instances.manage.instance", "인스턴스: %s");
         t.put("instances.manage.folder", "인스턴스 폴더: %s");
         t.put("instances.manage.openFolder", "인스턴스 폴더 열기");

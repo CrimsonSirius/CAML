@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "Deductio defecit",
   "home.launching": "Deducitur...",
   "home.manageAccounts": "Rationes instantiarum",
-  "home.manageInstances": "Instantias administrare",
+  "home.manageInstances": "Instantiam currentem administrare",
   "home.running": "Ludus currit",
   "home.saveLocation.fixDirectory": "Locus servatorum: primum directorium ludi corrige",
   "home.saveLocation.isolated": " (plena versio segregata)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "Informationes instantiae legi non potuerunt: %s",
   "instances.manage.scanning": "Informationes instantiae leguntur...",
   "instances.manage.summary": "Modi %d, fasciculi opum %d",
-  "instances.manage.title": "Instantias administrare",
+  "instances.manage.title": "Instantiam currentem administrare",
   "instances.picker.count": "%d instantiae ludi",
   "instances.picker.empty": "In directorio ludi praesenti nullae instantiae installatae sunt",
   "instances.picker.gameDirectory": "Directorium ludi: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "Incognitum",
   "nav.downloads": "Deposita",
   "nav.home": "Domus",
+  "nav.instances": "Instantiae",
   "nav.settings": "Optiones",
   "nav.tasks": "Munera",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "Defecit",
   "tasks.status.running": "Currit",
   "tasks.subtitle": "Depromptiones et institutiones",
-  "tasks.title": "Munera"
+  "tasks.title": "Munera",
+  "window.close": "Claudere",
+  "window.maximize": "Maximare",
+  "window.minimize": "Minuere",
+  "window.restore": "Restituere"
 }

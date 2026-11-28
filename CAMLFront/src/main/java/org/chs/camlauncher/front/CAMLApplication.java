@@ -3,13 +3,17 @@ package org.chs.camlauncher.front;
 import javafx.animation.FadeTransition;
 import javafx.animation.Interpolator;
 import javafx.application.Application;
+import javafx.application.ConditionalFeature;
+import javafx.application.Platform;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
+import javafx.scene.layout.HeaderBar;
 import javafx.scene.layout.Region;
 import javafx.scene.paint.Paint;
 import javafx.stage.Screen;
 import javafx.stage.Stage;
+import javafx.stage.StageStyle;
 import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -146,17 +150,23 @@ public final class CAMLApplication extends Application {
     }
 
     @Override
+    @SuppressWarnings("deprecation")
     public void start(Stage stage) {
         this.stage = stage;
+        boolean extendedWindow = Platform.isSupported(ConditionalFeature.EXTENDED_WINDOW);
+        if (extendedWindow) {
+            stage.initStyle(StageStyle.EXTENDED);
+            HeaderBar.setPrefButtonHeight(stage, 0);
+        }
         // 2. 组装 Controller 和 View
         controller = new MainController(backend);
         view = new MainView(
-                controller, savedMaxMemoryMb, systemMemory, gameDirectory,
+                stage, controller, savedMaxMemoryMb, systemMemory, gameDirectory,
                 fullVersionIsolation, lastLaunchedInstanceId, javaSelectionMode, selectedJavaPath,
                 autoGameLanguage, jvmArguments,
                 languageSelectionMode, language,
                 languageFallbackMode, languageFallbackLocale,
-                this::changeLanguage, this::changeLanguageFallback);
+                this::changeLanguage, this::changeLanguageFallback, extendedWindow);
 
         // 3. 优先恢复上次窗口状态；状态失效时按主屏幕可用区域计算默认尺寸。
         Rectangle2D screen = Screen.getPrimary().getVisualBounds();
@@ -210,10 +220,27 @@ public final class CAMLApplication extends Application {
         if (restoreMaximized) {
             stage.setMaximized(true);
         }
+        applyExtendedWindow(stage, scene, extendedWindow);
 
         logger.info("窗口尺寸 {}x{}（屏幕可用区域 {}x{}）",
                 (long) window.width(), (long) window.height(),
                 (long) screen.getWidth(), (long) screen.getHeight());
+    }
+
+    @SuppressWarnings("deprecation")
+    private void applyExtendedWindow(Stage stage, Scene scene, boolean extendedWindow) {
+        if (!extendedWindow) {
+            return;
+        }
+        view.applyCss();
+        Region header = view.windowHeader();
+        Paint fill = backgroundFill(header == null ? view : header);
+        if (fill != null) {
+            scene.setFill(fill);
+        }
+        if (header == null) {
+            return;
+        }
     }
 
     /** 应用主题，并把选择写入 ~/.caml/theme.txt；非减少动画模式下使用短暂的淡出/淡入。 */

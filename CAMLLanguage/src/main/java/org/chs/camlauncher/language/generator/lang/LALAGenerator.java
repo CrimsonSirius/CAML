@@ -25,7 +25,12 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "Domus");
         t.put("nav.downloads", "Deposita");
         t.put("nav.tasks", "Munera");
+        t.put("nav.instances", "Instantiae");
         t.put("nav.settings", "Optiones");
+        t.put("window.minimize", "Minuere");
+        t.put("window.maximize", "Maximare");
+        t.put("window.restore", "Restituere");
+        t.put("window.close", "Claudere");
         t.put("app.subtitle", "Deductor Minecraft");
         t.put("footer.status", "CAML %s · Tergum %s · Directorium datorum: %s");
         t.put("footer.backend.ready", "Paratus");
@@ -38,7 +43,7 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "Ludus currit");
         t.put("home.launchFailedTitle", "Deductio defecit");
         t.put("home.browseInstances", "Instantias percurrere");
-        t.put("home.manageInstances", "Instantias administrare");
+        t.put("home.manageInstances", "Instantiam currentem administrare");
         t.put("home.instance.current", "Instantia praesens: %s");
         t.put("home.instance.current.none", "Instantia praesens: non electa");
         t.put("home.gameDirectory.none", "Directorium ludi: non positum");
@@ -338,7 +343,7 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "In directorio ludi praesenti nullae instantiae installatae sunt");
         t.put("instances.picker.count", "%d instantiae ludi");
         t.put("instances.picker.scanFailed", "Scrutatio instantiarum ludi defecit: %s");
-        t.put("instances.manage.title", "Instantias administrare");
+        t.put("instances.manage.title", "Instantiam currentem administrare");
         t.put("instances.manage.instance", "Instantia: %s");
         t.put("instances.manage.folder", "Directorium instantiae: %s");
         t.put("instances.manage.openFolder", "Directorium instantiae aperire");

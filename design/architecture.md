@@ -170,7 +170,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 - 文件下载支持 SHA-1，CURSEFORGE 文件缺少 SHA-1 时可回退 MD5。
 - 图标由后端下载并缓存；Modrinth WebP 在后端转 PNG 后交给 JavaFX。
 - 地图下载 ZIP 后由后端安全解压为实例数据目录下的 `saves/<世界名>`，已有同名世界不覆盖。
-- 管理实例页可检查本地 Mod 更新：Modrinth 使用哈希匹配，CurseForge 使用 MurmurHash2 指纹匹配；更新在实例锁内 staging，备份旧文件后原子替换，设置失败时恢复。
+- 管理当前实例页可检查本地 Mod 更新：Modrinth 使用哈希匹配，CurseForge 使用 MurmurHash2 指纹匹配；更新在实例锁内 staging，备份旧文件后原子替换，设置失败时恢复。
 
 ### 6.7 设置、主题、语言和日志
 
@@ -184,7 +184,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 
 `CAMLApplication` 负责后端初始化、主题/语言加载、窗口几何、场景根切换和关闭清理。`MainView` 是应用壳层：
 
-- 顶栏主导航：主页 / 下载 / 任务 / 设置。
+- 顶栏主导航：主页 / 下载 / 任务 / 实例 / 设置。
 - 页面内容交给 `CamlPageHost`，支持页面与侧栏的淡入/位移过渡。
 - 全局 `StackPane` 遮罩层承载 Java 下载、xrandr 提示等应用内弹窗。
 - 底栏显示版本、后端就绪状态和数据目录。

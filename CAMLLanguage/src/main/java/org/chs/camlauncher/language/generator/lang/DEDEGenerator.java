@@ -25,7 +25,12 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "Start");
         t.put("nav.downloads", "Downloads");
         t.put("nav.tasks", "Aufgaben");
+        t.put("nav.instances", "Instanzen");
         t.put("nav.settings", "Einstellungen");
+        t.put("window.minimize", "Minimieren");
+        t.put("window.maximize", "Maximieren");
+        t.put("window.restore", "Wiederherstellen");
+        t.put("window.close", "Schließen");
         t.put("app.subtitle", "Minecraft-Launcher");
         t.put("footer.status", "CAML %s · Backend %s · Datenverzeichnis: %s");
         t.put("footer.backend.ready", "Bereit");
@@ -38,7 +43,7 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "Spiel läuft");
         t.put("home.launchFailedTitle", "Spielstart fehlgeschlagen");
         t.put("home.browseInstances", "Instanzen durchsuchen");
-        t.put("home.manageInstances", "Instanzen verwalten");
+        t.put("home.manageInstances", "Aktuelle Instanz verwalten");
         t.put("home.instance.current", "Aktuelle Instanz: %s");
         t.put("home.instance.current.none", "Aktuelle Instanz: nicht ausgewählt");
         t.put("home.gameDirectory.none", "Spielverzeichnis: nicht festgelegt");
@@ -338,7 +343,7 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "Keine installierten Instanzen im aktuellen Spielverzeichnis");
         t.put("instances.picker.count", "%d Spielinstanzen");
         t.put("instances.picker.scanFailed", "Suche nach Spielinstanzen fehlgeschlagen: %s");
-        t.put("instances.manage.title", "Instanzen verwalten");
+        t.put("instances.manage.title", "Aktuelle Instanz verwalten");
         t.put("instances.manage.instance", "Instanz: %s");
         t.put("instances.manage.folder", "Instanzordner: %s");
         t.put("instances.manage.openFolder", "Instanzordner öffnen");
