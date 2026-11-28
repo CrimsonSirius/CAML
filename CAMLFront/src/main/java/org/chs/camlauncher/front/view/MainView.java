@@ -2,7 +2,9 @@ package org.chs.camlauncher.front.view;
 
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
+import javafx.scene.control.Tooltip;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HeaderBar;
 import javafx.scene.layout.HeaderDragType;
@@ -23,6 +25,7 @@ import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlIcon;
+import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlTopBar;
 import org.chs.camlauncher.ui.control.CamlTopNav;
@@ -68,6 +71,8 @@ public final class MainView extends StackPane {
     private CamlTopNavItem instancesNavItem;
     private CamlTopNavItem settingsNavItem;
     private Region windowHeader;
+    private CamlButton backButton;
+    private BackNavigable activeBackPage;
     private PageLifecycle activePage;
     private LanguageSelectionMode languageMode;
     private String language;
@@ -192,6 +197,7 @@ public final class MainView extends StackPane {
         homeView.onShow();
 
         shell.setTop(buildTopBar());
+        bindBackNavigation(homeView);
         shell.setCenter(pageHost);
         shell.setBottom(buildFooter());
         overlayScrim.getStyleClass().add("app-overlay-scrim");
@@ -222,7 +228,16 @@ public final class MainView extends StackPane {
 
     @SuppressWarnings("deprecation")
     private Region buildTopBar() {
-        CamlTopBar bar = new CamlTopBar("CAML", UiText.tr("app.subtitle"));
+        backButton = CamlButton.text("");
+        backButton.setContentDisplay(ContentDisplay.GRAPHIC_ONLY);
+        backButton.setGraphic(new CamlIcon(CamlIcon.Glyph.BACK, 22));
+        backButton.getStyleClass().add("app-top-back-button");
+        backButton.setAccessibleText(UiText.tr("common.back"));
+        backButton.setTooltip(new Tooltip(UiText.tr("common.back")));
+        backButton.setDisable(true);
+        backButton.setOnAction(event -> navigateBack());
+
+        CamlTopBar bar = new CamlTopBar(backButton);
         bar.getStyleClass().add("app-top-bar");
         bar.addNavigation(buildTopNavigation());
         if (!extendedWindow) {
@@ -285,6 +300,30 @@ public final class MainView extends StackPane {
         activePage = page instanceof PageLifecycle lifecycle ? lifecycle : null;
         if (activePage != null) {
             activePage.onShow();
+        }
+        bindBackNavigation(page);
+    }
+
+    private void bindBackNavigation(Node page) {
+        if (activeBackPage != null) {
+            activeBackPage.setBackStateListener(null);
+        }
+        activeBackPage = page instanceof BackNavigable back ? back : null;
+        if (activeBackPage != null) {
+            activeBackPage.setBackStateListener(this::updateBackButtonState);
+        }
+        updateBackButtonState();
+    }
+
+    private void updateBackButtonState() {
+        if (backButton != null) {
+            backButton.setDisable(activeBackPage == null || !activeBackPage.canGoBack());
+        }
+    }
+
+    private void navigateBack() {
+        if (activeBackPage != null && activeBackPage.canGoBack()) {
+            activeBackPage.goBack();
         }
     }
 
@@ -356,6 +395,10 @@ public final class MainView extends StackPane {
     }
 
     public void dispose() {
+        if (activeBackPage != null) {
+            activeBackPage.setBackStateListener(null);
+            activeBackPage = null;
+        }
         if (activePage != null) {
             activePage.onHide();
             activePage = null;

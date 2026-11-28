@@ -30,7 +30,7 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 | Java | 扫描 `java.home`、`JAVA_HOME`、`PATH` 及常见 JDK 目录；读取版本、供应商、架构、位数；按版本要求选择运行时；Windows 优先 `javaw.exe` |
 | 启动 | 不可变 `LaunchPlan`、classpath 构建、JVM/游戏参数与 `${...}` 占位符、natives 子目录解压、Log4j 配置、旧版本 virtual assets 重建；NeoForge 26.2 + Vulkan 自动关闭 early window；根据设置选择，`--gameDir` 指向 `versions/<id>` 或 `.minecraft` 根目录 |
 | 进程 | `ProcessBuilder` 启动、工作目录与环境变量、stdout/stderr 转发、Minecraft Log4j XML 转原版日志风格、退出码回调、停止能力；命令行过长时自动回退 `@argfile` / manifest classpath jar；`LaunchException` 分类错误并提供中文提示 |
-| 窗口 | JavaFX 25 `StageStyle.EXTENDED` + `HeaderBar` 自定义标题栏；隐藏系统窗口按钮，使用 CAML 自绘的最小化、最大化/还原、关闭按钮，并通过 `HeaderBar.setButtonType` 保留系统语义；CAML 顶栏作为拖拽区，导航控件不参与拖拽；不支持扩展窗口的平台回退原生标题栏 |
+| 窗口 | JavaFX 25 `StageStyle.EXTENDED` + `HeaderBar` 自定义标题栏；隐藏系统窗口按钮，使用 CAML 自绘的最小化、最大化/还原、关闭按钮，并通过 `HeaderBar.setButtonType` 保留系统语义；左上角为无文字返回按钮，只返回当前页面上一级；CAML 顶栏作为拖拽区，导航控件不参与拖拽；不支持扩展窗口的平台回退原生标题栏 |
 | 多语言 | `CAMLLanguage` 只包含契约、生成器和语言 JSON；全部运行时逻辑在后端 `LanguageService`：内置文件同步、语言检测、加载、逐键回退、占位符格式化、诊断事件和日志。前端 `UiText` 只转发后端 `LanguageTextProvider` 并显示结果，不读取语言文件、不做回退；翻译文件由 `LanguageTranslationGenerator` 子类生成，`:CAMLLanguage:generateTranslation` 刷新 |
 
 ### 尚未实现

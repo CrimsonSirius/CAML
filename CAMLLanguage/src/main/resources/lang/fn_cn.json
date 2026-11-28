@@ -49,7 +49,6 @@
   "account.profile.switch": "换个",
   "account.profile.switched": "角色换成 %s 了",
   "account.removed": "把 %s 撵走了",
-  "app.subtitle": "Minecraft 发射器",
   "auth.error.accountMissing": "找不着这账号：%s",
   "auth.error.accountRequired": "先挑个账号",
   "auth.error.injectorChecksum": "authlib-injector 没验过：%s",

@@ -49,7 +49,6 @@
   "account.profile.switch": "Mutare",
   "account.profile.switched": "Persona mutata in %s",
   "account.removed": "%s sublata",
-  "app.subtitle": "Deductor Minecraft",
   "auth.error.accountMissing": "Ratio non inventa: %s",
   "auth.error.accountRequired": "Primum elige rationem",
   "auth.error.injectorChecksum": "Probata authlib-injector defecit: %s",

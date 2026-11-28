@@ -49,7 +49,6 @@
   "account.profile.switch": "Сменить",
   "account.profile.switched": "Профиль изменён на %s",
   "account.removed": "%s удалена",
-  "app.subtitle": "Лаунчер Minecraft",
   "auth.error.accountMissing": "Учётная запись не найдена: %s",
   "auth.error.accountRequired": "Сначала выберите учётную запись",
   "auth.error.injectorChecksum": "Не удалось проверить authlib-injector: %s",

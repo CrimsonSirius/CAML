@@ -31,7 +31,6 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "Maximize");
         t.put("window.restore", "Restore");
         t.put("window.close", "Close");
-        t.put("app.subtitle", "Minecraft Launcher");
         t.put("footer.status", "CAML %s · Backend %s · Data directory: %s");
         t.put("footer.backend.ready", "Ready");
         t.put("footer.backend.notReady", "Not ready");

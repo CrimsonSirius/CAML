@@ -49,7 +49,6 @@
   "account.profile.switch": "བརྗེ་བ",
   "account.profile.switched": "མིང་ཐོ་ %s ལ་བརྗེས་ཟིན",
   "account.removed": "%s བསུབས་ཟིན",
-  "app.subtitle": "Minecraft འགོ་འཛུགས་ཆས",
   "auth.error.accountMissing": "རྩིས་ཐོ་རྙེད་མ་སོང: %s",
   "auth.error.accountRequired": "སྔ་ལ་རྩིས་ཐོ་ཞིག་འདེམས་རོགས",
   "auth.error.injectorChecksum": "authlib-injector གྱི་བརྟག་དཔྱད་ཕམ་སོང: %s",

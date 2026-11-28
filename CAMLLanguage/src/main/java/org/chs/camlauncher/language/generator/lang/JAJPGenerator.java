@@ -31,7 +31,6 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "最大化");
         t.put("window.restore", "元に戻す");
         t.put("window.close", "閉じる");
-        t.put("app.subtitle", "Minecraft ランチャー");
         t.put("footer.status", "CAML %s · バックエンド %s · データディレクトリ: %s");
         t.put("footer.backend.ready", "準備完了");
         t.put("footer.backend.notReady", "未準備");

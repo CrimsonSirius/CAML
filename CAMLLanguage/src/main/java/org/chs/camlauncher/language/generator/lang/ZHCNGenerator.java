@@ -31,7 +31,6 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "最大化");
         t.put("window.restore", "还原");
         t.put("window.close", "关闭");
-        t.put("app.subtitle", "Minecraft 启动器");
         t.put("footer.status", "CAML %s · 后端%s · 数据目录: %s");
         t.put("footer.backend.ready", "已就绪");
         t.put("footer.backend.notReady", "未就绪");

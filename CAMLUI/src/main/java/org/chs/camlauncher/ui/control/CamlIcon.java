@@ -38,7 +38,8 @@ public final class CamlIcon extends StackPane {
         MINIMIZE,
         MAXIMIZE,
         RESTORE,
-        CLOSE
+        CLOSE,
+        BACK
     }
 
     private static final double DESIGN_SIZE = 24;
@@ -178,6 +179,10 @@ public final class CamlIcon extends StackPane {
             case CLOSE -> new Shape[]{
                     stroked(new Line(6, 6, 18, 18)),
                     stroked(new Line(18, 6, 6, 18))
+            };
+            case BACK -> new Shape[]{
+                    stroked(new Line(19, 12, 6, 12)),
+                    stroked(new Polyline(11, 6, 5, 12, 11, 18))
             };
         };
     }
