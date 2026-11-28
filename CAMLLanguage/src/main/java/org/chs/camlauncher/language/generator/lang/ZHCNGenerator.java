@@ -345,6 +345,20 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "目录不存在：%s");
         t.put("settings.game.location.saved", "游戏位置已保存");
         t.put("settings.game.location.checkFailed", "检查目录失败：%s");
+        t.put("settings.game.location.defaultName", "默认文件夹");
+        t.put("operation.addGameLocation", "添加游戏位置");
+        t.put("settings.game.location.add", "添加文件夹");
+        t.put("settings.game.location.addTitle", "添加游戏位置");
+        t.put("settings.game.location.addDescription",
+                "输入展示名称，然后选择游戏文件夹。添加后会立即切换到此位置。");
+        t.put("settings.game.location.displayName", "展示名称");
+        t.put("settings.game.location.displayNamePrompt", "留空时使用文件夹名称");
+        t.put("settings.game.location.folder", "游戏文件夹");
+        t.put("settings.game.location.chooseFolder", "选择文件夹");
+        t.put("settings.game.location.notSelected", "尚未选择文件夹");
+        t.put("settings.game.location.alreadyExists", "该游戏位置已存在");
+        t.put("settings.game.location.addConfirm", "添加");
+        t.put("settings.game.location.addFailed", "添加游戏位置失败：%s");
 
         // 内存
         t.put("settings.game.memory.title", "内存");

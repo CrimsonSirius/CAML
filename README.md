@@ -597,7 +597,8 @@ CurseForge `classId=17`。下载的 ZIP 会解压为实例数据目录下的 `sa
 | 游戏数据（Linux / macOS / Windows） | `~/.minecraft`（Windows 为 `%USERPROFILE%\.minecraft`） |
 
 游戏位置在 **实例** 页左侧侧栏中切换；侧栏保存使用过的游戏位置并显示其名称，
-首次使用或列表为空时至少保留默认的 `~/.minecraft`，其显示名为“默认文件夹”。
+首次使用或列表为空时至少保留默认的 `~/.minecraft`，其显示名由当前语言提供
+（简体中文为“默认文件夹”）。
 版本隔离在 **设置 → 游戏设置 → 版本隔离** 中选择，修改后立即生效并写入设置文件。
 额外 JVM 参数在 **设置 → 游戏设置 → JVM 参数** 中编辑，保存到
 `settings.properties` 的 `jvmArguments`，下一次启动时追加到版本自带参数之后。

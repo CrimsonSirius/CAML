@@ -255,6 +255,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "སྣེའུ་མི་འདུག: %s");
         t.put("settings.game.location.saved", "རྩེད་མོའི་སྣེའུ་ཉར་ཚགས་ཟིན");
         t.put("settings.game.location.checkFailed", "སྣེའུ་ཞིབ་བཤེར་ཕམ་ཉེས: %s");
+        t.put("settings.game.location.defaultName", "སྔོན་གཏན་འབེབས་སྣེའུ");
 
         // དྲན་ཤེས
         t.put("settings.game.memory.title", "དྲན་ཤེས");

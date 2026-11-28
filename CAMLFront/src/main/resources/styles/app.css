@@ -474,6 +474,31 @@
     -fx-spacing: 0.5em;
 }
 
+.app-instance-add-location {
+    -fx-padding: 0.625em 1em;
+}
+
+.app-add-location-dialog {
+    -fx-min-width: 26em;
+    -fx-pref-width: 32em;
+    -fx-max-width: 38em;
+    -fx-padding: 1.125em;
+    -fx-spacing: 0.625em;
+    -fx-background-color: -caml-surface;
+    -fx-background-radius: 1em;
+    -fx-border-color: -caml-border-subtle;
+    -fx-border-width: 1;
+    -fx-border-radius: 1em;
+}
+
+.app-add-location-folder-row {
+    -fx-spacing: 0.5em;
+}
+
+.app-add-location-actions {
+    -fx-spacing: 0.5em;
+}
+
 .app-settings-save-error {
     -fx-background-color: -caml-danger-container;
     -fx-text-fill: -caml-on-danger-container;
