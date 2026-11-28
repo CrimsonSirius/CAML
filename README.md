@@ -100,7 +100,7 @@ CAML/
 │  │     ├─ SettingsView.java         设置页侧边栏
 │  │     ├─ GameSettingsView.java     游戏设置分组
 │  │     ├─ DownloadSettingsView.java 下载源与下载并发数设置
-│  │     ├─ GameLocationSettingsView.java 游戏位置输入、浏览和保存
+│  │     ├─ InstancesView.java        实例页游戏位置侧栏
 │  │     ├─ VersionIsolationSettingsView.java 版本隔离单选组
 │  │     ├─ InstancePickerView.java   游戏实例二级列表
 │  │     ├─ ManageInstancesView.java  管理当前实例空二级页
@@ -596,7 +596,8 @@ CurseForge `classId=17`。下载的 ZIP 会解压为实例数据目录下的 `sa
 | 认证服务器 metadata | `~/.caml/accounts/servers.json`（冷启动回退，保证 prefetched 可用） |
 | 游戏数据（Linux / macOS / Windows） | `~/.minecraft`（Windows 为 `%USERPROFILE%\.minecraft`） |
 
-游戏目录在 **设置 → 游戏设置 → 游戏位置** 中修改；输入或浏览后必须点击保存才会生效。
+游戏位置在 **实例** 页左侧侧栏中切换；侧栏保存使用过的游戏位置并显示其名称，
+首次使用或列表为空时至少保留默认的 `~/.minecraft`，其显示名为“默认文件夹”。
 版本隔离在 **设置 → 游戏设置 → 版本隔离** 中选择，修改后立即生效并写入设置文件。
 额外 JVM 参数在 **设置 → 游戏设置 → JVM 参数** 中编辑，保存到
 `settings.properties` 的 `jvmArguments`，下一次启动时追加到版本自带参数之后。
@@ -626,7 +627,7 @@ CAML 只支持显式的 FULL/NONE，不再自动检测 PCL/HMCL 混合布局，�
 ## 使用流程
 
 1. 启动 CAML，主界面显示后端状态与数据目录。
-2. 首次使用时进入 **设置 → 游戏设置 → 游戏位置**，输入或浏览目录并点击保存。
+2. 进入 **实例** 页，在左侧选择游戏位置；首次使用默认为 `~/.minecraft`。
 3. 回到主页，点击 **浏览游戏实例**，从当前游戏位置扫描出的列表中选择实例。
 4. 填写 **离线用户名**；如需调整主题、内存或 JVM 参数，进入 **设置**。
 5. 点击 **启动游戏**。

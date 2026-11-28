@@ -1,6 +1,10 @@
 package org.chs.camlauncher.backend.settings;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
@@ -55,10 +59,12 @@ public final class SettingsService {
     public static final int MAX_ARCHIVE_MAX_ENTRIES = 1_000_000;
     public static final long MIN_ARCHIVE_SIZE_MIB = 1;
     public static final long MAX_ARCHIVE_SIZE_MIB = 1_048_576;
+    public static final String DEFAULT_LOCATION_DISPLAY_NAME = "默认文件夹";
 
     private static final String MAX_MEMORY_KEY = "maxMemoryMb";
     private static final String JVM_ARGUMENTS_KEY = "jvmArguments";
     private static final String GAME_DIRECTORY_KEY = "gameDirectory";
+    private static final String GAME_LOCATIONS_KEY = "gameLocations";
     private static final String VERSION_ISOLATION_KEY = "versionIsolation";
     private static final String DOWNLOAD_CONCURRENCY_KEY = "downloadConcurrency";
     private static final String DOWNLOAD_SOURCE_KEY = "downloadSource";
@@ -150,8 +156,68 @@ public final class SettingsService {
 
     public void setGameDirectory(Path directory) throws IOException {
         Objects.requireNonNull(directory, "directory");
-        update(properties -> properties.setProperty(GAME_DIRECTORY_KEY,
-                directory.toAbsolutePath().normalize().toString()));
+        Path normalized = directory.toAbsolutePath().normalize();
+        update(properties -> {
+            properties.setProperty(GAME_DIRECTORY_KEY, normalized.toString());
+            List<GameLocation> locations = new ArrayList<>(readGameLocations(properties));
+            if (locations.stream().noneMatch(location -> location.path().equals(normalized))) {
+                locations.add(new GameLocation(null, normalized));
+            }
+            writeGameLocations(properties, locations);
+        });
+    }
+
+    /** 返回至少包含默认目录的游戏位置列表，并补齐当前目录到历史中。 */
+    public List<GameLocation> gameLocations(Path defaultDirectory) throws IOException {
+        Objects.requireNonNull(defaultDirectory, "defaultDirectory");
+        Path defaultPath = defaultDirectory.toAbsolutePath().normalize();
+        Properties properties = load();
+        List<GameLocation> stored = readGameLocations(properties);
+        Map<Path, GameLocation> storedByPath = new LinkedHashMap<>();
+        for (GameLocation location : stored) {
+            storedByPath.putIfAbsent(location.path(), location);
+        }
+
+        Map<Path, GameLocation> merged = new LinkedHashMap<>();
+        GameLocation defaultLocation = storedByPath.get(defaultPath);
+        if (defaultLocation == null
+                || defaultLocation.displayName().equals(GameLocation.defaultName(defaultPath))) {
+            defaultLocation = new GameLocation(DEFAULT_LOCATION_DISPLAY_NAME, defaultPath);
+        }
+        merged.put(defaultPath, defaultLocation);
+        parsePath(properties.getProperty(GAME_DIRECTORY_KEY)).ifPresent(current -> {
+            GameLocation currentLocation = storedByPath.get(current);
+            merged.putIfAbsent(current, currentLocation == null
+                    ? new GameLocation(null, current)
+                    : currentLocation);
+        });
+        for (GameLocation location : stored) {
+            merged.putIfAbsent(location.path(), location);
+        }
+
+        List<GameLocation> result = List.copyOf(merged.values());
+        if (!sameLocations(result, stored)) {
+            update(current -> writeGameLocations(current, result));
+        }
+        return result;
+    }
+
+    /** 设置游戏位置的显示名称；路径尚不存在时同时加入历史。 */
+    public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        Path normalized = directory.toAbsolutePath().normalize();
+        update(properties -> {
+            List<GameLocation> locations = new ArrayList<>(readGameLocations(properties));
+            for (int index = 0; index < locations.size(); index++) {
+                if (locations.get(index).path().equals(normalized)) {
+                    locations.set(index, new GameLocation(displayName, normalized));
+                    writeGameLocations(properties, locations);
+                    return;
+                }
+            }
+            locations.add(new GameLocation(displayName, normalized));
+            writeGameLocations(properties, locations);
+        });
     }
 
     public Optional<WindowState> windowState() throws IOException {
@@ -678,6 +744,80 @@ public final class SettingsService {
         String value = gameDirectory.toAbsolutePath().normalize() + "\n" + instanceId;
         return Base64.getUrlEncoder().withoutPadding().encodeToString(
                 value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static List<GameLocation> readGameLocations(Properties properties) {
+        String raw = properties.getProperty(GAME_LOCATIONS_KEY);
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(raw);
+            if (!parsed.isJsonArray()) {
+                return List.of();
+            }
+            List<GameLocation> result = new ArrayList<>();
+            for (JsonElement element : parsed.getAsJsonArray()) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject entry = element.getAsJsonObject();
+                String path = jsonString(entry, "path");
+                if (path == null || path.isBlank()) {
+                    continue;
+                }
+                String displayName = jsonString(entry, "displayName");
+                if (displayName == null || displayName.isBlank()) {
+                    // 兼容早期只保存 name 的历史数据。
+                    displayName = jsonString(entry, "name");
+                }
+                try {
+                    result.add(new GameLocation(
+                            displayName, Path.of(path).toAbsolutePath().normalize()));
+                } catch (InvalidPathException ignored) {
+                    // 跳过损坏的历史路径，保留其它游戏位置。
+                }
+            }
+            return List.copyOf(result);
+        } catch (RuntimeException e) {
+            LOGGER.warn("无法解析游戏位置列表，将使用当前目录和默认目录", e);
+            return List.of();
+        }
+    }
+
+    private static void writeGameLocations(Properties properties, List<GameLocation> locations) {
+        if (locations == null || locations.isEmpty()) {
+            properties.remove(GAME_LOCATIONS_KEY);
+            return;
+        }
+        JsonArray stored = new JsonArray();
+        for (GameLocation location : locations) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("displayName", location.displayName());
+            entry.addProperty("path", location.path().toString());
+            stored.add(entry);
+        }
+        properties.setProperty(GAME_LOCATIONS_KEY, GSON.toJson(stored));
+    }
+
+    private static boolean sameLocations(List<GameLocation> left, List<GameLocation> right) {
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int index = 0; index < left.size(); index++) {
+            GameLocation first = left.get(index);
+            GameLocation second = right.get(index);
+            if (!first.path().equals(second.path())
+                    || !first.displayName().equals(second.displayName())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String jsonString(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
     }
 
     private Properties load() throws IOException {

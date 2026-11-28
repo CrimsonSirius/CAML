@@ -98,6 +98,54 @@ class SettingsServiceTest {
     }
 
     @Test
+    void gameLocationsAlwaysContainDefaultAndCurrentDirectory() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve("default");
+        Path currentDirectory = dataDirectory.resolve("current");
+        SettingsService service = new SettingsService(dataDirectory);
+        service.setGameDirectory(currentDirectory);
+
+        List<GameLocation> locations = service.gameLocations(defaultDirectory);
+
+        assertEquals(2, locations.size());
+        assertEquals(defaultDirectory.toAbsolutePath().normalize(), locations.get(0).path());
+        assertEquals(SettingsService.DEFAULT_LOCATION_DISPLAY_NAME,
+                locations.get(0).displayName());
+        assertEquals(currentDirectory.toAbsolutePath().normalize(), locations.get(1).path());
+        assertEquals("current", locations.get(1).displayName());
+    }
+
+    @Test
+    void gameLocationNamesPersistAcrossInstances() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve("default");
+        Path currentDirectory = dataDirectory.resolve("current");
+        SettingsService service = new SettingsService(dataDirectory);
+        service.setGameDirectory(currentDirectory);
+        service.setGameLocationDisplayName(currentDirectory, "主游戏目录");
+
+        List<GameLocation> locations = new SettingsService(dataDirectory)
+                .gameLocations(defaultDirectory);
+
+        assertTrue(locations.stream().anyMatch(location ->
+                location.path().equals(currentDirectory.toAbsolutePath().normalize())
+                        && location.displayName().equals("主游戏目录")));
+    }
+
+    @Test
+    void migratesLegacyDefaultLocationDisplayName() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve(".minecraft");
+        String path = defaultDirectory.toAbsolutePath().normalize().toString()
+                .replace("\\", "\\\\");
+        Files.writeString(dataDirectory.resolve("settings.properties"),
+                "gameLocations=[{\"name\":\".minecraft\",\"path\":\"" + path + "\"}]\n");
+
+        List<GameLocation> locations = new SettingsService(dataDirectory)
+                .gameLocations(defaultDirectory);
+
+        assertEquals(SettingsService.DEFAULT_LOCATION_DISPLAY_NAME,
+                locations.getFirst().displayName());
+    }
+
+    @Test
     void defaultsToFullVersionIsolation() throws Exception {
         assertEquals(
                 VersionIsolationMode.FULL,
