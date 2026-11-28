@@ -25,7 +25,12 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "ホーム");
         t.put("nav.downloads", "ダウンロード");
         t.put("nav.tasks", "タスク");
+        t.put("nav.instances", "インスタンス");
         t.put("nav.settings", "設定");
+        t.put("window.minimize", "最小化");
+        t.put("window.maximize", "最大化");
+        t.put("window.restore", "元に戻す");
+        t.put("window.close", "閉じる");
         t.put("app.subtitle", "Minecraft ランチャー");
         t.put("footer.status", "CAML %s · バックエンド %s · データディレクトリ: %s");
         t.put("footer.backend.ready", "準備完了");
@@ -38,7 +43,7 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "ゲーム実行中");
         t.put("home.launchFailedTitle", "ゲーム起動失敗");
         t.put("home.browseInstances", "インスタンスを参照");
-        t.put("home.manageInstances", "インスタンスを管理");
+        t.put("home.manageInstances", "現在のインスタンスを管理");
         t.put("home.instance.current", "現在のインスタンス: %s");
         t.put("home.instance.current.none", "現在のインスタンス: 未選択");
         t.put("home.gameDirectory.none", "ゲームディレクトリ: 未設定");
@@ -338,7 +343,7 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "現在のゲームディレクトリにインストール済みのインスタンスはありません");
         t.put("instances.picker.count", "全 %d 件のゲームインスタンス");
         t.put("instances.picker.scanFailed", "ゲームインスタンスのスキャンに失敗しました: %s");
-        t.put("instances.manage.title", "インスタンスを管理");
+        t.put("instances.manage.title", "現在のインスタンスを管理");
         t.put("instances.manage.instance", "インスタンス：%s");
         t.put("instances.manage.folder", "インスタンスフォルダー：%s");
         t.put("instances.manage.openFolder", "インスタンスフォルダーを開く");

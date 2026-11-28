@@ -22,4 +22,8 @@ javafx {
 
 application {
     mainClass.set("org.chs.camlauncher.front.CAMLApplication")
+    applicationDefaultJvmArgs = listOf(
+        "-Djavafx.enablePreview=true",
+        "-Djavafx.suppressPreviewWarning=true"
+    )
 }

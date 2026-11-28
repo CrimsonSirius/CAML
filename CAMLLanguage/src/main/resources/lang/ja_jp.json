@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "ゲーム起動失敗",
   "home.launching": "起動中...",
   "home.manageAccounts": "インスタンスのアカウント",
-  "home.manageInstances": "インスタンスを管理",
+  "home.manageInstances": "現在のインスタンスを管理",
   "home.running": "ゲーム実行中",
   "home.saveLocation.fixDirectory": "セーブデータの場所: 先にゲームディレクトリを修正してください",
   "home.saveLocation.isolated": "（完全バージョン分離）",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "インスタンス情報の読み込みに失敗しました：%s",
   "instances.manage.scanning": "インスタンス情報を読み込み中...",
   "instances.manage.summary": "Mod %d 個、リソースパック %d 個",
-  "instances.manage.title": "インスタンスを管理",
+  "instances.manage.title": "現在のインスタンスを管理",
   "instances.picker.count": "全 %d 件のゲームインスタンス",
   "instances.picker.empty": "現在のゲームディレクトリにインストール済みのインスタンスはありません",
   "instances.picker.gameDirectory": "ゲームディレクトリ: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "不明",
   "nav.downloads": "ダウンロード",
   "nav.home": "ホーム",
+  "nav.instances": "インスタンス",
   "nav.settings": "設定",
   "nav.tasks": "タスク",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "失敗",
   "tasks.status.running": "実行中",
   "tasks.subtitle": "ダウンロードとインストール",
-  "tasks.title": "タスク"
+  "tasks.title": "タスク",
+  "window.close": "閉じる",
+  "window.maximize": "最大化",
+  "window.minimize": "最小化",
+  "window.restore": "元に戻す"
 }

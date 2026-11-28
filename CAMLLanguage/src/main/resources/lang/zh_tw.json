@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "遊戲啟動失敗",
   "home.launching": "啟動中...",
   "home.manageAccounts": "實例帳號",
-  "home.manageInstances": "管理實例",
+  "home.manageInstances": "管理目前實例",
   "home.running": "遊戲執行中",
   "home.saveLocation.fixDirectory": "存檔位置：請先修復遊戲位置",
   "home.saveLocation.isolated": "（完全版本隔離）",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "讀取實例資訊失敗：%s",
   "instances.manage.scanning": "正在讀取實例資訊...",
   "instances.manage.summary": "共 %d 個 Mod，%d 個資源包",
-  "instances.manage.title": "管理實例",
+  "instances.manage.title": "管理目前實例",
   "instances.picker.count": "共 %d 個遊戲實例",
   "instances.picker.empty": "目前遊戲位置沒有已安裝實例",
   "instances.picker.gameDirectory": "遊戲位置：%s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "未知",
   "nav.downloads": "下載",
   "nav.home": "首頁",
+  "nav.instances": "實例",
   "nav.settings": "設定",
   "nav.tasks": "任務",
   "network.httpError": "HTTP %s：%s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "失敗",
   "tasks.status.running": "進行中",
   "tasks.subtitle": "下載與安裝任務",
-  "tasks.title": "任務"
+  "tasks.title": "任務",
+  "window.close": "關閉",
+  "window.maximize": "最大化",
+  "window.minimize": "最小化",
+  "window.restore": "還原"
 }

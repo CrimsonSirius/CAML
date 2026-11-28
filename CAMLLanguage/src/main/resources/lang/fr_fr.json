@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "Échec du lancement",
   "home.launching": "Lancement...",
   "home.manageAccounts": "Comptes des instances",
-  "home.manageInstances": "Gérer les instances",
+  "home.manageInstances": "Gérer l'instance actuelle",
   "home.running": "Jeu en cours",
   "home.saveLocation.fixDirectory": "Emplacement des sauvegardes : corrigez d’abord le répertoire de jeu",
   "home.saveLocation.isolated": " (isolation complète de version)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "Impossible de lire les informations de l'instance : %s",
   "instances.manage.scanning": "Lecture des informations de l'instance...",
   "instances.manage.summary": "%d mods, %d packs de ressources",
-  "instances.manage.title": "Gérer les instances",
+  "instances.manage.title": "Gérer l'instance actuelle",
   "instances.picker.count": "%d instances de jeu",
   "instances.picker.empty": "Aucune instance installée dans le répertoire de jeu actuel",
   "instances.picker.gameDirectory": "Répertoire de jeu : %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "Inconnu",
   "nav.downloads": "Téléchargements",
   "nav.home": "Accueil",
+  "nav.instances": "Instances",
   "nav.settings": "Paramètres",
   "nav.tasks": "Tâches",
   "network.httpError": "HTTP %s : %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "Échouée",
   "tasks.status.running": "En cours",
   "tasks.subtitle": "Téléchargements et installations",
-  "tasks.title": "Tâches"
+  "tasks.title": "Tâches",
+  "window.close": "Fermer",
+  "window.maximize": "Agrandir",
+  "window.minimize": "Réduire",
+  "window.restore": "Restaurer"
 }

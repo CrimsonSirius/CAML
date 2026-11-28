@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "Spielstart fehlgeschlagen",
   "home.launching": "Wird gestartet...",
   "home.manageAccounts": "Instanzkonten",
-  "home.manageInstances": "Instanzen verwalten",
+  "home.manageInstances": "Aktuelle Instanz verwalten",
   "home.running": "Spiel läuft",
   "home.saveLocation.fixDirectory": "Speicherort: zuerst das Spielverzeichnis reparieren",
   "home.saveLocation.isolated": " (vollständige Versionsisolierung)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "Instanzinformationen konnten nicht gelesen werden: %s",
   "instances.manage.scanning": "Instanzinformationen werden gelesen...",
   "instances.manage.summary": "%d Mods, %d Ressourcenpakete",
-  "instances.manage.title": "Instanzen verwalten",
+  "instances.manage.title": "Aktuelle Instanz verwalten",
   "instances.picker.count": "%d Spielinstanzen",
   "instances.picker.empty": "Keine installierten Instanzen im aktuellen Spielverzeichnis",
   "instances.picker.gameDirectory": "Spielverzeichnis: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "Unbekannt",
   "nav.downloads": "Downloads",
   "nav.home": "Start",
+  "nav.instances": "Instanzen",
   "nav.settings": "Einstellungen",
   "nav.tasks": "Aufgaben",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "Fehlgeschlagen",
   "tasks.status.running": "Läuft",
   "tasks.subtitle": "Downloads und Installationen",
-  "tasks.title": "Aufgaben"
+  "tasks.title": "Aufgaben",
+  "window.close": "Schließen",
+  "window.maximize": "Maximieren",
+  "window.minimize": "Minimieren",
+  "window.restore": "Wiederherstellen"
 }

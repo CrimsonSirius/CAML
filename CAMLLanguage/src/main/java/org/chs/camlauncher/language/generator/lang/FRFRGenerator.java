@@ -25,7 +25,12 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "Accueil");
         t.put("nav.downloads", "Téléchargements");
         t.put("nav.tasks", "Tâches");
+        t.put("nav.instances", "Instances");
         t.put("nav.settings", "Paramètres");
+        t.put("window.minimize", "Réduire");
+        t.put("window.maximize", "Agrandir");
+        t.put("window.restore", "Restaurer");
+        t.put("window.close", "Fermer");
         t.put("app.subtitle", "Lanceur Minecraft");
         t.put("footer.status", "CAML %s · Backend %s · Répertoire de données : %s");
         t.put("footer.backend.ready", "Prêt");
@@ -38,7 +43,7 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "Jeu en cours");
         t.put("home.launchFailedTitle", "Échec du lancement");
         t.put("home.browseInstances", "Parcourir les instances");
-        t.put("home.manageInstances", "Gérer les instances");
+        t.put("home.manageInstances", "Gérer l'instance actuelle");
         t.put("home.instance.current", "Instance actuelle : %s");
         t.put("home.instance.current.none", "Instance actuelle : non sélectionnée");
         t.put("home.gameDirectory.none", "Répertoire de jeu : non défini");
@@ -338,7 +343,7 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "Aucune instance installée dans le répertoire de jeu actuel");
         t.put("instances.picker.count", "%d instances de jeu");
         t.put("instances.picker.scanFailed", "Échec de l’analyse des instances de jeu : %s");
-        t.put("instances.manage.title", "Gérer les instances");
+        t.put("instances.manage.title", "Gérer l'instance actuelle");
         t.put("instances.manage.instance", "Instance : %s");
         t.put("instances.manage.folder", "Dossier de l'instance : %s");
         t.put("instances.manage.openFolder", "Ouvrir le dossier de l'instance");

@@ -25,7 +25,12 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "Главная");
         t.put("nav.downloads", "Загрузки");
         t.put("nav.tasks", "Задачи");
+        t.put("nav.instances", "Сборки");
         t.put("nav.settings", "Настройки");
+        t.put("window.minimize", "Свернуть");
+        t.put("window.maximize", "Развернуть");
+        t.put("window.restore", "Восстановить");
+        t.put("window.close", "Закрыть");
         t.put("app.subtitle", "Лаунчер Minecraft");
         t.put("footer.status", "CAML %s · Бэкенд %s · Каталог данных: %s");
         t.put("footer.backend.ready", "Готов");
@@ -38,7 +43,7 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "Игра запущена");
         t.put("home.launchFailedTitle", "Ошибка запуска игры");
         t.put("home.browseInstances", "Обзор сборок");
-        t.put("home.manageInstances", "Управление сборками");
+        t.put("home.manageInstances", "Управление текущей сборкой");
         t.put("home.instance.current", "Текущая сборка: %s");
         t.put("home.instance.current.none", "Текущая сборка: не выбрана");
         t.put("home.gameDirectory.none", "Каталог игры: не задан");
@@ -338,7 +343,7 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "В текущем каталоге игры нет установленных сборок");
         t.put("instances.picker.count", "Всего сборок: %d");
         t.put("instances.picker.scanFailed", "Не удалось просканировать сборки: %s");
-        t.put("instances.manage.title", "Управление сборками");
+        t.put("instances.manage.title", "Управление текущей сборкой");
         t.put("instances.manage.instance", "Сборка: %s");
         t.put("instances.manage.folder", "Папка сборки: %s");
         t.put("instances.manage.openFolder", "Открыть папку сборки");

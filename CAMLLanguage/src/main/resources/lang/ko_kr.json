@@ -263,7 +263,7 @@
   "home.launchFailedTitle": "게임 실행 실패",
   "home.launching": "실행 중...",
   "home.manageAccounts": "인스턴스 계정",
-  "home.manageInstances": "인스턴스 관리",
+  "home.manageInstances": "현재 인스턴스 관리",
   "home.running": "게임 실행 중",
   "home.saveLocation.fixDirectory": "저장 위치: 먼저 게임 디렉터리를 수정하세요",
   "home.saveLocation.isolated": " (완전 버전 격리)",
@@ -305,7 +305,7 @@
   "instances.manage.scanFailed": "인스턴스 정보를 읽지 못했습니다: %s",
   "instances.manage.scanning": "인스턴스 정보를 읽는 중...",
   "instances.manage.summary": "모드 %d개, 리소스 팩 %d개",
-  "instances.manage.title": "인스턴스 관리",
+  "instances.manage.title": "현재 인스턴스 관리",
   "instances.picker.count": "총 %d개의 게임 인스턴스",
   "instances.picker.empty": "현재 게임 디렉터리에 설치된 인스턴스가 없습니다",
   "instances.picker.gameDirectory": "게임 디렉터리: %s",
@@ -431,6 +431,7 @@
   "mods.value.unknown": "알 수 없음",
   "nav.downloads": "다운로드",
   "nav.home": "홈",
+  "nav.instances": "인스턴스",
   "nav.settings": "설정",
   "nav.tasks": "작업",
   "network.httpError": "HTTP %s: %s",
@@ -676,5 +677,9 @@
   "tasks.status.failed": "실패",
   "tasks.status.running": "실행 중",
   "tasks.subtitle": "다운로드 및 설치",
-  "tasks.title": "작업"
+  "tasks.title": "작업",
+  "window.close": "닫기",
+  "window.maximize": "최대화",
+  "window.minimize": "최소화",
+  "window.restore": "이전 크기로"
 }

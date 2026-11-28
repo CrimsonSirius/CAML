@@ -81,6 +81,8 @@ Linux 和 Windows app-image 都使用：
 --module-path $APPDIR
 --add-modules javafx.controls,javafx.fxml
 --enable-native-access=ALL-UNNAMED,javafx.graphics
+-Djavafx.enablePreview=true
+-Djavafx.suppressPreviewWarning=true
 ```
 
 jlink 保留模块：

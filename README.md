@@ -23,13 +23,14 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 | 光影包下载 | 下载页在 Mod 子页下方新增光影包子页；复用搜索、分页、详情和图标链路，Modrinth 使用 `project_type:shader`，CurseForge 使用 `classId=6552`，按游戏版本筛选并下载到当前实例 `shaderpacks` 目录 |
 | 资源包下载 | 下载页新增资源包子页；Modrinth 使用 `project_type:resourcepack`，CurseForge 使用 `classId=12`，按游戏版本筛选并下载到当前实例 `resourcepacks` 目录 |
 | 地图下载 | 下载页新增地图子页；仅使用 CurseForge `classId=17`，按游戏版本筛选；下载 ZIP 后解压到当前实例 `saves/<世界名>`，重名自动追加序号，失败时清理临时文件 |
-| 实例管理 | “管理实例”提供 Mod 与资源包两个入口；Mod 显示本地版本、支持启停和更新检查；资源包扫描实例 `resourcepacks` 中的 zip/目录，读取 `pack.mcmeta` 的 `pack_format` 显示版本，并用 `.disabled` 后缀切换启用状态 |
+| 实例管理 | “管理当前实例”提供 Mod 与资源包两个入口；Mod 显示本地版本、支持启停和更新检查；资源包扫描实例 `resourcepacks` 中的 zip/目录，读取 `pack.mcmeta` 的 `pack_format` 显示版本，并用 `.disabled` 后缀切换启用状态 |
 | 版本安装 | 本地已安装版本直接复用（支持第三方启动器/整合包的自定义版本 ID），下载时可用自定义实例名；官方版本 ID 负责元数据，实例 ID 作为 `versions/<id>` 目录名；支持 Fabric Loader/Fabric API、Quilt Loader/Quilted Fabric API、Forge、NeoForge、OptiFine（仅 Forge）安装；Forge/NeoForge 版本列表优先从 BMCLAPI JSON 接口获取，官方源使用 Maven 元数据和 NeoForge 版本号映射匹配 Minecraft 版本；支持旧式 Forge library、Maven 路径推导和子版本库优先去重；缺失文件自动补齐；版本隔离仅使用 FULL/NONE；基础文件完成后才写入版本 JSON |
 | 整合包下载 | 下载页“游戏实例”分组新增整合包；支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 搜索、详情和安装为新实例；解析 `minecraft`、`fabric-loader`、`quilt-loader`、`forge`、`neoforge` 依赖，下载清单文件、解压 overrides，写入整合包标记并强制完全隔离 |
 | 账号 | 离线登录、稳定离线 UUID；微软设备码登录，OAuth → Xbox Live → XSTS → Minecraft Services，启动时按过期时间自动 refresh；第三方 Yggdrasil（LittleSkin 等）账密登录，启动时 `refresh` 自动续期并自愈未绑定角色的 token；支持多角色切换；authlib-injector 运行时按需下载一次、每次启动 SHA-256 校验后以 `-javaagent` 注入；metadata 三级缓存（网络/内存/磁盘）保证皮肤站不可用时仍能启动；设置页维护全局账号与默认账号，主页二级页为每个实例单独指定账号，未指定时回退默认；accessToken/refresh token 使用 AES-GCM 加密落盘（未勾选“记住登录”时只留在内存），密码不保存 |
 | Java | 扫描 `java.home`、`JAVA_HOME`、`PATH` 及常见 JDK 目录；读取版本、供应商、架构、位数；按版本要求选择运行时；Windows 优先 `javaw.exe` |
 | 启动 | 不可变 `LaunchPlan`、classpath 构建、JVM/游戏参数与 `${...}` 占位符、natives 子目录解压、Log4j 配置、旧版本 virtual assets 重建；NeoForge 26.2 + Vulkan 自动关闭 early window；根据设置选择，`--gameDir` 指向 `versions/<id>` 或 `.minecraft` 根目录 |
 | 进程 | `ProcessBuilder` 启动、工作目录与环境变量、stdout/stderr 转发、Minecraft Log4j XML 转原版日志风格、退出码回调、停止能力；命令行过长时自动回退 `@argfile` / manifest classpath jar；`LaunchException` 分类错误并提供中文提示 |
+| 窗口 | JavaFX 25 `StageStyle.EXTENDED` + `HeaderBar` 自定义标题栏；隐藏系统窗口按钮，使用 CAML 自绘的最小化、最大化/还原、关闭按钮，并通过 `HeaderBar.setButtonType` 保留系统语义；CAML 顶栏作为拖拽区，导航控件不参与拖拽；不支持扩展窗口的平台回退原生标题栏 |
 | 多语言 | `CAMLLanguage` 只包含契约、生成器和语言 JSON；全部运行时逻辑在后端 `LanguageService`：内置文件同步、语言检测、加载、逐键回退、占位符格式化、诊断事件和日志。前端 `UiText` 只转发后端 `LanguageTextProvider` 并显示结果，不读取语言文件、不做回退；翻译文件由 `LanguageTranslationGenerator` 子类生成，`:CAMLLanguage:generateTranslation` 刷新 |
 
 ### 尚未实现
@@ -102,7 +103,7 @@ CAML/
 │  │     ├─ GameLocationSettingsView.java 游戏位置输入、浏览和保存
 │  │     ├─ VersionIsolationSettingsView.java 版本隔离单选组
 │  │     ├─ InstancePickerView.java   游戏实例二级列表
-│  │     ├─ ManageInstancesView.java  管理实例空二级页
+│  │     ├─ ManageInstancesView.java  管理当前实例空二级页
 │  │     ├─ LauncherSettingsView.java 外观设置与主题
 │  │     ├─ LaunchSettings.java       主页/设置页共享参数
 │  │     ├─ ViewSupport.java          通用布局工具

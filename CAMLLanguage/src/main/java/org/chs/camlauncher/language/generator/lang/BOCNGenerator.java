@@ -25,7 +25,12 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("nav.home", "མ་ཤོག");
         t.put("nav.downloads", "ཕབ་ལེན");
         t.put("nav.tasks", "ལས་དོན");
+        t.put("nav.instances", "དཔེ་མཚོན");
         t.put("nav.settings", "སྒྲིག་བཀོད");
+        t.put("window.minimize", "ཆུང་དུ་གཏོང་བ");
+        t.put("window.maximize", "ཆེ་རུ་གཏོང་བ");
+        t.put("window.restore", "སླར་གསོ་བ");
+        t.put("window.close", "བརྒྱབ་པ");
         t.put("app.subtitle", "Minecraft འགོ་འཛུགས་ཆས");
         t.put("footer.status", "CAML %s · རྒྱབ་སྟེགས %s · གཞི་གྲངས་སྣེའུ: %s");
         t.put("footer.backend.ready", "གྲ་སྒྲིག་ཟིན");
@@ -38,7 +43,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("home.running", "རྩེད་མོ་འཁོར་བཞིན");
         t.put("home.launchFailedTitle", "རྩེད་མོ་འགོ་འཛུགས་མ་ཐུབ");
         t.put("home.browseInstances", "བཟོ་བཅོས་བཤེར་བ");
-        t.put("home.manageInstances", "བཟོ་བཅོས་དོ་དམ");
+        t.put("home.manageInstances", "ད་ལྟའི་དཔེ་མཚོན་དོ་དམ");
         t.put("home.instance.current", "ད་ལྟའི་བཟོ་བཅོས: %s");
         t.put("home.instance.current.none", "ད་ལྟའི་བཟོ་བཅོས: མ་འདེམས");
         t.put("home.gameDirectory.none", "རྩེད་མོའི་སྣེའུ: མ་སྒྲིགས");
@@ -338,7 +343,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("instances.picker.empty", "ད་ལྟའི་རྩེད་མོའི་སྣེའུ་ནང་སྒྲིག་ཟིན་པའི་བཟོ་བཅོས་མི་འདུག");
         t.put("instances.picker.count", "སྤྱི་ %d གི་རྩེད་མོའི་བཟོ་བཅོས");
         t.put("instances.picker.scanFailed", "བཟོ་བཅོས་བཤེར་མ་ཐུབ: %s");
-        t.put("instances.manage.title", "བཟོ་བཅོས་དོ་དམ");
+        t.put("instances.manage.title", "ད་ལྟའི་དཔེ་མཚོན་དོ་དམ");
         t.put("instances.manage.instance", "དཔེ་གཞི: %s");
         t.put("instances.manage.folder", "དཔེ་གཞིའི་ཡིག་སྣོད: %s");
         t.put("instances.manage.openFolder", "དཔེ་གཞིའི་ཡིག་སྣོད་ཁ་ཕྱེ་བ");

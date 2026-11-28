@@ -13,7 +13,7 @@ import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.nio.file.Path;
 
-/** 管理实例入口页：进入 Mod 或资源包管理，或打开实例目录。 */
+/** 管理当前实例入口页：进入 Mod 或资源包管理，或打开实例目录。 */
 final class InstanceManagementView extends VBox implements PageLifecycle {
     private final HomeController controller;
     private final Path gameDirectory;

@@ -1,10 +1,14 @@
 package org.chs.camlauncher.front.view;
 
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.layout.BorderPane;
+import javafx.scene.layout.HeaderBar;
+import javafx.scene.layout.HeaderDragType;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
@@ -23,6 +27,7 @@ import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlTopBar;
 import org.chs.camlauncher.ui.control.CamlTopNav;
 import org.chs.camlauncher.ui.control.CamlTopNavItem;
+import org.chs.camlauncher.ui.control.CamlWindowControls;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
 import java.nio.file.Path;
@@ -34,8 +39,8 @@ import java.util.function.Consumer;
 /**
  * 应用壳层：顶部导航、页面宿主和底栏。
  *
- * <p>具体页面拆分到 {@link HomeView}、{@link DownloadsView} 和
- * {@link SettingsView}，本类不持有启动表单、日志或设置控件。</p>
+ * <p>具体页面拆分到 {@link HomeView}、{@link DownloadsView}、{@link TasksView}
+ * 和 {@link SettingsView}；实例页当前为空白占位。本类不持有页面内部控件。</p>
  */
 public final class MainView extends StackPane {
     private final BorderPane shell = new BorderPane();
@@ -43,6 +48,7 @@ public final class MainView extends StackPane {
     private final Region overlayScrim = new Region();
     private final StackPane overlayContent = new StackPane();
     private Node overlayFocusOwner;
+    private final Stage stage;
     private final MainController controller;
     private final LaunchSettings launchSettings;
     private final SystemMemoryInfo systemMemory;
@@ -51,13 +57,17 @@ public final class MainView extends StackPane {
     private final HomeView homeView;
     private final DownloadsView downloadsView;
     private final TasksView tasksView;
+    private final StackPane instancesView = new StackPane();
     private final SettingsView settingsView;
     private final CamlPageHost pageHost;
+    private final boolean extendedWindow;
     private CamlTopNav navigation;
     private CamlTopNavItem homeNavItem;
     private CamlTopNavItem downloadsNavItem;
     private CamlTopNavItem tasksNavItem;
+    private CamlTopNavItem instancesNavItem;
     private CamlTopNavItem settingsNavItem;
+    private Region windowHeader;
     private PageLifecycle activePage;
     private LanguageSelectionMode languageMode;
     private String language;
@@ -69,6 +79,7 @@ public final class MainView extends StackPane {
         HOME,
         DOWNLOADS,
         TASKS,
+        INSTANCES,
         SETTINGS
     }
 
@@ -87,7 +98,7 @@ public final class MainView extends StackPane {
         }
     }
 
-    public MainView(MainController controller, int initialMaxMemoryMb,
+    public MainView(Stage stage, MainController controller, int initialMaxMemoryMb,
                     SystemMemoryInfo systemMemory, Path initialGameDirectory,
                     boolean fullVersionIsolation, String initialSelectedInstance,
                     JavaSelectionMode initialJavaSelectionMode, Path initialJavaPath,
@@ -96,8 +107,9 @@ public final class MainView extends StackPane {
                     LanguageFallbackMode initialLanguageFallbackMode,
                     String initialLanguageFallbackLocale,
                     BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
-                    BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged) {
-        this(controller, new LaunchSettings(
+                    BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
+                    boolean extendedWindow) {
+        this(stage, controller, new LaunchSettings(
                 initialMaxMemoryMb,
                 initialGameDirectory,
                 fullVersionIsolation,
@@ -108,16 +120,18 @@ public final class MainView extends StackPane {
                 initialJvmArguments
         ), systemMemory, initialLanguageMode, initialLanguage,
                 initialLanguageFallbackMode, initialLanguageFallbackLocale,
-                onLanguageChanged, onLanguageFallbackChanged);
+                onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
     }
 
-    private MainView(MainController controller, LaunchSettings launchSettings,
+    private MainView(Stage stage, MainController controller, LaunchSettings launchSettings,
                      SystemMemoryInfo systemMemory, LanguageSelectionMode initialLanguageMode,
                      String initialLanguage,
                      LanguageFallbackMode initialLanguageFallbackMode,
                      String initialLanguageFallbackLocale,
                      BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
-                     BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged) {
+                     BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
+                     boolean extendedWindow) {
+        this.stage = Objects.requireNonNull(stage, "stage");
         this.controller = Objects.requireNonNull(controller, "controller");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         this.systemMemory = Objects.requireNonNull(systemMemory, "systemMemory");
@@ -134,6 +148,7 @@ public final class MainView extends StackPane {
         this.languageFallbackLocale = initialLanguageFallbackLocale == null
                 ? UiText.DEFAULT_LOCALE
                 : initialLanguageFallbackLocale;
+        this.extendedWindow = extendedWindow;
         getStyleClass().add("app-root");
 
         HomeController homeController = controller.homeController();
@@ -170,6 +185,7 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings);
         tasksView = new TasksView(downloadsController);
+        instancesView.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         settingsController.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
         activePage = homeView;
@@ -199,16 +215,35 @@ public final class MainView extends StackPane {
 
     /** 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。 */
     public MainView recreate() {
-        return new MainView(controller, launchSettings.copy(), systemMemory,
+        return new MainView(stage, controller, launchSettings.copy(), systemMemory,
                 languageMode, language, languageFallbackMode, languageFallbackLocale,
-                onLanguageChanged, onLanguageFallbackChanged);
+                onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
     }
 
-    private CamlTopBar buildTopBar() {
+    @SuppressWarnings("deprecation")
+    private Region buildTopBar() {
         CamlTopBar bar = new CamlTopBar("CAML", UiText.tr("app.subtitle"));
         bar.getStyleClass().add("app-top-bar");
         bar.addNavigation(buildTopNavigation());
-        return bar;
+        if (!extendedWindow) {
+            return bar;
+        }
+
+        HeaderBar header = new HeaderBar();
+        header.getStyleClass().add("app-window-header");
+        header.setCenter(bar);
+        HeaderBar.setAlignment(bar, Pos.CENTER_LEFT);
+        HeaderBar.setDragType(bar, HeaderDragType.DRAGGABLE_SUBTREE);
+        HeaderBar.setDragType(navigation, HeaderDragType.NONE);
+        header.setTrailing(new CamlWindowControls(
+                stage,
+                UiText.tr("window.minimize"),
+                UiText.tr("window.maximize"),
+                UiText.tr("window.restore"),
+                UiText.tr("window.close")
+        ));
+        windowHeader = header;
+        return header;
     }
 
     private CamlTopNav buildTopNavigation() {
@@ -220,6 +255,8 @@ public final class MainView extends StackPane {
                 new CamlIcon(CamlIcon.Glyph.DOWNLOAD), UiText.tr("nav.downloads"));
         tasksNavItem = navigation.addItem(
                 new CamlIcon(CamlIcon.Glyph.TASKS), UiText.tr("nav.tasks"));
+        instancesNavItem = navigation.addItem(
+                new CamlIcon(CamlIcon.Glyph.GRID), UiText.tr("nav.instances"));
         settingsNavItem = navigation.addItem(
                 new CamlIcon(CamlIcon.Glyph.SETTINGS), UiText.tr("nav.settings"));
         navigation.select(homeNavItem);
@@ -230,6 +267,8 @@ public final class MainView extends StackPane {
                 showPage(downloadsView);
             } else if (selected == tasksNavItem) {
                 showPage(tasksView);
+            } else if (selected == instancesNavItem) {
+                showPage(instancesView);
             } else if (selected == settingsNavItem) {
                 showPage(settingsView);
             }
@@ -278,6 +317,7 @@ public final class MainView extends StackPane {
         Page page = selected == downloadsNavItem
                 ? Page.DOWNLOADS
                 : selected == tasksNavItem ? Page.TASKS
+                : selected == instancesNavItem ? Page.INSTANCES
                 : selected == settingsNavItem ? Page.SETTINGS : Page.HOME;
         return new State(page, settingsView.currentSection(), downloadsView.currentCategory(),
                 tasksView.currentTask());
@@ -291,6 +331,7 @@ public final class MainView extends StackPane {
             case HOME -> homeNavItem;
             case DOWNLOADS -> downloadsNavItem;
             case TASKS -> tasksNavItem;
+            case INSTANCES -> instancesNavItem;
             case SETTINGS -> settingsNavItem;
         });
         settingsView.showSection(target.settingsSection);
@@ -300,6 +341,11 @@ public final class MainView extends StackPane {
         } else {
             tasksView.showList();
         }
+    }
+
+    /** 扩展窗口模式下返回承载系统按钮和 CAML 顶栏的 HeaderBar。 */
+    public Region windowHeader() {
+        return windowHeader;
     }
 
     /** 语言重建后把焦点交回设置页，避免焦点落回顶栏第一个导航胶囊。 */

@@ -692,6 +692,59 @@
 }
 
 /* Top bar. */
+.caml-window-controls {
+    -fx-alignment: center-right;
+    -fx-spacing: 0.25em;
+    -fx-padding: 0 0.5em;
+}
+
+.caml-window-button {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-background-radius: 0.75em;
+    -fx-border-width: 0;
+    -fx-padding: 0;
+    -fx-min-width: 2.5em;
+    -fx-min-height: 2.5em;
+    -fx-pref-width: 2.5em;
+    -fx-pref-height: 2.5em;
+    -fx-cursor: hand;
+    -fx-focus-color: transparent;
+    -fx-faint-focus-color: transparent;
+}
+
+.caml-window-button:hover {
+    -fx-background-color: -caml-surface-high;
+}
+
+.caml-window-button:pressed {
+    -fx-background-color: -caml-surface-highest;
+}
+
+.caml-window-button .caml-icon-stroke {
+    -fx-stroke: -caml-on-surface-muted;
+}
+
+.caml-window-button .caml-icon-fill {
+    -fx-fill: -caml-on-surface-muted;
+}
+
+.caml-window-button:hover .caml-icon-stroke,
+.caml-window-button:hover .caml-icon-fill {
+    -fx-stroke: -caml-on-surface;
+    -fx-fill: -caml-on-surface;
+}
+
+.caml-window-button-close:hover {
+    -fx-background-color: -caml-danger;
+}
+
+.caml-window-button-close:hover .caml-icon-stroke,
+.caml-window-button-close:hover .caml-icon-fill {
+    -fx-stroke: -caml-on-danger;
+    -fx-fill: -caml-on-danger;
+}
+
 .caml-top-bar {
     -fx-background-color: transparent;
     -fx-padding: 1em 1.5em;
