@@ -27,9 +27,34 @@
 
 .app-top-bar {
     -fx-background-color: -caml-surface;
-    -fx-padding: 0.75em 2em;
+    -fx-padding: 0.75em 2em 0.75em 1.25em;
+    -fx-spacing: 0.25em;
     -fx-border-color: transparent transparent -caml-border-subtle transparent;
     -fx-border-width: 0 0 1 0;
+}
+
+.app-top-back-button {
+    -fx-min-width: 2.75em;
+    -fx-min-height: 2.75em;
+    -fx-pref-width: 2.75em;
+    -fx-pref-height: 2.75em;
+    -fx-padding: 0;
+    -fx-background-radius: 100;
+    -fx-border-radius: 100;
+}
+
+.app-top-back-button .caml-icon-stroke {
+    -fx-stroke: -caml-on-accent-container;
+    -fx-stroke-width: 2.75;
+}
+
+.app-top-back-button:disabled {
+    -fx-opacity: 1;
+    -fx-cursor: default;
+}
+
+.app-top-back-button:disabled .caml-icon-stroke {
+    -fx-stroke: -caml-border;
 }
 
 .app-settings-page {

@@ -49,7 +49,6 @@
   "account.profile.switch": "切り替え",
   "account.profile.switched": "プロフィールを %s に切り替えました",
   "account.removed": "%s を削除しました",
-  "app.subtitle": "Minecraft ランチャー",
   "auth.error.accountMissing": "アカウントが見つかりません: %s",
   "auth.error.accountRequired": "先にアカウントを選択してください",
   "auth.error.injectorChecksum": "authlib-injector の検証に失敗しました: %s",

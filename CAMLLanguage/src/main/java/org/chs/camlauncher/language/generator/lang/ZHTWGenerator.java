@@ -40,7 +40,6 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "最大化");
         t.put("window.restore", "還原");
         t.put("window.close", "關閉");
-        t.put("app.subtitle", "Minecraft 啟動器");
         t.put("footer.status", "CAML %s · 後端%s · 資料目錄: %s");
         t.put("footer.backend.ready", "已就緒");
         t.put("footer.backend.notReady", "未就緒");

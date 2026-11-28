@@ -49,7 +49,6 @@
   "account.profile.switch": "Wechseln",
   "account.profile.switched": "Profil gewechselt zu %s",
   "account.removed": "%s entfernt",
-  "app.subtitle": "Minecraft-Launcher",
   "auth.error.accountMissing": "Konto nicht gefunden: %s",
   "auth.error.accountRequired": "Bitte zuerst ein Konto auswählen",
   "auth.error.injectorChecksum": "authlib-injector-Prüfung fehlgeschlagen: %s",

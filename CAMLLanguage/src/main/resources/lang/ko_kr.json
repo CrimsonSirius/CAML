@@ -49,7 +49,6 @@
   "account.profile.switch": "전환",
   "account.profile.switched": "프로필을 %s(으)로 전환했습니다",
   "account.removed": "%s을(를) 삭제했습니다",
-  "app.subtitle": "Minecraft 런처",
   "auth.error.accountMissing": "계정을 찾을 수 없습니다: %s",
   "auth.error.accountRequired": "먼저 계정을 선택하세요",
   "auth.error.injectorChecksum": "authlib-injector 검증에 실패했습니다: %s",

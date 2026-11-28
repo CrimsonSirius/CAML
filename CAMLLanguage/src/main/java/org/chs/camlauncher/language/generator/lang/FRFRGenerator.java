@@ -31,7 +31,6 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "Agrandir");
         t.put("window.restore", "Restaurer");
         t.put("window.close", "Fermer");
-        t.put("app.subtitle", "Lanceur Minecraft");
         t.put("footer.status", "CAML %s · Backend %s · Répertoire de données : %s");
         t.put("footer.backend.ready", "Prêt");
         t.put("footer.backend.notReady", "Non prêt");

@@ -31,7 +31,6 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "ཆེ་རུ་གཏོང་བ");
         t.put("window.restore", "སླར་གསོ་བ");
         t.put("window.close", "བརྒྱབ་པ");
-        t.put("app.subtitle", "Minecraft འགོ་འཛུགས་ཆས");
         t.put("footer.status", "CAML %s · རྒྱབ་སྟེགས %s · གཞི་གྲངས་སྣེའུ: %s");
         t.put("footer.backend.ready", "གྲ་སྒྲིག་ཟིན");
         t.put("footer.backend.notReady", "གྲ་སྒྲིག་མིན");

@@ -49,7 +49,6 @@
   "account.profile.switch": "Changer",
   "account.profile.switched": "Profil changé pour %s",
   "account.removed": "%s supprimé",
-  "app.subtitle": "Lanceur Minecraft",
   "auth.error.accountMissing": "Compte introuvable : %s",
   "auth.error.accountRequired": "Veuillez d'abord choisir un compte",
   "auth.error.injectorChecksum": "Échec de la vérification d'authlib-injector : %s",

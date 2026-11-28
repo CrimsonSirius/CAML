@@ -31,7 +31,6 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "Maximare");
         t.put("window.restore", "Restituere");
         t.put("window.close", "Claudere");
-        t.put("app.subtitle", "Deductor Minecraft");
         t.put("footer.status", "CAML %s · Tergum %s · Directorium datorum: %s");
         t.put("footer.backend.ready", "Paratus");
         t.put("footer.backend.notReady", "Non paratus");

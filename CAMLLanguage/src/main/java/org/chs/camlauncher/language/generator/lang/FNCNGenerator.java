@@ -31,7 +31,6 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "放到最大");
         t.put("window.restore", "还原");
         t.put("window.close", "关掉");
-        t.put("app.subtitle", "Minecraft 发射器");
         t.put("footer.status", "CAML %s · 后部末端 %s · 数据簿：%s");
         t.put("footer.backend.ready", "后部末端已开窍");
         t.put("footer.backend.notReady", "后部末端未开窍");

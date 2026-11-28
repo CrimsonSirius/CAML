@@ -31,7 +31,6 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "최대화");
         t.put("window.restore", "이전 크기로");
         t.put("window.close", "닫기");
-        t.put("app.subtitle", "Minecraft 런처");
         t.put("footer.status", "CAML %s · 백엔드 %s · 데이터 디렉터리: %s");
         t.put("footer.backend.ready", "준비됨");
         t.put("footer.backend.notReady", "준비 안 됨");

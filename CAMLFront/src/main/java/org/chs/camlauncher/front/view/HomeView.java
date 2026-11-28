@@ -14,7 +14,7 @@ import java.util.function.Consumer;
 /**
  * 主页：启动表单 + 运行日志，以及二级游戏实例选择页和实例账号页。
  */
-final class HomeView extends StackPane implements PageLifecycle {
+final class HomeView extends StackPane implements PageLifecycle, BackNavigable {
     private final HomeController controller;
     private final AccountController accountController;
     private final LaunchSettings launchSettings;
@@ -24,6 +24,9 @@ final class HomeView extends StackPane implements PageLifecycle {
     private final CamlPageHost pageHost;
     private WorkspaceLayout.Plan appliedLayout;
     private PageLifecycle activeSubPage;
+    private Runnable subPageBack;
+    private Runnable backStateListener = () -> {
+    };
     private boolean disposed;
 
     HomeView(HomeController controller, AccountController accountController,
@@ -68,38 +71,39 @@ final class HomeView extends StackPane implements PageLifecycle {
                 },
                 this::showWorkspace
         );
-        setSubPage(picker);
+        setSubPage(picker, this::showWorkspace);
     }
 
     private void showManageInstances() {
         setSubPage(new InstanceManagementView(controller, launchSettings.gameDirectory(),
                 launchSettings.selectedVersion(), this::showWorkspace,
-                this::showInstanceMods, this::showInstanceResourcePacks));
+                this::showInstanceMods, this::showInstanceResourcePacks), this::showWorkspace);
     }
 
     private void showInstanceMods() {
         setSubPage(new ManageInstancesView(controller, launchSettings.gameDirectory(),
-                launchSettings.selectedVersion(), this::showManageInstances));
+                launchSettings.selectedVersion(), this::showManageInstances),
+                this::showManageInstances);
     }
 
     private void showInstanceResourcePacks() {
         setSubPage(new InstanceResourcePackManagementView(controller,
                 launchSettings.gameDirectory(), launchSettings.selectedVersion(),
-                this::showManageInstances));
+                this::showManageInstances), this::showManageInstances);
     }
 
     /** 主页二级页：为每个实例指定账号（未指定时回退到全局默认账号）。 */
     private void showInstanceAccounts() {
         setSubPage(new InstanceAccountView(accountController, controller,
-                launchSettings.gameDirectory(), this::showWorkspace));
+                launchSettings.gameDirectory(), this::showWorkspace), this::showWorkspace);
     }
 
     private void showWorkspace() {
         formPane.reloadAccounts();
-        setSubPage(workspace);
+        setSubPage(workspace, null);
     }
 
-    private void setSubPage(Node next) {
+    private void setSubPage(Node next, Runnable backAction) {
         if (disposed) {
             return;
         }
@@ -112,9 +116,30 @@ final class HomeView extends StackPane implements PageLifecycle {
             previous.dispose();
         }
         activeSubPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
+        subPageBack = backAction;
+        backStateListener.run();
         if (activeSubPage != null) {
             activeSubPage.onShow();
         }
+    }
+
+    @Override
+    public boolean canGoBack() {
+        return subPageBack != null;
+    }
+
+    @Override
+    public void goBack() {
+        if (subPageBack != null) {
+            subPageBack.run();
+        }
+    }
+
+    @Override
+    public void setBackStateListener(Runnable listener) {
+        backStateListener = listener == null ? () -> {
+        } : listener;
+        backStateListener.run();
     }
 
     @Override

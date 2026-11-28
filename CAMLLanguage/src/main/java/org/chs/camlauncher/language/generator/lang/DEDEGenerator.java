@@ -31,7 +31,6 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "Maximieren");
         t.put("window.restore", "Wiederherstellen");
         t.put("window.close", "Schließen");
-        t.put("app.subtitle", "Minecraft-Launcher");
         t.put("footer.status", "CAML %s · Backend %s · Datenverzeichnis: %s");
         t.put("footer.backend.ready", "Bereit");
         t.put("footer.backend.notReady", "Nicht bereit");

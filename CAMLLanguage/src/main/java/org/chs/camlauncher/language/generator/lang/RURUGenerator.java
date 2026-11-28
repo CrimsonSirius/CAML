@@ -31,7 +31,6 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("window.maximize", "Развернуть");
         t.put("window.restore", "Восстановить");
         t.put("window.close", "Закрыть");
-        t.put("app.subtitle", "Лаунчер Minecraft");
         t.put("footer.status", "CAML %s · Бэкенд %s · Каталог данных: %s");
         t.put("footer.backend.ready", "Готов");
         t.put("footer.backend.notReady", "Не готов");

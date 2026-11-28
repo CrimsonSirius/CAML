@@ -25,7 +25,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 /** 下载页：左侧版本类别导航和右侧版本列表/下载设置页。 */
-final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
+final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
     private final DownloadsController controller;
     private final LaunchSettings launchSettings;
     private final CamlSideNav sidebar;
@@ -43,6 +43,9 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private ModSearchView shadersView;
     private ModSearchView resourcePacksView;
     private ModSearchView mapsView;
+    private Runnable backAction;
+    private Runnable backStateListener = () -> {
+    };
     private boolean disposed;
 
     DownloadsView(DownloadsController controller, LaunchSettings launchSettings) {
@@ -115,6 +118,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
         }
         versionsViews.clear();
         if (showingVersionList) {
+            setBackAction(null);
             setContentPage(versionsView(currentCategory));
         } else if (activeContentPage instanceof DownloadVersionSetupView setupPage) {
             setupPage.refreshLoaderVersions();
@@ -124,6 +128,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showVersionSetupPage(VersionManifest.Version version) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(() -> showVersions(currentCategory));
         setContentPage(new DownloadVersionSetupView(
                 version,
                 controller,
@@ -137,6 +142,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
         setDownloadNavigationVisible(true);
         showingVersionList = true;
         currentCategory = category;
+        setBackAction(null);
         setContentPage(versionsView(category));
     }
 
@@ -157,6 +163,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showMods() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(null);
         if (modsView == null) {
             modsView = new ModSearchView(controller, ModContentType.MOD, this::showModDetail);
         }
@@ -166,6 +173,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showModpacks() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(null);
         if (modpacksView == null) {
             modpacksView = new ModSearchView(controller, ModContentType.MODPACK,
                     this::showModpackDetail);
@@ -176,6 +184,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showShaders() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(null);
         if (shadersView == null) {
             shadersView = new ModSearchView(controller, ModContentType.SHADER,
                     this::showShaderDetail);
@@ -186,6 +195,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showResourcePacks() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(null);
         if (resourcePacksView == null) {
             resourcePacksView = new ModSearchView(controller, ModContentType.RESOURCE_PACK,
                     this::showResourcePackDetail);
@@ -196,6 +206,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showMaps() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(null);
         if (mapsView == null) {
             mapsView = new ModSearchView(controller, ModContentType.WORLD, this::showMapDetail);
         }
@@ -205,6 +216,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showModDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(this::showMods);
         setContentPage(new ModDetailView(
                 controller,
                 launchSettings,
@@ -217,6 +229,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showModpackDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(this::showModpacks);
         setContentPage(new ModDetailView(
                 controller,
                 launchSettings,
@@ -229,6 +242,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showShaderDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(this::showShaders);
         setContentPage(new ModDetailView(
                 controller,
                 launchSettings,
@@ -241,6 +255,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showResourcePackDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(this::showResourcePacks);
         setContentPage(new ModDetailView(
                 controller,
                 launchSettings,
@@ -253,6 +268,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
     private void showMapDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
+        setBackAction(this::showMaps);
         setContentPage(new ModDetailView(
                 controller,
                 launchSettings,
@@ -282,6 +298,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
         );
         setDownloadNavigationVisible(false);
         showingVersionList = false;
+        setBackAction(this::backFromProgress);
         setContentPage(page);
         if (previousProgress != null && previousProgress != page) {
             previousProgress.dispose();
@@ -352,6 +369,31 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle {
         if (activeContentPage != null) {
             activeContentPage.onShow();
         }
+        backStateListener.run();
+    }
+
+    private void setBackAction(Runnable action) {
+        backAction = action;
+        backStateListener.run();
+    }
+
+    @Override
+    public boolean canGoBack() {
+        return backAction != null;
+    }
+
+    @Override
+    public void goBack() {
+        if (backAction != null) {
+            backAction.run();
+        }
+    }
+
+    @Override
+    public void setBackStateListener(Runnable listener) {
+        backStateListener = listener == null ? () -> {
+        } : listener;
+        backStateListener.run();
     }
 
     @Override

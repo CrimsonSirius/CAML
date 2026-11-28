@@ -49,7 +49,6 @@
   "account.profile.switch": "切换",
   "account.profile.switched": "已切换到角色 %s",
   "account.removed": "已移除 %s",
-  "app.subtitle": "Minecraft 启动器",
   "auth.error.accountMissing": "找不到账号：%s",
   "auth.error.accountRequired": "请先选择账号",
   "auth.error.injectorChecksum": "authlib-injector 校验失败：%s",

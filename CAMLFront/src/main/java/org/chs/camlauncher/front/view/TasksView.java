@@ -25,7 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 
 /** 任务中心：列出下载与安装任务，并复用下载进度页展示单个任务。 */
-final class TasksView extends VBox implements PageLifecycle {
+final class TasksView extends VBox implements PageLifecycle, BackNavigable {
     private static final Duration REFRESH_INTERVAL = Duration.millis(250);
     private static final String[] STATUS_CLASSES = {
             "app-task-status-running",
@@ -47,6 +47,9 @@ final class TasksView extends VBox implements PageLifecycle {
     private ModDownloadLayout.Plan appliedPlan;
     private DownloadTask currentTask;
     private DownloadProgressView detailView;
+    private Runnable backAction;
+    private Runnable backStateListener = () -> {
+    };
     private boolean shown;
     private boolean disposed;
 
@@ -106,6 +109,7 @@ final class TasksView extends VBox implements PageLifecycle {
         currentTask = task;
         detailView = new DownloadProgressView(task, this::showList);
         contentHost.setPage(detailView);
+        setBackAction(this::showList);
     }
 
     void showList() {
@@ -118,7 +122,32 @@ final class TasksView extends VBox implements PageLifecycle {
             detailView = null;
         }
         contentHost.setPage(taskScroll);
+        setBackAction(null);
         refreshRows();
+    }
+
+    private void setBackAction(Runnable action) {
+        backAction = action;
+        backStateListener.run();
+    }
+
+    @Override
+    public boolean canGoBack() {
+        return backAction != null;
+    }
+
+    @Override
+    public void goBack() {
+        if (backAction != null) {
+            backAction.run();
+        }
+    }
+
+    @Override
+    public void setBackStateListener(Runnable listener) {
+        backStateListener = listener == null ? () -> {
+        } : listener;
+        backStateListener.run();
     }
 
     private void updateLayout() {
