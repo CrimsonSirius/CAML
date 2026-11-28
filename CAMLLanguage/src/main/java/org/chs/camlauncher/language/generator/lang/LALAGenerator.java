@@ -255,6 +255,7 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "Directorium non exstat: %s");
         t.put("settings.game.location.saved", "Directorium ludi servatum");
         t.put("settings.game.location.checkFailed", "Inspectio directorii defecit: %s");
+        t.put("settings.game.location.defaultName", "Plica praedefinita");
 
         // Memoria
         t.put("settings.game.memory.title", "Memoria");

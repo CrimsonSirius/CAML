@@ -1,36 +1,57 @@
 package org.chs.camlauncher.front.view;
 
+import javafx.application.Platform;
 import javafx.event.ActionEvent;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Label;
+import javafx.scene.layout.HBox;
+import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
+import javafx.stage.DirectoryChooser;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlSideNav;
 import org.chs.camlauncher.ui.control.CamlSideNavItem;
+import org.chs.camlauncher.ui.control.CamlTextField;
 
+import java.io.File;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.Consumer;
 
 /** 实例页：左侧游戏位置侧栏，右侧内容暂为空。 */
 final class InstancesView extends StackPane implements SidebarPage, PageLifecycle {
     private final SettingsController controller;
     private final LaunchSettings launchSettings;
+    private final Consumer<Node> showOverlay;
+    private final Runnable hideOverlay;
     private final CamlSideNav sidebar = new CamlSideNav();
     private final Map<Path, CamlSideNavItem> items = new LinkedHashMap<>();
+    private final List<GameLocation> locations = new ArrayList<>();
+    private final CamlButton addLocationButton =
+            CamlButton.outlined(UiText.tr("settings.game.location.add"));
     private final javafx.beans.value.ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> syncSelection();
     private boolean disposed;
 
     InstancesView(SettingsController controller, LaunchSettings launchSettings,
-                  List<GameLocation> initialLocations) {
+                  List<GameLocation> initialLocations,
+                  Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
+        this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
+        this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
         getStyleClass().add("app-instances-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
@@ -40,6 +61,10 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         for (GameLocation location : effectiveLocations(initialLocations)) {
             addLocation(location);
         }
+        addLocationButton.setMaxWidth(Double.MAX_VALUE);
+        addLocationButton.getStyleClass().add("app-instance-add-location");
+        addLocationButton.setOnAction(event -> showAddLocationDialog());
+        sidebar.getChildren().add(addLocationButton);
         syncSelection();
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
         launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
@@ -50,14 +75,28 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         return sidebar;
     }
 
-    private void addLocation(GameLocation location) {
-        if (items.containsKey(location.path())) {
-            return;
+    private CamlSideNavItem addLocation(GameLocation location) {
+        CamlSideNavItem existing = items.get(location.path());
+        if (existing != null) {
+            return existing;
         }
         CamlSideNavItem item = new CamlSideNavItem(location.displayName());
         item.addEventHandler(ActionEvent.ACTION, event -> select(location));
         sidebar.addItem(item);
         items.put(location.path(), item);
+        locations.add(location);
+        moveAddButtonToBottom();
+        return item;
+    }
+
+    private void moveAddButtonToBottom() {
+        if (sidebar.getChildren().remove(addLocationButton)) {
+            sidebar.getChildren().add(addLocationButton);
+        }
+    }
+
+    List<GameLocation> gameLocations() {
+        return List.copyOf(locations);
     }
 
     private void select(GameLocation location) {
@@ -79,6 +118,147 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         if (item != null) {
             sidebar.select(item);
         }
+    }
+
+    private void showAddLocationDialog() {
+        if (disposed || getScene() == null) {
+            return;
+        }
+
+        Label title = new Label(UiText.tr("settings.game.location.addTitle"));
+        title.getStyleClass().add("app-launch-warning-title");
+
+        Label description = new Label(UiText.tr("settings.game.location.addDescription"));
+        description.getStyleClass().addAll("caml-body-medium", "caml-on-surface-muted");
+        description.setWrapText(true);
+
+        Label nameLabel = new Label(UiText.tr("settings.game.location.displayName"));
+        nameLabel.getStyleClass().add("caml-label-medium");
+        CamlTextField displayName = new CamlTextField();
+        displayName.setPromptText(UiText.tr("settings.game.location.displayNamePrompt"));
+        displayName.setMaxWidth(Double.MAX_VALUE);
+
+        Label folderLabel = new Label(UiText.tr("settings.game.location.folder"));
+        folderLabel.getStyleClass().add("caml-label-medium");
+        Label selectedPathLabel = new Label(UiText.tr("settings.game.location.notSelected"));
+        selectedPathLabel.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
+        selectedPathLabel.setWrapText(true);
+        selectedPathLabel.setMaxWidth(Double.MAX_VALUE);
+        CamlButton choose = CamlButton.outlined(
+                UiText.tr("settings.game.location.chooseFolder"));
+        HBox folderRow = new HBox(selectedPathLabel, choose);
+        folderRow.setAlignment(Pos.CENTER_LEFT);
+        folderRow.getStyleClass().add("app-add-location-folder-row");
+        HBox.setHgrow(selectedPathLabel, Priority.ALWAYS);
+
+        Label hint = new Label();
+        hint.getStyleClass().add("field-hint");
+        hint.setWrapText(true);
+        hint.setVisible(false);
+        hint.setManaged(false);
+
+        CamlButton cancel = CamlButton.outlined(UiText.tr("common.cancel"));
+        CamlButton add = CamlButton.filled(UiText.tr("settings.game.location.addConfirm"));
+        add.setDisable(true);
+        HBox actions = new HBox(cancel, add);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("app-add-location-actions");
+
+        VBox dialog = new VBox(
+                title, description, nameLabel, displayName,
+                folderLabel, folderRow, hint, actions);
+        dialog.getStyleClass().addAll("app-add-location-dialog", "app-overlay-blocking");
+        dialog.setMaxHeight(Region.USE_PREF_SIZE);
+
+        Path[] selectedPath = new Path[1];
+        Runnable updateAddState = () -> {
+            Path path = selectedPath[0];
+            if (path == null) {
+                add.setDisable(true);
+                return;
+            }
+            if (items.containsKey(path)) {
+                showHint(hint, UiText.tr("settings.game.location.alreadyExists"), true);
+                add.setDisable(true);
+            } else {
+                hideHint(hint);
+                add.setDisable(false);
+            }
+        };
+
+        choose.setOnAction(event -> {
+            DirectoryChooser chooser = new DirectoryChooser();
+            chooser.setTitle(UiText.tr("settings.game.location.chooserTitle"));
+            Path initial = selectedPath[0] == null
+                    ? launchSettings.gameDirectory()
+                    : selectedPath[0];
+            if (initial != null) {
+                try {
+                    chooser.setInitialDirectory(initial.toFile());
+                } catch (IllegalArgumentException ignored) {
+                    // 当前目录可能已失效，交给目录选择器使用系统默认位置。
+                }
+            }
+            File chosen = chooser.showDialog(getScene().getWindow());
+            if (chosen == null || disposed) {
+                return;
+            }
+            selectedPath[0] = chosen.toPath().toAbsolutePath().normalize();
+            selectedPathLabel.setText(selectedPath[0].toString());
+            if (displayName.getText().isBlank()) {
+                displayName.setText(GameLocation.defaultName(selectedPath[0]));
+            }
+            updateAddState.run();
+        });
+
+        cancel.setOnAction(event -> hideOverlay.run());
+        add.setOnAction(event -> {
+            Path path = selectedPath[0];
+            if (path == null) {
+                return;
+            }
+            add.setDisable(true);
+            choose.setDisable(true);
+            cancel.setDisable(true);
+            controller.addGameLocationAsync(
+                    path,
+                    displayName.getText(),
+                    location -> {
+                        if (disposed) {
+                            return;
+                        }
+                        CamlSideNavItem item = addLocation(location);
+                        launchSettings.setGameDirectory(location.path());
+                        sidebar.select(item);
+                        hideOverlay.run();
+                    },
+                    message -> {
+                        if (disposed) {
+                            return;
+                        }
+                        add.setDisable(false);
+                        choose.setDisable(false);
+                        cancel.setDisable(false);
+                        showHint(hint,
+                                UiText.tr("settings.game.location.addFailed", message), true);
+                    });
+        });
+
+        showOverlay.accept(dialog);
+        Platform.runLater(displayName::requestFocus);
+    }
+
+    private static void showHint(Label hint, String text, boolean error) {
+        hint.setText(text);
+        hint.getStyleClass().removeAll("field-hint", "field-hint-error");
+        hint.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+        hint.setVisible(true);
+        hint.setManaged(true);
+    }
+
+    private static void hideHint(Label hint) {
+        hint.setVisible(false);
+        hint.setManaged(false);
     }
 
     private List<GameLocation> effectiveLocations(List<GameLocation> locations) {

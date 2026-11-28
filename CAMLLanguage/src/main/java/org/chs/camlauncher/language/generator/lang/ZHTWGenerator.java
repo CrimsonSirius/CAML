@@ -350,6 +350,20 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "目錄不存在：%s");
         t.put("settings.game.location.saved", "遊戲位置已儲存");
         t.put("settings.game.location.checkFailed", "檢查目錄失敗：%s");
+        t.put("settings.game.location.defaultName", "預設資料夾");
+        t.put("operation.addGameLocation", "新增遊戲位置");
+        t.put("settings.game.location.add", "新增資料夾");
+        t.put("settings.game.location.addTitle", "新增遊戲位置");
+        t.put("settings.game.location.addDescription",
+                "輸入顯示名稱，然後選擇遊戲資料夾。新增後會立即切換到此位置。");
+        t.put("settings.game.location.displayName", "顯示名稱");
+        t.put("settings.game.location.displayNamePrompt", "留空時使用資料夾名稱");
+        t.put("settings.game.location.folder", "遊戲資料夾");
+        t.put("settings.game.location.chooseFolder", "選擇資料夾");
+        t.put("settings.game.location.notSelected", "尚未選擇資料夾");
+        t.put("settings.game.location.alreadyExists", "該遊戲位置已存在");
+        t.put("settings.game.location.addConfirm", "新增");
+        t.put("settings.game.location.addFailed", "新增遊戲位置失敗：%s");
 
         // 記憶體
         t.put("settings.game.memory.title", "記憶體");

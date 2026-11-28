@@ -255,6 +255,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "Directory does not exist: %s");
         t.put("settings.game.location.saved", "Game directory saved");
         t.put("settings.game.location.checkFailed", "Failed to check directory: %s");
+        t.put("settings.game.location.defaultName", "Default folder");
 
         // Memory
         t.put("settings.game.memory.title", "Memory");

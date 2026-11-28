@@ -23,6 +23,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SettingsServiceTest {
+    private static final String DEFAULT_LOCATION_NAME = "默认文件夹";
+
     @TempDir
     Path dataDirectory;
 
@@ -104,14 +106,45 @@ class SettingsServiceTest {
         SettingsService service = new SettingsService(dataDirectory);
         service.setGameDirectory(currentDirectory);
 
-        List<GameLocation> locations = service.gameLocations(defaultDirectory);
+        List<GameLocation> locations = service.gameLocations(
+                defaultDirectory, DEFAULT_LOCATION_NAME);
 
         assertEquals(2, locations.size());
         assertEquals(defaultDirectory.toAbsolutePath().normalize(), locations.get(0).path());
-        assertEquals(SettingsService.DEFAULT_LOCATION_DISPLAY_NAME,
+        assertEquals(DEFAULT_LOCATION_NAME,
                 locations.get(0).displayName());
         assertEquals(currentDirectory.toAbsolutePath().normalize(), locations.get(1).path());
         assertEquals("current", locations.get(1).displayName());
+    }
+
+    @Test
+    void addGameLocationSelectsItAndPersistsDisplayName() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve("default");
+        Path addedDirectory = dataDirectory.resolve("added");
+        Files.createDirectories(addedDirectory);
+        SettingsService service = new SettingsService(dataDirectory);
+
+        GameLocation added = service.addGameLocation(addedDirectory, "我的游戏目录");
+
+        assertEquals(addedDirectory.toAbsolutePath().normalize(), added.path());
+        assertEquals("我的游戏目录", added.displayName());
+        assertEquals(addedDirectory.toAbsolutePath().normalize(),
+                service.gameDirectory().orElseThrow());
+        assertTrue(new SettingsService(dataDirectory)
+                .gameLocations(defaultDirectory, DEFAULT_LOCATION_NAME).stream()
+                .anyMatch(location -> location.path().equals(added.path())
+                        && location.displayName().equals("我的游戏目录")));
+    }
+
+    @Test
+    void addGameLocationUsesFolderNameWhenDisplayNameIsBlank() throws Exception {
+        Path addedDirectory = dataDirectory.resolve("my-world");
+        Files.createDirectories(addedDirectory);
+
+        GameLocation added = new SettingsService(dataDirectory)
+                .addGameLocation(addedDirectory, "   ");
+
+        assertEquals("my-world", added.displayName());
     }
 
     @Test
@@ -123,7 +156,7 @@ class SettingsServiceTest {
         service.setGameLocationDisplayName(currentDirectory, "主游戏目录");
 
         List<GameLocation> locations = new SettingsService(dataDirectory)
-                .gameLocations(defaultDirectory);
+                .gameLocations(defaultDirectory, DEFAULT_LOCATION_NAME);
 
         assertTrue(locations.stream().anyMatch(location ->
                 location.path().equals(currentDirectory.toAbsolutePath().normalize())
@@ -131,7 +164,7 @@ class SettingsServiceTest {
     }
 
     @Test
-    void migratesLegacyDefaultLocationDisplayName() throws Exception {
+    void legacyDefaultLocationNameIsReplacedWithLocalizedName() throws Exception {
         Path defaultDirectory = dataDirectory.resolve(".minecraft");
         String path = defaultDirectory.toAbsolutePath().normalize().toString()
                 .replace("\\", "\\\\");
@@ -139,10 +172,22 @@ class SettingsServiceTest {
                 "gameLocations=[{\"name\":\".minecraft\",\"path\":\"" + path + "\"}]\n");
 
         List<GameLocation> locations = new SettingsService(dataDirectory)
-                .gameLocations(defaultDirectory);
+                .gameLocations(defaultDirectory, DEFAULT_LOCATION_NAME);
 
-        assertEquals(SettingsService.DEFAULT_LOCATION_DISPLAY_NAME,
+        assertEquals(DEFAULT_LOCATION_NAME,
                 locations.getFirst().displayName());
+    }
+
+    @Test
+    void defaultLocationUsesProvidedLocalizedName() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve("default");
+        SettingsService service = new SettingsService(dataDirectory);
+
+        List<GameLocation> zhLocations = service.gameLocations(defaultDirectory, "默认文件夹");
+        List<GameLocation> enLocations = service.gameLocations(defaultDirectory, "Default folder");
+
+        assertEquals("默认文件夹", zhLocations.getFirst().displayName());
+        assertEquals("Default folder", enLocations.getFirst().displayName());
     }
 
     @Test

@@ -47,6 +47,23 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("launch.warning.java.stop", "Stop");
         translations.putIfAbsent("launch.warning.java.force", "Force launch");
         translations.putIfAbsent("common.reset", "Reset");
+        translations.putIfAbsent("operation.addGameLocation", "Add game folder");
+        translations.putIfAbsent("settings.game.location.add", "Add folder");
+        translations.putIfAbsent("settings.game.location.addTitle", "Add game folder");
+        translations.putIfAbsent("settings.game.location.addDescription",
+                "Enter a display name, then choose a game folder. The new folder becomes the current location.");
+        translations.putIfAbsent("settings.game.location.displayName", "Display name");
+        translations.putIfAbsent("settings.game.location.displayNamePrompt",
+                "Leave empty to use the folder name");
+        translations.putIfAbsent("settings.game.location.folder", "Game folder");
+        translations.putIfAbsent("settings.game.location.chooseFolder", "Choose folder");
+        translations.putIfAbsent("settings.game.location.notSelected", "No folder selected");
+        translations.putIfAbsent("settings.game.location.alreadyExists",
+                "This game folder has already been added");
+        translations.putIfAbsent("settings.game.location.addConfirm", "Add");
+        translations.putIfAbsent("settings.game.location.addFailed",
+                "Failed to add game folder: %s");
+        translations.putIfAbsent("settings.game.location.defaultName", "Default folder");
         translations.putIfAbsent("operation.saveArchiveExtractionLimits",
                 "Save archive extraction limits");
         translations.putIfAbsent("download.settings.archive.title", "Archive extraction limits");

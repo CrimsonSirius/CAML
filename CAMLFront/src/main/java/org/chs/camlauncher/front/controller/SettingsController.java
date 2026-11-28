@@ -5,6 +5,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import javafx.application.Platform;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.VersionIsolationMode;
@@ -182,6 +183,23 @@ public final class SettingsController {
     public void saveGameDirectoryAsync(Path gameDirectory, Runnable onSaved) {
         save(UiText.tr("operation.saveGameDirectory"),
                 () -> context.settings().setGameDirectory(gameDirectory), onSaved);
+    }
+
+    /** 添加游戏位置并切换当前目录，文件写入留在设置线程。 */
+    public AsyncTaskHandle<GameLocation> addGameLocationAsync(
+            Path gameDirectory, String displayName,
+            Consumer<GameLocation> onSaved, Consumer<String> onError) {
+        return context.runSettings(UiText.tr("operation.addGameLocation"),
+                () -> context.settings().addGameLocation(gameDirectory, displayName),
+                onSaved, onError);
+    }
+
+    public AsyncTaskHandle<List<GameLocation>> loadGameLocationsAsync(
+            Path defaultDirectory, Consumer<List<GameLocation>> onLoaded,
+            Consumer<String> onError) {
+        return context.runSettings(UiText.tr("operation.inspectGameDirectory"),
+                () -> context.settings().gameLocations(defaultDirectory),
+                onLoaded, onError);
     }
 
     public void saveWindowStateAsync(WindowState state) {

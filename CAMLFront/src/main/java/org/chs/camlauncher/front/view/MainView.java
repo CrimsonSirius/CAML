@@ -197,7 +197,8 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings);
         tasksView = new TasksView(downloadsController);
-        instancesView = new InstancesView(settingsController, launchSettings, gameLocations);
+        instancesView = new InstancesView(settingsController, launchSettings, gameLocations,
+                this::showOverlay, this::hideOverlay);
         settingsController.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
         activePage = homeView;
@@ -227,11 +228,15 @@ public final class MainView extends StackPane {
     }
 
     /** 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。 */
-    public MainView recreate() {
+    public MainView recreate(List<GameLocation> currentGameLocations) {
         return new MainView(stage, controller, launchSettings.copy(), systemMemory,
-                gameLocations,
+                currentGameLocations,
                 languageMode, language, languageFallbackMode, languageFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
+    }
+
+    public List<GameLocation> localGameLocations() {
+        return instancesView.gameLocations();
     }
 
     @SuppressWarnings("deprecation")

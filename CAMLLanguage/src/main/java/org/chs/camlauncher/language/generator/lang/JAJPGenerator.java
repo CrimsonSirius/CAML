@@ -255,6 +255,7 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "ディレクトリが存在しません: %s");
         t.put("settings.game.location.saved", "ゲームディレクトリを保存しました");
         t.put("settings.game.location.checkFailed", "ディレクトリの確認に失敗しました: %s");
+        t.put("settings.game.location.defaultName", "既定のフォルダー");
 
         // メモリ
         t.put("settings.game.memory.title", "メモリ");

@@ -57,6 +57,7 @@ public final class CAMLApplication extends Application {
     private int savedMaxMemoryMb = SettingsService.DEFAULT_MAX_MEMORY_MB;
     private SystemMemoryInfo systemMemory;
     private Path gameDirectory;
+    private Path defaultGameDirectory;
     private List<GameLocation> gameLocations = List.of();
     private boolean fullVersionIsolation = SettingsService.DEFAULT_VERSION_ISOLATION
             == VersionIsolationMode.FULL;
@@ -83,6 +84,7 @@ public final class CAMLApplication extends Application {
         // 注意：目录创建由 backend.start() 内部的 BackendPaths.ensure(...) 完成,
         // 前端不再直接读写文件，符合前后端职责分离要求。
         BackendConfig config = BackendConfig.defaults();
+        defaultGameDirectory = config.gameDirectory();
         backend = new CAMLBackend(config);
         backend.start();
         var settingsApi = backend.settings();
@@ -377,7 +379,12 @@ public final class CAMLApplication extends Application {
                         return;
                     }
                     language = snapshot.activeLocale();
-                    rebuildView(false);
+                    reloadGameLocationsThen(() -> {
+                        if (stopping || generation != languageChangeGeneration) {
+                            return;
+                        }
+                        rebuildView(false);
+                    });
                 },
                 message -> {
                     if (generation == languageChangeGeneration) {
@@ -404,7 +411,12 @@ public final class CAMLApplication extends Application {
                         return;
                     }
                     languageFallbackLocale = snapshot.fallbackLocale();
-                    rebuildView(true);
+                    reloadGameLocationsThen(() -> {
+                        if (stopping || generation != languageFallbackChangeGeneration) {
+                            return;
+                        }
+                        rebuildView(true);
+                    });
                 },
                 message -> {
                     if (generation == languageFallbackChangeGeneration) {
@@ -421,7 +433,7 @@ public final class CAMLApplication extends Application {
         }
         MainView previous = view;
         MainView.State state = previous.snapshotState();
-        view = previous.recreate();
+        view = previous.recreate(gameLocations);
         view.configureThemes(themes, activeTheme, theme -> switchTheme(scene, theme));
         previous.flushPendingSettings();
         previous.dispose();
@@ -432,6 +444,31 @@ public final class CAMLApplication extends Application {
         CamlTheme.install(scene);
         view.restoreState(state);
         view.focusAfterRebuild(fallbackChange);
+    }
+
+    private void reloadGameLocationsThen(Runnable continuation) {
+        if (defaultGameDirectory == null) {
+            continuation.run();
+            return;
+        }
+        controller.settingsController().loadGameLocationsAsync(defaultGameDirectory,
+                locations -> {
+                    if (stopping) {
+                        return;
+                    }
+                    gameLocations = locations;
+                    continuation.run();
+                },
+                message -> {
+                    logger.warn("刷新游戏位置列表失败: {}", message);
+                    if (stopping) {
+                        return;
+                    }
+                    if (view != null) {
+                        gameLocations = view.localGameLocations();
+                    }
+                    continuation.run();
+                });
     }
 
     @Override

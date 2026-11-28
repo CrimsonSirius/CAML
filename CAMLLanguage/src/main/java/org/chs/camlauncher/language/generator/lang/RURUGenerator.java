@@ -255,6 +255,7 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "Каталог не существует: %s");
         t.put("settings.game.location.saved", "Каталог игры сохранён");
         t.put("settings.game.location.checkFailed", "Не удалось проверить каталог: %s");
+        t.put("settings.game.location.defaultName", "Папка по умолчанию");
 
         // Память
         t.put("settings.game.memory.title", "Память");

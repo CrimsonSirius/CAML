@@ -255,6 +255,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "名录走失：%s");
         t.put("settings.game.location.saved", "比赛位置已经被拯救");
         t.put("settings.game.location.checkFailed", "检查名录失败：%s");
+        t.put("settings.game.location.defaultName", "默认文件夹");
 
         // 内存
         t.put("settings.game.memory.title", "记忆");

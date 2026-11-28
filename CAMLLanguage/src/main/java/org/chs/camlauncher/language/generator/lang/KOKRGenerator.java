@@ -255,6 +255,7 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "디렉터리가 없습니다: %s");
         t.put("settings.game.location.saved", "게임 디렉터리가 저장되었습니다");
         t.put("settings.game.location.checkFailed", "디렉터리 확인 실패: %s");
+        t.put("settings.game.location.defaultName", "기본 폴더");
 
         // 메모리
         t.put("settings.game.memory.title", "메모리");

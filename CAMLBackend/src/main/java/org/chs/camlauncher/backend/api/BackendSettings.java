@@ -135,8 +135,13 @@ public final class BackendSettings {
         settingsService.setGameDirectory(directory);
     }
 
+    public GameLocation addGameLocation(Path directory, String displayName) throws IOException {
+        return settingsService.addGameLocation(directory, displayName);
+    }
+
     public List<GameLocation> gameLocations(Path defaultDirectory) throws IOException {
-        return settingsService.gameLocations(defaultDirectory);
+        return settingsService.gameLocations(defaultDirectory,
+                languageService.text("settings.game.location.defaultName"));
     }
 
     public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {

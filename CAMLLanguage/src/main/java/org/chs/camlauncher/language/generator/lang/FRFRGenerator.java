@@ -255,6 +255,7 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "Le répertoire n’existe pas : %s");
         t.put("settings.game.location.saved", "Répertoire de jeu enregistré");
         t.put("settings.game.location.checkFailed", "Échec de la vérification du répertoire : %s");
+        t.put("settings.game.location.defaultName", "Dossier par défaut");
 
         // Mémoire
         t.put("settings.game.memory.title", "Mémoire");

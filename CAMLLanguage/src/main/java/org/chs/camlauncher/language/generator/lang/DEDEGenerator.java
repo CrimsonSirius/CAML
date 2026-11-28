@@ -255,6 +255,7 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("settings.game.location.missing", "Verzeichnis existiert nicht: %s");
         t.put("settings.game.location.saved", "Spielverzeichnis gespeichert");
         t.put("settings.game.location.checkFailed", "Prüfung des Verzeichnisses fehlgeschlagen: %s");
+        t.put("settings.game.location.defaultName", "Standardordner");
 
         // Arbeitsspeicher
         t.put("settings.game.memory.title", "Arbeitsspeicher");

@@ -59,8 +59,6 @@ public final class SettingsService {
     public static final int MAX_ARCHIVE_MAX_ENTRIES = 1_000_000;
     public static final long MIN_ARCHIVE_SIZE_MIB = 1;
     public static final long MAX_ARCHIVE_SIZE_MIB = 1_048_576;
-    public static final String DEFAULT_LOCATION_DISPLAY_NAME = "默认文件夹";
-
     private static final String MAX_MEMORY_KEY = "maxMemoryMb";
     private static final String JVM_ARGUMENTS_KEY = "jvmArguments";
     private static final String GAME_DIRECTORY_KEY = "gameDirectory";
@@ -167,10 +165,35 @@ public final class SettingsService {
         });
     }
 
+    /** 添加游戏位置、保存展示名称并立即切换为当前目录。 */
+    public GameLocation addGameLocation(Path directory, String displayName) throws IOException {
+        Objects.requireNonNull(directory, "directory");
+        Path normalized = directory.toAbsolutePath().normalize();
+        GameLocation added = new GameLocation(displayName, normalized);
+        update(properties -> {
+            properties.setProperty(GAME_DIRECTORY_KEY, normalized.toString());
+            List<GameLocation> locations = new ArrayList<>(readGameLocations(properties));
+            for (int index = 0; index < locations.size(); index++) {
+                if (locations.get(index).path().equals(normalized)) {
+                    locations.set(index, added);
+                    writeGameLocations(properties, locations);
+                    return;
+                }
+            }
+            locations.add(added);
+            writeGameLocations(properties, locations);
+        });
+        return added;
+    }
+
     /** 返回至少包含默认目录的游戏位置列表，并补齐当前目录到历史中。 */
-    public List<GameLocation> gameLocations(Path defaultDirectory) throws IOException {
+    public List<GameLocation> gameLocations(Path defaultDirectory, String defaultDisplayName)
+            throws IOException {
         Objects.requireNonNull(defaultDirectory, "defaultDirectory");
         Path defaultPath = defaultDirectory.toAbsolutePath().normalize();
+        String localizedDefaultName = defaultDisplayName == null || defaultDisplayName.isBlank()
+                ? GameLocation.defaultName(defaultPath)
+                : defaultDisplayName;
         Properties properties = load();
         List<GameLocation> stored = readGameLocations(properties);
         Map<Path, GameLocation> storedByPath = new LinkedHashMap<>();
@@ -179,11 +202,7 @@ public final class SettingsService {
         }
 
         Map<Path, GameLocation> merged = new LinkedHashMap<>();
-        GameLocation defaultLocation = storedByPath.get(defaultPath);
-        if (defaultLocation == null
-                || defaultLocation.displayName().equals(GameLocation.defaultName(defaultPath))) {
-            defaultLocation = new GameLocation(DEFAULT_LOCATION_DISPLAY_NAME, defaultPath);
-        }
+        GameLocation defaultLocation = new GameLocation(localizedDefaultName, defaultPath);
         merged.put(defaultPath, defaultLocation);
         parsePath(properties.getProperty(GAME_DIRECTORY_KEY)).ifPresent(current -> {
             GameLocation currentLocation = storedByPath.get(current);
