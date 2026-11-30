@@ -113,7 +113,7 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         });
 
         FlowPane cards = new FlowPane(
-                card(UiText.tr("instances.manage.mods.title"), modCountLabel, manageModsButton),
+                card(UiText.tr("instances.manage.manageMods"), modCountLabel, manageModsButton),
                 card(UiText.tr("instances.manage.resourcePacks.pageTitle"),
                         resourcePackCountLabel, manageResourcePacksButton),
                 card(UiText.tr("account.instance.title"), null, accountSelector)
