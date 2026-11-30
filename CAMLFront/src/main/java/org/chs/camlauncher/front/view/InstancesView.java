@@ -180,12 +180,12 @@ final class InstancesView extends StackPane
         backAction = this::showCurrentInstanceList;
         setContentPage(new InstanceDetailView(
                 homeController,
+                accountController,
                 launchSettings,
                 directory,
                 instanceId,
                 () -> showInstanceMods(directory, instanceId),
-                () -> showInstanceResourcePacks(directory, instanceId),
-                () -> showInstanceAccounts(directory, instanceId)
+                () -> showInstanceResourcePacks(directory, instanceId)
         ));
     }
 
@@ -198,11 +198,6 @@ final class InstancesView extends StackPane
         backAction = () -> showInstanceDetail(directory, instanceId);
         setContentPage(new InstanceResourcePackManagementView(
                 homeController, directory, instanceId, null));
-    }
-
-    private void showInstanceAccounts(Path directory, String instanceId) {
-        backAction = () -> showInstanceDetail(directory, instanceId);
-        setContentPage(new InstanceAccountView(accountController, homeController, directory, null));
     }
 
     private void setContentPage(Node next) {
