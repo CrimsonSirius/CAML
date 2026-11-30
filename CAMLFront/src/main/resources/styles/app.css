@@ -478,6 +478,10 @@
     -fx-padding: 0.625em 1em;
 }
 
+.app-instance-detail-page {
+    -fx-background-color: -caml-surface;
+}
+
 .app-add-location-dialog {
     -fx-min-width: 26em;
     -fx-pref-width: 32em;

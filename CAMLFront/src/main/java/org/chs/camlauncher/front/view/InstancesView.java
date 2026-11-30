@@ -17,6 +17,7 @@ import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlButton;
+import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlSideNav;
 import org.chs.camlauncher.ui.control.CamlSideNavItem;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -30,8 +31,9 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** 实例页：左侧游戏位置侧栏，右侧内容暂为空。 */
-final class InstancesView extends StackPane implements SidebarPage, PageLifecycle {
+/** 实例页：左侧游戏位置侧栏，右侧实例列表和空白详情页。 */
+final class InstancesView extends StackPane
+        implements SidebarPage, PageLifecycle, BackNavigable {
     private final SettingsController controller;
     private final LaunchSettings launchSettings;
     private final Consumer<Node> showOverlay;
@@ -41,8 +43,14 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
     private final List<GameLocation> locations = new ArrayList<>();
     private final CamlButton addLocationButton =
             CamlButton.outlined(UiText.tr("settings.game.location.add"));
+    private final CamlPageHost contentHost;
     private final javafx.beans.value.ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> syncSelection();
+    private InstanceListView instanceListView;
+    private Path listedDirectory;
+    private boolean showingDetail;
+    private Runnable backStateListener = () -> {
+    };
     private boolean disposed;
 
     InstancesView(SettingsController controller, LaunchSettings launchSettings,
@@ -66,6 +74,14 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         addLocationButton.setOnAction(event -> showAddLocationDialog());
         sidebar.getChildren().add(addLocationButton);
         syncSelection();
+
+        listedDirectory = normalized(launchSettings.gameDirectory());
+        instanceListView = new InstanceListView(controller, listedDirectory,
+                this::showInstanceDetail);
+        contentHost = new CamlPageHost(instanceListView);
+        contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        getChildren().add(contentHost);
+
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
         launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
     }
@@ -108,6 +124,12 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
             controller.saveGameDirectoryAsync(location.path());
         }
         sidebar.select(items.get(location.path()));
+        Path selectedDirectory = normalized(location.path());
+        if (!Objects.equals(selectedDirectory, listedDirectory)) {
+            showInstanceList(selectedDirectory);
+        } else if (showingDetail) {
+            showCurrentInstanceList();
+        }
     }
 
     private void syncSelection() {
@@ -118,6 +140,43 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         if (item != null) {
             sidebar.select(item);
         }
+    }
+
+    private void showInstanceList(Path directory) {
+        if (disposed) {
+            return;
+        }
+        InstanceListView previous = instanceListView;
+        instanceListView = new InstanceListView(controller, directory, this::showInstanceDetail);
+        listedDirectory = directory;
+        showingDetail = false;
+        contentHost.setPage(instanceListView);
+        if (previous != null && previous != instanceListView) {
+            previous.onHide();
+            previous.dispose();
+        }
+        backStateListener.run();
+    }
+
+    private void showCurrentInstanceList() {
+        if (disposed || instanceListView == null) {
+            return;
+        }
+        showingDetail = false;
+        contentHost.setPage(instanceListView);
+        backStateListener.run();
+    }
+
+    private void showInstanceDetail(String instanceId) {
+        if (disposed) {
+            return;
+        }
+        StackPane detail = new StackPane();
+        detail.getStyleClass().add("app-instance-detail-page");
+        detail.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        showingDetail = true;
+        contentHost.setPage(detail);
+        backStateListener.run();
     }
 
     private void showAddLocationDialog() {
@@ -227,9 +286,9 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
                         if (disposed) {
                             return;
                         }
-                        CamlSideNavItem item = addLocation(location);
+                        addLocation(location);
                         launchSettings.setGameDirectory(location.path());
-                        sidebar.select(item);
+                        select(location);
                         hideOverlay.run();
                     },
                     message -> {
@@ -301,6 +360,28 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
     @Override
     public void onShow() {
         syncSelection();
+        if (!showingDetail && instanceListView != null) {
+            instanceListView.reload();
+        }
+    }
+
+    @Override
+    public boolean canGoBack() {
+        return showingDetail;
+    }
+
+    @Override
+    public void goBack() {
+        if (showingDetail) {
+            showCurrentInstanceList();
+        }
+    }
+
+    @Override
+    public void setBackStateListener(Runnable listener) {
+        backStateListener = listener == null ? () -> {
+        } : listener;
+        backStateListener.run();
     }
 
     @Override
@@ -310,5 +391,10 @@ final class InstancesView extends StackPane implements SidebarPage, PageLifecycl
         }
         disposed = true;
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
+        if (instanceListView != null) {
+            instanceListView.onHide();
+            instanceListView.dispose();
+            instanceListView = null;
+        }
     }
 }
