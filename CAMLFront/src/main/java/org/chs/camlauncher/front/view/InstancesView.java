@@ -191,13 +191,15 @@ final class InstancesView extends StackPane
 
     private void showInstanceMods(Path directory, String instanceId) {
         backAction = () -> showInstanceDetail(directory, instanceId);
-        setContentPage(new ManageInstancesView(homeController, directory, instanceId, null));
+        setContentPage(new ManageInstancesView(homeController, directory, instanceId,
+                () -> showInstanceDetail(directory, instanceId)));
     }
 
     private void showInstanceResourcePacks(Path directory, String instanceId) {
         backAction = () -> showInstanceDetail(directory, instanceId);
         setContentPage(new InstanceResourcePackManagementView(
-                homeController, directory, instanceId, null));
+                homeController, directory, instanceId,
+                () -> showInstanceDetail(directory, instanceId)));
     }
 
     private void setContentPage(Node next) {

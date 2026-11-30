@@ -43,7 +43,7 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-        CamlButton backButton = onBack == null ? null : ViewSupport.backButton(onBack);
+        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.resourcePacks.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -54,11 +54,7 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox();
-        if (backButton != null) {
-            header.getChildren().add(backButton);
-        }
-        header.getChildren().add(titles);
+        HBox header = new HBox(backButton, titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
@@ -91,6 +87,7 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
         }
 
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
+        setContentVisible(true);
         setStatus(UiText.tr("instances.manage.resourcePacks.scanning"), false);
         inspectTask = controller.inspectInstance(gameDirectory, instanceId,
                 this::applyDetails,
@@ -116,12 +113,10 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
         resourcePackList.getChildren().clear();
         lastCount = details.resourcePackCount();
         if (details.resourcePacks().isEmpty()) {
-            Label empty = new Label(UiText.tr("instances.manage.resourcePacks.empty"));
-            empty.getStyleClass().addAll("caml-body-medium", "caml-on-surface-muted");
-            resourcePackList.getChildren().add(empty);
-            setStatus(UiText.tr("instances.manage.resourcePacks.empty"), false);
+            setContentVisible(false);
             return;
         }
+        setContentVisible(true);
 
         for (InstanceResourcePack pack : details.resourcePacks()) {
             Label name = new Label(pack.fileName());
@@ -182,14 +177,17 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
 
     private void openFolder() {
         openFolderButton.setDisable(true);
-        setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+        if (lastCount > 0) {
+            setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+        }
         controller.openInstanceFolder(gameDirectory, instanceId,
                 () -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
-                        setStatus(lastCount > 0
-                                ? UiText.tr("instances.manage.resourcePacks.count", lastCount)
-                                : UiText.tr("instances.manage.resourcePacks.empty"), false);
+                        if (lastCount > 0) {
+                            setStatus(UiText.tr(
+                                    "instances.manage.resourcePacks.count", lastCount), false);
+                        }
                     }
                 },
                 message -> {
@@ -208,10 +206,19 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
 
     private void setStatus(String text, boolean error) {
         statusLabel.setText(text);
+        statusLabel.setVisible(true);
+        statusLabel.setManaged(true);
         statusLabel.getStyleClass().remove("field-hint-error");
         if (error) {
             statusLabel.getStyleClass().add("field-hint-error");
         }
+    }
+
+    private void setContentVisible(boolean visible) {
+        statusLabel.setVisible(visible);
+        statusLabel.setManaged(visible);
+        scroll.setVisible(visible);
+        scroll.setManaged(visible);
     }
 
     private static String displayVersion(String version) {

@@ -38,6 +38,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
     private final Label instanceLabel = new Label();
     private final Label pathLabel = new Label();
     private final Label statusLabel = ViewSupport.hintLabel();
+    private final Label modsHeading = new Label(UiText.tr("instances.manage.mods.title"));
     private final VBox modsList = new VBox();
     private final ScrollPane modsScroll = new ScrollPane(modsList);
     private final CamlButton openFolderButton =
@@ -58,7 +59,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-        CamlButton backButton = onBack == null ? null : ViewSupport.backButton(onBack);
+        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.mods.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -69,15 +70,10 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox();
-        if (backButton != null) {
-            header.getChildren().add(backButton);
-        }
-        header.getChildren().add(titles);
+        HBox header = new HBox(backButton, titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
-        Label modsHeading = new Label(UiText.tr("instances.manage.mods.title"));
         modsHeading.getStyleClass().add("caml-title-small");
 
         openFolderButton.setDisable(true);
@@ -113,6 +109,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
         }
 
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
+        setContentVisible(true);
         setStatus(UiText.tr("instances.manage.mods.scanning"), false);
         inspectTask = controller.inspectInstance(gameDirectory, instanceId,
                 this::applyDetails,
@@ -140,13 +137,10 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
         modsList.getChildren().clear();
         lastModCount = details.modCount();
         if (details.mods().isEmpty()) {
-            Label empty = new Label(UiText.tr("instances.manage.mods.empty"));
-            empty.getStyleClass().addAll(
-                    "caml-body-medium", "caml-on-surface-muted", "app-empty-state");
-            modsList.getChildren().add(empty);
-            setStatus(UiText.tr("instances.manage.mods.empty"), false);
+            setContentVisible(false);
             return;
         }
+        setContentVisible(true);
 
         for (InstanceMod mod : details.mods()) {
             StackPane iconFrame = new StackPane();
@@ -269,15 +263,15 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
 
     private void openFolder() {
         openFolderButton.setDisable(true);
-        setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+        if (lastModCount > 0) {
+            setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+        }
         controller.openInstanceFolder(gameDirectory, instanceId,
                 () -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
                         if (lastModCount > 0) {
                             setStatus(UiText.tr("instances.manage.mods.count", lastModCount), false);
-                        } else {
-                            setStatus(UiText.tr("instances.manage.mods.empty"), false);
                         }
                     }
                 },
@@ -321,10 +315,21 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
 
     private void setStatus(String text, boolean error) {
         statusLabel.setText(text);
+        statusLabel.setVisible(true);
+        statusLabel.setManaged(true);
         statusLabel.getStyleClass().remove("field-hint-error");
         if (error) {
             statusLabel.getStyleClass().add("field-hint-error");
         }
+    }
+
+    private void setContentVisible(boolean visible) {
+        modsHeading.setVisible(visible);
+        modsHeading.setManaged(visible);
+        modsScroll.setVisible(visible);
+        modsScroll.setManaged(visible);
+        statusLabel.setVisible(visible);
+        statusLabel.setManaged(visible);
     }
 
     private static String formatSize(long bytes) {
