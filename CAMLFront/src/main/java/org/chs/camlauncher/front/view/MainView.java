@@ -166,6 +166,9 @@ public final class MainView extends StackPane {
         HomeController homeController = controller.homeController();
         DownloadsController downloadsController = controller.downloadsController();
         SettingsController settingsController = controller.settingsController();
+        launchSettings.selectedVersionProperty().addListener((observable, oldValue, newValue) -> {
+            settingsController.saveLastInstanceAsync(newValue);
+        });
 
         settingsView = new SettingsView(
                 launchSettings,
