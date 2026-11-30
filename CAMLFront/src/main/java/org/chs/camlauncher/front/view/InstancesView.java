@@ -87,6 +87,7 @@ final class InstancesView extends StackPane
         instanceListView = new InstanceListView(controller, listedDirectory,
                 this::showInstanceDetail);
         contentHost = new CamlPageHost(instanceListView);
+        contentHost.setMinSize(0, 0);
         contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         getChildren().add(contentHost);
         activeContentPage = instanceListView;
@@ -185,7 +186,8 @@ final class InstancesView extends StackPane
                 directory,
                 instanceId,
                 () -> showInstanceMods(directory, instanceId),
-                () -> showInstanceResourcePacks(directory, instanceId)
+                () -> showInstanceResourcePacks(directory, instanceId),
+                () -> showInstanceSaves(directory, instanceId)
         ));
     }
 
@@ -199,6 +201,12 @@ final class InstancesView extends StackPane
         backAction = () -> showInstanceDetail(directory, instanceId);
         setContentPage(new InstanceResourcePackManagementView(
                 homeController, directory, instanceId,
+                () -> showInstanceDetail(directory, instanceId)));
+    }
+
+    private void showInstanceSaves(Path directory, String instanceId) {
+        backAction = () -> showInstanceDetail(directory, instanceId);
+        setContentPage(new ManageSavesView(homeController, directory, instanceId,
                 () -> showInstanceDetail(directory, instanceId)));
     }
 
