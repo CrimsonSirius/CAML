@@ -221,8 +221,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 controller,
                 launchSettings,
                 ModContentType.MOD,
-                project,
-                this::showMods
+                project
         ));
     }
 
@@ -234,8 +233,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 controller,
                 launchSettings,
                 ModContentType.MODPACK,
-                project,
-                this::showModpacks
+                project
         ));
     }
 
@@ -247,8 +245,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 controller,
                 launchSettings,
                 ModContentType.SHADER,
-                project,
-                this::showShaders
+                project
         ));
     }
 
@@ -260,8 +257,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 controller,
                 launchSettings,
                 ModContentType.RESOURCE_PACK,
-                project,
-                this::showResourcePacks
+                project
         ));
     }
 
@@ -273,8 +269,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 controller,
                 launchSettings,
                 ModContentType.WORLD,
-                project,
-                this::showMaps
+                project
         ));
     }
 
@@ -293,8 +288,7 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 activeContentPage instanceof DownloadProgressView page ? page : null;
         DownloadProgressView page = new DownloadProgressView(
                 request,
-                downloadTask,
-                this::backFromProgress
+                downloadTask
         );
         setDownloadNavigationVisible(false);
         showingVersionList = false;

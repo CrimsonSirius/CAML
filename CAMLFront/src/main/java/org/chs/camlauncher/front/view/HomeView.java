@@ -68,34 +68,33 @@ final class HomeView extends StackPane implements PageLifecycle, BackNavigable {
                 version -> {
                     launchSettings.setSelectedVersion(version);
                     showWorkspace();
-                },
-                this::showWorkspace
+                }
         );
         setSubPage(picker, this::showWorkspace);
     }
 
     private void showManageInstances() {
         setSubPage(new InstanceManagementView(controller, launchSettings.gameDirectory(),
-                launchSettings.selectedVersion(), this::showWorkspace,
-                this::showInstanceMods, this::showInstanceResourcePacks), this::showWorkspace);
+                launchSettings.selectedVersion(), this::showInstanceMods,
+                this::showInstanceResourcePacks), this::showWorkspace);
     }
 
     private void showInstanceMods() {
         setSubPage(new ManageInstancesView(controller, launchSettings.gameDirectory(),
-                launchSettings.selectedVersion(), this::showManageInstances),
+                launchSettings.selectedVersion()),
                 this::showManageInstances);
     }
 
     private void showInstanceResourcePacks() {
         setSubPage(new InstanceResourcePackManagementView(controller,
-                launchSettings.gameDirectory(), launchSettings.selectedVersion(),
-                this::showManageInstances), this::showManageInstances);
+                launchSettings.gameDirectory(), launchSettings.selectedVersion()),
+                this::showManageInstances);
     }
 
     /** 主页二级页：为每个实例指定账号（未指定时回退到全局默认账号）。 */
     private void showInstanceAccounts() {
         setSubPage(new InstanceAccountView(accountController, controller,
-                launchSettings.gameDirectory(), this::showWorkspace), this::showWorkspace);
+                launchSettings.gameDirectory()), this::showWorkspace);
     }
 
     private void showWorkspace() {

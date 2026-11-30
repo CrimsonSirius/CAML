@@ -29,21 +29,19 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
     private final VBox resourcePackList = new VBox();
     private final ScrollPane scroll = new ScrollPane(resourcePackList);
     private final CamlButton openFolderButton =
-            CamlButton.outlined(UiText.tr("instances.manage.openFolder"));
+            CamlButton.outlined(UiText.tr("instances.manage.openResourcePacksFolder"));
     private AsyncTaskHandle<?> inspectTask;
     private int lastCount;
     private boolean disposed;
 
     InstanceResourcePackManagementView(HomeController controller, Path gameDirectory,
-                                       String instanceId, Runnable onBack) {
+                                       String instanceId) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.resourcePacks.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -54,7 +52,7 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
@@ -178,9 +176,9 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
     private void openFolder() {
         openFolderButton.setDisable(true);
         if (lastCount > 0) {
-            setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+            setStatus(UiText.tr("instances.manage.openContentFolder.opening"), false);
         }
-        controller.openInstanceFolder(gameDirectory, instanceId,
+        controller.openInstanceContentFolder(gameDirectory, instanceId, "resourcepacks",
                 () -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
@@ -193,7 +191,8 @@ final class InstanceResourcePackManagementView extends VBox implements PageLifec
                 message -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
-                        setStatus(UiText.tr("instances.manage.openFolder.failed", message), true);
+                        setStatus(UiText.tr(
+                                "instances.manage.openContentFolder.failed", message), true);
                     }
                 });
     }

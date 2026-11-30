@@ -112,6 +112,15 @@ public final class BackendInstances {
                 gameDirectory, instanceId, settingsService.versionIsolationMode()));
     }
 
+    public void openInstanceContentFolder(Path gameDirectory, String instanceId,
+                                          String directoryName) throws IOException {
+        Path directory = InstanceInspector.contentDirectory(
+                gameDirectory, instanceId, directoryName,
+                settingsService.versionIsolationMode());
+        Files.createDirectories(directory);
+        DirectoryOpener.open(directory);
+    }
+
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                                boolean disabled) throws IOException, InterruptedException {
         Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")

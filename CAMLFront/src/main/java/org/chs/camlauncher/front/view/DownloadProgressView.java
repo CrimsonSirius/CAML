@@ -47,28 +47,26 @@ final class DownloadProgressView extends VBox implements PageLifecycle {
     private final Timeline refreshTimeline;
     private boolean disposed;
 
-    DownloadProgressView(DownloadRequest request, DownloadTelemetry telemetry, Runnable onBack) {
+    DownloadProgressView(DownloadRequest request, DownloadTelemetry telemetry) {
         this(UiText.tr("download.progress.title", request.instanceId()),
                 UiText.tr("download.progress.subtitle",
                         request.description(), request.version().id()),
-                telemetry, onBack, UiText.tr("download.progress.back"), null);
+                telemetry, null);
     }
 
-    DownloadProgressView(DownloadRequest request, DownloadTask task, Runnable onBack) {
+    DownloadProgressView(DownloadRequest request, DownloadTask task) {
         this(UiText.tr("download.progress.title", request.instanceId()),
                 UiText.tr("download.progress.subtitle",
                         request.description(), request.version().id()),
-                task.telemetry(), onBack, UiText.tr("download.progress.back"), task);
+                task.telemetry(), task);
     }
 
-    DownloadProgressView(DownloadTask task, Runnable onBack) {
-        this(task.title(), task.subject(), task.telemetry(), onBack,
-                UiText.tr("tasks.back"), task);
+    DownloadProgressView(DownloadTask task) {
+        this(task.title(), task.subject(), task.telemetry(), task);
     }
 
     private DownloadProgressView(String titleText, String subtitleText,
-                                 DownloadTelemetry telemetry, Runnable onBack,
-                                 String backText, DownloadTask task) {
+                                 DownloadTelemetry telemetry, DownloadTask task) {
         this.telemetry = telemetry;
         this.task = task;
         // 留白与间距来自 app.css 的 .app-download-progress-page（em），随根字号等比缩放。
@@ -85,10 +83,6 @@ final class DownloadProgressView extends VBox implements PageLifecycle {
         VBox titleBlock = new VBox(title, subtitle);
         titleBlock.getStyleClass().add("app-download-title-block");
 
-        CamlButton back = CamlButton.outlined(backText);
-        back.getStyleClass().add("app-pill-button");
-        back.setOnAction(event -> onBack.run());
-
         cancelButton = CamlButton.outlined(UiText.tr("common.cancel"));
         cancelButton.getStyleClass().add("app-pill-button");
         cancelButton.setOnAction(event -> {
@@ -100,7 +94,7 @@ final class DownloadProgressView extends VBox implements PageLifecycle {
 
         Region headerSpacer = new Region();
         HBox.setHgrow(headerSpacer, Priority.ALWAYS);
-        HBox header = new HBox(titleBlock, headerSpacer, cancelButton, back);
+        HBox header = new HBox(titleBlock, headerSpacer, cancelButton);
         header.getStyleClass().add("app-download-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

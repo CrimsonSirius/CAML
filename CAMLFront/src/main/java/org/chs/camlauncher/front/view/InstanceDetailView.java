@@ -48,9 +48,9 @@ final class InstanceDetailView extends ScrollPane implements PageLifecycle {
     private final CamlButton manageModsButton =
             CamlButton.filled(UiText.tr("instances.manage.manageMods"));
     private final CamlButton manageResourcePacksButton =
-            CamlButton.tonal(UiText.tr("instances.manage.manageResourcePacks"));
+            CamlButton.filled(UiText.tr("instances.manage.manageResourcePacks"));
     private final CamlButton manageSavesButton =
-            CamlButton.outlined(UiText.tr("instances.manage.saves.title"));
+            CamlButton.filled(UiText.tr("instances.manage.saves.title"));
     private final CamlComboBox<String> accountSelector = new CamlComboBox<>();
     private final List<AccountSummary> accounts = new ArrayList<>();
     private final List<AsyncTaskHandle<?>> accountTasks = new ArrayList<>();

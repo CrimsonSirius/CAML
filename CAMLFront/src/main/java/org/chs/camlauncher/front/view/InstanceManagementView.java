@@ -32,16 +32,13 @@ final class InstanceManagementView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     InstanceManagementView(HomeController controller, Path gameDirectory, String instanceId,
-                            Runnable onBack, Runnable onManageMods,
-                            Runnable onManageResourcePacks) {
+                            Runnable onManageMods, Runnable onManageResourcePacks) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.title"));
         title.getStyleClass().add("caml-headline-small");
@@ -52,7 +49,7 @@ final class InstanceManagementView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

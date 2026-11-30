@@ -21,6 +21,8 @@ public final class InstanceInspector {
     private static final Logger LOGGER = LogManager.getLogger(InstanceInspector.class);
     private static final String DISABLED_SUFFIX = ".jar.disabled";
     private static final String RESOURCE_PACK_DISABLED_SUFFIX = ".disabled";
+    private static final Set<String> CONTENT_DIRECTORIES =
+            Set.of("mods", "resourcepacks", "saves");
 
     private InstanceInspector() {
     }
@@ -67,6 +69,19 @@ public final class InstanceInspector {
                 normalizedGameDirectory.resolve("versions"), instance, "instance id");
         return GameDataLayout.resolve(
                 normalizedGameDirectory, versionDirectory, isolationMode);
+    }
+
+    /** 解析允许打开的实例内容子目录；拒绝任意路径拼接。 */
+    public static Path contentDirectory(Path gameDirectory, String instanceId,
+                                        String directoryName,
+                                        VersionIsolationMode isolationMode) {
+        if (!CONTENT_DIRECTORIES.contains(directoryName)) {
+            throw new IllegalArgumentException(
+                    "Unsupported instance content directory: " + directoryName);
+        }
+        return SafePaths.resolveChild(
+                dataDirectory(gameDirectory, instanceId, isolationMode),
+                directoryName, "instance content directory");
     }
 
     /** 解析本地 Mod 的实际文件路径，兼容 .jar 和 .jar.disabled。 */

@@ -226,6 +226,23 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
         }, onError);
     }
 
+    public AsyncTaskHandle<Void> openInstanceContentFolder(
+            Path gameDirectory, String instanceId, String directoryName,
+            Runnable onOpened, Consumer<String> onError) {
+        if (gameDirectory == null) {
+            return null;
+        }
+        return context.runJava(UiText.tr("operation.openInstanceContentFolder"), () -> {
+            context.instances().openInstanceContentFolder(
+                    gameDirectory, instanceId, directoryName);
+            return null;
+        }, ignored -> {
+            if (onOpened != null) {
+                onOpened.run();
+            }
+        }, onError);
+    }
+
     public AsyncTaskHandle<byte[]> loadInstanceModIcon(
             Path gameDirectory, String instanceId, String fileName,
             Consumer<byte[]> onLoaded, Consumer<String> onError) {
