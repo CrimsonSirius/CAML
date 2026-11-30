@@ -58,7 +58,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-        CamlButton backButton = ViewSupport.backButton(onBack);
+        CamlButton backButton = onBack == null ? null : ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.mods.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -69,7 +69,11 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox();
+        if (backButton != null) {
+            header.getChildren().add(backButton);
+        }
+        header.getChildren().add(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

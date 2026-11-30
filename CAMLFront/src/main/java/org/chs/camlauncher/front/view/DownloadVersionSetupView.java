@@ -69,6 +69,7 @@ final class DownloadVersionSetupView extends VBox implements PageLifecycle {
         this.onStartDownload = onStartDownload;
         getStyleClass().add("app-download-setup-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        setFocusTraversable(true);
 
         CamlButton cancel = CamlButton.outlined(UiText.tr("common.cancel"));
         cancel.getStyleClass().add("app-pill-button");

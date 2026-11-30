@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "版本：%s",
   "instances.manage.scanFailed": "读取实例信息失败：%s",
   "instances.manage.scanning": "正在读取实例信息...",
+  "instances.manage.setCurrent": "设为当前实例",
   "instances.manage.summary": "共 %d 个 Mod，%d 个资源包",
   "instances.manage.title": "管理当前实例",
   "instances.picker.count": "共 %d 个游戏实例",

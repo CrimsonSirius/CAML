@@ -478,8 +478,17 @@
     -fx-padding: 0.625em 1em;
 }
 
-.app-instance-detail-page {
-    -fx-background-color: -caml-surface;
+.app-instance-detail-cards {
+    -fx-hgap: 0.75em;
+    -fx-vgap: 0.75em;
+    -fx-padding: 0.5em 0 0 0;
+}
+
+.app-instance-detail-card {
+    -fx-min-width: 16em;
+    -fx-pref-width: 20em;
+    -fx-min-height: 9em;
+    -fx-padding: 1em;
 }
 
 .app-add-location-dialog {

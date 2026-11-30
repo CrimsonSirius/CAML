@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "Версия: %s",
   "instances.manage.scanFailed": "Не удалось прочитать информацию о сборке: %s",
   "instances.manage.scanning": "Чтение информации о сборке...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "Модов: %d, наборов ресурсов: %d",
   "instances.manage.title": "Управление текущей сборкой",
   "instances.picker.count": "Всего сборок: %d",
