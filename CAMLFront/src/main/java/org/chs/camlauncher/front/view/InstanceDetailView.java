@@ -1,30 +1,38 @@
 package org.chs.camlauncher.front.view;
 
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import javafx.util.StringConverter;
+import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.instance.InstanceDetails;
+import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlCard;
+import org.chs.camlauncher.ui.control.CamlComboBox;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /** 单个实例的总览页：显示基本信息并进入现有内容管理页。 */
 final class InstanceDetailView extends VBox implements PageLifecycle {
     private final HomeController homeController;
+    private final AccountController accountController;
     private final LaunchSettings launchSettings;
     private final Path gameDirectory;
     private final String instanceId;
     private final Runnable onManageMods;
     private final Runnable onManageResourcePacks;
-    private final Runnable onManageAccounts;
     private final Label pathLabel = new Label();
     private final Label statusLabel = ViewSupport.hintLabel();
     private final Label modCountLabel = new Label();
@@ -37,23 +45,23 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
             CamlButton.filled(UiText.tr("instances.manage.manageMods"));
     private final CamlButton manageResourcePacksButton =
             CamlButton.tonal(UiText.tr("instances.manage.manageResourcePacks"));
-    private final CamlButton manageAccountsButton =
-            CamlButton.outlined(UiText.tr("home.manageAccounts"));
+    private final CamlComboBox<String> accountSelector = new CamlComboBox<>();
+    private final List<AccountSummary> accounts = new ArrayList<>();
+    private final List<AsyncTaskHandle<?>> accountTasks = new ArrayList<>();
     private AsyncTaskHandle<?> inspectTask;
     private InstanceDetails details;
     private boolean disposed;
 
-    InstanceDetailView(HomeController homeController, LaunchSettings launchSettings,
-                       Path gameDirectory, String instanceId,
-                       Runnable onManageMods, Runnable onManageResourcePacks,
-                       Runnable onManageAccounts) {
+    InstanceDetailView(HomeController homeController, AccountController accountController,
+                       LaunchSettings launchSettings, Path gameDirectory, String instanceId,
+                       Runnable onManageMods, Runnable onManageResourcePacks) {
         this.homeController = homeController;
+        this.accountController = accountController;
         this.launchSettings = launchSettings;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;
         this.onManageMods = onManageMods;
         this.onManageResourcePacks = onManageResourcePacks;
-        this.onManageAccounts = onManageAccounts;
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -83,28 +91,47 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         resourcePackCountLabel.setText(UiText.tr("instances.manage.scanning"));
         manageModsButton.setDisable(true);
         manageResourcePacksButton.setDisable(true);
-        manageAccountsButton.setDisable(true);
         manageModsButton.setOnAction(event -> onManageMods.run());
         manageResourcePacksButton.setOnAction(event -> onManageResourcePacks.run());
-        manageAccountsButton.setOnAction(event -> onManageAccounts.run());
+
+        accountSelector.setMaxWidth(Double.MAX_VALUE);
+        accountSelector.setDisable(true);
+        accountSelector.setPromptText(UiText.tr("account.instance.loading"));
+        accountSelector.setConverter(new StringConverter<>() {
+            @Override
+            public String toString(String value) {
+                return AccountChoice.label(value, accounts);
+            }
+
+            @Override
+            public String fromString(String value) {
+                return accountSelector.getItems().stream()
+                        .filter(item -> AccountChoice.label(item, accounts).equals(value))
+                        .findFirst()
+                        .orElse(AccountChoice.DEFAULT);
+            }
+        });
 
         FlowPane cards = new FlowPane(
                 card(UiText.tr("instances.manage.mods.title"), modCountLabel, manageModsButton),
                 card(UiText.tr("instances.manage.resourcePacks.pageTitle"),
                         resourcePackCountLabel, manageResourcePacksButton),
-                card(UiText.tr("account.instance.title"), null, manageAccountsButton)
+                card(UiText.tr("account.instance.title"), null, accountSelector)
         );
         cards.getStyleClass().add("app-instance-detail-cards");
         cards.setMaxWidth(Double.MAX_VALUE);
 
         getChildren().addAll(titles, statusLabel, actions, cards);
+        loadAccounts();
         loadInstance();
     }
 
-    private static CamlCard card(String titleText, Label detailLabel, CamlButton action) {
+    private static CamlCard card(String titleText, Label detailLabel, Node action) {
         Label title = new Label(titleText);
         title.getStyleClass().add("caml-title-small");
-        action.setMaxWidth(Double.MAX_VALUE);
+        if (action instanceof Region region) {
+            region.setMaxWidth(Double.MAX_VALUE);
+        }
         Region spacer = new Region();
         VBox.setVgrow(spacer, Priority.ALWAYS);
 
@@ -117,6 +144,89 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         }
         card.getChildren().addAll(spacer, action);
         return card;
+    }
+
+    private void loadAccounts() {
+        boolean[] restoring = {true};
+        accountSelector.valueProperty().addListener((observable, oldValue, value) -> {
+            if (restoring[0] || disposed || value == null || value.equals(oldValue)) {
+                return;
+            }
+            String accountId = AccountChoice.DEFAULT.equals(value) ? null : value;
+            accountSelector.setDisable(true);
+            AsyncTaskHandle<Void> task = accountController.saveInstanceAccount(
+                    gameDirectory, instanceId, accountId,
+                    () -> {
+                        if (disposed) {
+                            return;
+                        }
+                        accountSelector.setDisable(false);
+                        setStatus(UiText.tr("account.instance.saved", instanceId), false);
+                    },
+                    message -> {
+                        if (disposed) {
+                            return;
+                        }
+                        restoring[0] = true;
+                        accountSelector.setValue(oldValue);
+                        restoring[0] = false;
+                        accountSelector.setDisable(false);
+                        setStatus(message, true);
+                    });
+            if (task != null) {
+                accountTasks.add(task);
+            }
+        });
+
+        AsyncTaskHandle<List<AccountSummary>> task = accountController.loadAccounts(
+                loaded -> {
+                    if (disposed) {
+                        return;
+                    }
+                    accounts.clear();
+                    if (loaded != null) {
+                        accounts.addAll(loaded);
+                    }
+                    List<String> choices = new ArrayList<>();
+                    choices.add(AccountChoice.DEFAULT);
+                    for (AccountSummary account : accounts) {
+                        choices.add(account.id());
+                    }
+                    accountSelector.getItems().setAll(choices);
+                    accountSelector.setValue(AccountChoice.DEFAULT);
+                    AsyncTaskHandle<String> bindingTask = accountController.loadInstanceAccount(
+                            gameDirectory, instanceId,
+                            accountId -> {
+                                restoring[0] = false;
+                                if (disposed) {
+                                    return;
+                                }
+                                String value = accountId == null ? AccountChoice.DEFAULT : accountId;
+                                if (!accountSelector.getItems().contains(value)) {
+                                    accountSelector.getItems().add(value);
+                                }
+                                accountSelector.setValue(value);
+                                accountSelector.setDisable(false);
+                            },
+                            message -> {
+                                restoring[0] = false;
+                                if (!disposed) {
+                                    accountSelector.setDisable(false);
+                                    setStatus(message, true);
+                                }
+                            });
+                    if (bindingTask != null) {
+                        accountTasks.add(bindingTask);
+                    }
+                },
+                message -> {
+                    if (!disposed) {
+                        setStatus(message, true);
+                    }
+                });
+        if (task != null) {
+            accountTasks.add(task);
+        }
     }
 
     private void loadInstance() {
@@ -150,7 +260,6 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         openFolderButton.setDisable(false);
         manageModsButton.setDisable(false);
         manageResourcePacksButton.setDisable(false);
-        manageAccountsButton.setDisable(false);
         setStatus(UiText.tr("instances.manage.summary",
                 details.modCount(), details.resourcePackCount()), false);
     }
@@ -193,5 +302,11 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
             inspectTask.cancel();
             inspectTask = null;
         }
+        for (AsyncTaskHandle<?> task : accountTasks) {
+            if (task != null) {
+                task.cancel();
+            }
+        }
+        accountTasks.clear();
     }
 }
