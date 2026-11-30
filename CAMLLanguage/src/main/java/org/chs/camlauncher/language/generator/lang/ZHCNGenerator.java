@@ -470,6 +470,10 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("instances.manage.scanFailed", "读取实例信息失败：%s");
         t.put("instances.manage.summary", "共 %d 个 Mod，%d 个资源包");
         t.put("instances.manage.setCurrent", "设为当前实例");
+        t.put("instances.manage.saves.title", "存档管理");
+        t.put("instances.manage.saves.scanning", "正在读取存档列表...");
+        t.put("instances.manage.saves.count", "共 %d 个存档");
+        t.put("instances.manage.saves.scanFailed", "读取存档列表失败：%s");
         t.put("instances.manage.manageMods", "管理 Mod");
         t.put("instances.manage.manageResourcePacks", "管理资源包");
         t.put("instances.manage.resourcePacks.pageTitle", "管理资源包");

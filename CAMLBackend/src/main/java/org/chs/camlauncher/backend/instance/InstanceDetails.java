@@ -4,7 +4,7 @@ import java.nio.file.Path;
 import java.util.List;
 
 /**
- * 管理实例页面需要的实例目录、Mod 和资源包文件信息。
+ * 管理实例页面需要的实例目录、Mod、资源包和存档信息。
  *
  * @param instanceId        实例 ID
  * @param versionDirectory  versions/&lt;id&gt; 目录
@@ -13,6 +13,8 @@ import java.util.List;
  * @param mods              mods 目录中的已识别文件
  * @param resourcePacksDirectory resourcepacks 目录；即使目录不存在也会返回目标路径
  * @param resourcePacks     resourcepacks 目录中的已识别资源包
+ * @param savesDirectory    saves 目录；即使目录不存在也会返回目标路径
+ * @param saves             saves 目录中的已识别存档
  */
 public record InstanceDetails(
         String instanceId,
@@ -21,11 +23,14 @@ public record InstanceDetails(
         Path modsDirectory,
         List<InstanceMod> mods,
         Path resourcePacksDirectory,
-        List<InstanceResourcePack> resourcePacks
+        List<InstanceResourcePack> resourcePacks,
+        Path savesDirectory,
+        List<InstanceSave> saves
 ) {
     public InstanceDetails {
         mods = List.copyOf(mods);
         resourcePacks = List.copyOf(resourcePacks);
+        saves = List.copyOf(saves);
     }
 
     public int modCount() {
@@ -34,5 +39,9 @@ public record InstanceDetails(
 
     public int resourcePackCount() {
         return resourcePacks.size();
+    }
+
+    public int saveCount() {
+        return saves.size();
     }
 }

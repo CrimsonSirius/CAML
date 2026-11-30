@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -39,6 +40,7 @@ public final class InstanceInspector {
                 normalizedGameDirectory, versionDirectory, isolationMode);
         Path modsDirectory = dataDirectory.resolve("mods");
         Path resourcePacksDirectory = dataDirectory.resolve("resourcepacks");
+        Path savesDirectory = dataDirectory.resolve("saves");
 
         return new InstanceDetails(
                 instance,
@@ -47,7 +49,9 @@ public final class InstanceInspector {
                 modsDirectory,
                 scanMods(modsDirectory, configuredDisabled),
                 resourcePacksDirectory,
-                scanResourcePacks(resourcePacksDirectory)
+                scanResourcePacks(resourcePacksDirectory),
+                savesDirectory,
+                scanSaves(savesDirectory)
         );
     }
 
@@ -150,5 +154,38 @@ public final class InstanceInspector {
         resourcePacks.sort(Comparator.comparing(
                 InstanceResourcePack::fileName, String.CASE_INSENSITIVE_ORDER));
         return List.copyOf(resourcePacks);
+    }
+
+    private static List<InstanceSave> scanSaves(Path savesDirectory) throws IOException {
+        if (!Files.isDirectory(savesDirectory)) {
+            return List.of();
+        }
+
+        List<InstanceSave> saves = new ArrayList<>();
+        try (Stream<Path> entries = Files.list(savesDirectory)) {
+            entries.filter(Files::isDirectory)
+                    .filter(path -> !path.getFileName().toString().startsWith("."))
+                    .filter(path -> Files.isRegularFile(path.resolve("level.dat")))
+                    .forEach(path -> {
+                        String folderName = path.getFileName().toString();
+                        String displayName = folderName;
+                        Path nameFile = path.resolve("levelname.txt");
+                        if (Files.isRegularFile(nameFile)) {
+                            try {
+                                String storedName = Files.readString(
+                                        nameFile, StandardCharsets.UTF_8).trim();
+                                if (!storedName.isBlank()) {
+                                    displayName = storedName;
+                                }
+                            } catch (IOException e) {
+                                LOGGER.warn("无法读取存档名称: {}", nameFile, e);
+                            }
+                        }
+                        saves.add(new InstanceSave(folderName, displayName));
+                    });
+        }
+        saves.sort(Comparator.comparing(InstanceSave::displayName, String.CASE_INSENSITIVE_ORDER)
+                .thenComparing(InstanceSave::folderName, String.CASE_INSENSITIVE_ORDER));
+        return List.copyOf(saves);
     }
 }

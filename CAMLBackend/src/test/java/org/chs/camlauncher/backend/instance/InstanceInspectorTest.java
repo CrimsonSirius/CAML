@@ -90,6 +90,31 @@ class InstanceInspectorTest {
     }
 
     @Test
+    void readsSavesAndLevelNames() throws Exception {
+        Path game = root.resolve("game");
+        Path version = game.resolve("versions").resolve("1.21.4-test");
+        Path saves = version.resolve("saves");
+        Path named = saves.resolve("world-folder");
+        Files.createDirectories(named);
+        Files.writeString(named.resolve("level.dat"), "level");
+        Files.writeString(named.resolve("levelname.txt"), "我的世界", StandardCharsets.UTF_8);
+        Path unnamed = saves.resolve("another-world");
+        Files.createDirectories(unnamed);
+        Files.writeString(unnamed.resolve("level.dat"), "level");
+        Files.createDirectories(saves.resolve("not-a-world"));
+        Files.createDirectories(saves.resolve(".caml-world-temporary"));
+
+        InstanceDetails details = InstanceInspector.inspect(
+                game, "1.21.4-test", VersionIsolationMode.FULL, java.util.Set.of());
+
+        assertEquals(saves, details.savesDirectory());
+        assertEquals(2, details.saveCount());
+        assertEquals("another-world", details.saves().get(0).displayName());
+        assertEquals("我的世界", details.saves().get(1).displayName());
+        assertEquals("world-folder", details.saves().get(1).folderName());
+    }
+
+    @Test
     void rejectsInvalidInstanceId() {
         assertThrows(InstanceNameException.class,
                 () -> InstanceInspector.inspect(

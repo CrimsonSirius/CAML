@@ -3,6 +3,7 @@ package org.chs.camlauncher.front.view;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
+import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.FlowPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -25,7 +26,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /** 单个实例的总览页：显示基本信息并进入现有内容管理页。 */
-final class InstanceDetailView extends VBox implements PageLifecycle {
+final class InstanceDetailView extends ScrollPane implements PageLifecycle {
     private final HomeController homeController;
     private final AccountController accountController;
     private final LaunchSettings launchSettings;
@@ -33,10 +34,13 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
     private final String instanceId;
     private final Runnable onManageMods;
     private final Runnable onManageResourcePacks;
+    private final Runnable onManageSaves;
     private final Label pathLabel = new Label();
     private final Label statusLabel = ViewSupport.hintLabel();
     private final Label modCountLabel = new Label();
     private final Label resourcePackCountLabel = new Label();
+    private final Label saveCountLabel = new Label();
+    private final VBox content = new VBox();
     private final CamlButton setCurrentButton =
             CamlButton.filled(UiText.tr("instances.manage.setCurrent"));
     private final CamlButton openFolderButton =
@@ -45,6 +49,8 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
             CamlButton.filled(UiText.tr("instances.manage.manageMods"));
     private final CamlButton manageResourcePacksButton =
             CamlButton.tonal(UiText.tr("instances.manage.manageResourcePacks"));
+    private final CamlButton manageSavesButton =
+            CamlButton.outlined(UiText.tr("instances.manage.saves.title"));
     private final CamlComboBox<String> accountSelector = new CamlComboBox<>();
     private final List<AccountSummary> accounts = new ArrayList<>();
     private final List<AsyncTaskHandle<?>> accountTasks = new ArrayList<>();
@@ -54,7 +60,8 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
 
     InstanceDetailView(HomeController homeController, AccountController accountController,
                        LaunchSettings launchSettings, Path gameDirectory, String instanceId,
-                       Runnable onManageMods, Runnable onManageResourcePacks) {
+                       Runnable onManageMods, Runnable onManageResourcePacks,
+                       Runnable onManageSaves) {
         this.homeController = homeController;
         this.accountController = accountController;
         this.launchSettings = launchSettings;
@@ -62,9 +69,19 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         this.instanceId = instanceId;
         this.onManageMods = onManageMods;
         this.onManageResourcePacks = onManageResourcePacks;
+        this.onManageSaves = onManageSaves;
 
-        getStyleClass().add("app-instance-picker");
+        getStyleClass().add("app-instance-detail-scroll");
+        setFitToWidth(true);
+        setHbarPolicy(ScrollBarPolicy.NEVER);
+        setVbarPolicy(ScrollBarPolicy.AS_NEEDED);
+        setMinSize(0, 0);
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        content.getStyleClass().add("app-instance-picker");
+        content.setFillWidth(true);
+        content.setMinSize(0, 0);
+        content.setMaxWidth(Double.MAX_VALUE);
+        setContent(content);
 
         Label title = new Label(instanceId);
         title.getStyleClass().add("caml-headline-small");
@@ -89,10 +106,13 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
 
         modCountLabel.setText(UiText.tr("instances.manage.scanning"));
         resourcePackCountLabel.setText(UiText.tr("instances.manage.scanning"));
+        saveCountLabel.setText(UiText.tr("instances.manage.scanning"));
         manageModsButton.setDisable(true);
         manageResourcePacksButton.setDisable(true);
+        manageSavesButton.setDisable(true);
         manageModsButton.setOnAction(event -> onManageMods.run());
         manageResourcePacksButton.setOnAction(event -> onManageResourcePacks.run());
+        manageSavesButton.setOnAction(event -> onManageSaves.run());
 
         accountSelector.setMaxWidth(Double.MAX_VALUE);
         accountSelector.setDisable(true);
@@ -116,12 +136,14 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
                 card(UiText.tr("instances.manage.manageMods"), modCountLabel, manageModsButton),
                 card(UiText.tr("instances.manage.resourcePacks.pageTitle"),
                         resourcePackCountLabel, manageResourcePacksButton),
+                card(UiText.tr("instances.manage.saves.title"), saveCountLabel,
+                        manageSavesButton),
                 card(UiText.tr("account.instance.title"), null, accountSelector)
         );
         cards.getStyleClass().add("app-instance-detail-cards");
         cards.setMaxWidth(Double.MAX_VALUE);
 
-        getChildren().addAll(titles, statusLabel, actions, cards);
+        content.getChildren().addAll(titles, statusLabel, actions, cards);
         loadAccounts();
         loadInstance();
     }
@@ -257,9 +279,11 @@ final class InstanceDetailView extends VBox implements PageLifecycle {
         modCountLabel.setText(UiText.tr("instances.manage.mods.count", details.modCount()));
         resourcePackCountLabel.setText(UiText.tr(
                 "instances.manage.resourcePacks.count", details.resourcePackCount()));
+        saveCountLabel.setText(UiText.tr("instances.manage.saves.count", details.saveCount()));
         openFolderButton.setDisable(false);
         manageModsButton.setDisable(false);
         manageResourcePacksButton.setDisable(false);
+        manageSavesButton.setDisable(false);
         setStatus(UiText.tr("instances.manage.summary",
                 details.modCount(), details.resourcePackCount()), false);
     }

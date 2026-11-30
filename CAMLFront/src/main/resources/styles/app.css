@@ -484,6 +484,17 @@
     -fx-padding: 0.5em 0 0 0;
 }
 
+.app-instance-detail-scroll {
+    -fx-background-color: transparent;
+    -fx-background-insets: 0;
+    -fx-border-color: transparent;
+    -fx-padding: 0;
+}
+
+.app-instance-detail-scroll > .viewport {
+    -fx-background-color: transparent;
+}
+
 .app-instance-detail-card {
     -fx-min-width: 16em;
     -fx-pref-width: 20em;
@@ -1347,6 +1358,23 @@
 .app-instance-pack-list {
     -fx-spacing: 0.25em;
     -fx-padding: 0.25em 0;
+}
+
+.app-instance-save-list {
+    -fx-spacing: 0.25em;
+    -fx-padding: 0.25em 0;
+}
+
+.app-instance-save-row {
+    -fx-spacing: 0.75em;
+    -fx-padding: 0.75em 1em;
+    -fx-background-color: -caml-surface-low;
+    -fx-background-radius: 0.5em;
+}
+
+.app-instance-save-folder {
+    -fx-text-fill: -caml-on-surface-muted;
+    -fx-font-size: 0.875em;
 }
 
 .app-instance-pack-row {
