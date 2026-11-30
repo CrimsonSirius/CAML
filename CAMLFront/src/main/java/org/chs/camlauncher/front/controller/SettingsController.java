@@ -185,6 +185,15 @@ public final class SettingsController {
                 () -> context.settings().setGameDirectory(gameDirectory), onSaved);
     }
 
+    /** 持久化当前选择的实例，不要求用户先启动游戏。 */
+    public void saveLastInstanceAsync(String instanceId) {
+        if (instanceId == null || instanceId.isBlank()) {
+            return;
+        }
+        save(UiText.tr("operation.saveLastInstance"),
+                () -> context.settings().setLastLaunchedInstanceId(instanceId));
+    }
+
     /** 添加游戏位置并切换当前目录，文件写入留在设置线程。 */
     public AsyncTaskHandle<GameLocation> addGameLocationAsync(
             Path gameDirectory, String displayName,
