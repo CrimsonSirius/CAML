@@ -38,7 +38,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
     private final Label instanceLabel = new Label();
     private final Label pathLabel = new Label();
     private final Label statusLabel = ViewSupport.hintLabel();
-    private final Label modsHeading = new Label(UiText.tr("instances.manage.mods.title"));
+    private final Label modsHeading = new Label(UiText.tr("instances.manage.manageMods"));
     private final VBox modsList = new VBox();
     private final ScrollPane modsScroll = new ScrollPane(modsList);
     private final CamlButton openFolderButton =
