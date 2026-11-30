@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "Versio: %s",
   "instances.manage.scanFailed": "Informationes instantiae legi non potuerunt: %s",
   "instances.manage.scanning": "Informationes instantiae leguntur...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "Modi %d, fasciculi opum %d",
   "instances.manage.title": "Instantiam currentem administrare",
   "instances.picker.count": "%d instantiae ludi",

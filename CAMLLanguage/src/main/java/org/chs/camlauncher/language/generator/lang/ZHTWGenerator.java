@@ -474,6 +474,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("instances.manage.scanning", "正在讀取實例資訊...");
         t.put("instances.manage.scanFailed", "讀取實例資訊失敗：%s");
         t.put("instances.manage.summary", "共 %d 個 Mod，%d 個資源包");
+        t.put("instances.manage.setCurrent", "設為目前實例");
         t.put("instances.manage.manageMods", "管理 Mod");
         t.put("instances.manage.manageResourcePacks", "管理資源包");
         t.put("instances.manage.resourcePacks.pageTitle", "管理資源包");

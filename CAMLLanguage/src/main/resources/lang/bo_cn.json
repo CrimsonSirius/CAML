@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "ཐོན་རིམ: %s",
   "instances.manage.scanFailed": "དཔེ་གཞིའི་གནས་ཚུལ་ཀློག་མ་ཐུབ: %s",
   "instances.manage.scanning": "དཔེ་གཞིའི་གནས་ཚུལ་ཀློག་བཞིན་པ...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "Mod %d དང་གཏེར་ཁ་ %d",
   "instances.manage.title": "ད་ལྟའི་དཔེ་མཚོན་དོ་དམ",
   "instances.picker.count": "སྤྱི་ %d གི་རྩེད་མོའི་བཟོ་བཅོས",

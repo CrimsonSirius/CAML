@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "版本：%s",
   "instances.manage.scanFailed": "事例窝翻不开：%s",
   "instances.manage.scanning": "正在翻看事例窝...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "零件 %d 个，贴图包 %d 个",
   "instances.manage.title": "操纵当前事例",
   "instances.picker.count": "总共 %d 个比赛事例",

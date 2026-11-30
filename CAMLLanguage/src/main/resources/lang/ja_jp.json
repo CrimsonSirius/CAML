@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "バージョン：%s",
   "instances.manage.scanFailed": "インスタンス情報の読み込みに失敗しました：%s",
   "instances.manage.scanning": "インスタンス情報を読み込み中...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "Mod %d 個、リソースパック %d 個",
   "instances.manage.title": "現在のインスタンスを管理",
   "instances.picker.count": "全 %d 件のゲームインスタンス",

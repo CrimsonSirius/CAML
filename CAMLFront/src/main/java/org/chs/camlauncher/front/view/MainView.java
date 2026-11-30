@@ -197,7 +197,8 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings);
         tasksView = new TasksView(downloadsController);
-        instancesView = new InstancesView(settingsController, launchSettings, gameLocations,
+        instancesView = new InstancesView(settingsController, controller.homeController(),
+                controller.accountController(), launchSettings, gameLocations,
                 this::showOverlay, this::hideOverlay);
         settingsController.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);

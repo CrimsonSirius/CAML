@@ -303,6 +303,7 @@
   "instances.manage.resourcePacks.version": "Version: %s",
   "instances.manage.scanFailed": "Failed to read instance information: %s",
   "instances.manage.scanning": "Reading instance information...",
+  "instances.manage.setCurrent": "Set as current instance",
   "instances.manage.summary": "%d mods, %d resource packs",
   "instances.manage.title": "Manage current instance",
   "instances.picker.count": "%d game instances",

@@ -78,6 +78,7 @@ final class DownloadProgressView extends VBox implements PageLifecycle {
         Label title = new Label(titleText);
         title.getStyleClass().add("app-download-progress-heading");
         title.setWrapText(true);
+        title.setFocusTraversable(true);
         Label subtitle = new Label(subtitleText);
         subtitle.getStyleClass().addAll("caml-body-medium", "caml-on-surface-muted");
         subtitle.setWrapText(true);

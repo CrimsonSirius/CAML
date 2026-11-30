@@ -64,6 +64,7 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("settings.game.location.addFailed",
                 "Failed to add game folder: %s");
         translations.putIfAbsent("settings.game.location.defaultName", "Default folder");
+        translations.putIfAbsent("instances.manage.setCurrent", "Set as current instance");
         translations.putIfAbsent("operation.saveArchiveExtractionLimits",
                 "Save archive extraction limits");
         translations.putIfAbsent("download.settings.archive.title", "Archive extraction limits");

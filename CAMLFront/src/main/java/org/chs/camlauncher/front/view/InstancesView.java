@@ -14,6 +14,8 @@ import javafx.scene.layout.VBox;
 import javafx.stage.DirectoryChooser;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.UiScale;
+import org.chs.camlauncher.front.controller.AccountController;
+import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -35,6 +37,8 @@ import java.util.function.Consumer;
 final class InstancesView extends StackPane
         implements SidebarPage, PageLifecycle, BackNavigable {
     private final SettingsController controller;
+    private final HomeController homeController;
+    private final AccountController accountController;
     private final LaunchSettings launchSettings;
     private final Consumer<Node> showOverlay;
     private final Runnable hideOverlay;
@@ -47,16 +51,20 @@ final class InstancesView extends StackPane
     private final javafx.beans.value.ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> syncSelection();
     private InstanceListView instanceListView;
+    private PageLifecycle activeContentPage;
     private Path listedDirectory;
-    private boolean showingDetail;
+    private Runnable backAction;
     private Runnable backStateListener = () -> {
     };
     private boolean disposed;
 
-    InstancesView(SettingsController controller, LaunchSettings launchSettings,
+    InstancesView(SettingsController controller, HomeController homeController,
+                  AccountController accountController, LaunchSettings launchSettings,
                   List<GameLocation> initialLocations,
                   Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = Objects.requireNonNull(controller, "controller");
+        this.homeController = Objects.requireNonNull(homeController, "homeController");
+        this.accountController = Objects.requireNonNull(accountController, "accountController");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
         this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
@@ -81,6 +89,7 @@ final class InstancesView extends StackPane
         contentHost = new CamlPageHost(instanceListView);
         contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         getChildren().add(contentHost);
+        activeContentPage = instanceListView;
 
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
         launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
@@ -127,7 +136,7 @@ final class InstancesView extends StackPane
         Path selectedDirectory = normalized(location.path());
         if (!Objects.equals(selectedDirectory, listedDirectory)) {
             showInstanceList(selectedDirectory);
-        } else if (showingDetail) {
+        } else if (backAction != null) {
             showCurrentInstanceList();
         }
     }
@@ -146,36 +155,72 @@ final class InstancesView extends StackPane
         if (disposed) {
             return;
         }
-        InstanceListView previous = instanceListView;
         instanceListView = new InstanceListView(controller, directory, this::showInstanceDetail);
         listedDirectory = directory;
-        showingDetail = false;
-        contentHost.setPage(instanceListView);
-        if (previous != null && previous != instanceListView) {
-            previous.onHide();
-            previous.dispose();
-        }
-        backStateListener.run();
+        backAction = null;
+        setContentPage(instanceListView);
     }
 
     private void showCurrentInstanceList() {
         if (disposed || instanceListView == null) {
             return;
         }
-        showingDetail = false;
-        contentHost.setPage(instanceListView);
-        backStateListener.run();
+        backAction = null;
+        setContentPage(instanceListView);
     }
 
     private void showInstanceDetail(String instanceId) {
+        showInstanceDetail(listedDirectory, instanceId);
+    }
+
+    private void showInstanceDetail(Path directory, String instanceId) {
         if (disposed) {
             return;
         }
-        StackPane detail = new StackPane();
-        detail.getStyleClass().add("app-instance-detail-page");
-        detail.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-        showingDetail = true;
-        contentHost.setPage(detail);
+        backAction = this::showCurrentInstanceList;
+        setContentPage(new InstanceDetailView(
+                homeController,
+                launchSettings,
+                directory,
+                instanceId,
+                () -> showInstanceMods(directory, instanceId),
+                () -> showInstanceResourcePacks(directory, instanceId),
+                () -> showInstanceAccounts(directory, instanceId)
+        ));
+    }
+
+    private void showInstanceMods(Path directory, String instanceId) {
+        backAction = () -> showInstanceDetail(directory, instanceId);
+        setContentPage(new ManageInstancesView(homeController, directory, instanceId, null));
+    }
+
+    private void showInstanceResourcePacks(Path directory, String instanceId) {
+        backAction = () -> showInstanceDetail(directory, instanceId);
+        setContentPage(new InstanceResourcePackManagementView(
+                homeController, directory, instanceId, null));
+    }
+
+    private void showInstanceAccounts(Path directory, String instanceId) {
+        backAction = () -> showInstanceDetail(directory, instanceId);
+        setContentPage(new InstanceAccountView(accountController, homeController, directory, null));
+    }
+
+    private void setContentPage(Node next) {
+        if (disposed) {
+            return;
+        }
+        PageLifecycle previous = activeContentPage;
+        if (previous != null) {
+            previous.onHide();
+        }
+        contentHost.setPage(next);
+        if (previous != null && previous != next && previous != instanceListView) {
+            previous.dispose();
+        }
+        activeContentPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
+        if (activeContentPage != null) {
+            activeContentPage.onShow();
+        }
         backStateListener.run();
     }
 
@@ -360,20 +405,20 @@ final class InstancesView extends StackPane
     @Override
     public void onShow() {
         syncSelection();
-        if (!showingDetail && instanceListView != null) {
+        if (backAction == null && instanceListView != null) {
             instanceListView.reload();
         }
     }
 
     @Override
     public boolean canGoBack() {
-        return showingDetail;
+        return backAction != null;
     }
 
     @Override
     public void goBack() {
-        if (showingDetail) {
-            showCurrentInstanceList();
+        if (backAction != null) {
+            backAction.run();
         }
     }
 
@@ -391,8 +436,12 @@ final class InstancesView extends StackPane
         }
         disposed = true;
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
+        if (activeContentPage != null) {
+            activeContentPage.onHide();
+            activeContentPage.dispose();
+            activeContentPage = null;
+        }
         if (instanceListView != null) {
-            instanceListView.onHide();
             instanceListView.dispose();
             instanceListView = null;
         }
