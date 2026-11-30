@@ -29,7 +29,6 @@ import java.util.List;
 final class InstanceAccountView extends VBox implements PageLifecycle {
     private final AccountController accountController;
     private final Path gameDirectory;
-    private final Runnable onBack;
     private final Label statusLabel = ViewSupport.hintLabel();
     private final HBox mismatchRow = new HBox();
     private final Label mismatchLabel = ViewSupport.hintLabel();
@@ -41,15 +40,12 @@ final class InstanceAccountView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     InstanceAccountView(AccountController accountController, HomeController homeController,
-                        Path gameDirectory, Runnable onBack) {
+                        Path gameDirectory) {
         this.accountController = accountController;
         this.gameDirectory = gameDirectory;
-        this.onBack = onBack;
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("account.instance.title"));
         title.getStyleClass().add("caml-headline-small");
@@ -62,7 +58,7 @@ final class InstanceAccountView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

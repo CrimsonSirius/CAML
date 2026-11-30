@@ -120,7 +120,7 @@ class DownloadViewsLayoutTest {
             DownloadRequest request = new DownloadRequest(
                     versions(1).getFirst(), "forge-optifine-test", dataDirectory,
                     null, null, null, null, null, null, null);
-            DownloadProgressView view = new DownloadProgressView(request, telemetry, () -> { });
+            DownloadProgressView view = new DownloadProgressView(request, telemetry);
 
             VBox root = new VBox(view);
             VBox.setVgrow(view, Priority.ALWAYS);

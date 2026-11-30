@@ -72,7 +72,7 @@ class TasksViewTest {
             List<Button> pills = view.lookupAll(".app-pill-button").stream()
                     .map(Button.class::cast)
                     .toList();
-            assertEquals(2, pills.size());
+            assertEquals(1, pills.size());
 
             Button cancel = pills.stream()
                     .filter(button -> UiText.tr("common.cancel").equals(button.getText()))
@@ -81,11 +81,8 @@ class TasksViewTest {
             cancel.fire();
             assertTrue(task.snapshot().cancelled());
 
-            Button back = pills.stream()
-                    .filter(button -> UiText.tr("tasks.back").equals(button.getText()))
-                    .findFirst()
-                    .orElseThrow();
-            back.fire();
+            assertTrue(view.canGoBack());
+            view.goBack();
             layout(view, scene);
             assertNull(view.currentTask());
             assertNotNull(view.lookup(".app-mod-item"));

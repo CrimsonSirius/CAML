@@ -65,10 +65,20 @@ public abstract class LanguageTranslationGenerator {
                 "Failed to add game folder: %s");
         translations.putIfAbsent("settings.game.location.defaultName", "Default folder");
         translations.putIfAbsent("instances.manage.setCurrent", "Set as current instance");
-        translations.putIfAbsent("instances.manage.saves.title", "Save management");
+        translations.putIfAbsent("instances.manage.saves.title", "Manage saves");
         translations.putIfAbsent("instances.manage.saves.scanning", "Reading saves...");
         translations.putIfAbsent("instances.manage.saves.count", "%d saves");
         translations.putIfAbsent("instances.manage.saves.scanFailed", "Failed to load saves: %s");
+        translations.putIfAbsent("instances.manage.openModsFolder", "Open mods folder");
+        translations.putIfAbsent("instances.manage.openResourcePacksFolder",
+                "Open resource packs folder");
+        translations.putIfAbsent("instances.manage.openSavesFolder", "Open saves folder");
+        translations.putIfAbsent("instances.manage.openContentFolder.opening",
+                "Opening folder...");
+        translations.putIfAbsent("instances.manage.openContentFolder.failed",
+                "Failed to open folder: %s");
+        translations.putIfAbsent("operation.openInstanceContentFolder",
+                "Open instance content folder");
         translations.putIfAbsent("operation.saveArchiveExtractionLimits",
                 "Save archive extraction limits");
         translations.putIfAbsent("download.settings.archive.title", "Archive extraction limits");

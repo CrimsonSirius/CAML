@@ -44,7 +44,6 @@ final class ModDetailView extends VBox implements PageLifecycle {
     private final LaunchSettings launchSettings;
     private final ModContentType type;
     private final ModProjectSummary summary;
-    private final Runnable onBack;
     private final Label statusLabel = new Label();
     private final Label titleLabel = new Label();
     private final Label metaLabel = new Label();
@@ -63,17 +62,15 @@ final class ModDetailView extends VBox implements PageLifecycle {
     private List<ModFile> files = List.of();
 
     ModDetailView(DownloadsController controller, LaunchSettings launchSettings,
-                  ModContentType type, ModProjectSummary summary, Runnable onBack) {
+                  ModContentType type, ModProjectSummary summary) {
         this.controller = controller;
         this.launchSettings = launchSettings;
         this.type = type;
         this.summary = summary;
-        this.onBack = onBack;
         statusLabel.setText(text("detail.loading"));
         getStyleClass().add("app-download-content");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
-        CamlButton back = ViewSupport.backButton(onBack);
         titleLabel.getStyleClass().add("app-mod-detail-title");
         titleLabel.setText(summary.name());
         titleLabel.setMinWidth(0);
@@ -81,7 +78,7 @@ final class ModDetailView extends VBox implements PageLifecycle {
         Label source = new Label(ModViewSupport.sourceLabel(summary.source()));
         source.getStyleClass().add("app-mod-source");
         source.setMinWidth(Region.USE_PREF_SIZE);
-        HBox titleRow = new HBox(back, titleLabel, source);
+        HBox titleRow = new HBox(titleLabel, source);
         titleRow.getStyleClass().add("app-mod-title-row");
         titleRow.setAlignment(Pos.CENTER_LEFT);
         HBox.setHgrow(titleLabel, Priority.ALWAYS);

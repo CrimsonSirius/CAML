@@ -7,8 +7,6 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -88,13 +86,6 @@ final class ViewSupport {
             }
             action.run();
         });
-    }
-
-    static CamlButton backButton(Runnable onBack) {
-        CamlButton button = CamlButton.outlined(UiText.tr("common.back"));
-        button.getStyleClass().addAll("app-pill-button", "app-instance-item");
-        button.setOnAction(event -> onBack.run());
-        return button;
     }
 
     static String releaseDate(String releaseTime) {

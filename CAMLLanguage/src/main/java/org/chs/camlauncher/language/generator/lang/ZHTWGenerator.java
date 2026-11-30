@@ -475,10 +475,16 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("instances.manage.scanFailed", "讀取實例資訊失敗：%s");
         t.put("instances.manage.summary", "共 %d 個 Mod，%d 個資源包");
         t.put("instances.manage.setCurrent", "設為目前實例");
-        t.put("instances.manage.saves.title", "存檔管理");
+        t.put("instances.manage.saves.title", "管理存檔");
         t.put("instances.manage.saves.scanning", "正在讀取存檔列表...");
         t.put("instances.manage.saves.count", "共 %d 個存檔");
         t.put("instances.manage.saves.scanFailed", "讀取存檔列表失敗：%s");
+        t.put("instances.manage.openModsFolder", "開啟 Mod 資料夾");
+        t.put("instances.manage.openResourcePacksFolder", "開啟資源包資料夾");
+        t.put("instances.manage.openSavesFolder", "開啟存檔資料夾");
+        t.put("instances.manage.openContentFolder.opening", "正在開啟資料夾...");
+        t.put("instances.manage.openContentFolder.failed", "開啟資料夾失敗：%s");
+        t.put("operation.openInstanceContentFolder", "開啟實例內容資料夾");
         t.put("instances.manage.manageMods", "管理 Mod");
         t.put("instances.manage.manageResourcePacks", "管理資源包");
         t.put("instances.manage.resourcePacks.pageTitle", "管理資源包");

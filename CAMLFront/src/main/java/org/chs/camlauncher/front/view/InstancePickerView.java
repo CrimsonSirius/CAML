@@ -23,11 +23,9 @@ final class InstancePickerView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     InstancePickerView(HomeController controller, Path gameDirectory,
-                       Consumer<String> onSelected, Runnable onBack) {
+                       Consumer<String> onSelected) {
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.picker.title"));
         title.getStyleClass().add("caml-headline-small");
@@ -40,7 +38,7 @@ final class InstancePickerView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 

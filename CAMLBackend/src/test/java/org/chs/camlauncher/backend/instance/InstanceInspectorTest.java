@@ -115,6 +115,22 @@ class InstanceInspectorTest {
     }
 
     @Test
+    void resolvesOnlyKnownContentDirectories() throws Exception {
+        Path game = root.resolve("game");
+        Path version = game.resolve("versions").resolve("1.21.4-test");
+        Files.createDirectories(version);
+
+        assertEquals(version.resolve("mods"), InstanceInspector.contentDirectory(
+                game, "1.21.4-test", "mods", VersionIsolationMode.FULL));
+        assertEquals(version.resolve("resourcepacks"), InstanceInspector.contentDirectory(
+                game, "1.21.4-test", "resourcepacks", VersionIsolationMode.FULL));
+        assertEquals(version.resolve("saves"), InstanceInspector.contentDirectory(
+                game, "1.21.4-test", "saves", VersionIsolationMode.FULL));
+        assertThrows(IllegalArgumentException.class, () -> InstanceInspector.contentDirectory(
+                game, "1.21.4-test", "../escape", VersionIsolationMode.FULL));
+    }
+
+    @Test
     void rejectsInvalidInstanceId() {
         assertThrows(InstanceNameException.class,
                 () -> InstanceInspector.inspect(

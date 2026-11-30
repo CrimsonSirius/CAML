@@ -107,7 +107,7 @@ final class TasksView extends VBox implements PageLifecycle, BackNavigable {
             detailView.dispose();
         }
         currentTask = task;
-        detailView = new DownloadProgressView(task, this::showList);
+        detailView = new DownloadProgressView(task);
         contentHost.setPage(detailView);
         setBackAction(this::showList);
     }

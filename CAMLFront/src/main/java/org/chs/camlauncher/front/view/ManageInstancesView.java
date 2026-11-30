@@ -42,7 +42,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
     private final VBox modsList = new VBox();
     private final ScrollPane modsScroll = new ScrollPane(modsList);
     private final CamlButton openFolderButton =
-            CamlButton.outlined(UiText.tr("instances.manage.openFolder"));
+            CamlButton.outlined(UiText.tr("instances.manage.openModsFolder"));
     private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
     private final Map<String, ModRow> modRows = new LinkedHashMap<>();
     private AsyncTaskHandle<?> inspectTask;
@@ -50,16 +50,13 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
     private int lastModCount;
     private boolean disposed;
 
-    ManageInstancesView(HomeController controller, Path gameDirectory, String instanceId,
-                        Runnable onBack) {
+    ManageInstancesView(HomeController controller, Path gameDirectory, String instanceId) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-
-        CamlButton backButton = ViewSupport.backButton(onBack);
 
         Label title = new Label(UiText.tr("instances.manage.mods.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -70,7 +67,7 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
 
         VBox titles = new VBox(title, instanceLabel, pathLabel);
         titles.getStyleClass().add("app-instance-picker-titles");
-        HBox header = new HBox(backButton, titles);
+        HBox header = new HBox(titles);
         header.getStyleClass().add("app-instance-picker-header");
         header.setAlignment(Pos.CENTER_LEFT);
 
@@ -264,9 +261,9 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
     private void openFolder() {
         openFolderButton.setDisable(true);
         if (lastModCount > 0) {
-            setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
+            setStatus(UiText.tr("instances.manage.openContentFolder.opening"), false);
         }
-        controller.openInstanceFolder(gameDirectory, instanceId,
+        controller.openInstanceContentFolder(gameDirectory, instanceId, "mods",
                 () -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
@@ -278,7 +275,8 @@ final class ManageInstancesView extends VBox implements PageLifecycle {
                 message -> {
                     if (!disposed) {
                         openFolderButton.setDisable(false);
-                        setStatus(UiText.tr("instances.manage.openFolder.failed", message), true);
+                        setStatus(UiText.tr(
+                                "instances.manage.openContentFolder.failed", message), true);
                     }
                 });
     }
