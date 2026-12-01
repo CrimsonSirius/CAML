@@ -186,7 +186,8 @@ Fabric 版本列表来自 `v2/versions/loader/<game>`；Quilt 来自 `v3/version
 4. 下载 installer；优先读取 `.sha1`，没有时至少校验 ZIP 内存在 `version.json` 或 `install_profile.json`。
 5. 从 installer 的 `version.json` / `install_profile.json` 收集 libraries；优先提取 installer JAR 内嵌 `maven/` 文件，其余预下载到 staging。
 6. 缺失 URL 的 Forge/NeoForge 库按坐标回退到对应 Maven，而不是 Mojang 库站。
-7. 安装器库首轮最多 6 次下载，失败后每 5 秒按候选源重试一轮，直到成功或取消。
+7. 安装器库首轮最多 6 次下载，失败后每 5 秒按候选源重试一轮，最多 10 轮；仍然失败就抛
+   `loader.libraries.downloadFailed` 并停止安装。
 8. 运行 installer headless，最多重试 2 次；每次使用全新 staging，20 分钟超时。
 9. 校验生成的版本 JSON、合并 staging libraries、移动版本目录。
 10. 再次用 `VersionInstaller` 补齐/验证库文件。
