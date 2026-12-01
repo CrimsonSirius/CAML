@@ -7,8 +7,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.*;
 
 class JavaLocatorTest {
     @TempDir
@@ -43,7 +42,7 @@ class JavaLocatorTest {
                 .toList();
 
         assertEquals(1, manualCandidates.size());
-        assertTrue(manualCandidates.getFirst().available());
+        assertTrue(manualCandidates.get(0).available());
     }
 
     @Test
@@ -100,5 +99,32 @@ class JavaLocatorTest {
         Files.writeString(executable, "not a real java binary");
 
         assertTrue(new JavaLocator().inspect(executable).isEmpty());
+    }
+
+    @Test
+    void cachesScanResultsAndInvalidateForcesRescan() {
+        JavaLocator locator = new JavaLocator(60_000);
+
+        locator.discover();
+        locator.discover();
+        assertEquals(1, locator.scanCount(), "TTL 内重复 discover 应复用缓存");
+
+        locator.invalidate();
+        locator.discover();
+        assertEquals(2, locator.scanCount(), "invalidate 之后必须重新扫描");
+    }
+
+    @Test
+    void zeroTtlDisablesCaching() {
+        JavaLocator locator = new JavaLocator(0);
+
+        locator.discover();
+        locator.discover();
+        assertEquals(2, locator.scanCount(), "TTL 为 0 时每次都必须重新扫描");
+    }
+
+    @Test
+    void rejectsNegativeCacheTtl() {
+        assertThrows(IllegalArgumentException.class, () -> new JavaLocator(-1));
     }
 }

@@ -78,6 +78,8 @@ public final class BackendJava {
     }
 
     public List<JavaCandidate> listJavaCandidates() throws IOException {
+        // 这个入口就是设置页的“重新扫描”，因此先丢弃启动流程使用的扫描缓存。
+        javaLocator.invalidate();
         Map<String, JavaCandidate> candidates = new LinkedHashMap<>();
         for (JavaCandidate candidate : javaLocator.discoverCandidates(
                 settingsService.manualJavaPaths(),
@@ -111,7 +113,11 @@ public final class BackendJava {
             JavaDownloadOption option, String name,
             DownloadListener listener, DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        return javaDownloadService.downloadAndInstall(option, name, listener, token);
+        JavaCandidate installed =
+                javaDownloadService.downloadAndInstall(option, name, listener, token);
+        // 新装的运行时必须马上能被自动选择看到，否则要等缓存过期才会被选中。
+        javaLocator.invalidate();
+        return installed;
     }
 
     public JavaCandidate addManualJavaPath(Path executable) throws IOException {
@@ -120,6 +126,7 @@ public final class BackendJava {
         JavaRuntime runtime = javaLocator.inspect(normalized)
                 .orElseThrow(() -> new IOException("不是有效的 Java 可执行文件：" + normalized));
         settingsService.addManualJavaPath(normalized);
+        javaLocator.invalidate();
         return JavaCandidate.from(runtime, true);
     }
 
