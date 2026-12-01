@@ -197,7 +197,8 @@ xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
 该任务会下载真实客户端资源并启动真实客户端，读取日志判定加载器和主菜单是否就绪；
 日志写入 `build/real-client-smoke/logs/`。也可通过 `CAML_REAL_CLIENT_LOADERS` 选择加载器，
 通过 `CAML_REAL_CLIENT_SOURCE` 在 `OFFICIAL`/`MIRROR`/`CUSTOM` 间切换下载源；GitHub Actions
-默认使用 `OFFICIAL`，并通过 `CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY` 降低并发。
+默认使用 `OFFICIAL`，并通过 `CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY` 降低并发；冒烟下载使用
+HTTP/1.1，避免 HTTP/2 连接复用把单个超时扩散到其它文件。
 手动 workflow 还会把完整 Gradle 输出写入该目录的 `gradle.log` 并上传为 artifact；
 运行失败时末尾 200 行会写入 Actions Summary，无需复制完整日志。
 
