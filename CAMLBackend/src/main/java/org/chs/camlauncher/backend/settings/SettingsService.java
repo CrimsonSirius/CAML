@@ -202,7 +202,14 @@ public final class SettingsService {
         }
 
         Map<Path, GameLocation> merged = new LinkedHashMap<>();
-        GameLocation defaultLocation = new GameLocation(localizedDefaultName, defaultPath);
+        // 默认目录的名称优先级：用户显式保存过的展示名 > 语言提供的默认名。
+        // 否则 setGameLocationDisplayName(默认目录, ...) 写入后永远读不回来。
+        GameLocation storedDefault = storedByPath.get(defaultPath);
+        GameLocation defaultLocation = storedDefault != null
+                && storedDefault.displayName() != null
+                && !storedDefault.displayName().isBlank()
+                ? new GameLocation(storedDefault.displayName(), defaultPath)
+                : new GameLocation(localizedDefaultName, defaultPath);
         merged.put(defaultPath, defaultLocation);
         parsePath(properties.getProperty(GAME_DIRECTORY_KEY)).ifPresent(current -> {
             GameLocation currentLocation = storedByPath.get(current);
