@@ -20,9 +20,6 @@ import org.chs.camlauncher.backend.launch.GameLaunchService;
 import org.chs.camlauncher.backend.launch.LaunchCompatibilityService;
 import org.chs.camlauncher.backend.launch.LaunchPlanner;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
-import org.chs.camlauncher.backend.launch.command.GameArgumentsBuilder;
-import org.chs.camlauncher.backend.launch.command.JvmArgumentsBuilder;
-import org.chs.camlauncher.backend.launch.command.LaunchCommandBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
@@ -253,11 +250,6 @@ public final class CAMLBackend implements AutoCloseable {
                 new LaunchCompatibilityService(core.metadata());
         LaunchPlanner launchPlanner = new LaunchPlanner();
         ClasspathBuilder classpathBuilder = new ClasspathBuilder();
-        // 已知死代码（暂保留，清理计划见 design/architecture.md「组合根装配」标记）：
-        // 以下三个 builder 当前未被使用，ProcessLauncher 会在内部自行构造等价实例。
-        JvmArgumentsBuilder jvmArgumentsBuilder = new JvmArgumentsBuilder();
-        GameArgumentsBuilder gameArgumentsBuilder = new GameArgumentsBuilder();
-        LaunchCommandBuilder launchCommandBuilder = new LaunchCommandBuilder();
         NativeExtractor nativeExtractor = new NativeExtractor();
         VirtualAssetInstaller virtualAssetInstaller = new VirtualAssetInstaller();
         ProcessLauncher processLauncher = new ProcessLauncher();
