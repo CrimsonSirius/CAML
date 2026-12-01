@@ -59,7 +59,8 @@ public final class NativeExtractor {
                 plan.manifest(),
                 ruleEvaluator
         );
-        cleanDirectory(nativesDirectory);
+        // 不再每次启动都清空重建：整合包的 natives 常达几十 MB，全删再全写会让每次启动
+        // 都做一遍无谓的磁盘写入。这里改为“解压后清理陈旧文件”，见 pruneStaleFiles。
         Files.createDirectories(extractionDirectory);
 
         Set<NativeJar> nativeJars = new LinkedHashSet<>();
@@ -69,11 +70,13 @@ public final class NativeExtractor {
             }
         }
 
+        Set<Path> expected = new LinkedHashSet<>();
         for (NativeJar jar : nativeJars) {
             if (Files.isRegularFile(jar.path())) {
-                extractJar(jar.path(), extractionDirectory, jar.extract());
+                extractJar(jar.path(), extractionDirectory, jar.extract(), expected);
             }
         }
+        pruneStaleFiles(nativesDirectory, expected);
     }
 
     /**
@@ -161,7 +164,7 @@ public final class NativeExtractor {
         return classifier.startsWith("natives-") || classifier.contains("-natives-");
     }
 
-    private static void extractJar(Path jar, Path nativesDirectory, Library.Extract extract) throws IOException {
+    private static void extractJar(Path jar, Path nativesDirectory, Library.Extract extract, Set<Path> expected) throws IOException {
         try (ZipFile zipFile = new ZipFile(jar.toFile())) {
             Enumeration<? extends ZipEntry> entries = zipFile.entries();
             while (entries.hasMoreElements()) {
@@ -185,6 +188,7 @@ public final class NativeExtractor {
                 try (InputStream input = zipFile.getInputStream(entry)) {
                     Files.copy(input, target, StandardCopyOption.REPLACE_EXISTING);
                 }
+                expected.add(target);
             }
         }
     }
@@ -211,13 +215,35 @@ public final class NativeExtractor {
         return false;
     }
 
-    private static void cleanDirectory(Path directory) throws IOException {
-        if (Files.notExists(directory)) {
-            return;
+    /**
+     * 删除不再需要的旧原生库，但保留目录结构。
+     *
+     * <p>只删普通文件：目录本身不在 {@code expected} 里，直接删目录会误删仍在使用的
+     * 子目录，或在非空时抛 {@link java.nio.file.DirectoryNotEmptyException}。</p>
+     */
+    private static void pruneStaleFiles(Path nativesDirectory, Set<Path> expected) throws IOException {
+        List<Path> emptyCandidates = new ArrayList<>();
+        try (Stream<Path> paths = Files.walk(nativesDirectory)) {
+            for (Path path : paths.toList()) {
+                if (path.equals(nativesDirectory)) {
+                    continue;
+                }
+                if (Files.isDirectory(path)) {
+                    emptyCandidates.add(path);
+                    continue;
+                }
+                if (!expected.contains(path)) {
+                    Files.deleteIfExists(path);
+                }
+            }
         }
-        try (Stream<Path> paths = Files.walk(directory)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
+        // 由深到浅删掉已经空的子目录，避免上一版本的目录残留。
+        emptyCandidates.sort(Comparator.comparingInt(Path::getNameCount).reversed());
+        for (Path directory : emptyCandidates) {
+            try (Stream<Path> children = Files.list(directory)) {
+                if (children.findAny().isEmpty()) {
+                    Files.deleteIfExists(directory);
+                }
             }
         }
     }
