@@ -339,6 +339,7 @@
   "launch.warning.xrandr.commands": "Arch Linux : sudo pacman -S xorg-xrandr\nDebian/Ubuntu : sudo apt install x11-xserver-utils\nFedora/RHEL : sudo dnf install xrandr",
   "launch.warning.xrandr.message": "Cette instance utilise LWJGL 2, mais xrandr est introuvable sur le système. Le jeu va quand même démarrer, mais il risque de quitter pendant l’initialisation du mode d’affichage. Installez xrandr puis relancez le jeu.",
   "launch.warning.xrandr.title": "xrandr est absent",
+  "loader.libraries.downloadFailed": "Failed to download %s installer libraries after %s retry rounds",
   "log.accessible": "Journal d’exécution",
   "log.collapse": "Réduire",
   "log.download.installed.fabric": "[Téléchargement] Instance Fabric %s installée (Loader %s)",

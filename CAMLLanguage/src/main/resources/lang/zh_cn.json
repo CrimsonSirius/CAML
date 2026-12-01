@@ -339,6 +339,7 @@
   "launch.warning.xrandr.commands": "Arch Linux：sudo pacman -S xorg-xrandr\nDebian/Ubuntu：sudo apt install x11-xserver-utils\nFedora/RHEL：sudo dnf install xrandr",
   "launch.warning.xrandr.message": "当前实例使用 LWJGL 2，但系统中未找到 xrandr。游戏仍会继续启动，不过可能在初始化显示模式时退出。安装 xrandr 后重新启动游戏即可。",
   "launch.warning.xrandr.title": "缺少 xrandr",
+  "loader.libraries.downloadFailed": "Failed to download %s installer libraries after %s retry rounds",
   "log.accessible": "运行日志",
   "log.collapse": "收起",
   "log.download.installed.fabric": "[下载] 已安装 Fabric 实例 %s（Loader %s）",

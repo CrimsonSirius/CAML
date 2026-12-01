@@ -339,6 +339,7 @@
   "launch.warning.xrandr.commands": "Arch Linux：sudo pacman -S xorg-xrandr\nDebian/Ubuntu：sudo apt install x11-xserver-utils\nFedora/RHEL：sudo dnf install xrandr",
   "launch.warning.xrandr.message": "这锅是 LWJGL 2 的：它非得找 xrandr，系统里却没这玩意。比赛照常往下冲，但多半会在摆弄显示模式时扑街。把 xrandr 打进去再开一次就行。",
   "launch.warning.xrandr.title": "xrandr 跑丢了",
+  "loader.libraries.downloadFailed": "Failed to download %s installer libraries after %s retry rounds",
   "log.accessible": "跑路原木",
   "log.collapse": "收起来",
   "log.download.installed.fabric": "[向下装载] 已经打进布料事例 %s（布料装载器 %s）",

@@ -10,6 +10,8 @@ import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
+import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
@@ -23,15 +25,26 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
-/** 预下载 installer 依赖库；优先使用 installer 内嵌文件，失败后长期重试远程源。 */
+/** 预下载 installer 依赖库；优先使用 installer 内嵌文件，失败后按固定轮次重试远程源。 */
 final class InstallerLibraryDownloader {
     private static final Logger LOGGER = LogManager.getLogger(InstallerLibraryDownloader.class);
+
+    /**
+     * 首轮失败后的重试轮次上限。
+     *
+     * <p>每轮都会把全部候选源各试一次；永久失效的坐标（404、写错的 group:artifact）
+     * 如果没有轮次上限，安装任务会永远停在进度页，只能由用户取消。这里按
+     * “10 轮 × 5 秒”给足约 50 秒的重试窗口，仍然失败就抛出明确错误，
+     * 让界面显示是哪一批库下载不下来。</p>
+     */
+    static final int DEFAULT_MAX_RETRY_ROUNDS = 10;
 
     private final FileDownloader fileDownloader;
     private final Duration retryDelay;
     private final int concurrency;
     private final List<DownloadSource> sources;
     private final InstallerArchive archive;
+    private final int maxRetryRounds;
 
     InstallerLibraryDownloader(
             FileDownloader fileDownloader,
@@ -40,11 +53,27 @@ final class InstallerLibraryDownloader {
             List<DownloadSource> sources,
             InstallerArchive archive
     ) {
+        this(fileDownloader, retryDelay, concurrency, sources, archive,
+                DEFAULT_MAX_RETRY_ROUNDS);
+    }
+
+    InstallerLibraryDownloader(
+            FileDownloader fileDownloader,
+            Duration retryDelay,
+            int concurrency,
+            List<DownloadSource> sources,
+            InstallerArchive archive,
+            int maxRetryRounds
+    ) {
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.retryDelay = Objects.requireNonNull(retryDelay, "retryDelay");
         this.concurrency = concurrency;
         this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
         this.archive = Objects.requireNonNull(archive, "archive");
+        if (maxRetryRounds < 0) {
+            throw new IllegalArgumentException("maxRetryRounds must not be negative");
+        }
+        this.maxRetryRounds = maxRetryRounds;
     }
 
     void download(
@@ -75,10 +104,9 @@ final class InstallerLibraryDownloader {
                     loaderName, retryDelay.toSeconds(), rootCauseMessage(e));
         }
 
-        int retryRound = 0;
-        while (true) {
+        IOException lastFailure = null;
+        for (int retryRound = 1; retryRound <= maxRetryRounds; retryRound++) {
             awaitRetry(token);
-            retryRound++;
             try {
                 DownloadListener.notifyPlanRetry(listener);
                 DownloadExecutor.download(
@@ -91,11 +119,14 @@ final class InstallerLibraryDownloader {
                 );
                 return;
             } catch (IOException e) {
-                LOGGER.warn("{} 安装器库第 {} 轮重试失败，将继续等待 {} 秒: {}",
-                        loaderName, retryRound, retryDelay.toSeconds(),
-                        rootCauseMessage(e));
+                lastFailure = e;
+                LOGGER.warn("{} 安装器库第 {} 轮重试失败（上限 {} 轮），稍后继续: {}",
+                        loaderName, retryRound, maxRetryRounds, rootCauseMessage(e));
             }
         }
+        throw new BackendException(
+                BackendError.of("loader.libraries.downloadFailed", loaderName, maxRetryRounds),
+                lastFailure);
     }
 
     private List<DownloadItem> collect(Path staging) throws IOException {

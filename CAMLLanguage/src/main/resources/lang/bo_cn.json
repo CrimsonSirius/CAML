@@ -339,6 +339,7 @@
   "launch.warning.xrandr.commands": "Arch Linux: sudo pacman -S xorg-xrandr\nDebian/Ubuntu: sudo apt install x11-xserver-utils\nFedora/RHEL: sudo dnf install xrandr",
   "launch.warning.xrandr.message": "འདིའི་ཐོན་རིམ་གྱིས LWJGL 2 བེད་སྤྱོད་བྱེད་ཀྱི་ཡོད། མ་ལག་ནང་ xrandr མ་རྙེད། རྩེད་མོ་མུ་མཐུད་འགོ་འཛུགས་རྒྱུ་ཡིན་ཀྱང་། མངོན་གསལ་ཐབས་ལམ་སྒྲིག་སྐབས་ཕྱིར་ཐོན་སྲིད། xrandr བཙུགས་རྗེས་རྩེད་མོ་བསྐྱར་འགོ་བཙུགས་རོགས།",
   "launch.warning.xrandr.title": "xrandr མི་འདུག",
+  "loader.libraries.downloadFailed": "Failed to download %s installer libraries after %s retry rounds",
   "log.accessible": "ལག་བསྟར་དྲན་ཐོ",
   "log.collapse": "བསྡུ་བ",
   "log.download.installed.fabric": "[ཕབ་ལེན] Fabric བཟོ་བཅོས %s སྒྲིག་ཟིན（Loader %s）",
