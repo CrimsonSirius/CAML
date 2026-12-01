@@ -95,10 +95,20 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 域工厂只接收上游记录作为参数，从编译期约束“共享单例只能来自上游”，防止重复实例化。
 构造器本身只负责按顺序调用这些工厂并组装六个 facade。
 
-> **已知死代码标记（暂保留，未清理）**：`createLaunchStack` 中的
-> `JvmArgumentsBuilder`、`GameArgumentsBuilder`、`LaunchCommandBuilder` 三个局部变量当前
-> **未被使用**——`ProcessLauncher` 会在内部自行构造等价实例。它们不是编译错误，因此暂时
-> 保留并加注释标记；待确认无等价需求后可在独立改动中删除，并同步移除对应 import。
+原先 `createLaunchStack` 里还构造了 `JvmArgumentsBuilder`、`GameArgumentsBuilder`、
+`LaunchCommandBuilder` 三个从未使用的局部变量（`ProcessLauncher` 内部会自建
+`LaunchCommandBuilder`）。它们已在独立改动中删除，组合根不再保留死代码。
+
+#### 4.2 依赖可见性与可执行约束
+
+- `CAMLBackend` 使用 `java-library` 插件，并把 `CAMLLanguage` 声明为 `api` 依赖：
+  `BackendSettings` 的公开签名直接返回 `LanguageSelectionMode`、`LanguageFallbackMode`
+  和 `LanguageService`（实现 `LanguageTextProvider`），必须是 `api` 才能进入消费者的
+  编译类路径。
+- 第 1 节的硬边界由 `CAMLFront` 的 `ArchitectureBoundaryTest`（ArchUnit）逐条断言：
+  后端不引用 `javafx.*`、不反向依赖 `front`/`ui`；`CAMLUI` 只依赖 JavaFX；
+  `CAMLLanguage` 不依赖其它模块；`CAMLFront` 不直接使用 `ProcessBuilder`。
+  测试放在 `CAMLFront`，因为它是唯一同时看到四个模块字节码的位置。
 
 ## 5. 数据目录
 
@@ -155,7 +165,9 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 - 基础版本安装补齐 client、libraries、natives、asset index、assets objects 和 Logging 配置。
 - Fabric/Quilt 通过 Meta profile 安装：loader 库登记到共享库事务，版本目录先写 staging，校验成功后原子移动。
 - Forge/NeoForge 下载官方 installer，优先提取 installer 内嵌 `maven/` 库，其余依赖使用共享库事务；installer 子进程失败时使用全新 staging 重试。
-- Forge/NeoForge 安装器库首轮沿用 6 次下载，之后每 5 秒重试一轮，直到成功或取消；重试轮不会重复累计进度总字节。
+- Forge/NeoForge 安装器库首轮沿用 6 次下载，之后每 5 秒重试一轮，最多 10 轮；仍然失败就抛
+  `loader.libraries.downloadFailed` 并停止安装。永久失效的库坐标不会再让任务无限挂起。
+  重试轮不会重复累计进度总字节。
 - OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer，合并库、tweak 参数并移除会误加载的 `META-INF/mods.toml`。
 - 已知兼容冲突：OptiFine 1.20.1 HD U I6 不允许 Forge 47.4.27 及以上。
 
@@ -188,7 +200,9 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 - `ModService` 聚合 Modrinth 与 CurseForge，支持 MOD、SHADER、RESOURCE_PACK、WORLD 四种内容类型；地图仅使用 CurseForge；内容写入和启停共用实例锁。
 - Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 整合包由独立安装器处理：先在隐藏 staging 实例安装依赖加载器、下载清单文件、解压 overrides 并写入整合包标记，改写版本 JSON/jar 后原子发布最终目录；地图和整合包解压都传播取消令牌。
 - Modrinth 使用官方 v2 API；CurseForge 使用官方 v1 API，要求 API Key。
-- 搜索结果按 50 条上限分页；双来源模式按下载量合并。
+- 双来源（全部来源）搜索：单来源每页最多 50 条；合并时向两侧各请求 pageSize*2（上限 100），
+  按下载量合并排序后裁剪回 pageSize，并返回请求的 pageSize，前端按 pageIndex*pageSize
+  计算偏移时不会重复或跳过条目。
 - 文件下载支持 SHA-1，CURSEFORGE 文件缺少 SHA-1 时可回退 MD5。
 - 图标由后端下载并缓存；Modrinth WebP 在后端转 PNG 后交给 JavaFX。
 - 地图下载 ZIP 后由后端安全解压为实例数据目录下的 `saves/<世界名>`，已有同名世界不覆盖。
