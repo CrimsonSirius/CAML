@@ -75,7 +75,7 @@ CAML/
 - 加载器安装支持 Fabric/Quilt Meta profile、Forge/NeoForge installer、OptiFine Forge 组合。
 - 原版、Fabric/Quilt/OptiFine/Forge/NeoForge 共用实例锁和版本目录 staging；加载器同时使用共享库事务，失败会回滚库并清理 staging。
 - Forge/NeoForge 优先提取 installer 内嵌 Maven 库；缺失 URL 的库按 Forge/NeoForge 坐标回退正确仓库。
-- 安装器库首轮 6 次下载失败后，每 5 秒按候选源重试一轮，直到成功或取消；进度统计不会重复累计整批字节。
+- 安装器库首轮 6 次下载失败后，每 5 秒按候选源重试一轮，最多 10 轮；仍然失败就抛 `loader.libraries.downloadFailed` 并停止安装，永久失效的库坐标不会让任务无限挂起；进度统计不会重复累计整批字节。
 - Modrinth 与地图解压使用条目数、单条目大小和总解压量限制，并把取消令牌传入条目循环和字节复制；整合包最终实例目录只在加载器、overrides、清单文件和标记全部完成后原子出现。
 
 ### 3.4 启动
@@ -179,7 +179,7 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **128 个测试类、534 个测试方法**，最近一次全量测试无失败/错误/跳过。
+当前构建产物中共有 **132 个测试类、554 个测试方法**，最近一次全量测试无失败/错误/跳过。
 
 测试覆盖重点：
 
