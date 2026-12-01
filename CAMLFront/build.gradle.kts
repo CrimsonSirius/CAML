@@ -13,6 +13,8 @@ dependencies {
 
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
+    // 架构约束的可执行版本：见 CAMLFront 的 ArchitectureBoundaryTest。
+    testImplementation(libs.archunit.junit5)
 }
 
 javafx {
