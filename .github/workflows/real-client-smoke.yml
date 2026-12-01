@@ -85,8 +85,25 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
           MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
         run: |
+          set -o pipefail
+          mkdir -p build/real-client-smoke/logs
           xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
-            ./gradlew :CAMLBackend:realClientSmoke --no-daemon --stacktrace
+            ./gradlew :CAMLBackend:realClientSmoke --no-daemon --console=plain --stacktrace \
+              2>&1 | tee build/real-client-smoke/logs/gradle.log
+
+      - name: Publish smoke failure summary
+        if: failure()
+        run: |
+          log=build/real-client-smoke/logs/gradle.log
+          if [ ! -f "$log" ]; then
+            exit 0
+          fi
+          {
+            echo '### Real client smoke failure'
+            echo '```text'
+            tail -n 200 "$log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload real client logs
         if: always()
