@@ -25,6 +25,7 @@ import org.chs.camlauncher.backend.instance.VersionInstaller;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
@@ -276,11 +277,15 @@ public final class OptiFineInstaller {
             }
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.files.merge"));
             token.throwIfCancelled();
-            removeModsToml(staging.resolve("libraries").resolve("optifine"));
-            libraryTransaction.merge(staging.resolve("libraries"));
 
             JsonObject forgeJson = parseJson(forge.versionJson());
-            mergeManifest(forgeJson, generated.json());
+            boolean modernForge = !LAUNCH_WRAPPER_MAIN.equals(
+                    forgeJson.has("mainClass") ? forgeJson.get("mainClass").getAsString() : "");
+            if (!modernForge) {
+                removeModsToml(staging.resolve("libraries").resolve("optifine"));
+                libraryTransaction.merge(staging.resolve("libraries"));
+                mergeManifest(forgeJson, generated.json());
+            }
             versionStaging = Files.createTempDirectory(
                     gameDirectory.resolve("versions"), ".caml-optifine-version-");
             InstalledVersion installed = versionInstaller.installProfileInto(
@@ -295,6 +300,9 @@ public final class OptiFineInstaller {
             ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
             token.throwIfCancelled();
             move(versionStaging.resolve(instanceId + ".json"), forge.versionJson());
+            if (modernForge) {
+                installModernForgeMod(staging, generated.json(), forge);
+            }
             return installed.relocateVersionDirectory(forge.versionDirectory());
         } finally {
             deleteRecursively(installerDirectory);
@@ -413,6 +421,44 @@ public final class OptiFineInstaller {
             }
         }
         throw new IOException("OptiFine 安装器没有生成版本 JSON");
+    }
+
+    private static void installModernForgeMod(Path staging, JsonObject generated,
+                                              InstalledVersion forge) throws IOException {
+        Path jar = findOptiFineJar(staging, generated);
+        Path versionMods = forge.versionDirectory().resolve("mods");
+        Files.createDirectories(versionMods);
+        Files.copy(jar, versionMods.resolve(jar.getFileName()),
+                StandardCopyOption.REPLACE_EXISTING);
+
+        Path rootMods = forge.gameDirectory().resolve("mods");
+        if (!rootMods.equals(versionMods)) {
+            Files.createDirectories(rootMods);
+            Files.copy(jar, rootMods.resolve(jar.getFileName()),
+                    StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static Path findOptiFineJar(Path staging, JsonObject generated) throws IOException {
+        for (JsonElement element : array(generated, "libraries")) {
+            if (!element.isJsonObject()) {
+                continue;
+            }
+            JsonObject library = element.getAsJsonObject();
+            String name = library.has("name") ? library.get("name").getAsString() : "";
+            if (!name.startsWith("optifine:OptiFine:")) {
+                continue;
+            }
+            String relativePath = LibraryArtifact.relativePath(name);
+            if (relativePath == null) {
+                continue;
+            }
+            Path jar = staging.resolve("libraries").resolve(relativePath);
+            if (Files.isRegularFile(jar)) {
+                return jar;
+            }
+        }
+        throw new IOException("OptiFine 安装器没有生成 OptiFine mod jar");
     }
 
     static void mergeManifest(JsonObject forge, JsonObject optiFine) {

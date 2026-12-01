@@ -279,6 +279,8 @@ public final class RealClientSmokeMain {
             case "fabric" -> output.contains("with Fabric Loader");
             case "quilt" -> output.contains("with Quilt Loader");
             case "forge", "neoforge" -> output.contains("ModLauncher running");
+            case "optifine" -> output.contains("ModLauncher running")
+                    || output.contains("OptiFine");
             default -> false;
         };
     }
