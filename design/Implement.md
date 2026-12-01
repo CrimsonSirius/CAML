@@ -179,7 +179,7 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **127 个测试类、529 个测试方法**，最近一次全量测试无失败/错误/跳过。
+当前构建产物中共有 **128 个测试类、534 个测试方法**，最近一次全量测试无失败/错误/跳过。
 
 测试覆盖重点：
 
@@ -187,6 +187,7 @@ CAML/
 - 下载计划、文件下载、Range/续传、并发、哈希；
 - 实例安装、本地版本、Forge/NeoForge/Fabric/Quilt/OptiFine；
 - classpath、参数、进程、natives、virtual assets、兼容修复；
+- Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
 - Java 定位/要求/归档；
 - Microsoft/Yggdrasil/账号存储；
 - 设置、主题、语言一致性；
