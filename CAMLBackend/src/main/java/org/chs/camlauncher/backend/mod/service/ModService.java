@@ -40,6 +40,8 @@ import java.util.UUID;
 /** 聚合 Modrinth 与 CurseForge 的搜索、详情和文件下载。 */
 public final class ModService {
     private static final Logger LOGGER = LogManager.getLogger(ModService.class);
+    /** 双来源合并时单个来源的最大请求条数；两个来源各取 pageSize*2 但不超过此上限。 */
+    private static final int MAX_PER_SOURCE_REQUEST = 100;
     private final ModrinthClient modrinth;
     private final CurseForgeClient curseForge;
     private final FileDownloader fileDownloader;
@@ -282,7 +284,13 @@ public final class ModService {
 
     private ModSearchPage searchAll(ModSearchQuery query) throws IOException, InterruptedException {
         boolean curseConfigured = curseForgeConfigured();
-        int perSource = curseConfigured ? Math.max(1, query.pageSize() / 2) : query.pageSize();
+        // 每个来源取同样的 pageSize 条，合并后裁剪回 pageSize，保证：
+        // 1) 返回页的条目数不超过 pageSize；
+        // 2) 前端按 pageIndex * pageSize 计算 offset 时不会重复或跳过条目。
+        int perSource = curseConfigured
+                ? Math.max(query.pageSize(), 1) * 2
+                : query.pageSize();
+        perSource = Math.min(perSource, MAX_PER_SOURCE_REQUEST);
         ModSearchQuery sourceQuery = new ModSearchQuery(
                 query.text(), null, query.gameVersion(), query.loader(),
                 query.pageIndex(), perSource, query.type());
@@ -301,9 +309,15 @@ public final class ModService {
             items.addAll(cursePage.items());
         }
         items.sort(Comparator.comparingLong(ModProjectSummary::downloads).reversed());
+        List<ModProjectSummary> page = items.size() > query.pageSize()
+                ? List.copyOf(items.subList(0, query.pageSize()))
+                : List.copyOf(items);
         int total = modrinthPage.totalCount() + (cursePage == null ? 0 : cursePage.totalCount());
-        boolean hasNext = modrinthPage.hasNext() || (cursePage != null && cursePage.hasNext());
-        return new ModSearchPage(List.copyOf(items), query.pageIndex(), perSource, total, hasNext);
+        // 本轮两个来源都还能翻页，或本轮被裁剪掉的条目本身就可继续使用。
+        boolean hasNext = modrinthPage.hasNext()
+                || (cursePage != null && cursePage.hasNext())
+                || items.size() > page.size();
+        return new ModSearchPage(page, query.pageIndex(), query.pageSize(), total, hasNext);
     }
 
     private static ModSearchQuery normalize(ModSearchQuery query) {
