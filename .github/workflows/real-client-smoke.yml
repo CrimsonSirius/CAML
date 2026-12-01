@@ -1,0 +1,100 @@
+name: Real Client Smoke
+
+on:
+  workflow_dispatch:
+    inputs:
+      loaders:
+        description: Comma-separated loaders (fabric,forge,neoforge,quilt,optifine)
+        required: true
+        default: fabric,forge,neoforge,quilt,optifine
+
+permissions:
+  contents: read
+
+concurrency:
+  group: real-client-smoke-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  smoke:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: zulu
+          java-version: '25'
+          cache: gradle
+
+      - uses: actions/setup-java@v6
+        id: java17
+        with:
+          distribution: zulu
+          java-version: '17'
+          set-default: false
+
+      - uses: actions/setup-java@v6
+        id: java21
+        with:
+          distribution: zulu
+          java-version: '21'
+          set-default: false
+
+      - name: Expose game Java runtimes
+        run: |
+          echo "CAML_REAL_CLIENT_JAVA_17=${{ steps.java17.outputs.path }}/bin/java" >> "$GITHUB_ENV"
+          echo "CAML_REAL_CLIENT_JAVA_21=${{ steps.java21.outputs.path }}/bin/java" >> "$GITHUB_ENV"
+          echo "${{ steps.java17.outputs.path }}/bin" >> "$GITHUB_PATH"
+          echo "${{ steps.java21.outputs.path }}/bin" >> "$GITHUB_PATH"
+
+      - name: Install headless graphics dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            xvfb xauth x11-utils x11-xserver-utils mesa-utils \
+            libgl1 libglx-mesa0 libgl1-mesa-dri \
+            libopenal1 libpulse0 libasound2 \
+            libx11-6 libxext6 libxrender1 libxtst6 libxi6 libxxf86vm1
+
+      - name: Cache Minecraft runtime files
+        uses: actions/cache@v4
+        with:
+          path: |
+            build/real-client-smoke/game/assets
+            build/real-client-smoke/game/libraries
+            build/real-client-smoke/game/versions
+            build/real-client-smoke/data
+          key: real-client-smoke-${{ runner.os }}-v1
+          restore-keys: |
+            real-client-smoke-${{ runner.os }}-
+
+      - name: Probe software OpenGL
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" glxinfo -B
+
+      - name: Run real client smoke
+        env:
+          CAML_REAL_CLIENT_SMOKE: 'true'
+          CAML_REAL_CLIENT_ROOT: ${{ github.workspace }}/build/real-client-smoke
+          CAML_REAL_CLIENT_LOADERS: ${{ inputs.loaders }}
+          CAML_REAL_CLIENT_USERNAME: CAMLSmoke
+          CAML_REAL_CLIENT_SOURCE: OFFICIAL
+          CAML_REAL_CLIENT_TIMEOUT_SECONDS: '300'
+          LIBGL_ALWAYS_SOFTWARE: '1'
+          MESA_LOADER_DRIVER_OVERRIDE: llvmpipe
+        run: |
+          xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
+            ./gradlew :CAMLBackend:realClientSmoke --no-daemon --stacktrace
+
+      - name: Upload real client logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: real-client-smoke-logs
+          if-no-files-found: warn
+          path: |
+            build/real-client-smoke/logs
+            build/real-client-smoke/game/versions/*/logs/latest.log
+            build/real-client-smoke/game/versions/*/crash-reports

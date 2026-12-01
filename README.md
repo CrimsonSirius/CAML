@@ -178,6 +178,26 @@ Linux 上运行使用 LWJGL 2 的旧版本（如 1.12.2）还需要 `xrandr` 命
 ./gradlew :CAMLFront:test
 ```
 
+### 真实客户端冒烟（手动）
+
+`Real Client Smoke` workflow 只允许手动触发，默认固定 Fabric/Forge/NeoForge/Quilt/OptiFine
+五个加载器，使用离线用户名，不读取正版账号，也不进入普通 PR 测试。
+
+Linux 本地手动运行：
+
+```bash
+CAML_REAL_CLIENT_SMOKE=true \
+CAML_REAL_CLIENT_JAVA_17=/path/to/jdk17/bin/java \
+CAML_REAL_CLIENT_JAVA_21=/path/to/jdk21/bin/java \
+LIBGL_ALWAYS_SOFTWARE=1 \
+xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
+  ./gradlew :CAMLBackend:realClientSmoke
+```
+
+该任务会下载真实客户端资源并启动真实客户端，读取日志判定加载器和主菜单是否就绪；
+日志写入 `build/real-client-smoke/logs/`。也可通过 `CAML_REAL_CLIENT_LOADERS` 选择加载器，
+通过 `CAML_REAL_CLIENT_SOURCE` 在 `OFFICIAL`/`MIRROR`/`CUSTOM` 间切换下载源。
+
 ### 发布打包
 
 两种平台都用 jpackage 生成自带裁剪运行时的 `app-image`，再封装成系统安装包。

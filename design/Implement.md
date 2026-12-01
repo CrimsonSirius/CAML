@@ -188,6 +188,7 @@ CAML/
 - 实例安装、本地版本、Forge/NeoForge/Fabric/Quilt/OptiFine；
 - classpath、参数、进程、natives、virtual assets、兼容修复；
 - Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
+- `realClientSmoke`：手动触发的真实客户端冒烟任务，只使用离线用户名，默认覆盖五个加载器；
 - Java 定位/要求/归档；
 - Microsoft/Yggdrasil/账号存储；
 - 设置、主题、语言一致性；
