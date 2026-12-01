@@ -256,7 +256,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 10. 测试与当前限制
 
-当前测试共 128 个测试类、534 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。
+当前测试共 131 个测试类、553 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。
 
 当前明确未提供：
 
@@ -269,6 +269,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 11. 相关文档
 
+- [change-log.md](change-log.md)（按轮次记录已落地的修复与未实施项）
 - [version-download-and-launch.md](version-download-and-launch.md)
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)

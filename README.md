@@ -731,6 +731,7 @@ info.installedVersions();
 - [runtime 包](design/runtime.md)
 - [第三方账号登录](design/auth.md)
 - [当前实现情况](design/Implement.md)
+- [变更记录](design/change-log.md)
 
 ---
 
