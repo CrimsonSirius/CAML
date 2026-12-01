@@ -723,11 +723,6 @@
     -fx-alignment: center-left;
 }
 
-.app-java-management-toolbar-button {
-    -fx-min-width: 7.5em;
-    -fx-pref-width: 7.5em;
-}
-
 .app-java-management-linux-hint {
     -fx-background-color: -caml-accent-container;
     -fx-background-radius: 0.5em;

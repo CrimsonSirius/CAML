@@ -78,9 +78,9 @@ final class JavaManagementView extends VBox implements PageLifecycle {
         CamlButton downloadButton = CamlButton.outlined(
                 UiText.tr("settings.javaManagement.download"));
         downloadButton.setOnAction(event -> showJavaDownloadDialog());
-        refreshButton.getStyleClass().add("app-java-management-toolbar-button");
-        addButton.getStyleClass().add("app-java-management-toolbar-button");
-        downloadButton.getStyleClass().add("app-java-management-toolbar-button");
+        refreshButton.setMinWidth(Region.USE_PREF_SIZE);
+        addButton.setMinWidth(Region.USE_PREF_SIZE);
+        downloadButton.setMinWidth(Region.USE_PREF_SIZE);
         HBox toolbar = new HBox(refreshButton, addButton, downloadButton);
         toolbar.getStyleClass().add("app-java-management-toolbar");
         toolbar.setAlignment(Pos.CENTER_LEFT);
