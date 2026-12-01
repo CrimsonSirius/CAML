@@ -72,3 +72,13 @@ dependencies {
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+tasks.register<JavaExec>("realClientSmoke") {
+    group = "verification"
+    description = "Launch real Minecraft clients for the manual loader smoke matrix."
+    dependsOn(tasks.named("testClasses"))
+    classpath = sourceSets["test"].runtimeClasspath
+    mainClass.set("org.chs.camlauncher.backend.smoke.RealClientSmokeMain")
+    workingDir = rootProject.projectDir
+    maxHeapSize = "1g"
+}
