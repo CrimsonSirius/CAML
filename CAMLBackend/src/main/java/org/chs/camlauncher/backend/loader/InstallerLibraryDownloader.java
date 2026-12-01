@@ -72,7 +72,7 @@ final class InstallerLibraryDownloader {
             return;
         } catch (IOException e) {
             LOGGER.warn("{} 安装器库首轮下载失败，将每隔 {} 秒继续尝试: {}",
-                    loaderName, retryDelay.toSeconds(), rootCauseMessage(e));
+                    loaderName, retryDelay.toSeconds(), failureMessage(e));
         }
 
         int retryRound = 0;
@@ -93,7 +93,7 @@ final class InstallerLibraryDownloader {
             } catch (IOException e) {
                 LOGGER.warn("{} 安装器库第 {} 轮重试失败，将继续等待 {} 秒: {}",
                         loaderName, retryRound, retryDelay.toSeconds(),
-                        rootCauseMessage(e));
+                        failureMessage(e));
             }
         }
     }
@@ -149,5 +149,10 @@ final class InstallerLibraryDownloader {
         return message == null || message.isBlank()
                 ? current.getClass().getSimpleName()
                 : message;
+    }
+
+    private static String failureMessage(Throwable failure) {
+        String message = failure.getMessage();
+        return message == null || message.isBlank() ? rootCauseMessage(failure) : message;
     }
 }

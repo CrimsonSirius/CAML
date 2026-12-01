@@ -82,5 +82,6 @@ tasks.register<JavaExec>("realClientSmoke") {
     workingDir = rootProject.projectDir
     maxHeapSize = "1g"
     jvmArgs("-Djava.net.preferIPv4Stack=true")
+    systemProperty("caml.download.httpVersion", "HTTP_1_1")
     environment("JAVA_TOOL_OPTIONS", "-Djava.net.preferIPv4Stack=true")
 }
