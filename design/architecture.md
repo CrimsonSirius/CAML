@@ -134,7 +134,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 - Fabric/Quilt 通过 Meta profile 安装：loader 库登记到共享库事务，版本目录先写 staging，校验成功后原子移动。
 - Forge/NeoForge 下载官方 installer，优先提取 installer 内嵌 `maven/` 库，其余依赖使用共享库事务；installer 子进程失败时使用全新 staging 重试。
 - Forge/NeoForge 安装器库首轮沿用 6 次下载，之后每 5 秒重试一轮，直到成功或取消；重试轮不会重复累计进度总字节。
-- OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer，合并库、tweak 参数并移除会误加载的 `META-INF/mods.toml`。
+- OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer；LaunchWrapper Forge 合并库并注入 tweak，现代 Forge 将 OptiFine jar 放入实例 `mods/` 并保留 `mods.toml`。
 - 已知兼容冲突：OptiFine 1.20.1 HD U I6 不允许 Forge 47.4.27 及以上。
 
 ### 6.4 启动
