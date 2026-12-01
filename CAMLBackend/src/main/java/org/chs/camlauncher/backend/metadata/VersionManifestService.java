@@ -91,8 +91,10 @@ public final class VersionManifestService {
         if (version.url() == null || version.url().isBlank()) {
             throw new IOException("Version has no metadata URL: " + version.id());
         }
-        return fetchParsedFromSources(URI.create(version.url()), text -> {
-            verifyVersionJsonSha1(version, text);
+        // 用原始字节校验 SHA-1，再解码成文本解析；顺序不能反。
+        return fetchParsedFromSourcesBytes(URI.create(version.url()), bytes -> {
+            verifyVersionJsonSha1(version, bytes);
+            String text = new String(bytes, StandardCharsets.UTF_8);
             parseVersionInfo(text);
             return text;
         });
@@ -148,7 +150,42 @@ public final class VersionManifestService {
                 : lastFailure;
     }
 
+    /**
+     * 取回原始字节。
+     *
+     * <p>版本 JSON 的 SHA-1 必须对<b>服务器发回的字节</b>求值：先按 UTF-8 解码再重新编码，
+     * 只要响应里出现非法 UTF-8 序列（会被替换成 U+FFFD），重编码结果就和原始字节不同，
+     * 于是产生一个假的 {@code metadata.versionJsonHashMismatch}，并把所有下载源都判死。</p>
+     */
+    private byte[] fetchBytes(URI uri) throws IOException, InterruptedException {
+        IOException lastFailure = null;
+        for (int attempt = 1; attempt <= sourceAttempts; attempt++) {
+            try {
+                long deadline = System.nanoTime() + requestTimeout.toNanos();
+                return fetchFollowingRedirects(uri, deadline, HttpResponse.BodyHandlers.ofByteArray());
+            } catch (IOException e) {
+                lastFailure = e;
+            }
+
+            if (attempt < sourceAttempts) {
+                LOGGER.warn("请求 {} 失败，重试 {}/{}: {}",
+                        uri, attempt + 1, sourceAttempts, lastFailure.getMessage());
+            }
+        }
+        throw lastFailure == null
+                ? new BackendException(BackendError.of("network.requestFailed", uri, uri))
+                : lastFailure;
+    }
+
     private String fetchFollowingRedirects(URI uri, long deadline)
+            throws IOException, InterruptedException {
+        byte[] body = fetchFollowingRedirects(
+                uri, deadline, HttpResponse.BodyHandlers.ofByteArray());
+        return new String(body, StandardCharsets.UTF_8);
+    }
+
+    private <T> T fetchFollowingRedirects(URI uri, long deadline,
+                                          HttpResponse.BodyHandler<T> handler)
             throws IOException, InterruptedException {
         URI current = uri;
         for (int redirects = 0; redirects <= MAX_REDIRECTS; redirects++) {
@@ -162,12 +199,9 @@ public final class VersionManifestService {
                     .header("User-Agent", "CAML")
                     .GET()
                     .build();
-            CompletableFuture<HttpResponse<String>> future = httpClient.sendAsync(
-                    request,
-                    HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8)
-            );
+            CompletableFuture<HttpResponse<T>> future = httpClient.sendAsync(request, handler);
 
-            HttpResponse<String> response;
+            HttpResponse<T> response;
             try {
                 response = future.get(remainingNanos, TimeUnit.NANOSECONDS);
             } catch (TimeoutException e) {
@@ -230,6 +264,32 @@ public final class VersionManifestService {
                 : lastFailure;
     }
 
+    /**
+     * 按候选源逐个尝试，把响应原始字节交给解析器。
+     *
+     * <p>与 {@link #fetchParsedFromSources} 的唯一区别是解析器拿到的是字节而不是文本，
+     * 供需要校验内容哈希的调用方使用。</p>
+     */
+    private <T> T fetchParsedFromSourcesBytes(URI uri, ByteParser<T> parser)
+            throws IOException, InterruptedException {
+        IOException lastFailure = null;
+        for (URI candidate : DownloadSources.candidates(sources, uri.toString())) {
+            try {
+                return parser.parse(fetchBytes(candidate));
+            } catch (IOException e) {
+                lastFailure = e;
+                LOGGER.warn("Failed to fetch metadata from {}, trying next source", candidate, e);
+            } catch (RuntimeException e) {
+                lastFailure = new BackendException(
+                        BackendError.of("network.responseInvalid", candidate), e);
+                LOGGER.warn("Invalid metadata from {}, trying next source", candidate, e);
+            }
+        }
+        throw lastFailure == null
+                ? new BackendException(BackendError.of("network.noSource", uri))
+                : lastFailure;
+    }
+
     private VersionManifest parseManifest(String text) throws IOException {
         VersionManifest manifest = metadata.parseVersionManifest(text);
         if (manifest == null || manifest.versions().isEmpty()) {
@@ -246,12 +306,13 @@ public final class VersionManifestService {
         return info;
     }
 
-    private static void verifyVersionJsonSha1(VersionManifest.Version version, String text)
+    /** 直接对响应字节校验 SHA-1；绝不先解码再重编码。 */
+    private static void verifyVersionJsonSha1(VersionManifest.Version version, byte[] body)
             throws IOException {
         if (version.sha1() == null || version.sha1().isBlank()) {
             return;
         }
-        String actual = HashVerifier.sha1(text.getBytes(StandardCharsets.UTF_8));
+        String actual = HashVerifier.sha1(body);
         if (!actual.equalsIgnoreCase(version.sha1())) {
             throw new BackendException(BackendError.of(
                     "metadata.versionJsonHashMismatch", version.id()));
@@ -261,6 +322,11 @@ public final class VersionManifestService {
     @FunctionalInterface
     private interface TextParser<T> {
         T parse(String text) throws IOException;
+    }
+
+    @FunctionalInterface
+    private interface ByteParser<T> {
+        T parse(byte[] body) throws IOException;
     }
 
     private static void writeCache(Path cacheFile, String text) throws IOException {
