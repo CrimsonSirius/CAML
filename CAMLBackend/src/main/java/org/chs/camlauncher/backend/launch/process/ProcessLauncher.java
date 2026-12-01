@@ -94,15 +94,7 @@ public final class ProcessLauncher {
     ) throws IOException {
         Path manifestJar = ClasspathManifest.create(classpath);
         try {
-            List<String> jvmArguments = new ArrayList<>();
-            for (int i = 0; i < command.jvmArguments().size(); i++) {
-                String argument = command.jvmArguments().get(i);
-                if (argument.equals("-cp") || argument.equals("-classpath")) {
-                    i++;
-                    continue;
-                }
-                jvmArguments.add(argument);
-            }
+            List<String> jvmArguments = withoutClasspathOptions(command.jvmArguments());
             jvmArguments.add("-cp");
             jvmArguments.add(manifestJar.toString());
 
@@ -160,5 +152,32 @@ public final class ProcessLauncher {
         if (!present) {
             environment.put("PATH", entryString + File.pathSeparator + value);
         }
+    }
+
+    private static boolean isClasspathOption(String argument) {
+        return "-cp".equals(argument) || "-classpath".equals(argument);
+    }
+
+    private static boolean isInlineClasspathOption(String argument) {
+        return argument.startsWith("-cp=") || argument.startsWith("--class-path=");
+    }
+
+    static List<String> withoutClasspathOptions(List<String> jvmArguments) {
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < jvmArguments.size(); i++) {
+            String argument = jvmArguments.get(i);
+            if (isClasspathOption(argument)) {
+                // 分离写法：-cp value / -classpath value
+                i++;
+                continue;
+            }
+            if (isInlineClasspathOption(argument)) {
+                // 合并写法：-cp=value / --class-path=value，同样必须移除，
+                // 否则原 classpath 会和 manifest jar 同时生效。
+                continue;
+            }
+            result.add(argument);
+        }
+        return result;
     }
 }
