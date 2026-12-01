@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -94,13 +95,8 @@ final class SecretCipher {
         if (key != null) {
             return key;
         }
-        byte[] raw;
-        if (Files.isRegularFile(keyFile)) {
-            raw = Files.readAllBytes(keyFile);
-            if (raw.length != KEY_BYTES) {
-                throw new IOException("账号密钥长度无效: " + keyFile);
-            }
-        } else {
+        byte[] raw = readExistingKey();
+        if (raw == null) {
             raw = new byte[KEY_BYTES];
             random.nextBytes(raw);
             Path parent = keyFile.toAbsolutePath().getParent();
@@ -114,6 +110,46 @@ final class SecretCipher {
         return key;
     }
 
+    /**
+     * 读取已有密钥；文件缺失、不可读或长度不对时返回 {@code null}，由调用方重新生成。
+     *
+     * <p>历史上这里直接抛 {@code IOException}，结果是密钥文件一旦损坏，读取账号列表仍然正常
+     * （{@link #decrypt} 吞掉异常），但任何保存动作（新增账号、切换角色、刷新 token）都会
+     * 永久失败，用户既看不到原因也没有恢复路径。现在改为把坏文件改名隔离后重建密钥：
+     * 旧密文解不出来会退化成“需要重新登录”，比整个账号体系无法写入要好。</p>
+     */
+    private byte[] readExistingKey() {
+        if (!Files.isRegularFile(keyFile)) {
+            return null;
+        }
+        byte[] raw;
+        try {
+            raw = Files.readAllBytes(keyFile);
+        } catch (IOException e) {
+            LOGGER.warn("账号密钥读取失败，将重新生成: {}", keyFile, e);
+            quarantineKeyFile();
+            return null;
+        }
+        if (raw.length != KEY_BYTES) {
+            LOGGER.warn("账号密钥长度异常（{} 字节），将隔离后重新生成: {}", raw.length, keyFile);
+            quarantineKeyFile();
+            return null;
+        }
+        return raw;
+    }
+
+    /** 把不可用的密钥文件改名保留，避免静默覆盖掉用户目录里唯一的一份旧密钥。 */
+    private void quarantineKeyFile() {
+        Path backup = keyFile.resolveSibling(
+                "secret.key.corrupt-" + System.currentTimeMillis());
+        try {
+            Files.move(keyFile, backup, StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException e) {
+            // 改名失败也不能阻止重建密钥：账号体系必须保持可写。
+            LOGGER.warn("无法隔离损坏的账号密钥 {}，将直接覆盖", keyFile, e);
+        }
+    }
+
     private static void restrictPermissions(Path file) {
         try {
             Files.setPosixFilePermissions(file, Set.of(
@@ -124,4 +160,3 @@ final class SecretCipher {
         }
     }
 }
-

@@ -19,9 +19,11 @@ import java.util.Optional;
 /**
  * 账号索引的持久化：{@code ~/.caml/accounts/accounts.json}。
  *
- * <p>写入遵循项目既有约定：临时文件 + 原子替换，读失败时返回空列表而不是让启动失败。
- * accessToken 与 refreshToken 由 {@link SecretCipher} 加密后落盘，文件损坏时只丢弃
- * 对应 token，账号条目仍保留（用户重新登录即可），不会静默删除用户配置。</p>
+ * <p>写入遵循项目既有约定：临时文件 + 原子替换。读取时如果文件无法解析，会先把原文件
+ * 改名隔离成 {@code accounts.json.corrupt-*}，再按空列表继续——绝不能直接用空列表覆盖，
+ * 否则用户其余账号会被一次登录动作静默清空。accessToken 与 refreshToken 由
+ * {@link SecretCipher} 加密后落盘，单个 token 解密失败只丢弃该 token，账号条目仍保留
+ * （用户重新登录即可），不会静默删除用户配置。</p>
  */
 public final class AccountStore {
     private static final Logger LOGGER = LogManager.getLogger(AccountStore.class);
@@ -89,7 +91,11 @@ public final class AccountStore {
         try {
             file = json.read(accountsFile, AccountsFile.class);
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("账号索引损坏，按空列表处理: {}", accountsFile, e);
+            // 必须先把损坏文件改名隔离，再按空列表返回。
+            // 否则后续 upsert() 会拿着空列表 write()，把用户其余账号（含可解密的 token）
+            // 一起覆盖掉——那才是真正的数据丢失。
+            Path backup = quarantineCorruptFile(e);
+            LOGGER.warn("账号索引损坏，已备份到 {} 并按空列表处理", backup, e);
             return List.of();
         }
         if (file == null || file.accounts == null) {
@@ -152,6 +158,27 @@ public final class AccountStore {
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    /**
+     * 把损坏的账号文件改名隔离，返回备份路径。
+     *
+     * <p>沿用 {@code settings.properties.corrupt-*} 的约定：原文件不删除、不改写，
+     * 这样即使用户需要手动抢救 token，也能在备份里找到原始内容。改名失败时向上抛
+     * {@link IOException}，宁可不写新文件也不要覆盖掉旧数据。</p>
+     */
+    private Path quarantineCorruptFile(Throwable cause) throws IOException {
+        Path backup = accountsFile.resolveSibling(
+                "accounts.json.corrupt-" + System.currentTimeMillis());
+        try {
+            Files.move(accountsFile, backup, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(accountsFile, backup);
+        } catch (IOException e) {
+            e.addSuppressed(cause);
+            throw e;
+        }
+        return backup;
     }
 
     private static List<YggdrasilProfile> readProfiles(List<ProfileEntry> entries) {
