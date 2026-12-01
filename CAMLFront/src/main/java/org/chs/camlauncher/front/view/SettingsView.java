@@ -3,6 +3,7 @@ package org.chs.camlauncher.front.view;
 import javafx.animation.FadeTransition;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
+import javafx.scene.Scene;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -14,6 +15,7 @@ import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
@@ -103,6 +105,7 @@ final class SettingsView extends VBox implements SidebarPage, PageLifecycle {
         sideNav = new CamlSideNav();
         sideNav.getStyleClass().add("app-settings-sidebar");
         sideNav.setMaxHeight(Double.MAX_VALUE);
+        ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
         gameItem = new CamlSideNavItem(
                 new CamlIcon(CamlIcon.Glyph.SETTINGS, 20),
                 UiText.tr("settings.section.game"));
@@ -228,6 +231,18 @@ final class SettingsView extends VBox implements SidebarPage, PageLifecycle {
     @Override
     public CamlSideNav sidebar() {
         return sideNav;
+    }
+
+    private void updateSidebarWidth() {
+        Scene scene = getScene();
+        double width = scene == null ? getWidth() : scene.getWidth();
+        double factor = ViewSupport.uiFactor(this);
+        double sidebarWidth = width <= 0
+                ? UiScale.size(ModDownloadLayout.SIDEBAR_MIN_WIDTH, factor)
+                : ModDownloadLayout.sidebarWidth(width, factor);
+        sideNav.setMinWidth(sidebarWidth);
+        sideNav.setPrefWidth(sidebarWidth);
+        sideNav.setMaxWidth(sidebarWidth);
     }
 
     @Override
