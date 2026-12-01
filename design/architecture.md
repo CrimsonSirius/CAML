@@ -169,6 +169,8 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
   `loader.libraries.downloadFailed` 并停止安装。永久失效的库坐标不会再让任务无限挂起。
   重试轮不会重复累计进度总字节。
 - OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer，合并库、tweak 参数并移除会误加载的 `META-INF/mods.toml`。
+- Forge/NeoForge 安装器库首轮沿用 6 次下载，之后每 5 秒重试一轮，直到成功或取消；重试轮不会重复累计进度总字节。
+- OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer；LaunchWrapper Forge 合并库并注入 tweak，现代 Forge 将 OptiFine jar 放入实例 `mods/` 并保留 `mods.toml`。
 - 已知兼容冲突：OptiFine 1.20.1 HD U I6 不允许 Forge 47.4.27 及以上。
 
 ### 6.4 启动

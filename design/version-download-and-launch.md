@@ -202,8 +202,8 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 3. 下载 OptiFine installer（官方下载页或 BMCLAPI）。
 4. 用独立 Java 子进程运行 `optifine.Installer.doInstall(staging)`。
 5. 查找生成的 OptiFine 版本 JSON，合并它的 libraries；先写 staging，完成库校验后再原子替换 Forge JSON。
-6. 对 LaunchWrapper Forge 注入 `--tweakClass optifine.OptiFineForgeTweaker`。
-7. 删除 OptiFine 库中的 `META-INF/mods.toml`，避免被现代 Forge 当普通 Mod 加载。
+6. LaunchWrapper Forge 注入 `--tweakClass optifine.OptiFineForgeTweaker`，并删除 OptiFine 库中的 `META-INF/mods.toml`。
+7. 现代 Forge（BootstrapLauncher）保留 `mods.toml`，把 OptiFine jar 放入实例 `mods/`，不合并进 Forge classpath。
 8. 最后重新走 `VersionInstaller` 补齐文件。
 
 已写死规则：OptiFine 1.20.1 HD U I6 与 Forge 47.4.27+ 不兼容，UI 会限制到 47.4.26 及以下。

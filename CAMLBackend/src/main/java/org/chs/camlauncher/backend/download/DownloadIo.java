@@ -19,16 +19,24 @@ import java.util.regex.Pattern;
 /** 下载器共享的文件、HTTP 和校验工具。 */
 final class DownloadIo {
     static final Pattern CONTENT_RANGE = Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+)");
+    private static final String HTTP_VERSION_PROPERTY = "caml.download.httpVersion";
 
     private DownloadIo() {
     }
 
     static HttpClient defaultClient() {
         return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
+                .version(httpVersion())
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    private static HttpClient.Version httpVersion() {
+        String value = System.getProperty(HTTP_VERSION_PROPERTY, "HTTP_2");
+        return "HTTP_1_1".equalsIgnoreCase(value)
+                ? HttpClient.Version.HTTP_1_1
+                : HttpClient.Version.HTTP_2;
     }
 
     static HttpRequest.Builder requestBuilder(URI uri, DownloadItem item) {

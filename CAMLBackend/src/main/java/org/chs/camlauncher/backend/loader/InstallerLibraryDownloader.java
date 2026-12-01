@@ -101,7 +101,7 @@ final class InstallerLibraryDownloader {
             return;
         } catch (IOException e) {
             LOGGER.warn("{} 安装器库首轮下载失败，将每隔 {} 秒继续尝试: {}",
-                    loaderName, retryDelay.toSeconds(), rootCauseMessage(e));
+                    loaderName, retryDelay.toSeconds(), failureMessage(e));
         }
 
         IOException lastFailure = null;
@@ -180,5 +180,10 @@ final class InstallerLibraryDownloader {
         return message == null || message.isBlank()
                 ? current.getClass().getSimpleName()
                 : message;
+    }
+
+    private static String failureMessage(Throwable failure) {
+        String message = failure.getMessage();
+        return message == null || message.isBlank() ? rootCauseMessage(failure) : message;
     }
 }

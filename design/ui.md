@@ -159,7 +159,7 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 - Forge；
 - NeoForge；
 - OptiFine（仅在 Forge 已选时可用）；
-- 取消和整宽“下载实例”。
+- 整宽“下载实例”按钮；返回依赖顶栏箭头。
 
 加载器互斥；Fabric/Quilt/NeoForge 会清空 OptiFine。选项较多时，选项区域独立滚动，底部主按钮始终可见。
 
