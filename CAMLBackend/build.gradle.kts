@@ -81,4 +81,6 @@ tasks.register<JavaExec>("realClientSmoke") {
     mainClass.set("org.chs.camlauncher.backend.smoke.RealClientSmokeMain")
     workingDir = rootProject.projectDir
     maxHeapSize = "1g"
+    jvmArgs("-Djava.net.preferIPv4Stack=true")
+    environment("JAVA_TOOL_OPTIONS", "-Djava.net.preferIPv4Stack=true")
 }

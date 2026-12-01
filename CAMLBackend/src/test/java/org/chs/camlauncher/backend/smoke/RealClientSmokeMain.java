@@ -41,6 +41,7 @@ import java.util.stream.Stream;
 public final class RealClientSmokeMain {
     private static final Pattern FORGE_VERSION = Pattern.compile("(\\d+(?:\\.\\d+)+)$");
     private static final int LOG_LIMIT = 500_000;
+    private static final int DEFAULT_DOWNLOAD_CONCURRENCY = 4;
 
     private RealClientSmokeMain() {
     }
@@ -79,6 +80,10 @@ public final class RealClientSmokeMain {
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(dataDirectory, gameDirectory))) {
             backend.start();
             configureDownloadSource(backend.downloads());
+            int downloadConcurrency = intEnv("CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY",
+                    DEFAULT_DOWNLOAD_CONCURRENCY);
+            backend.downloads().setDownloadConcurrency(downloadConcurrency);
+            System.out.println("下载并发: " + downloadConcurrency);
             registerJava(backend.java(), 17);
             registerJava(backend.java(), 21);
 
@@ -293,7 +298,11 @@ public final class RealClientSmokeMain {
         String source = env("CAML_REAL_CLIENT_SOURCE", "OFFICIAL").toUpperCase(Locale.ROOT);
         DownloadSourceMode mode = DownloadSourceMode.valueOf(source);
         downloads.setDownloadSource(mode, env("CAML_REAL_CLIENT_CUSTOM_SOURCE", ""));
-        System.out.println("下载源: " + mode);
+        DownloadSourceMode actual = downloads.downloadSourceMode();
+        if (actual != mode) {
+            throw new IllegalStateException("下载源设置未生效: 请求 " + mode + "，实际 " + actual);
+        }
+        System.out.println("下载源: " + actual);
     }
 
     private static void registerJava(BackendJava javaApi, int major) throws IOException {
