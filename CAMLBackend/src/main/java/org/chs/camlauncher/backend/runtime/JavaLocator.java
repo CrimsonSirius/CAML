@@ -173,7 +173,14 @@ public final class JavaLocator {
                 process.destroyForcibly();
                 return Optional.empty();
             }
+            // 读线程可能因为进程被安全软件挂住、或被 destroy 后仍然阻塞而迟迟不退出。
+            // 此时 buffer 仍被并发写入，而 ByteArrayOutputStream 并非线程安全：
+            // 读它会拿到半截内容，甚至破坏内部计数。宁可按“没有输出”处理，
+            // 交给 release 文件兜底，也不要在竞争状态下解析。
             reader.join(TimeUnit.SECONDS.toMillis(INSPECT_TIMEOUT_SECONDS));
+            if (reader.isAlive()) {
+                return Optional.empty();
+            }
             if (process.exitValue() != 0) {
                 return Optional.empty();
             }
