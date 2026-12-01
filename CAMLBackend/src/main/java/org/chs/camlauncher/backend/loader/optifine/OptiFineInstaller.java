@@ -30,8 +30,8 @@ import org.chs.camlauncher.backend.runtime.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
 
 import java.io.BufferedReader;
-import java.io.File;
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -61,6 +61,8 @@ import java.util.zip.ZipFile;
  */
 public final class OptiFineInstaller {
     private static final Logger LOGGER = LogManager.getLogger(OptiFineInstaller.class);
+    private static final String OPTIFINE_BRIDGE_CLASS =
+            "org.chs.camlauncher.backend.loader.optifine.OptiFineInstallerBridge";
     private static final String LAUNCH_WRAPPER_MAIN = "net.minecraft.launchwrapper.Launch";
     private static final String OPTIFINE_FORGE_TWEAKER = "optifine.OptiFineForgeTweaker";
     private static final long INSTALL_TIMEOUT_MINUTES = 20;
@@ -327,64 +329,68 @@ public final class OptiFineInstaller {
                                      DownloadCancellationToken token)
             throws IOException, InterruptedException {
         List<String> command = new ArrayList<>();
-        command.add(java.executable().toString());
-        command.add("-Djava.awt.headless=true");
-        command.add("-cp");
-        command.add(bridgeClasspath());
-        command.add(OptiFineInstallerBridge.class.getName());
-        command.add(installer.toString());
-        command.add(staging.toString());
-
-        ProcessBuilder builder = new ProcessBuilder(command);
-        builder.directory(staging.toFile());
-        builder.redirectErrorStream(true);
-        Process process = builder.start();
-        StringBuilder output = new StringBuilder();
-        Thread reader = new Thread(() -> captureOutput(process, output), "caml-optifine-installer");
-        reader.setDaemon(true);
-        reader.start();
-
-        boolean finished = false;
-        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(INSTALL_TIMEOUT_MINUTES);
+        Path bridgeDirectory = extractBridgeClass();
         try {
-            while (!(finished = process.waitFor(200, TimeUnit.MILLISECONDS))) {
-                token.throwIfCancelled();
-                if (System.nanoTime() >= deadline) {
-                    break;
+            command.add(java.executable().toString());
+            command.add("-Djava.awt.headless=true");
+            command.add("-cp");
+            command.add(bridgeDirectory.toString());
+            command.add(OPTIFINE_BRIDGE_CLASS);
+            command.add(installer.toString());
+            command.add(staging.toString());
+
+            ProcessBuilder builder = new ProcessBuilder(command);
+            builder.directory(staging.toFile());
+            builder.redirectErrorStream(true);
+            Process process = builder.start();
+            StringBuilder output = new StringBuilder();
+            Thread reader = new Thread(() -> captureOutput(process, output), "caml-optifine-installer");
+            reader.setDaemon(true);
+            reader.start();
+
+            boolean finished = false;
+            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(INSTALL_TIMEOUT_MINUTES);
+            try {
+                while (!(finished = process.waitFor(200, TimeUnit.MILLISECONDS))) {
+                    token.throwIfCancelled();
+                    if (System.nanoTime() >= deadline) {
+                        break;
+                    }
                 }
+            } catch (InterruptedException e) {
+                process.destroyForcibly();
+                throw e;
             }
-        } catch (InterruptedException e) {
-            process.destroyForcibly();
-            throw e;
-        }
-        if (!finished) {
-            process.destroyForcibly();
-            throw new IOException("OptiFine 安装器超时");
-        }
-        reader.join(5000);
-        if (process.exitValue() != 0) {
-            throw new IOException("OptiFine 安装器失败，退出码 " + process.exitValue()
-                    + "\n" + output);
+            if (!finished) {
+                process.destroyForcibly();
+                throw new IOException("OptiFine 安装器超时");
+            }
+            reader.join(5000);
+            if (process.exitValue() != 0) {
+                throw new IOException("OptiFine 安装器失败，退出码 " + process.exitValue()
+                        + "\n" + output);
+            }
+        } finally {
+            deleteRecursively(bridgeDirectory);
         }
     }
 
-    private static String bridgeClasspath() throws IOException {
-        String classpath = System.getProperty("java.class.path", "");
-        List<String> entries = new ArrayList<>();
-        for (String entry : classpath.split(File.pathSeparator)) {
-            if (!entry.isBlank()) {
-                entries.add(Path.of(entry).toAbsolutePath().normalize().toString());
+    private static Path extractBridgeClass() throws IOException {
+        String relativePath = OPTIFINE_BRIDGE_CLASS.replace('.', '/') + ".class";
+        String resourcePath = "/optifine-bridge/" + relativePath;
+        Path directory = Files.createTempDirectory("caml-optifine-bridge-");
+        Path classFile = directory.resolve(relativePath);
+        try (InputStream input = OptiFineInstaller.class.getResourceAsStream(resourcePath)) {
+            if (input == null) {
+                throw new IOException("找不到 OptiFine 安装桥类: " + resourcePath);
             }
+            Files.createDirectories(classFile.getParent());
+            Files.copy(input, classFile);
+            return directory;
+        } catch (IOException | RuntimeException e) {
+            deleteRecursively(directory);
+            throw e;
         }
-        if (entries.isEmpty()) {
-            try {
-                entries.add(Path.of(OptiFineInstallerBridge.class.getProtectionDomain()
-                        .getCodeSource().getLocation().toURI()).toString());
-            } catch (Exception e) {
-                throw new IOException("无法定位 OptiFine 安装桥的 classpath", e);
-            }
-        }
-        return String.join(File.pathSeparator, entries);
     }
 
     private static OptiFineVersionFiles findGeneratedVersion(Path staging, String gameVersion)

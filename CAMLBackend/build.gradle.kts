@@ -59,8 +59,18 @@ sourceSets {
     }
 }
 
+val optifineBridge = sourceSets.create("optifineBridge")
+
+tasks.named<JavaCompile>(optifineBridge.compileJavaTaskName) {
+    options.release.set(17)
+}
+
 tasks.processResources {
     dependsOn(generateBuildProperties)
+    dependsOn(optifineBridge.classesTaskName)
+    from(optifineBridge.output) {
+        into("optifine-bridge")
+    }
 }
 
 dependencies {
