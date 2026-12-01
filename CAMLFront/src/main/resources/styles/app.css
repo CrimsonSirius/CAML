@@ -156,6 +156,7 @@
 .app-download-setup-name-row {
     -fx-spacing: 0.75em;
     -fx-alignment: center-left;
+    -fx-padding: 0 1.25em;
 }
 
 .app-download-setup-name {

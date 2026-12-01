@@ -61,7 +61,7 @@ final class DownloadVersionSetupView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     DownloadVersionSetupView(VersionManifest.Version version, DownloadsController controller,
-                             LaunchSettings launchSettings, Runnable onCancel,
+                             LaunchSettings launchSettings,
                              Consumer<DownloadRequest> onStartDownload) {
         this.version = version;
         this.controller = controller;
@@ -70,10 +70,6 @@ final class DownloadVersionSetupView extends VBox implements PageLifecycle {
         getStyleClass().add("app-download-setup-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         setFocusTraversable(true);
-
-        CamlButton cancel = CamlButton.outlined(UiText.tr("common.cancel"));
-        cancel.getStyleClass().add("app-pill-button");
-        cancel.setOnAction(event -> onCancel.run());
 
         Label nameLabel = new Label(UiText.tr("download.setup.instanceName"));
         nameLabel.getStyleClass().add("app-download-option-title");
@@ -86,7 +82,7 @@ final class DownloadVersionSetupView extends VBox implements PageLifecycle {
         VBox nameInput = new VBox(instanceNameField, instanceNameHint);
         nameInput.getStyleClass().add("app-download-setup-name");
         HBox.setHgrow(nameInput, Priority.ALWAYS);
-        HBox nameRow = new HBox(cancel, nameLabel, nameInput);
+        HBox nameRow = new HBox(nameLabel, nameInput);
         nameRow.getStyleClass().add("app-download-setup-name-row");
         nameRow.setAlignment(Pos.TOP_LEFT);
 

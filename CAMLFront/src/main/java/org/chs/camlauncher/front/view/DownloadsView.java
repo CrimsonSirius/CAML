@@ -133,7 +133,6 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
                 version,
                 controller,
                 launchSettings,
-                () -> showVersions(currentCategory),
                 this::startDownload
         ));
     }
