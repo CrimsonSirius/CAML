@@ -191,6 +191,20 @@ class SettingsServiceTest {
     }
 
     @Test
+    void customDefaultLocationNameSurvivesLanguageSwitch() throws Exception {
+        Path defaultDirectory = dataDirectory.resolve("default");
+        SettingsService service = new SettingsService(dataDirectory);
+
+        service.setGameLocationDisplayName(defaultDirectory, "我的游戏目录");
+
+        List<GameLocation> zhLocations = service.gameLocations(defaultDirectory, "默认文件夹");
+        List<GameLocation> enLocations = service.gameLocations(defaultDirectory, "Default folder");
+
+        assertEquals("我的游戏目录", zhLocations.getFirst().displayName());
+        assertEquals("我的游戏目录", enLocations.getFirst().displayName());
+    }
+
+    @Test
     void defaultsToFullVersionIsolation() throws Exception {
         assertEquals(
                 VersionIsolationMode.FULL,

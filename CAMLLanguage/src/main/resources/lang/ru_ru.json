@@ -339,6 +339,7 @@
   "launch.warning.xrandr.commands": "Arch Linux: sudo pacman -S xorg-xrandr\nDebian/Ubuntu: sudo apt install x11-xserver-utils\nFedora/RHEL: sudo dnf install xrandr",
   "launch.warning.xrandr.message": "Этот экземпляр использует LWJGL 2, но в системе не найден xrandr. Игра всё равно запустится, но может завершиться при инициализации режима отображения. Установите xrandr и перезапустите игру.",
   "launch.warning.xrandr.title": "xrandr не найден",
+  "loader.libraries.downloadFailed": "Failed to download %s installer libraries after %s retry rounds",
   "log.accessible": "Журнал выполнения",
   "log.collapse": "Свернуть",
   "log.download.installed.fabric": "[Загрузка] Сборка Fabric %s установлена (Loader %s)",

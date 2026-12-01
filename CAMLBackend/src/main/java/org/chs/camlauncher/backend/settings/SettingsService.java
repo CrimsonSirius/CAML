@@ -202,7 +202,16 @@ public final class SettingsService {
         }
 
         Map<Path, GameLocation> merged = new LinkedHashMap<>();
-        GameLocation defaultLocation = new GameLocation(localizedDefaultName, defaultPath);
+        // 默认目录的名称优先级：用户显式保存过的展示名 > 语言提供的默认名。
+        // 只有与文件夹名不同的名字才算“显式保存”：gameLocations() 自己写回的条目也带着
+        // 当时的语言名，若一并视为显式保存，切换语言后旧名字就再也换不掉了。
+        String defaultFolderName = GameLocation.defaultName(defaultPath);
+        GameLocation storedDefault = storedByPath.get(defaultPath);
+        boolean hasCustomDefaultName = storedDefault != null
+                && !storedDefault.displayName().equals(defaultFolderName);
+        GameLocation defaultLocation = hasCustomDefaultName
+                ? new GameLocation(storedDefault.displayName(), defaultPath)
+                : new GameLocation(localizedDefaultName, defaultPath);
         merged.put(defaultPath, defaultLocation);
         parsePath(properties.getProperty(GAME_DIRECTORY_KEY)).ifPresent(current -> {
             GameLocation currentLocation = storedByPath.get(current);
@@ -215,8 +224,17 @@ public final class SettingsService {
         }
 
         List<GameLocation> result = List.copyOf(merged.values());
-        if (!sameLocations(result, stored)) {
-            update(current -> writeGameLocations(current, result));
+        // 写回时不要把交给语言本地化的名字落盘，否则下次启动会沿用上一种语言的名字。
+        List<GameLocation> persisted = new ArrayList<>(result.size());
+        for (GameLocation location : result) {
+            if (!hasCustomDefaultName && location.path().equals(defaultPath)) {
+                persisted.add(new GameLocation(null, defaultPath));
+            } else {
+                persisted.add(location);
+            }
+        }
+        if (!sameLocations(persisted, stored)) {
+            update(current -> writeGameLocations(current, persisted));
         }
         return result;
     }

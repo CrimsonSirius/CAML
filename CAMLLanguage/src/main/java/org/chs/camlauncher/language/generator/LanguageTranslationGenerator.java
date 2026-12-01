@@ -93,6 +93,8 @@ public abstract class LanguageTranslationGenerator {
                 "Archive extraction limits saved.");
         translations.putIfAbsent("download.settings.archive.invalid",
                 "Enter valid limits. Total size must be at least the entry limit.");
+        translations.putIfAbsent("loader.libraries.downloadFailed",
+                "Failed to download %s installer libraries after %s retry rounds");
         translations.putIfAbsent("tasks.title", "Tasks");
         translations.putIfAbsent("tasks.subtitle", "Downloads and installations");
         translations.putIfAbsent("tasks.empty", "No tasks yet");

@@ -25,6 +25,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -314,6 +315,55 @@ class VersionManifestServiceTest {
         }
     }
 
+    /**
+     * SHA-1 必须覆盖服务器发回的原始字节。
+     *
+     * <p>历史实现先按 UTF-8 解码再重新编码求哈希：只要响应里有非法 UTF-8 序列
+     * （被替换成 U+FFFD），重编码结果就与原始字节不同，于是产生假的
+     * {@code metadata.versionJsonHashMismatch}，把所有下载源都判死。</p>
+     */
+    @Test
+    void verifiesVersionJsonHashOverRawBytes() throws Exception {
+        String manifestTemplate = """
+                {
+                  "latest": {"release": "1.21.5", "snapshot": "25w14a"},
+                  "versions": [{
+                    "id": "1.21.5",
+                    "type": "release",
+                    "url": "http://127.0.0.1:PORT/1.21.5.json",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "SHA1"
+                  }]
+                }
+                """;
+        String versionJson = """
+                {"id":"1.21.5","type":"release","mainClass":"net.minecraft.client.main.Main"}
+                """;
+        byte[] body = versionJson.getBytes(StandardCharsets.UTF_8);
+        // 把一个 ASCII 字符换成 0xFF：这是非法的 UTF-8 起始字节，解码后变成 U+FFFD，
+        // 于是“解码再编码”的字节流和原始字节流不再相同。
+        body[versionJson.indexOf("Main")] = (byte) 0xFF;
+
+        try (TestHttpServer server = new TestHttpServer()) {
+            String sha1 = HashVerifier.sha1(body);
+            server.handle("/version_manifest_v2.json", manifestTemplate
+                    .replace("PORT", Integer.toString(server.port()))
+                    .replace("SHA1", sha1));
+            server.handleBytes("/1.21.5.json", body);
+
+            VersionManifestService service = new VersionManifestService();
+            VersionManifest manifest = service.fetchManifest(
+                    server.uri("/version_manifest_v2.json"));
+
+            try {
+                service.fetchVersionJson(manifest.versions().getFirst());
+            } catch (BackendException e) {
+                assertNotEquals("metadata.versionJsonHashMismatch", e.error().code(),
+                        "非法 UTF-8 字节不应导致 hash mismatch");
+            }
+        }
+    }
+
     private static final class TestHttpServer implements AutoCloseable {
         private final HttpServer server;
         private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
@@ -329,7 +379,10 @@ class VersionManifestServiceTest {
         }
 
         private void handle(String path, String body) {
-            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            handleBytes(path, body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        private void handleBytes(String path, byte[] bytes) {
             server.createContext(path, exchange -> {
                 exchange.sendResponseHeaders(200, bytes.length);
                 try (OutputStream output = exchange.getResponseBody()) {

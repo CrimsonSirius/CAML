@@ -36,10 +36,10 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 ### 尚未实现
 
 - 微软浏览器回调登录、皮肤/披风上传和系统凭据库
-- CAMLFront 启动错误对话框、停止按钮、启动器隐藏 / 保留 / 关闭策略
+- 游戏运行中的停止按钮、启动器隐藏 / 保留 / 关闭策略
 - 崩溃分析、异常退出分类和真实 Minecraft 客户端端到端验证
-- 前端下载取消入口与内容寻址缓存
-- quick play、服务器直连、整合包与模组管理
+- 内容寻址缓存
+- quick play、服务器直连、整合包更新 / 修复 / 导出、Mod 依赖递归安装
 
 ---
 
@@ -85,11 +85,13 @@ CAML/
 │  │  │  ├─ HomeController.java       启动、日志回调和实例扫描
 │  │  │  ├─ DownloadsController.java  版本列表和实例安装
 │  │  │  ├─ SettingsController.java   设置持久化和内存监视
+│  │  │  ├─ AccountController.java    账号登录、角色切换和实例绑定
 │  │  │  └─ ControllerContext.java    后端访问、下载/设置线程和 UI 回调
 │  │  └─ view/
 │  │     ├─ MainView.java             应用壳层、顶部导航和页面宿主
 │  │     ├─ HomeView.java             主页分栏与自适应
 │  │     ├─ LaunchFormView.java       启动表单与启动交互
+│  │     ├─ LaunchErrorDialog.java    启动失败对话框（重试/关闭）
 │  │     ├─ LogPaneView.java          运行日志面板
 │  │     ├─ DownloadsView.java        下载页导航与内部页面切换
 │  │     ├─ DownloadVersionsView.java 正式版/快照版/远古版列表
@@ -97,15 +99,35 @@ CAML/
 │  │     ├─ DownloadProgressView.java 下载进度、网速与阶段列表
 │  │     ├─ DownloadTelemetry.java    下载事件聚合与网速计算
 │  │     ├─ DownloadRequest.java      下载设置提交快照
+│  │     ├─ ModSearchView.java        内容搜索页（Mod/光影/资源包/地图/整合包）
+│  │     ├─ ModDetailView.java        内容详情页（版本分组、依赖、下载）
 │  │     ├─ SettingsView.java         设置页侧边栏
 │  │     ├─ GameSettingsView.java     游戏设置分组
+│  │     ├─ JavaSettingsView.java     Java 自动/手动选择
+│  │     ├─ JavaManagementView.java   Java 扫描、添加与下载
+│  │     ├─ JvmArgumentsSettingsView.java JVM 参数编辑
 │  │     ├─ DownloadSettingsView.java 下载源与下载并发数设置
 │  │     ├─ InstancesView.java        实例页游戏位置侧栏
+│  │     ├─ InstanceListView.java     当前游戏位置的实例列表
+│  │     ├─ InstanceDetailView.java   实例详情、账号入口与内容管理入口
+│  │     ├─ InstanceAccountView.java  实例账号绑定
 │  │     ├─ VersionIsolationSettingsView.java 版本隔离单选组
-│  │     ├─ InstancePickerView.java   游戏实例二级列表
-│  │     ├─ ManageInstancesView.java  管理当前实例空二级页
+│  │     ├─ InstancePickerView.java   游戏实例二级列表（主页）
+│  │     ├─ ManageInstancesView.java  管理当前实例内容入口
+│  │     ├─ InstanceModManagementView.java 实例 Mod 启停与更新
+│  │     ├─ InstanceResourcePackManagementView.java 实例资源包启停
+│  │     ├─ ManageSavesView.java      实例存档列表
+│  │     ├─ TasksView.java            任务中心列表与详情
+│  │     ├─ AccountSettingsView.java  账号设置（离线/微软/Yggdrasil）
+│  │     ├─ AboutSettingsView.java    关于页
 │  │     ├─ LauncherSettingsView.java 外观设置与主题
 │  │     ├─ LaunchSettings.java       主页/设置页共享参数
+│  │     ├─ LaunchUiState.java        启动按钮状态
+│  │     ├─ PageLifecycle.java        页面生命周期回调
+│  │     ├─ SidebarPage.java          带侧栏页面契约
+│  │     ├─ BackNavigable.java        顶栏返回契约
+│  │     ├─ FocusSupport.java         焦点落点工具
+│  │     ├─ MinecraftVersionComparator.java 游戏版本排序
 │  │     ├─ ViewSupport.java          通用布局工具
 │  │     └─ WorkspaceLayout.java      900px 断点布局规则
 │  ├─ src/main/resources/styles/app.css
@@ -129,7 +151,12 @@ CAML/
 - `MainController` 只组合 `HomeController`、`DownloadsController` 和 `SettingsController`，具体交互按页面拆分。
 - 前后端通过 facade、DTO、事件和 `CompletableFuture` 交互。
 - 网络、磁盘、进程和认证操作不得在 JavaFX Application Thread 执行。
-
+上述硬边界由 `CAMLFront` 的 `ArchitectureBoundaryTest`（ArchUnit）逐条断言，
+不再只依赖代码评审：后端不引用 `javafx.*`、不反向依赖 `front`/`ui`；`CAMLUI` 只依赖 JavaFX；
+`CAMLLanguage` 不依赖其它模块；`CAMLFront` 不直接使用 `ProcessBuilder`。
+`CAMLFront` 不读写文件这一条有三处明确例外，都属于界面自身职责，不涉及游戏数据：
+读取 classpath 资源（窗口图标、`app.css`）、让 `CamlTheme` 加载用户在设置里选中的主题 CSS，
+以及通过 `FileChooser`/`DirectoryChooser` 把用户选择的路径交给后端。
 ---
 
 ## 技术栈
@@ -144,6 +171,7 @@ CAML/
 | Log4j | 2.26.1 |
 | TwelveMonkeys ImageIO WebP | 3.15.3 |
 | JUnit | 6.1.3 |
+| ArchUnit | 1.4.1 |
 
 ---
 
@@ -705,6 +733,7 @@ info.installedVersions();
 - [runtime 包](design/runtime.md)
 - [第三方账号登录](design/auth.md)
 - [当前实现情况](design/Implement.md)
+- [变更记录](design/change-log.md)
 
 ---
 

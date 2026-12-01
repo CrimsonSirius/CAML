@@ -201,7 +201,14 @@ final class ControllerContext {
                                     FailureMode failureMode) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
-        Future<?> running = executor.submit(() -> execute(supplier, completion));
+        Future<?> running;
+        try {
+            running = executor.submit(() -> execute(supplier, completion));
+        } catch (RejectedExecutionException e) {
+            // 应用退出时线程池已经 shutdownNow()，此时仍可能有 Platform.runLater 回调进来。
+            // 按“已取消”处理，避免把 RejectedExecutionException 抛到 JavaFX 线程上。
+            return cancelledTask();
+        }
         return newTask(operation, completion, running, onSuccess, onError, fatal, failureMode);
     }
 

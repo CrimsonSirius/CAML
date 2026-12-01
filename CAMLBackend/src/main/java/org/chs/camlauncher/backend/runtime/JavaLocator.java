@@ -28,8 +28,73 @@ public final class JavaLocator {
     private static final long INSPECT_TIMEOUT_SECONDS = 20;
     private static final String JAVA_EXECUTABLE = isWindows() ? "java.exe" : "java";
     private static final String JAVAC_EXECUTABLE = isWindows() ? "javac.exe" : "javac";
+    /**
+     * 扫描结果缓存时长。
+     *
+     * <p>一次“点击启动”会连续调用若干次 {@code findSuitable} / {@code findClosest}，
+     * 而每次 {@code discover()} 都要为 {@code PATH}、{@code .jdks}、{@code .caml/java}
+     * 里的每个 {@code java} 起一个子进程。没有缓存时，Java 较多的机器会出现数秒到十几秒
+     * 的启动延迟。默认缓存 60 秒，用户手动“重新扫描”或安装完 Java 时通过
+     * {@link #invalidate()} 立即失效。</p>
+     */
+    private static final long DEFAULT_CACHE_TTL_MILLIS = 60_000;
+
+    private final long cacheTtlMillis;
+    private volatile CachedDiscovery cache;
+    /** 实际执行扫描的次数；仅用于测试断言缓存是否生效。 */
+    private int scans;
+
+    public JavaLocator() {
+        this(DEFAULT_CACHE_TTL_MILLIS);
+    }
+
+    JavaLocator(long cacheTtlMillis) {
+        if (cacheTtlMillis < 0) {
+            throw new IllegalArgumentException("cacheTtlMillis must not be negative");
+        }
+        this.cacheTtlMillis = cacheTtlMillis;
+    }
+
+    /** 丢弃已缓存的扫描结果；设置页“重新扫描”和安装/添加 Java 后调用。 */
+    public void invalidate() {
+        cache = null;
+    }
+
+    /** 实际执行的扫描次数（测试用，用于断言缓存命中）。 */
+    synchronized int scanCount() {
+        return scans;
+    }
 
     public List<JavaRuntime> discover() {
+        List<JavaRuntime> cached = freshCache();
+        if (cached != null) {
+            return cached;
+        }
+        // 扫描会起子进程；同一时刻只允许一个线程扫描，其余线程复用其结果。
+        synchronized (this) {
+            cached = freshCache();
+            if (cached != null) {
+                return cached;
+            }
+            List<JavaRuntime> scanned = scan();
+            cache = new CachedDiscovery(scanned, System.nanoTime());
+            return scanned;
+        }
+    }
+
+    private List<JavaRuntime> freshCache() {
+        CachedDiscovery current = cache;
+        if (current == null) {
+            return null;
+        }
+        if (System.nanoTime() - current.scannedAtNanos() >= TimeUnit.MILLISECONDS.toNanos(cacheTtlMillis)) {
+            return null;
+        }
+        return current.runtimes();
+    }
+
+    private List<JavaRuntime> scan() {
+        scans++;
         Map<String, JavaRuntime> runtimes = new LinkedHashMap<>();
         for (Path candidate : candidates()) {
             inspect(candidate).ifPresent(runtime -> runtimes.putIfAbsent(
@@ -173,7 +238,13 @@ public final class JavaLocator {
                 process.destroyForcibly();
                 return Optional.empty();
             }
+            // 读线程可能因为进程被安全软件挂住等原因仍未退出；此时 buffer 还在被并发写入，
+            // ByteArrayOutputStream 并非线程安全，读它会拿到半截内容甚至破坏内部计数。
+            // 宁可按“没有输出”处理，交给 release 文件兜底。
             reader.join(TimeUnit.SECONDS.toMillis(INSPECT_TIMEOUT_SECONDS));
+            if (reader.isAlive()) {
+                return Optional.empty();
+            }
             if (process.exitValue() != 0) {
                 return Optional.empty();
             }
@@ -387,5 +458,8 @@ public final class JavaLocator {
         } catch (IOException e) {
             return path.toAbsolutePath().normalize().toString();
         }
+    }
+
+    private record CachedDiscovery(List<JavaRuntime> runtimes, long scannedAtNanos) {
     }
 }

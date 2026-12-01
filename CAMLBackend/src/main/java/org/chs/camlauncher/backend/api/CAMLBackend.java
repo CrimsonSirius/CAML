@@ -20,9 +20,6 @@ import org.chs.camlauncher.backend.launch.GameLaunchService;
 import org.chs.camlauncher.backend.launch.LaunchCompatibilityService;
 import org.chs.camlauncher.backend.launch.LaunchPlanner;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
-import org.chs.camlauncher.backend.launch.command.GameArgumentsBuilder;
-import org.chs.camlauncher.backend.launch.command.JvmArgumentsBuilder;
-import org.chs.camlauncher.backend.launch.command.LaunchCommandBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
@@ -47,6 +44,7 @@ import org.chs.camlauncher.backend.runtime.JavaDownloadService;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.ManagedJavaRepository;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.DeviceInfoService;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.ProjectDependencyService;
@@ -79,98 +77,199 @@ public final class CAMLBackend implements AutoCloseable {
 
     public CAMLBackend(BackendConfig config) {
         this.config = Objects.requireNonNull(config, "config");
-        JsonService json = new JsonService();
-        MetadataService metadata = new MetadataService();
-        LaunchCompatibilityService launchCompatibilityService = new LaunchCompatibilityService(metadata);
-        JavaLocator javaLocator = new JavaLocator();
-        ManagedJavaRepository managedJavaRepository = new ManagedJavaRepository(
-                config.dataDirectory(), javaLocator);
+
+        Core core = createCore(config);
+        DownloadCore downloadCore = createDownloadCore(config, core);
+        LoaderStack loaders = createLoaders(config, core, downloadCore);
+        LaunchStack launchStack = createLaunchStack(config, core, downloadCore);
+        AccountStack accountStack = createAccounts(config, core);
+
+        latestLogService = new LatestLogService(
+                config.dataDirectory().resolve("logs").resolve("latest.log"));
+
+        settings = new BackendSettings(
+                core.themeService(), core.settingsService(), core.languageService(),
+                core.systemMemoryService(), core.systemInfo(), core.deviceInfo(),
+                core.projectDependencies());
+        java = new BackendJava(
+                core.javaLocator(), downloadCore.managedJavaRepository(),
+                downloadCore.javaDownloadService(), core.settingsService(),
+                launchStack.gameLaunchService());
+        accounts = new BackendAccounts(
+                accountStack.accountService(), accountStack.authlibInjectorService(),
+                core.settingsService());
+        downloads = new BackendDownloads(
+                config.dataDirectory(), core.settingsService(),
+                downloadCore.versionManifestService(), downloadCore.downloadPlanner(),
+                downloadCore.assetDownloadPlanner(), downloadCore.modService(),
+                loaders.modpackInstaller(), downloadCore.modIconService(),
+                downloadCore.versionInstaller(), loaders.fabricService(),
+                loaders.fabricInstaller(), loaders.forgeService(), loaders.neoForgeService(),
+                loaders.quiltService(), loaders.quiltInstaller(), loaders.optiFineService(),
+                loaders.optiFineInstaller(), loaders.externalLoaderInstaller());
+        instances = new BackendInstances(
+                core.settingsService(), core.metadata(), downloadCore.modService());
+        launch = new BackendLaunch(
+                launchStack.gameLaunchService(), accountStack.accountService(),
+                downloadCore.versionInstaller(), launchStack.launchCompatibilityService(),
+                launchStack.launchPlanner(), core.settingsService(), settings,
+                config.dataDirectory());
+    }
+
+    /** 共享基础设施单例：由域工厂按需取用，避免重复构造（如 FileDownloader 双实例会带来双份线程池）。 */
+    private record Core(
+            JsonService json,
+            MetadataService metadata,
+            JavaLocator javaLocator,
+            FileDownloader fileDownloader,
+            SettingsService settingsService,
+            LanguageService languageService,
+            ThemeService themeService,
+            SystemMemoryService systemMemoryService,
+            SystemInfo systemInfo,
+            DeviceInfo deviceInfo,
+            List<ProjectDependency> projectDependencies
+    ) {
+    }
+
+    /** 下载与内容基础栈：版本安装、下载计划、Mod/图标与 Java 托管仓库。 */
+    private record DownloadCore(
+            VersionManifestService versionManifestService,
+            DownloadPlanner downloadPlanner,
+            AssetDownloadPlanner assetDownloadPlanner,
+            ManagedJavaRepository managedJavaRepository,
+            JavaDownloadService javaDownloadService,
+            CurseForgeClient curseForgeClient,
+            ModService modService,
+            ModIconService modIconService,
+            VersionInstaller versionInstaller
+    ) {
+    }
+
+    /** 加载器安装栈：Fabric/Quilt/Forge/NeoForge/OptiFine 与整合包。 */
+    private record LoaderStack(
+            FabricService fabricService,
+            FabricInstaller fabricInstaller,
+            ForgeService forgeService,
+            NeoForgeService neoForgeService,
+            QuiltService quiltService,
+            QuiltInstaller quiltInstaller,
+            OptiFineService optiFineService,
+            ExternalLoaderInstaller externalLoaderInstaller,
+            ModpackInstaller modpackInstaller,
+            OptiFineInstaller optiFineInstaller
+    ) {
+    }
+
+    /** 启动栈：启动计划、兼容修复与游戏启动服务。 */
+    private record LaunchStack(
+            LaunchCompatibilityService launchCompatibilityService,
+            LaunchPlanner launchPlanner,
+            GameLaunchService gameLaunchService
+    ) {
+    }
+
+    /** 账号栈：账号服务与 authlib-injector。 */
+    private record AccountStack(
+            AccountService accountService,
+            AuthlibInjectorService authlibInjectorService
+    ) {
+    }
+
+    private static Core createCore(BackendConfig config) {
+        SettingsService settingsService = new SettingsService(config.dataDirectory());
+        return new Core(
+                new JsonService(),
+                new MetadataService(),
+                new JavaLocator(),
+                new FileDownloader(),
+                settingsService,
+                new LanguageService(config.dataDirectory(), settingsService),
+                new ThemeService(config.dataDirectory()),
+                new SystemMemoryService(),
+                new SystemInfoService().read(),
+                new DeviceInfoService().read(),
+                new ProjectDependencyService().dependencies()
+        );
+    }
+
+    private static DownloadCore createDownloadCore(BackendConfig config, Core core) {
         VersionManifestService versionManifestService = new VersionManifestService();
         DownloadPlanner downloadPlanner = new DownloadPlanner();
         AssetDownloadPlanner assetDownloadPlanner = new AssetDownloadPlanner();
-        FileDownloader fileDownloader = new FileDownloader();
-        JavaDownloadService javaDownloadService = new JavaDownloadService(
-                managedJavaRepository, fileDownloader);
+        ManagedJavaRepository managedJavaRepository =
+                new ManagedJavaRepository(config.dataDirectory(), core.javaLocator());
+        JavaDownloadService javaDownloadService =
+                new JavaDownloadService(managedJavaRepository, core.fileDownloader());
         CurseForgeClient curseForgeClient = new CurseForgeClient();
         ModService modService = new ModService(
-                new ModrinthClient(), curseForgeClient, fileDownloader);
+                new ModrinthClient(), curseForgeClient, core.fileDownloader());
         ModIconService modIconService = new ModIconService(config.dataDirectory());
         VersionInstaller versionInstaller = new VersionInstaller(
-                metadata, versionManifestService, downloadPlanner,
-                assetDownloadPlanner, fileDownloader);
+                core.metadata(), versionManifestService, downloadPlanner,
+                assetDownloadPlanner, core.fileDownloader());
+        return new DownloadCore(
+                versionManifestService, downloadPlanner, assetDownloadPlanner,
+                managedJavaRepository, javaDownloadService, curseForgeClient,
+                modService, modIconService, versionInstaller);
+    }
+
+    private static LoaderStack createLoaders(
+            BackendConfig config, Core core, DownloadCore downloadCore) {
         FabricService fabricService = new FabricService();
         FabricInstaller fabricInstaller = new FabricInstaller(
-                versionInstaller, fabricService, fileDownloader,
-                VersionManifestService.DEFAULT_MANIFEST_URI,
-                manifestCache());
+                downloadCore.versionInstaller(), fabricService, core.fileDownloader(),
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
         ForgeService forgeService = new ForgeService();
         NeoForgeService neoForgeService = new NeoForgeService();
         QuiltService quiltService = new QuiltService();
         QuiltInstaller quiltInstaller = new QuiltInstaller(
-                versionInstaller, quiltService, fileDownloader,
-                VersionManifestService.DEFAULT_MANIFEST_URI,
-                manifestCache());
+                downloadCore.versionInstaller(), quiltService, core.fileDownloader(),
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
         OptiFineService optiFineService = new OptiFineService();
         ExternalLoaderInstaller externalLoaderInstaller = new ExternalLoaderInstaller(
-                versionInstaller, javaLocator, fileDownloader, metadata,
-                VersionManifestService.DEFAULT_MANIFEST_URI,
-                manifestCache());
+                downloadCore.versionInstaller(), core.javaLocator(), core.fileDownloader(),
+                core.metadata(), VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
         ModpackInstaller modpackInstaller = new ModpackInstaller(
-                versionInstaller, fabricInstaller, quiltInstaller, externalLoaderInstaller,
-                fileDownloader, curseForgeClient,
-                VersionManifestService.DEFAULT_MANIFEST_URI,
-                manifestCache());
+                downloadCore.versionInstaller(), fabricInstaller, quiltInstaller,
+                externalLoaderInstaller, core.fileDownloader(), downloadCore.curseForgeClient(),
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
         OptiFineInstaller optiFineInstaller = new OptiFineInstaller(
-                versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
-                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(), optiFineService);
+                downloadCore.versionInstaller(), externalLoaderInstaller, core.javaLocator(),
+                core.fileDownloader(), VersionManifestService.DEFAULT_MANIFEST_URI,
+                manifestCache(config), optiFineService);
+        return new LoaderStack(
+                fabricService, fabricInstaller, forgeService, neoForgeService,
+                quiltService, quiltInstaller, optiFineService, externalLoaderInstaller,
+                modpackInstaller, optiFineInstaller);
+    }
+
+    private static LaunchStack createLaunchStack(
+            BackendConfig config, Core core, DownloadCore downloadCore) {
+        LaunchCompatibilityService launchCompatibilityService =
+                new LaunchCompatibilityService(core.metadata());
         LaunchPlanner launchPlanner = new LaunchPlanner();
         ClasspathBuilder classpathBuilder = new ClasspathBuilder();
-        JvmArgumentsBuilder jvmArgumentsBuilder = new JvmArgumentsBuilder();
-        GameArgumentsBuilder gameArgumentsBuilder = new GameArgumentsBuilder();
         NativeExtractor nativeExtractor = new NativeExtractor();
         VirtualAssetInstaller virtualAssetInstaller = new VirtualAssetInstaller();
-        LaunchCommandBuilder launchCommandBuilder = new LaunchCommandBuilder();
         ProcessLauncher processLauncher = new ProcessLauncher();
-        ThemeService themeService = new ThemeService(config.dataDirectory());
-        SettingsService settingsService = new SettingsService(config.dataDirectory());
-        LanguageService languageService = new LanguageService(config.dataDirectory(), settingsService);
-        SystemMemoryService systemMemoryService = new SystemMemoryService();
-        SystemInfo systemInfo = new SystemInfoService().read();
-        var deviceInfo = new DeviceInfoService().read();
-        List<ProjectDependency> projectDependencies = new ProjectDependencyService().dependencies();
-        latestLogService = new LatestLogService(
-                config.dataDirectory().resolve("logs").resolve("latest.log"));
         GameLaunchService gameLaunchService = new GameLaunchService(
-                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(), versionInstaller,
-                javaLocator, launchPlanner, classpathBuilder, nativeExtractor,
-                virtualAssetInstaller, processLauncher);
-        AccountStore accountStore = new AccountStore(config.dataDirectory(), json);
-        AuthServerService authServerService = new AuthServerService(
-                new AuthServerStore(config.dataDirectory(), json));
-        AuthlibInjectorService authlibInjectorService = new AuthlibInjectorService(
-                config.dataDirectory(), fileDownloader);
-        AccountService accountService = new AccountService(
-                accountStore, authServerService, authlibInjectorService, settingsService);
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config),
+                downloadCore.versionInstaller(), core.javaLocator(), launchPlanner,
+                classpathBuilder, nativeExtractor, virtualAssetInstaller, processLauncher);
+        return new LaunchStack(
+                launchCompatibilityService, launchPlanner, gameLaunchService);
+    }
 
-        settings = new BackendSettings(
-                themeService, settingsService, languageService, systemMemoryService,
-                systemInfo, deviceInfo, projectDependencies);
-        java = new BackendJava(
-                javaLocator, managedJavaRepository, javaDownloadService,
-                settingsService, gameLaunchService);
-        accounts = new BackendAccounts(
-                accountService, authlibInjectorService, settingsService);
-        downloads = new BackendDownloads(
-                config.dataDirectory(), settingsService, versionManifestService,
-                downloadPlanner, assetDownloadPlanner, modService, modpackInstaller,
-                modIconService, versionInstaller, fabricService, fabricInstaller,
-                forgeService, neoForgeService, quiltService, quiltInstaller,
-                optiFineService, optiFineInstaller, externalLoaderInstaller);
-        instances = new BackendInstances(settingsService, metadata, modService);
-        launch = new BackendLaunch(
-                gameLaunchService, accountService, versionInstaller,
-                launchCompatibilityService, launchPlanner, settingsService,
-                settings, config.dataDirectory());
+    private static AccountStack createAccounts(BackendConfig config, Core core) {
+        AccountStore accountStore = new AccountStore(config.dataDirectory(), core.json());
+        AuthServerService authServerService = new AuthServerService(
+                new AuthServerStore(config.dataDirectory(), core.json()));
+        AuthlibInjectorService authlibInjectorService = new AuthlibInjectorService(
+                config.dataDirectory(), core.fileDownloader());
+        AccountService accountService = new AccountService(
+                accountStore, authServerService, authlibInjectorService, core.settingsService());
+        return new AccountStack(accountService, authlibInjectorService);
     }
 
     public void start() {
@@ -248,7 +347,7 @@ public final class CAMLBackend implements AutoCloseable {
         closeInstanceLock();
     }
 
-    private java.nio.file.Path manifestCache() {
+    private static java.nio.file.Path manifestCache(BackendConfig config) {
         return config.dataDirectory().resolve("cache").resolve("version_manifest_v2.json");
     }
 

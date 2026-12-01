@@ -698,6 +698,55 @@ class ModServiceTest {
         }
     }
 
+    @Test
+    void mergedSearchKeepsPageSizeAndPagingOffsets() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        // Modrinth 返回 10 条，CurseForge 返回 10 条，双来源合并后必须裁剪到 pageSize。
+        server.createContext("/v2/search", exchange -> {
+            StringBuilder hits = new StringBuilder();
+            for (int i = 0; i < 10; i++) {
+                if (i > 0) {
+                    hits.append(',');
+                }
+                hits.append("""
+                        {"project_id":"modrinth-%d","slug":"modrinth-%d","author":"a",
+                        "title":"Modrinth %d","description":"","categories":["fabric"],
+                        "versions":["1.20.1"],"downloads":%d,"date_modified":"2026-01-01T00:00:00Z"}
+                        """.formatted(i, i, i, 1000 - i));
+            }
+            respond(exchange, "{\"hits\":[" + hits + "],\"offset\":0,\"limit\":20,\"total_hits\":10}");
+        });
+        server.createContext("/v1/mods/search", exchange -> {
+            StringBuilder data = new StringBuilder();
+            for (int i = 0; i < 10; i++) {
+                if (i > 0) {
+                    data.append(',');
+                }
+                data.append("""
+                        {"id":%d,"name":"Curse %d","slug":"curse-%d","summary":"",
+                        "downloadCount":%d,"dateModified":"2026-01-01T00:00:00Z",
+                        "links":{},"authors":[],"categories":[],"latestFilesIndexes":[]}
+                        """.formatted(500 + i, i, i, 500 - i));
+            }
+            respond(exchange, "{\"data\":[" + data
+                    + "],\"pagination\":{\"index\":0,\"pageSize\":20,\"resultCount\":10,\"totalCount\":10}}");
+        });
+        server.start();
+
+        try {
+            String base = serverRoot(server);
+            ModService service = service(base + "v2/", base + "v1/", "test-key");
+            ModSearchPage page = service.search(new ModSearchQuery(
+                    "", null, "1.20.1", null, 0, 8));
+
+            assertEquals(8, page.items().size(), "合并结果必须裁剪到请求的 pageSize");
+            assertEquals(8, page.pageSize(), "返回的 pageSize 必须与请求一致，前端据此计算 offset");
+            assertTrue(page.hasNext());
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private ModService service(String modrinthBase, String curseBase, String curseKey) {
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)

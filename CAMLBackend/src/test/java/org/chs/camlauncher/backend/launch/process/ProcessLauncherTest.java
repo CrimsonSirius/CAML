@@ -74,6 +74,31 @@ class ProcessLauncherTest {
         );
     }
 
+    @Test
+    void stripsSeparateAndInlineClasspathOptions() {
+        List<String> stripped = ProcessLauncher.withoutClasspathOptions(List.of(
+                "-Xmx2G",
+                "-cp", "a.jar:b.jar",
+                "-classpath", "c.jar",
+                "-cp=d.jar",
+                "--class-path=e.jar",
+                "-Dfoo=bar"
+        ));
+
+        assertEquals(List.of("-Xmx2G", "-Dfoo=bar"), stripped,
+                "回退到 manifest jar 时必须移除所有形式的原 classpath");
+    }
+
+    @Test
+    void keepsArgumentsThatOnlyLookLikeClasspathOptions() {
+        List<String> stripped = ProcessLauncher.withoutClasspathOptions(List.of(
+                "-cpfoo",
+                "-classpathx",
+                "-Djava.class.path=ignored"));
+
+        assertEquals(List.of("-cpfoo", "-classpathx", "-Djava.class.path=ignored"), stripped);
+    }
+
     private LaunchPlan plan(Path javaExecutable) {
         VersionInfo manifest = new VersionInfo(
                 "1.20.1", "release", null, FakeMain.class.getName(), "5", null, null, null,

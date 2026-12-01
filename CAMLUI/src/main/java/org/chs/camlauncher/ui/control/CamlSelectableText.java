@@ -53,7 +53,9 @@ public final class CamlSelectableText extends StackPane {
         selectionBackground.setManaged(false);
         selectionBackground.setMouseTransparent(true);
         selectionClip.setManaged(false);
-        selectionClip.setFill(Color.BLACK);
+        // clip 的填充颜色不会显示出来，但 CAMLUI 约定“不内置任何固定配色”，
+        // 因此这里使用透明而不是 Color.BLACK，避免出现唯一的硬编码颜色。
+        selectionClip.setFill(Color.TRANSPARENT);
         selectedTextNode.setClip(selectionClip);
 
         Group content = new Group(selectionBackground, textNode, selectedTextNode);
