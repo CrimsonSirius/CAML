@@ -76,7 +76,29 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 `CAMLBackend` 只保留组合和生命周期，领域调用通过 `settings()`、`java()`、
 `accounts()`、`downloads()`、`instances()`、`launch()` 进入对应 facade。
 
-`close()` 关闭日志写入器；前端 `CAMLApplication.stop()` 还会先提交窗口/设置、释放页面、关闭控制器线程池。
+#### 4.1 组合根装配（Core + 域工厂）
+
+构造器不再顺序 `new` 全部服务，而是拆成“共享记录 + 域工厂”，避免手写装配过长导致
+“看起来接上了、其实没接”的重复实例：
+
+- `createCore(config)` → `Core`：`JsonService`、`MetadataService`、`JavaLocator`、
+  `FileDownloader`、`SettingsService`、`LanguageService`、`ThemeService`、内存/系统/设备信息。
+  这些是**全程共享的单例**，重复构造会出错（例如 `FileDownloader` 双实例会带来双份线程池）。
+- `createDownloadCore(config, core)` → `DownloadCore`：版本清单、下载计划、`ModService`、
+  图标、托管 Java 与 `VersionInstaller`。
+- `createLoaders(config, core, downloadCore)` → `LoaderStack`：Fabric/Quilt/Forge/NeoForge/
+  OptiFine 服务与安装器、`ExternalLoaderInstaller`、`ModpackInstaller`。
+- `createLaunchStack(config, core, downloadCore)` → `LaunchStack`：兼容修复、启动计划、
+  `GameLaunchService`。
+- `createAccounts(config, core)` → `AccountStack`：`AccountService` 与 `AuthlibInjectorService`。
+
+域工厂只接收上游记录作为参数，从编译期约束“共享单例只能来自上游”，防止重复实例化。
+构造器本身只负责按顺序调用这些工厂并组装六个 facade。
+
+> **已知死代码标记（暂保留，未清理）**：`createLaunchStack` 中的
+> `JvmArgumentsBuilder`、`GameArgumentsBuilder`、`LaunchCommandBuilder` 三个局部变量当前
+> **未被使用**——`ProcessLauncher` 会在内部自行构造等价实例。它们不是编译错误，因此暂时
+> 保留并加注释标记；待确认无等价需求后可在独立改动中删除，并同步移除对应 import。
 
 ## 5. 数据目录
 
