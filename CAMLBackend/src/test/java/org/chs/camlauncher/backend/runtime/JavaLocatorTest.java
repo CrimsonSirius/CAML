@@ -46,6 +46,26 @@ class JavaLocatorTest {
     }
 
     @Test
+    void disabledJavaIsMarkedInSettingsButExcludedFromAutomaticDiscovery() {
+        Path home = Path.of(System.getProperty("java.home"));
+        Path executable = home.resolve("bin").resolve(javaExecutableName()).toAbsolutePath().normalize();
+        JavaLocator locator = new JavaLocator();
+        Path realExecutable = locator.inspect(executable).orElseThrow().executable();
+
+        JavaCandidate disabled = locator.discoverCandidates(
+                        List.of(realExecutable), List.of(realExecutable), realExecutable)
+                .stream()
+                .filter(JavaCandidate::manual)
+                .findFirst()
+                .orElseThrow();
+        assertTrue(disabled.disabled());
+
+        locator.setDisabledPaths(List.of(realExecutable));
+        assertFalse(locator.discover().stream()
+                .anyMatch(item -> item.executable().toAbsolutePath().normalize().equals(realExecutable)));
+    }
+
+    @Test
     void scansNestedManagedJavaRepository() throws Exception {
         Path repository = tempDirectory.resolve("java");
         Path executable = repository.resolve("linux-x86_64/zulu-8-jdk/bin").resolve(javaExecutableName());

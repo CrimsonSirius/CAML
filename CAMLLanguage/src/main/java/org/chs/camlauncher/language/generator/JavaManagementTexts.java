@@ -15,6 +15,9 @@ final class JavaManagementTexts {
         put(t, "settings.javaManagement.openFolder", "Open containing folder");
         put(t, "settings.javaManagement.openFolder.opening", "Opening folder...");
         put(t, "settings.javaManagement.openFolder.failed", "Failed to open Java folder: %s");
+        put(t, "settings.javaManagement.disable", "Disable");
+        put(t, "settings.javaManagement.enable", "Enable");
+        put(t, "settings.javaManagement.toggleFailed", "Failed to update Java state: %s");
         put(t, "settings.javaManagement.download", "Download Java");
         put(t, "settings.javaManagement.distribution", "Distribution");
         put(t, "settings.javaManagement.packageType", "Package type");
@@ -33,6 +36,7 @@ final class JavaManagementTexts {
                         + "(such as apt, dnf, or pacman). "
                         + "CAML-managed Java is not recommended.");
         put(t, "operation.openJavaFolder", "Open Java folder");
+        put(t, "operation.setJavaDisabled", "Update Java disabled state");
         put(t, "operation.fetchJavaDownloadList", "Fetch Java download list: %s");
         put(t, "operation.downloadJava", "Download and install Java %s");
         put(t, "common.close", "Close");

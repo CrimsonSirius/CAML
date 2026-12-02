@@ -322,6 +322,7 @@ public final class RealClientSmokeMain {
     private static void selectJava(BackendJava javaApi, int major) throws IOException {
         JavaCandidate candidate = javaApi.listJavaCandidates().stream()
                 .filter(JavaCandidate::available)
+                .filter(item -> !item.disabled())
                 .filter(item -> item.majorVersion() == major)
                 .findFirst()
                 .orElseThrow(() -> new IOException("找不到 Java " + major

@@ -460,7 +460,18 @@ final class JavaManagementView extends VBox implements PageLifecycle {
         installPressAnimation(openFolder);
         openFolder.setOnAction(event -> openFolder(candidate, openFolder));
 
-        HBox header = new HBox(badge, info, openFolder);
+        CamlButton disable = CamlButton.outlined(UiText.tr(candidate.disabled()
+                ? "settings.javaManagement.enable"
+                : "settings.javaManagement.disable"));
+        disable.getStyleClass().add("app-java-disable-button");
+        if (candidate.disabled()) {
+            disable.getStyleClass().add("app-java-disable-button-active");
+        }
+        disable.setMinWidth(Region.USE_PREF_SIZE);
+        disable.setAccessibleText(disable.getText());
+        disable.setOnAction(event -> toggleJavaDisabled(candidate, disable));
+
+        HBox header = new HBox(badge, info, disable, openFolder);
         header.setAlignment(Pos.CENTER_LEFT);
         header.getStyleClass().add("app-java-management-row");
         header.setMaxWidth(Double.MAX_VALUE);
@@ -472,6 +483,35 @@ final class JavaManagementView extends VBox implements PageLifecycle {
         }
         card.setMaxWidth(Double.MAX_VALUE);
         return card;
+    }
+
+    private void toggleJavaDisabled(JavaCandidate candidate, CamlButton button) {
+        boolean target = !candidate.disabled();
+        button.setDisable(true);
+        controller.setJavaDisabled(candidate.executable(), target, () -> {
+            if (disposed) {
+                return;
+            }
+            int index = candidates.indexOf(candidate);
+            if (index >= 0) {
+                candidates.set(index, candidate.withDisabled(target));
+            }
+            if (target && samePath(launchSettings.selectedJavaPath(), candidate.executable())) {
+                launchSettings.setJavaSelectionMode(JavaSelectionMode.AUTO);
+                launchSettings.setSelectedJavaPath(null);
+            }
+            sortCandidates(candidates);
+            rebuildList();
+            onCandidatesChanged.accept(List.copyOf(candidates));
+        }, message -> {
+            if (disposed) {
+                return;
+            }
+            button.setDisable(false);
+            statusLabel.setText(UiText.tr("settings.javaManagement.toggleFailed", message));
+            statusLabel.getStyleClass().remove("field-hint");
+            statusLabel.getStyleClass().add("field-hint-error");
+        });
     }
 
     private void openFolder(JavaCandidate candidate, CamlButton button) {

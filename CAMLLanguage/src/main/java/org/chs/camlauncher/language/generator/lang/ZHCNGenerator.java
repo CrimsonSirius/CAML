@@ -318,6 +318,9 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.javaManagement.openFolder", "打开所在文件夹");
         t.put("settings.javaManagement.openFolder.opening", "正在打开文件夹...");
         t.put("settings.javaManagement.openFolder.failed", "打开 Java 文件夹失败：%s");
+        t.put("settings.javaManagement.disable", "禁用");
+        t.put("settings.javaManagement.enable", "启用");
+        t.put("settings.javaManagement.toggleFailed", "更新 Java 状态失败：%s");
         t.put("settings.javaManagement.download", "下载 Java");
         t.put("settings.javaManagement.distribution", "发行版");
         t.put("settings.javaManagement.packageType", "包类型");
@@ -335,6 +338,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
                 "Linux 上建议使用发行版包管理器（如 apt、dnf 或 pacman）安装 JDK 或 JRE，"
                         + "不建议使用 CAML 托管 Java。");
         t.put("operation.openJavaFolder", "打开 Java 文件夹");
+        t.put("operation.setJavaDisabled", "更新 Java 禁用状态");
         t.put("operation.fetchJavaDownloadList", "获取 Java 下载列表：%s");
         t.put("operation.downloadJava", "下载并安装 Java %s");
         t.put("common.close", "关闭");

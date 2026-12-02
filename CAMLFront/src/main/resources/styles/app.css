@@ -821,6 +821,20 @@
     -fx-stroke: -caml-accent-text;
 }
 
+.app-java-disable-button {
+    -fx-background-color: transparent;
+    -fx-border-color: -caml-danger;
+    -fx-border-width: 1;
+    -fx-text-fill: -caml-danger;
+    -fx-background-radius: 0.5em;
+    -fx-border-radius: 0.5em;
+}
+
+.app-java-disable-button-active {
+    -fx-background-color: -caml-danger;
+    -fx-text-fill: -caml-on-danger-strong;
+}
+
 .app-instance-picker {
     -fx-background-color: -caml-surface;
     -fx-padding: 2em 2.5em;

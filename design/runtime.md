@@ -33,7 +33,7 @@ JavaVersionAdvisor ──> JavaLocator.discover
 - `bits`；
 - `jdk`：同目录存在 `javac` 时为 JDK，否则视为 JRE。
 
-`JavaCandidate` 是设置页展示项，额外包含 `manual` 和 `available`。不可用的手动路径也会保留为候选，便于用户发现和修复。
+`JavaCandidate` 是设置页展示项，额外包含 `manual`、`available` 和 `disabled`。不可用或已禁用的路径仍保留为候选，便于用户发现、修复或重新启用；禁用项不会参与自动启动选择。
 
 ## 3. Java 要求
 
@@ -113,7 +113,7 @@ Windows 启动时，如果同目录存在 `javaw.exe`，优先使用 `javaw.exe`
 3. 当前选中的路径即使无效也保留，标记 `available=false`；
 4. 排序：可用优先、主版本降序、路径稳定排序。
 
-设置页的“重新扫描”只刷新扫描结果，不丢弃手动项；Java 管理页提供“重新扫描 / 添加 Java / 下载 Java”。
+设置页的“重新扫描”只刷新扫描结果，不丢弃手动项；Java 管理页提供“重新扫描 / 添加 Java / 下载 Java”，并可禁用或重新启用扫描到的 Java。
 
 ## 7. 托管 Java 仓库
 

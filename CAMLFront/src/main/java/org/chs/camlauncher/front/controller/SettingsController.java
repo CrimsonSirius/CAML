@@ -106,6 +106,16 @@ public final class SettingsController {
                 () -> context.java().addManualJavaPath(executable), onAdded, onError);
     }
 
+    public AsyncTaskHandle<Void> setJavaDisabled(
+            Path executable, boolean disabled, Runnable onDone, Consumer<String> onError) {
+        return context.runJava(UiText.tr("operation.setJavaDisabled"),
+                () -> {
+                    context.java().setJavaDisabled(executable, disabled);
+                    return null;
+                },
+                result -> onDone.run(), onError);
+    }
+
     public List<JavaDistributionOption> javaDownloadDistributions() {
         return context.java().javaDownloadDistributions();
     }
