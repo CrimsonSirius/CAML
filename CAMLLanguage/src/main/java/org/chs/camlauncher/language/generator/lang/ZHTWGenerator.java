@@ -124,6 +124,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("launch.warning.java.message", "此遊戲需要 Java %s，目前選擇的是 Java %s。強制啟動可能導致遊戲崩潰。");
         t.put("launch.warning.java.stop", "停止");
         t.put("launch.warning.java.force", "強制啟動");
+        t.put("launch.warning.java.forceInstall", "強制安裝");
         t.put("launch.javaAdvice.minimum", "建議使用 Java %s 或更新版本。");
         t.put("launch.javaAdvice.maximum", "建議使用 Java %s 或更舊版本。");
         t.put("launch.javaAdvice.modded", "此版本的 Forge/NeoForge 通常建議使用 Java %s。");

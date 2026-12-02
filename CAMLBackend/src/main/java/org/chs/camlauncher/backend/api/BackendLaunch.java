@@ -184,4 +184,9 @@ public final class BackendLaunch {
         );
         return gameLaunchService.inspectJava(installed);
     }
+
+    public JavaCompatibilityCheck inspectJavaForLoaderInstall(String gameVersion, boolean forgeLike)
+            throws IOException {
+        return gameLaunchService.inspectJavaForLoaderInstall(gameVersion, forgeLike);
+    }
 }

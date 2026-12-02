@@ -68,6 +68,15 @@ class JavaVersionAdvisorTest {
         assertTrue(JavaVersionAdvisor.evaluate(manifest, assessment, java(8)).isEmpty());
     }
 
+    @Test
+    void installAssessmentUsesGameVersionAndLoaderWithoutManifestJson() {
+        JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess("1.20.1", true);
+
+        assertEquals(17, assessment.recommendedMajorVersion());
+        assertTrue(JavaVersionAdvisor.evaluate(assessment, java(25)).stream()
+                .anyMatch(advice -> advice.code().equals("launch.javaAdvice.modded")));
+    }
+
     private static VersionInfo manifest(String id, String jar, String mainClass,
                                         JavaVersion javaVersion, List<Library> libraries) {
         return new VersionInfo(

@@ -46,6 +46,7 @@ public abstract class LanguageTranslationGenerator {
                 "This game requires Java %s, but Java %s is selected. Force launching may fail.");
         translations.putIfAbsent("launch.warning.java.stop", "Stop");
         translations.putIfAbsent("launch.warning.java.force", "Force launch");
+        translations.putIfAbsent("launch.warning.java.forceInstall", "Force install");
         translations.putIfAbsent("launch.javaAdvice.minimum",
                 "Recommended: use Java %s or newer.");
         translations.putIfAbsent("launch.javaAdvice.maximum",

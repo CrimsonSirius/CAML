@@ -339,6 +339,7 @@
   "launch.permissionDenied": "Java の実行またはゲームディレクトリへのアクセスが許可されていません。ファイルの権限を確認してください。",
   "launch.processStartFailed": "ゲームプロセスの開始に失敗しました。詳細はログを確認してください。",
   "launch.warning.java.force": "強制起動",
+  "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "このゲームには Java %s が必要ですが、Java %s が選択されています。強制起動すると失敗する可能性があります。",
   "launch.warning.java.stop": "中止",
   "launch.warning.java.title": "Java のバージョンが互換でない可能性があります",

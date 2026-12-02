@@ -28,6 +28,7 @@ import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
 import org.chs.camlauncher.backend.mod.model.ModSearchPage;
 import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
 import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.task.DownloadTask;
 
@@ -416,6 +417,16 @@ public final class DownloadsController {
                 () -> context.downloads().installForgeVersion(gameVersion, instanceId, version,
                         gameDirectory, listener, token),
                 onSuccess, onError);
+    }
+
+    public AsyncTaskHandle<JavaCompatibilityCheck> inspectJavaForInstall(
+            String gameVersion,
+            boolean forgeLike,
+            Consumer<JavaCompatibilityCheck> onLoaded,
+            Consumer<String> onError) {
+        return context.runCheck(UiText.tr("settings.game.java.checking"),
+                () -> context.launch().inspectJavaForLoaderInstall(gameVersion, forgeLike),
+                onLoaded, onError);
     }
 
     public AsyncTaskHandle<InstalledVersion> downloadNeoForgeVersion(

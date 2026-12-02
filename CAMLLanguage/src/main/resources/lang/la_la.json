@@ -339,6 +339,7 @@
   "launch.permissionDenied": "Licentia negata ad Java exsequendum vel ad directorium ludi accedendum. Licentias fasciculorum inspice.",
   "launch.processStartFailed": "Processus ludi incipere non potuit. Commentarium inspice.",
   "launch.warning.java.force": "Nihilo minus incipere",
+  "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Hic ludus Java %s postulat, sed Java %s selecta est. Iniectus coactus deficere potest.",
   "launch.warning.java.stop": "Desistere",
   "launch.warning.java.title": "Versio Java fortasse non congruit",

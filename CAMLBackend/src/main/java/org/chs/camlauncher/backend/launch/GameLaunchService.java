@@ -216,9 +216,22 @@ public final class GameLaunchService {
 
     public JavaCompatibilityCheck inspectJava(InstalledVersion installed) throws LaunchException {
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
-        JavaRuntime runtime = resolveJava(installed, assessment);
+        return inspectJava(JavaRequirement.from(installed.manifest()), assessment);
+    }
+
+    public JavaCompatibilityCheck inspectJavaForLoaderInstall(String gameVersion, boolean forgeLike)
+            throws LaunchException {
+        JavaVersionAdvisor.Assessment assessment =
+                JavaVersionAdvisor.assess(gameVersion, forgeLike);
+        return inspectJava(JavaVersionAdvisor.requirementFor(assessment), assessment);
+    }
+
+    private JavaCompatibilityCheck inspectJava(JavaRequirement requirement,
+                                               JavaVersionAdvisor.Assessment assessment)
+            throws LaunchException {
+        JavaRuntime runtime = resolveJava(requirement, assessment);
         List<JavaVersionAdvice> advice = JavaVersionAdvisor.evaluate(
-                installed.manifest(), assessment, runtime);
+                assessment, runtime);
         return new JavaCompatibilityCheck(
                 assessment.recommendedMajorVersion(),
                 runtime.majorVersion(),
@@ -231,13 +244,12 @@ public final class GameLaunchService {
     private JavaRuntime selectJava(InstalledVersion installed)
             throws LaunchException {
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
-        return resolveJava(installed, assessment);
+        return resolveJava(JavaRequirement.from(installed.manifest()), assessment);
     }
 
-    private JavaRuntime resolveJava(InstalledVersion installed,
+    private JavaRuntime resolveJava(JavaRequirement requirement,
                                     JavaVersionAdvisor.Assessment assessment)
             throws LaunchException {
-        JavaRequirement requirement = JavaRequirement.from(installed.manifest());
         if (javaSelectionMode == JavaSelectionMode.MANUAL) {
             Path path = selectedJavaPath;
             if (path == null) {
