@@ -15,8 +15,8 @@ final class JavaManagementTexts {
         put(t, "settings.javaManagement.openFolder", "Open containing folder");
         put(t, "settings.javaManagement.openFolder.opening", "Opening folder...");
         put(t, "settings.javaManagement.openFolder.failed", "Failed to open Java folder: %s");
-        put(t, "settings.javaManagement.disable", "Disable");
-        put(t, "settings.javaManagement.enable", "Enable");
+        put(t, "settings.javaManagement.enabled", "Enabled");
+        put(t, "settings.javaManagement.disabled", "Disabled");
         put(t, "settings.javaManagement.toggleFailed", "Failed to update Java state: %s");
         put(t, "settings.javaManagement.download", "Download Java");
         put(t, "settings.javaManagement.distribution", "Distribution");

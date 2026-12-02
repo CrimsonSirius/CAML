@@ -323,8 +323,8 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.javaManagement.openFolder", "開啟所在資料夾");
         t.put("settings.javaManagement.openFolder.opening", "正在開啟資料夾...");
         t.put("settings.javaManagement.openFolder.failed", "開啟 Java 資料夾失敗：%s");
-        t.put("settings.javaManagement.disable", "停用");
-        t.put("settings.javaManagement.enable", "啟用");
+        t.put("settings.javaManagement.enabled", "已啟用");
+        t.put("settings.javaManagement.disabled", "已停用");
         t.put("settings.javaManagement.toggleFailed", "更新 Java 狀態失敗：%s");
         t.put("settings.javaManagement.download", "下載 Java");
         t.put("settings.javaManagement.distribution", "發行版");

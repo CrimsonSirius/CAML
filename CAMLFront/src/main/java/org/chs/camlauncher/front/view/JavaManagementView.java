@@ -461,8 +461,8 @@ final class JavaManagementView extends VBox implements PageLifecycle {
         openFolder.setOnAction(event -> openFolder(candidate, openFolder));
 
         CamlButton disable = CamlButton.outlined(UiText.tr(candidate.disabled()
-                ? "settings.javaManagement.enable"
-                : "settings.javaManagement.disable"));
+                ? "settings.javaManagement.disabled"
+                : "settings.javaManagement.enabled"));
         disable.getStyleClass().add("app-java-disable-button");
         if (candidate.disabled()) {
             disable.getStyleClass().add("app-java-disable-button-active");
