@@ -318,8 +318,8 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.javaManagement.openFolder", "打开所在文件夹");
         t.put("settings.javaManagement.openFolder.opening", "正在打开文件夹...");
         t.put("settings.javaManagement.openFolder.failed", "打开 Java 文件夹失败：%s");
-        t.put("settings.javaManagement.disable", "禁用");
-        t.put("settings.javaManagement.enable", "启用");
+        t.put("settings.javaManagement.enabled", "已启用");
+        t.put("settings.javaManagement.disabled", "已禁用");
         t.put("settings.javaManagement.toggleFailed", "更新 Java 状态失败：%s");
         t.put("settings.javaManagement.download", "下载 Java");
         t.put("settings.javaManagement.distribution", "发行版");
