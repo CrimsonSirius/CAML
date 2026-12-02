@@ -34,6 +34,7 @@ CAML/
 ├─ CAMLBackend/    纯 Java 核心
 ├─ CAMLUI/         JavaFX 控件库与结构 CSS
 ├─ CAMLLanguage/   语言契约、生成器、JSON
+├─ CAMLVersion/    启动器版本号叶子模块（L0 规划中，尚未创建）
 ├─ CAMLFront/      JavaFX 应用、控制器、页面
 ├─ packaging/      图标、许可证、Linux/Windows 打包资源
 ├─ gradle/         packaging.gradle.kts、版本目录
@@ -217,15 +218,37 @@ CAML/
 ### 7.1 启动器版本与更新（方案已定，未实施）
 
 用户端版本管理目前**完全缺失**：老用户既不知道有新版本，也没有升级入口（详见
-[architecture.md](architecture.md) 第 11 节）。已确定的实施顺序：
+[architecture.md](architecture.md) 第 11 节）。**L0 与 L0.5 的规范已定稿，L1 及以后仅列方向。**
 
-1. **L0 版本号可信**：把 `-PcamlVersion` 写进 `caml.properties`，`CAMLBackend.VERSION` 与
-   `LaunchPlaceholders.LAUNCHER_VERSION` 改为读取；新增 `Version` 解析与比较；未发布构建回退 `dev`。
-2. **L1 检查与提示**：后端 `update/` 包查 `releases/latest`，结果缓存 24 小时，失败静默；
-   关于页提供"检查更新"，顶栏给非阻塞徽标；新增 `updateCheckMode` 设置。
-3. **L2 下载校验与引导**：用现有 `FileDownloader` 下载产物与 `SHA256SUMS-<platform>.txt`，
-   校验后**引导**用户安装，不做静默替换。
-4. **L3 自更新**：必须排在代码签名之后，不做增量更新，不加遥测。
+**L0 版本号可信**（新建 `CAMLVersion` 模块）：
+
+1. 新建 leaf 模块 `CAMLVersion`（包名 `org.chs.camlauncher.version`，零第三方依赖），
+   资源名 `caml-version.properties`（**不可**复用 `CAMLBackend` 已有的 `caml.properties`），
+   读取锚点必须在本模块内（命名模块只能看到本模块资源，见 `BundledLanguageResources` 的注释）。
+2. `CAMLVersion/build.gradle.kts` 生成 `caml.version`；`CAMLBackend` 以 `api` 依赖它。
+3. 取值优先级：构建期 `-PcamlVersion` > HEAD 的 `v*` tag > `dev`；
+   运行期 `-Dcaml.version` > 内置资源 > `dev`，并在 `latest.log` 记录来源。
+4. 四个出口同源：关于页、底栏、`${launcher_version}`、`User-Agent: CAML/<version>`。
+5. `packaging.gradle.kts` 的 `camlVersion` 默认值由 `1.0.0` 改为 `dev`，让已有
+   `validatePackageVersion` 拦住"漏注入"；HEAD 有 tag 时校验 tag 与 `-P` 一致。
+6. 登记：`settings.gradle.kts`、`ArchitectureBoundaryTest` 第 6 条 leaf 规则、
+   README 模块表与结构树、`smokeTestPackagedApp` 的版本一致性断言。
+
+**L0.5 发布链路加固**（与 L0 分开提交）：
+
+1. `workflow_dispatch` 的 `version` 输入改为必填、删掉 `default: 1.0.0`、删掉 shell 里的兜底；
+2. release 已存在即失败，去掉 `--clobber`（重发需显式 `--force`）；
+3. 版本单调性检查：新版本必须严格大于已发布最大版本；
+4. `--latest=false`，除最高版本外不改写 latest 指针；
+5. tag 指向校验（`git rev-parse <tag>^{commit}` == `GITHUB_SHA`）；
+6. tag 路径补跑测试（`build.yml` 加 `on.push.tags: v*`，或在 `package-*.yml` 里加 `./gradlew test`）。
+
+明确**不做**：Gradle 构建期弹窗 / `readLine` 询问版本号（CI 无 TTY、Linux runner 会
+`HeadlessException` 或挂死到超时）；应用内可编辑版本号；`git describe` 自动推版本。
+"提示"落在 CI 的输入框与 Gradle 的清晰失败信息上。
+
+后续方向：L1 增加 `version` 解析与比较、查 `releases/latest`、关于页"检查更新"与顶栏徽标；
+L2 下载并用 `SHA256SUMS-<platform>.txt` 校验后**引导**安装；L3 必须排在代码签名之后。
 
 发布侧前置依赖：release notes 现在只有 `CAML <tag>`，若要在提示里展示更新内容，
 需要先把 `change-log.md` 的轮次提炼进 release notes。

@@ -405,3 +405,69 @@
 - 本轮**没有任何代码改动**；L0–L3 全部待做。
 - L1 若要展示更新说明，需先改两个 `Package` workflow 的 release notes 生成方式。
 - L3 以前置条件“代码签名 + 明确升级路径（Windows helper、Linux 权限）”为准，不引入增量更新与遥测。
+
+---
+
+## 2026-12-02 crimson：L0 版本号方案定稿 + L0.5 发布加固（未实施）
+
+### 0. 范围与决策
+
+继续上一轮讨论，定稿 L0 规范并新增 **L0.5 发布链路加固**。本轮**只改文档，不改代码**。
+
+用户确认的四点：
+
+1. 采用**新模块** `CAMLVersion`（不是 backend 内的包）；
+2. 版本号"提示框/文本框"按推荐方案：**只在 CI 提供 `workflow_dispatch` 输入框，构建期零交互**；
+3. 发布加固**单独列为 L0.5**，不混进 L0；
+4. 预发布采用 **A**：版本号永远纯数字，靠 GitHub `--prerelease` 标记表达；
+5. **不打 tag 就默认不是发布包**（构建期回退 `dev`，R4 在无 tag 时静默跳过）。
+
+### 1. L0 规范要点
+
+- 新 leaf 模块 `CAMLVersion`，包名 `org.chs.camlauncher.version`，**零第三方依赖**；
+  资源名 `caml-version.properties`（**不可**复用 `CAMLBackend` 的 `caml.properties`，
+  否则两个 jar 同时挂在 `--module-path=$APPDIR` 时同名资源解析取决于类路径顺序）。
+- 读取锚点必须在本模块内：命名（自动）模块的 `Class.getResourceAsStream` 只看本模块资源；
+  放错模块会在安装版里稳定返回 `null` 并静默回退 `dev`，而 IDE 里一切正常。
+  同一坑已记录在 `BundledLanguageResources` 的注释中。
+- 构建期优先级 `-PcamlVersion` > HEAD `v*` tag > `dev`；运行期
+  `-Dcaml.version` > 内置资源 > `dev`，并在 `latest.log` 记录来源。
+- 四个出口同源：关于页（`AboutSettingsView`）、底栏（`MainView` 的 `footer.status`）、
+  `${launcher_version}`、`User-Agent: CAML/<version>`（`SourceAwareHttpClient`、
+  `ModApiHttpClient` 目前都硬编码 `CAML/1.0`）。
+- `packaging.gradle.kts` 的 `camlVersion` 默认值 `1.0.0` 改为 `dev`，由已有
+  `validatePackageVersion` 拦截"漏注入"；HEAD 有 tag 时校验 tag 与 `-P` 一致。
+- `BackendStatus.version` 在 L0 保持 `String`，前端零改动；`Version` 解析与比较留到 L1。
+- 明确不做：Gradle 构建期弹窗 / `readLine`（CI 无 TTY；Linux runner 会 `HeadlessException`
+  或挂死到 45/60 分钟超时）、应用内可编辑版本号、`git describe` 自动推版本。
+
+### 2. L0.5 发布链路加固（新增）
+
+核查出四个现状漏洞：
+
+| # | 问题 | 后果 |
+|---|---|---|
+| V1 | release job 用 `gh release view \|\| create \|\| view` 后 `upload --clobber` | 同 tag 重跑**静默覆盖**已发布产物 |
+| V2 | `concurrency` 的 `cancel-in-progress: false` | 同 tag 连推会排队，两次都发布 |
+| V3 | `build.yml` 的 `on.push` 只含 `branches: '**'`，不含 tag | **tag 发布路径不跑测试**；README 声称的"Windows 用例先通过"在 tag 路径上不成立 |
+| V4 | `gh release create` 默认 `--latest=true` | `releases/latest` 按 created_at 取最新而非 semver 最高，重建旧版本会让 L1 客户端永远收不到新版 |
+
+建议校验：`workflow_dispatch` 输入必填并删掉 `default: 1.0.0` 与 shell 兜底；release 已存在即失败
+（去掉 `--clobber`，重发需显式 `--force`）；版本单调性检查（`sort -V` 取最大值）；
+`--latest=false`；tag 指向校验；tag 路径补跑测试。
+
+### 3. 同步的文档
+
+- `design/architecture.md`：§2 模块图与表格加入 `CAMLVersion`（规划中）；
+  §11.2 扩写为 L0 定稿规范（来源优先级、R1–R8、四个出口、模块形态、登记清单、明确不做、验收标准）；
+  §11.3 分级方案加入 L0.5 行与「L0.5 发布链路加固」小节（V1–V4 + 四层校验）；
+  §11.4 增加"构建期零交互"；§11.5/§11.6 按 L0 / L0.5 / L1 分层。
+- `README.md`：顶部模块说明加入规划中的 `CAMLVersion`；版本与更新章节补 L0.5 与 L0 的关键决定。
+- `design/Implement.md`：§2 结构树加入 `CAMLVersion`；§7.1 改写为 L0 规范清单 + L0.5 清单 + 明确不做。
+
+### 4. 本轮仍未实施
+
+- 代码零改动：`CAMLVersion` 模块未创建，`caml.properties` / 打包默认值 / workflow 均未修改。
+- 实施顺序建议：**L0 单独一个提交**（可独立发布与回滚）→ **L0.5 单独一个提交**（只动 workflow 与 Gradle 校验）。
+- L0 落地时必须同步：`settings.gradle.kts`、`ArchitectureBoundaryTest` 第 6 条规则、
+  README/architecture 的结构与模块表、`smokeTestPackagedApp` 的版本一致性断言。
