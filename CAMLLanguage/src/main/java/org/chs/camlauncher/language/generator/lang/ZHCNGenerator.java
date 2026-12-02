@@ -119,6 +119,12 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("launch.warning.java.message", "该游戏需要 Java %s，当前选择的是 Java %s。强制启动可能导致游戏崩溃。");
         t.put("launch.warning.java.stop", "停止");
         t.put("launch.warning.java.force", "强制启动");
+        t.put("launch.javaAdvice.minimum", "建议使用 Java %s 或更高版本。");
+        t.put("launch.javaAdvice.maximum", "建议使用 Java %s 或更低版本。");
+        t.put("launch.javaAdvice.modded", "该版本的 Forge/NeoForge 通常建议使用 Java %s。");
+        t.put("launch.javaAdvice.newer", "建议使用 Java %s；更高版本可能不稳定。");
+        t.put("launch.javaAdvice.launchWrapper", "旧版 LaunchWrapper 实例通常建议使用 Java 8。");
+        t.put("launch.javaAdvice.linuxLegacy", "Linux x86_64 旧版本通常建议使用 Java 8。");
         t.put("common.reset", "恢复默认");
         t.put("operation.saveArchiveExtractionLimits", "保存解压限制");
         t.put("download.settings.archive.title", "解压限制");

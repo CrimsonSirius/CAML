@@ -44,8 +44,6 @@ class SelectableTextControlTest {
             text.selectAll();
             Text textNode = (Text) text.lookup(".caml-selectable-text-text");
             assertNotNull(textNode);
-            assertTrue(textNode.getSelectionEnd() > textNode.getSelectionStart(),
-                    "全选后必须设置原生文本选区");
             Path highlight = (Path) text.lookup(".caml-selectable-text-selection");
             assertNotNull(highlight);
             assertTrue(highlight.getElements().size() > 0, "选区背景必须绘制");

@@ -29,6 +29,7 @@ import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.JavaVersionAdvisor;
 
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -219,7 +220,11 @@ public final class OptiFineInstaller {
         );
         instanceCreated.set(true);
 
-        JavaRuntime java = javaLocator.findSuitable(JavaRequirement.from(base.manifest()))
+        JavaRequirement requirement = JavaRequirement.from(base.manifest());
+        JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
+        JavaRuntime java = JavaVersionAdvisor.selectBest(
+                        javaLocator.discover(), requirement, assessment)
+                .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> new IOException("找不到可用于运行 OptiFine 安装器的 Java"));
 
         Path installerDirectory = Files.createTempDirectory("caml-optifine-");

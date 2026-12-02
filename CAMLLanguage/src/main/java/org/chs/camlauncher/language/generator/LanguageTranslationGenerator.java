@@ -46,6 +46,18 @@ public abstract class LanguageTranslationGenerator {
                 "This game requires Java %s, but Java %s is selected. Force launching may fail.");
         translations.putIfAbsent("launch.warning.java.stop", "Stop");
         translations.putIfAbsent("launch.warning.java.force", "Force launch");
+        translations.putIfAbsent("launch.javaAdvice.minimum",
+                "Recommended: use Java %s or newer.");
+        translations.putIfAbsent("launch.javaAdvice.maximum",
+                "Recommended: use Java %s or older.");
+        translations.putIfAbsent("launch.javaAdvice.modded",
+                "Forge/NeoForge for this game version is usually tested with Java %s.");
+        translations.putIfAbsent("launch.javaAdvice.newer",
+                "Java %s is the recommended version; newer versions may be unstable.");
+        translations.putIfAbsent("launch.javaAdvice.launchWrapper",
+                "Legacy LaunchWrapper instances are usually limited to Java 8.");
+        translations.putIfAbsent("launch.javaAdvice.linuxLegacy",
+                "Legacy Linux x86-64 instances are usually limited to Java 8.");
         translations.putIfAbsent("common.reset", "Reset");
         translations.putIfAbsent("operation.addGameLocation", "Add game folder");
         translations.putIfAbsent("settings.game.location.add", "Add folder");

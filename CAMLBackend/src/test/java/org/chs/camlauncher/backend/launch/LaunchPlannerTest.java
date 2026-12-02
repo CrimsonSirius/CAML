@@ -14,7 +14,6 @@ import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 class LaunchPlannerTest {
     @TempDir
@@ -62,7 +61,7 @@ class LaunchPlannerTest {
     }
 
     @Test
-    void rejectsUnsuitableJava() {
+    void allowsUnsuitableJavaAsAdvisory() {
         InstalledVersion instance = new InstalledVersion(
                 "1.20.1",
                 manifestWithJava(17),
@@ -76,12 +75,14 @@ class LaunchPlannerTest {
         );
         AuthSession auth = new AuthSession("Steve", UUID.randomUUID(), "token", "legacy", "{}");
 
-        assertThrows(IllegalArgumentException.class, () -> new LaunchPlanner().create(
+        LaunchPlan plan = new LaunchPlanner().create(
                 instance,
                 auth,
                 new JavaRuntime(Path.of("/tmp/java"), "8.0", 8, "test", "x86_64", 64, true),
                 LaunchOptions.defaults()
-        ));
+        );
+
+        assertEquals(instance, plan.instance());
     }
 
     private static VersionInfo manifestWithJava(int majorVersion) {

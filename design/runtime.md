@@ -9,16 +9,16 @@
 主要流程：
 
 ```text
-VersionInfo.javaVersion
+VersionInfo.javaVersion / 游戏版本 / loader
         │
         ▼
-JavaRequirement ──> JavaLocator.findSuitable
+JavaVersionAdvisor ──> JavaLocator.discover
         │                   │
         │                   ├─ 系统/JAVA_HOME/PATH
         │                   ├─ 常见 JDK 目录
         │                   └─ ~/.caml/java 嵌套仓库
         │
-        ├─ 自动模式：要求主版本严格匹配
+        ├─ 自动模式：按推荐范围排序，允许选择最接近的 Java
         └─ 手动模式：使用用户指定路径
 ```
 
@@ -44,15 +44,16 @@ JavaRequirement ──> JavaLocator.findSuitable
 - 架构取当前系统架构；
 - 位数取当前 JVM 数据模型，无法读取时 x86 视为 32 位，其余视为 64 位。
 
-`isSatisfiedBy()` 要求：
+`isSatisfiedBy()` 只描述“精确匹配”：
 
 - `runtime.majorVersion == requirement.majorVersion`；
 - 架构完全相同；
 - 要求位数大于 0 时位数相同。
 
-`JavaLocator.findSuitable()` 只返回满足严格主版本的运行时。前端启动前若找不到精确版本，
-会显示阻塞确认窗口：用户可停止，或选择“强制启动”让 `findClosest()` 使用主版本最接近的
-可用 Java。因此旧版本要求 Java 8 时不会静默使用 Java 25。
+`JavaVersionAdvisor` 根据版本 JSON、游戏版本和 Forge/NeoForge 组合给出推荐主版本、软下限和
+旧版 Java 上限；这些规则全部只是建议，不参与硬性拒绝。自动模式先按建议排序，找不到精确
+版本时使用最接近的可用 Java，前端只显示提示。旧版 LaunchWrapper、Linux 旧版 native 和
+Forge/NeoForge 组合的版本差异都不会阻止启动或安装，只会在提示中说明。
 
 ## 4. 扫描来源
 

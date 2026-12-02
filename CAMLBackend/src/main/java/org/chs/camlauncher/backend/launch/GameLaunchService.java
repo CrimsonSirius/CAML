@@ -22,6 +22,8 @@ import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.runtime.JavaVersionAdvice;
+import org.chs.camlauncher.backend.runtime.JavaVersionAdvisor;
 import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
@@ -180,7 +182,7 @@ public final class GameLaunchService {
                 downloadListener
         );
 
-        JavaRuntime java = selectJava(installed, allowIncompatibleJava);
+        JavaRuntime java = selectJava(installed);
 
         VersionIsolationMode effectiveIsolation = ModpackLayout.isModpack(installed.versionDirectory())
                 ? VersionIsolationMode.FULL
@@ -213,44 +215,29 @@ public final class GameLaunchService {
     }
 
     public JavaCompatibilityCheck inspectJava(InstalledVersion installed) throws LaunchException {
-        JavaRequirement requirement = JavaRequirement.from(installed.manifest());
-        JavaRuntime runtime;
-        if (javaSelectionMode == JavaSelectionMode.MANUAL) {
-            Path path = selectedJavaPath;
-            if (path == null) {
-                throw new LaunchException(
-                        LaunchFailure.EXECUTABLE_NOT_FOUND,
-                        BackendError.of("launch.manualJavaNotConfigured"),
-                        null
-                );
-            }
-            runtime = javaLocator.inspect(path).orElseThrow(() -> new LaunchException(
-                    LaunchFailure.EXECUTABLE_NOT_FOUND,
-                    BackendError.of("launch.manualJavaUnavailable", path),
-                    null
-            ));
-        } else {
-            runtime = javaLocator.findSuitable(requirement)
-                    .or(() -> javaLocator.findClosest(requirement))
-                    .orElseThrow(() -> javaRequirementNotFound(requirement));
-        }
+        JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
+        JavaRuntime runtime = resolveJava(installed, assessment);
+        List<JavaVersionAdvice> advice = JavaVersionAdvisor.evaluate(
+                installed.manifest(), assessment, runtime);
         return new JavaCompatibilityCheck(
-                requirement.majorVersion(),
+                assessment.recommendedMajorVersion(),
                 runtime.majorVersion(),
                 runtime.executable(),
-                requirement.isSatisfiedBy(runtime)
+                advice.isEmpty(),
+                advice
         );
     }
 
-    private JavaRuntime selectJava(InstalledVersion installed, boolean allowIncompatibleJava)
+    private JavaRuntime selectJava(InstalledVersion installed)
             throws LaunchException {
-        JavaRequirement requirement = JavaRequirement.from(installed.manifest());
-        return selectedOrClosestJava(requirement, allowIncompatibleJava);
+        JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
+        return resolveJava(installed, assessment);
     }
 
-    private JavaRuntime selectedOrClosestJava(JavaRequirement requirement,
-                                              boolean allowIncompatibleJava)
+    private JavaRuntime resolveJava(InstalledVersion installed,
+                                    JavaVersionAdvisor.Assessment assessment)
             throws LaunchException {
+        JavaRequirement requirement = JavaRequirement.from(installed.manifest());
         if (javaSelectionMode == JavaSelectionMode.MANUAL) {
             Path path = selectedJavaPath;
             if (path == null) {
@@ -265,21 +252,13 @@ public final class GameLaunchService {
                     BackendError.of("launch.manualJavaUnavailable", path),
                     null
             ));
-            if (!allowIncompatibleJava && !requirement.isSatisfiedBy(runtime)) {
-                throw javaRequirementNotFound(requirement);
-            }
             return runtime;
         }
 
-        Optional<JavaRuntime> exact = javaLocator.findSuitable(requirement);
-        if (exact.isPresent()) {
-            return exact.get();
-        }
-        if (allowIncompatibleJava) {
-            return javaLocator.findClosest(requirement)
-                    .orElseThrow(() -> javaRequirementNotFound(requirement));
-        }
-        throw javaRequirementNotFound(requirement);
+        return JavaVersionAdvisor.selectBest(
+                        javaLocator.discover(), requirement, assessment)
+                .or(() -> javaLocator.findClosest(requirement))
+                .orElseThrow(() -> javaRequirementNotFound(requirement));
     }
 
     private static LaunchException javaRequirementNotFound(JavaRequirement requirement) {

@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.view;
 
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.effect.GaussianBlur;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
@@ -51,6 +52,7 @@ public final class MainView extends StackPane {
     private final StackPane overlayLayer = new StackPane();
     private final Region overlayScrim = new Region();
     private final StackPane overlayContent = new StackPane();
+    private final GaussianBlur overlayBlur = new GaussianBlur(12);
     private Node overlayFocusOwner;
     private final Stage stage;
     private final MainController controller;
@@ -432,6 +434,7 @@ public final class MainView extends StackPane {
             overlayFocusOwner = getScene().getFocusOwner();
         }
         overlayContent.getChildren().setAll(content);
+        shell.setEffect(overlayBlur);
         overlayLayer.setVisible(true);
         overlayLayer.setManaged(true);
     }
@@ -442,6 +445,7 @@ public final class MainView extends StackPane {
         overlayFocusOwner = null;
         overlayLayer.setVisible(false);
         overlayLayer.setManaged(false);
+        shell.setEffect(null);
         overlayContent.getChildren().clear();
         if (wasVisible) {
             FocusSupport.restoreFocus(restoreFocus, pageHost);

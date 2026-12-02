@@ -2,7 +2,6 @@ package org.chs.camlauncher.backend.launch;
 
 import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.runtime.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
 
 import java.nio.file.Path;
@@ -51,13 +50,7 @@ public final class LaunchPlanner {
         Objects.requireNonNull(options, "options");
         Objects.requireNonNull(gameDataDirectory, "gameDataDirectory");
 
-        JavaRequirement requirement = JavaRequirement.from(instance.manifest());
-        if (!allowIncompatibleJava && !requirement.isSatisfiedBy(java)) {
-            throw new IllegalArgumentException(
-                    "Java runtime does not satisfy version requirement: " + requirement
-            );
-        }
-
+        // Java 版本检查只作为建议展示，不能在创建启动计划时阻断任何运行时。
         return new LaunchPlan(
                 instance,
                 instance.manifest(),

@@ -390,7 +390,7 @@
 
 .app-overlay-scrim {
     -fx-background-color: -caml-on-surface;
-    -fx-opacity: 0.24;
+    -fx-opacity: 0.10;
 }
 
 .app-overlay-content {
