@@ -224,6 +224,7 @@
 - macOS 正式包与代码签名；启动器自更新。
 - `CurseForgeClient` 的两处隐患：用 `downloadUrl.replace(fileName, …)` 做全局替换（文件名
   出现在目录名里时会替换错），以及 `pageSize=10000` 的全量历史抓取。
+  **已在「CurseForge 文件列表抓取加固」轮次修复。**
 - `CAMLFront` 退出时对“进行中安装”的中断顺序（目前只保证不再抛 `RejectedExecutionException`）。
 - `settings.properties` 的 schema 版本化与迁移框架。
 - 错误码枚举化：`BackendError.code()` 目前仍是字符串常量。
@@ -241,3 +242,108 @@
 用例统计以 `*/build/test-results/test/TEST-*.xml` 的 `tests` / `failures` / `errors` /
 `skipped` 累加为准，不依赖控制台输出。
 
+---
+
+## 2026-12-02 crimson：文档同步（实例页现状与待新增能力）
+
+### 0. 范围与验证
+
+触发原因：全项目检查发现两类文档脱节——**实例页相关代码早已完成，但 `Implement.md`
+仍写着“实例页当前为空白占位”**；以及“尚未实现”清单没有覆盖检查中确认的实际缺口
+（实例删改、存档写操作、截图、服务器列表、`CAMLUI` 无测试等）。本轮**只改文档，不改代码**。
+
+验证方式（单次、非并行运行）：
+
+```powershell
+.\gradlew.bat test --console=plain --no-daemon
+```
+
+结果：`BUILD SUCCESSFUL`；按 `*/build/test-results/test/TEST-*.xml` 累加为
+**133 个测试类 / 559 个测试方法 / 0 failure / 0 error / 0 skipped**
+（`CAMLBackend` 100 类、`CAMLFront` 32 类、`CAMLLanguage` 1 类；`CAMLUI` 为 `NO-SOURCE`）。
+此前文档写的是 132/554 和 131/553，均低于实际值，本轮统一改为 133/559。
+
+### 1. 已实现但此前未记入文档
+
+| 能力 | 代码位置 | 补记位置 |
+|---|---|---|
+| 实例页游戏位置侧栏 + 添加游戏位置表单 | `InstancesView`（`CamlSideNav` + 遮罩表单 + `DirectoryChooser`） | README 已实现表、`Implement.md` §4.1、`architecture.md` §7 |
+| 实例列表 / 实例详情（设为当前、打开文件夹、绑定账号） | `InstanceListView`、`InstanceDetailView`、`InstanceAccountView` | 同上 |
+| 实例存档管理（只读：世界名 + 文件夹名 + 打开文件夹） | `ManageSavesView`、`InstanceDetails.saves()` | README 已实现表、`ui.md` §8.2、`architecture.md` §7 |
+| 后端 `modpack` 包 | `CAMLBackend/.../modpack/` | README 结构树、`architecture.md` §3 |
+| 后端 `mod` / `language` / `log` / `error` / `io` 包与 `optifineBridge` 源集 | 对应包目录与 `CAMLBackend/build.gradle.kts` | README 结构树 |
+| 前端 `task/`（`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`）与 `text/UiText` | `CAMLFront/.../task`、`.../text` | README 结构树 |
+
+同时修正结构树中的名字错位：旧文档把管理入口写成 `ManageInstancesView`、把 Mod 管理写成
+`InstanceModManagementView`；实际是 `InstanceManagementView`（入口）与
+`ManageInstancesView`（Mod 启停与更新）。另补齐 `ModChoice`、`ModViewSupport`、
+`ModDownloadLayout`、`VersionCategory`。
+
+### 2. 记为“待新增”的能力
+
+以下不是缺陷，而是本轮检查确认的**功能空白**，已写入 `README.md` 的“尚未实现”、
+`Implement.md` §7、`architecture.md` §10 和 `ui.md` §14：
+
+- 实例删除 / 重命名 / 复制 / 导出；本地整合包导入。
+- 存档删除 / 备份 / 导入；截图管理（`screenshots`）。
+- 服务器列表管理与服务器直连、quick play。
+- 游戏运行中的停止按钮（后端 `GameProcess.stop()` 已具备，前端未接入）。
+- 启动器隐藏 / 保留 / 关闭策略；崩溃分析与实例修复向导。
+- 下载任务的暂停 / 继续 UI（自动断点续传已存在）。
+- 内容寻址缓存；`settings.properties` schema 版本化；`BackendError.code()` 枚举化。
+- `CAMLUI` 组件库单元测试（当前 `:CAMLUI:test` 为 NO-SOURCE）。
+
+### 3. 本轮仍未处理的已知隐患
+
+检查中确认、但本轮按“只做文档”的约定**未修改代码**，继续保留在
+`architecture.md` §10 与本文件上一轮的“未实施项”中：
+
+- `CurseForgeClient` 的 `FILE_PAGE_SIZE = 10_000` 全量抓取分页。
+- `CurseForgeClient.downloadUris` 用 `downloadUrl.replace(fileName, encodedName)` 做全局替换，
+  文件名出现在目录名里时会替换错。
+- `CAMLFront` 声明了 `javafx.fxml` 模块但仓库没有 `.fxml` 文件，属可清理的死依赖。
+
+这些需要独立提交 + 回归测试，不在文档同步的范围内。
+
+**前两项已在下一轮「CurseForge 文件列表抓取加固」中修复，`javafx.fxml` 死依赖仍未处理。**
+
+---
+
+## 2026-12-02 crimson：CurseForge 文件列表抓取加固
+
+### 0. 范围与验证
+
+触发原因：详情页打开 CurseForge 项目时会用 `pageSize=10000` 抓取全部历史文件，遇到上千文件的
+项目会产生大量串行请求；依赖名查询不分批；下载地址用字符串全局替换；项目详情没有缓存。
+
+验证方式（单次、非并行运行）：
+
+```powershell
+.\gradlew.bat :CAMLBackend:test --console=plain --no-daemon
+```
+
+结果：`BUILD SUCCESSFUL`。新增 `CurseForgeFileListTest` 6 个用例，覆盖分页、依赖名批量、
+下载地址末段替换、CDN 低位补零、缓存命中与 TTL=0 禁用缓存。
+
+### 1. 修复内容
+
+| 问题 | 位置 | 修复 |
+|---|---|---|
+| 文件列表按 `pageSize=10000` 请求，服务端仍会收敛到较小上限 | `CurseForgeClient` | 改为 `FILE_PAGE_SIZE=50`，按实际返回条数推进 `index`；新增 `MAX_FILE_PAGES=200`，超出截断并 `WARN` |
+| 依赖名查询把所有 `modIds` 塞进一个 POST | `CurseForgeClient.fetchModNames` | 按 `API_BATCH_SIZE=100` 分批；单批失败只回退为 `modId`，不影响详情页 |
+| `downloadUrl.replace(fileName, …)` 全局替换 | `CurseForgeClient.downloadUris` | 原地址保留；只在 URL 路径最后一段确实是文件名时替换，目录段不动 |
+| CDN 回退 `fileId % 1000` 未补零 | `CurseForgeClient.downloadUris` | 低位补足三位（如 `1000/001`）；地址为空或全部无法解析时才回退 |
+| 每次打开详情页都全量重拉 | `CurseForgeClient.project` | 实例级缓存：5 分钟 TTL、最多 64 项、访问顺序淘汰；测试可注入 TTL |
+
+### 2. 行为与影响面
+
+- 详情页首次打开仍然抓取全部历史文件，但请求数和单页体积显著下降；重复打开命中缓存。
+- 依赖名查询失败不再导致整个详情页失败，依赖名回退为数字 `modId`。
+- 下载候选地址从“只有一个被全局替换过的 URL”变为“原始 URL + 末段编码变体 + 可用时的 CDN 回退”。
+- 公网 API 的返回结构未变，前端无需改动。
+
+### 3. 未实施项
+
+- 详情页仍是全量抓取，尚未改为按 `gameVersion`/`modLoaderType` 的服务端过滤懒加载；
+  这需要拆分 `ModProjectDetail.files` 并改造 `ModDetailView` 的筛选与分组。
+- `CAMLFront` 的 `javafx.fxml` 死依赖仍未处理。

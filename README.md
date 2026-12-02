@@ -24,6 +24,9 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 | 资源包下载 | 下载页新增资源包子页；Modrinth 使用 `project_type:resourcepack`，CurseForge 使用 `classId=12`，按游戏版本筛选并下载到当前实例 `resourcepacks` 目录 |
 | 地图下载 | 下载页新增地图子页；仅使用 CurseForge `classId=17`，按游戏版本筛选；下载 ZIP 后解压到当前实例 `saves/<世界名>`，重名自动追加序号，失败时清理临时文件 |
 | 实例管理 | “管理当前实例”提供 Mod 与资源包两个入口；Mod 显示本地版本、支持启停和更新检查；资源包扫描实例 `resourcepacks` 中的 zip/目录，读取 `pack.mcmeta` 的 `pack_format` 显示版本，并用 `.disabled` 后缀切换启用状态 |
+| 实例页 | 左侧游戏位置侧栏以胶囊列出全部使用过的游戏位置，并提供“添加文件夹”应用内表单（展示名 + 系统目录选择，名称为空时用文件夹名）；右侧列出当前游戏位置 `versions` 下的可启动实例，点击进入详情页 |
+| 实例详情 | 详情页显示实例信息与 Mod / 资源包 / 存档数量，可设为当前实例、打开实例文件夹、通过下拉框绑定实例账号（未绑定回退全局默认账号），并进入 Mod、资源包、存档管理；顶栏返回逐级回退 |
+| 存档管理 | 实例详情页提供存档入口；扫描实例数据目录 `saves`，显示世界名与文件夹名，并可打开存档文件夹。当前为只读，不含删除 / 备份 / 导入 |
 | 版本安装 | 本地已安装版本直接复用（支持第三方启动器/整合包的自定义版本 ID），下载时可用自定义实例名；官方版本 ID 负责元数据，实例 ID 作为 `versions/<id>` 目录名；支持 Fabric Loader/Fabric API、Quilt Loader/Quilted Fabric API、Forge、NeoForge、OptiFine（仅 Forge）安装；Forge/NeoForge 版本列表优先从 BMCLAPI JSON 接口获取，官方源使用 Maven 元数据和 NeoForge 版本号映射匹配 Minecraft 版本；支持旧式 Forge library、Maven 路径推导和子版本库优先去重；缺失文件自动补齐；版本隔离仅使用 FULL/NONE；基础文件完成后才写入版本 JSON |
 | 整合包下载 | 下载页“游戏实例”分组新增整合包；支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 搜索、详情和安装为新实例；解析 `minecraft`、`fabric-loader`、`quilt-loader`、`forge`、`neoforge` 依赖，下载清单文件、解压 overrides，写入整合包标记并强制完全隔离 |
 | 账号 | 离线登录、稳定离线 UUID；微软设备码登录，OAuth → Xbox Live → XSTS → Minecraft Services，启动时按过期时间自动 refresh；第三方 Yggdrasil（LittleSkin 等）账密登录，启动时 `refresh` 自动续期并自愈未绑定角色的 token；支持多角色切换；authlib-injector 运行时按需下载一次、每次启动 SHA-256 校验后以 `-javaagent` 注入；metadata 三级缓存（网络/内存/磁盘）保证皮肤站不可用时仍能启动；设置页维护全局账号与默认账号，主页二级页为每个实例单独指定账号，未指定时回退默认；accessToken/refresh token 使用 AES-GCM 加密落盘（未勾选“记住登录”时只留在内存），密码不保存 |
@@ -36,10 +39,18 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 ### 尚未实现
 
 - 微软浏览器回调登录、皮肤/披风上传和系统凭据库
-- 游戏运行中的停止按钮、启动器隐藏 / 保留 / 关闭策略
+- 游戏运行中的停止按钮（后端 `GameProcess.stop()` 已具备）、启动器隐藏 / 保留 / 关闭策略
 - 崩溃分析、异常退出分类和真实 Minecraft 客户端端到端验证
 - 内容寻址缓存
-- quick play、服务器直连、整合包更新 / 修复 / 导出、Mod 依赖递归安装
+- quick play、服务器列表管理与服务器直连、整合包更新 / 修复 / 导出、Mod 依赖递归安装
+- 实例删除 / 重命名 / 复制 / 导出；本地整合包导入
+- 存档删除 / 备份 / 导入；截图管理（`screenshots`）
+- 下载任务的暂停 / 继续 UI（自动断点续传已实现）
+- 用户自填 CurseForge Key（实现前只能构建期注入）
+- 账号头像、账号导入 / 导出、第三方服务器两步验证
+- `settings.properties` schema 版本化与迁移；`BackendError.code()` 枚举化
+- macOS 正式安装包、代码签名、启动器自更新
+- `CAMLUI` 组件库单元测试（其余三个模块均有；当前 `:CAMLUI:test` 为 NO-SOURCE）
 
 ---
 
@@ -52,17 +63,24 @@ CAML/
 │  │  ├─ api/         后端 facade 与状态 DTO
 │  │  ├─ config/      配置与目录约定
 │  │  ├─ metadata/    版本清单和 JSON；model/rule/parse/resolve 子包
-│  │  ├─ instance/    实例模型、版本安装与版本隔离判定
+│  │  ├─ instance/    实例模型、版本安装、实例检查（Mod/资源包/存档）与版本隔离判定
 │  │  ├─ download/    下载入口；model/plan/source/io/hash 子包
 │  │  ├─ auth/        账号与离线登录
 │  │  ├─ runtime/     Java 运行时检测与匹配
 │  │  ├─ launch/      启动编排；command/classpath/prepare/process/patch 子包
 │  │  ├─ loader/      Fabric/Quilt/Forge/NeoForge/OptiFine 安装编排
+│  │  ├─ mod/         Modrinth/CurseForge 搜索、详情、下载和图标；source 子包
+│  │  ├─ modpack/     Modrinth `.mrpack` 与 CurseForge 整合包安装
+│  │  ├─ language/    语言加载、检测、回退、格式化和事件
 │  │  ├─ theme/       主题目录、内置主题复制和当前主题配置
 │  │  ├─ settings/    启动器设置持久化
-│  │  ├─ system/      物理内存读取（Linux MemAvailable）
+│  │  ├─ log/         UI 日志与失败归档
+│  │  ├─ error/       稳定错误码与结构化异常
+│  │  ├─ io/          路径越界防护
+│  │  ├─ system/      物理内存、设备信息与目录打开
 │  │  └─ json/        通用 JSON 文件读写
 │  ├─ src/main/resources/themes/      打包的内置主题
+│  ├─ src/optifineBridge/java/        以 Java 17 编译的 OptiFine 桥
 │  └─ src/test/java/                  后端单元测试与集成测试
 ├─ CAMLUI/                            纯 JavaFX + CSS 的 CAML 组件库
 │  ├─ src/main/java/org/chs/camlauncher/ui/
@@ -87,6 +105,12 @@ CAML/
 │  │  │  ├─ SettingsController.java   设置持久化和内存监视
 │  │  │  ├─ AccountController.java    账号登录、角色切换和实例绑定
 │  │  │  └─ ControllerContext.java    后端访问、下载/设置线程和 UI 回调
+│  │  ├─ task/
+│  │  │  ├─ AsyncTaskHandle.java      可取消的后台任务句柄
+│  │  │  ├─ DownloadTask.java         跨页面保留的下载任务
+│  │  │  └─ DownloadTelemetry.java    下载事件聚合与网速计算
+│  │  ├─ text/
+│  │  │  └─ UiText.java               转发后端语言文本
 │  │  └─ view/
 │  │     ├─ MainView.java             应用壳层、顶部导航和页面宿主
 │  │     ├─ HomeView.java             主页分栏与自适应
@@ -97,32 +121,35 @@ CAML/
 │  │     ├─ DownloadVersionsView.java 正式版/快照版/远古版列表
 │  │     ├─ DownloadVersionSetupView.java 版本信息、Forge/OptiFine/Fabric/Quilt/NeoForge 选择与下载
 │  │     ├─ DownloadProgressView.java 下载进度、网速与阶段列表
-│  │     ├─ DownloadTelemetry.java    下载事件聚合与网速计算
 │  │     ├─ DownloadRequest.java      下载设置提交快照
 │  │     ├─ ModSearchView.java        内容搜索页（Mod/光影/资源包/地图/整合包）
 │  │     ├─ ModDetailView.java        内容详情页（版本分组、依赖、下载）
+│  │     ├─ ModChoice.java            内容类型枚举（Mod/光影/资源包/地图/整合包）
+│  │     ├─ ModViewSupport.java       内容页共享工具
+│  │     ├─ ModDownloadLayout.java    内容页断点布局
 │  │     ├─ SettingsView.java         设置页侧边栏
 │  │     ├─ GameSettingsView.java     游戏设置分组
 │  │     ├─ JavaSettingsView.java     Java 自动/手动选择
 │  │     ├─ JavaManagementView.java   Java 扫描、添加与下载
 │  │     ├─ JvmArgumentsSettingsView.java JVM 参数编辑
 │  │     ├─ DownloadSettingsView.java 下载源与下载并发数设置
-│  │     ├─ InstancesView.java        实例页游戏位置侧栏
+│  │     ├─ InstancesView.java        实例页：游戏位置侧栏 + 实例列表 + 子页导航
 │  │     ├─ InstanceListView.java     当前游戏位置的实例列表
-│  │     ├─ InstanceDetailView.java   实例详情、账号入口与内容管理入口
-│  │     ├─ InstanceAccountView.java  实例账号绑定
+│  │     ├─ InstanceDetailView.java   实例详情、账号绑定与内容管理入口
+│  │     ├─ InstanceAccountView.java  主页二级页：实例账号绑定
 │  │     ├─ VersionIsolationSettingsView.java 版本隔离单选组
 │  │     ├─ InstancePickerView.java   游戏实例二级列表（主页）
-│  │     ├─ ManageInstancesView.java  管理当前实例内容入口
-│  │     ├─ InstanceModManagementView.java 实例 Mod 启停与更新
+│  │     ├─ InstanceManagementView.java 管理当前实例入口（打开文件夹、进入 Mod/资源包）
+│  │     ├─ ManageInstancesView.java  实例 Mod 启停与更新检查
 │  │     ├─ InstanceResourcePackManagementView.java 实例资源包启停
-│  │     ├─ ManageSavesView.java      实例存档列表
+│  │     ├─ ManageSavesView.java      实例存档列表（只读）
 │  │     ├─ TasksView.java            任务中心列表与详情
 │  │     ├─ AccountSettingsView.java  账号设置（离线/微软/Yggdrasil）
 │  │     ├─ AboutSettingsView.java    关于页
 │  │     ├─ LauncherSettingsView.java 外观设置与主题
 │  │     ├─ LaunchSettings.java       主页/设置页共享参数
 │  │     ├─ LaunchUiState.java        启动按钮状态
+│  │     ├─ VersionCategory.java      版本分类枚举
 │  │     ├─ PageLifecycle.java        页面生命周期回调
 │  │     ├─ SidebarPage.java          带侧栏页面契约
 │  │     ├─ BackNavigable.java        顶栏返回契约
@@ -568,221 +595,7 @@ CurseForge `classId=17`。下载的 ZIP 会解压为实例数据目录下的 `sa
   未配置时选择 CurseForge 会显示明确错误；“全部来源”仍会返回 Modrinth 结果。
   编码只是让发布包里不出现能被 `grep` 直接命中的明文，**不构成安全边界**：
   拿到 jar 的人仍可还原出 Key，因此务必使用专用 Key 并定期轮换。
-- GitHub Actions 示例（在仓库 Settings → Secrets and variables → Actions 新建
-  `CURSEFORGE_API_KEY`）：
-
-  ```yaml
-  name: Build
-  on: [push, pull_request, workflow_dispatch]
-  jobs:
-    build:
-      runs-on: ubuntu-latest
-      steps:
-        - uses: actions/checkout@v5
-        - uses: actions/setup-java@v5
-          with:
-            distribution: zulu
-            java-version: '25'
-        - name: Build
-          env:
-            CURSEFORGE_API_KEY: ${{ secrets.CURSEFORGE_API_KEY }}
-            CAML_MICROSOFT_CLIENT_ID: ${{ secrets.CAML_MICROSOFT_CLIENT_ID }}
-          # distZip 必须和 test 一起跑：只跑 test 不会产出 distributions/*.zip。
-          run: ./gradlew test :CAMLFront:distZip --no-daemon
-        - uses: actions/upload-artifact@v4
-          with:
-            name: CAML-Debug-Distribution
-            path: CAMLFront/build/distributions/*.zip
-            if-no-files-found: error
-  ```
-
-  Key 会嵌入客户端 jar，和 HMCL/PCL 的做法相同；请使用专用 Key，泄露后及时在
-  CurseForge 控制台重新生成。
-- TODO（未实现）：允许用户在 `~/.caml/caml.properties` 或设置页填写自己的
-  CurseForge Key，以覆盖内置 Key；实现前普通用户无法自行更换 Key。
-
-### 微软登录
-
-- 登录采用设备码流程：启动器显示用户码和验证页面，用户在浏览器完成 Microsoft 登录，
-  启动器轮询 OAuth token，再依次换取 Xbox Live、XSTS、Minecraft access token、许可证和 profile。
-- Client ID 读取优先级：JVM 参数 `-Dcaml.microsoft.clientId=...` → 环境变量
-  `CAML_MICROSOFT_CLIENT_ID` → 构建时写入 jar 的 `caml.microsoft.clientId`。
-- 本地开发：
-  ```bash
-  CAML_MICROSOFT_CLIENT_ID='你的公开客户端ID' ./gradlew :CAMLFront:run
-  ```
-- CI 发布时通过 `CAML_MICROSOFT_CLIENT_ID` 注入公开客户端 ID。这是桌面公共客户端的
-  Application ID，不是客户端密钥；Azure 应用需要允许设备码公共客户端流程。
-- 未配置 Client ID 时，设置页的微软登录会显示结构化错误，不影响离线与 Yggdrasil 账号。
-- Microsoft refresh token 和 Minecraft access token 与原有账号 token 一样使用 AES-GCM
-  加密保存；这不是系统凭据库，能读取 `~/.caml/accounts` 的程序仍可解密。
-
-### 界面缩放
-
-字号、控件尺寸和窗口尺寸共用同一条缩放规则，大屏与小屏看到的比例都与设计稿一致：
-
-- 设计基准是 `1440×900` 的逻辑窗口与 `16px` 根字号。
-- `UiScale.factor(宽, 高)` 取 `min(宽/1440, 高/900)`，量化到 `1/16`（根字号取整数像素），
-  钳制在 `0.6875–1.375`（根字号 `11–22px`）。
-- `MainView` 把因子换算成根字号写入根节点；`caml.css` 与 `app.css` 中除 `1px` 描边外的所有长度
-  都用 `em`，因此字号、控件尺寸、圆角与留白随窗口等比缩放。
-- 无法用 CSS 表达的几何（模组页、工作区分栏、侧边栏宽度）由 `ModDownloadLayout` /
-  `WorkspaceLayout` / `DownloadsView` 读取同一个因子换算。
-- `WindowSizePlanner` 的窗口上下限同样由 `UiScale` 推导：初始尺寸取屏幕可用区域的 `68%`/`74%`，
-  并限制在 `990×618`（因子下限）与 `1980×1237`（因子上限）之间。
-
----
-
-## 默认目录
-
-| 用途 | 位置 |
-|---|---|
-| 启动器数据 | `~/.caml` |
-| 版本清单缓存 | `~/.caml/cache/version_manifest_v2.json` |
-| 启动器 UI 日志 | `~/.caml/logs/latest.log`（每次关闭刷新保留；启动器错误、游戏 `[ERR]` 或异常退出时额外生成 `.log.gz`） |
-| 外部主题 | `~/.caml/themes/*.css` |
-| 当前主题 | `~/.caml/theme.txt` |
-| 外部语言文件 | `~/.caml/lang/*.json` |
-| 账号索引 | `~/.caml/accounts/accounts.json`（accessToken 加密存储） |
-| authlib-injector | `~/.caml/authlib-injector/<版本>/`（只在首次使用时下载） |
-| 认证服务器 metadata | `~/.caml/accounts/servers.json`（冷启动回退，保证 prefetched 可用） |
-| 游戏数据（Linux / macOS / Windows） | `~/.minecraft`（Windows 为 `%USERPROFILE%\.minecraft`） |
-
-游戏位置在 **实例** 页左侧侧栏中切换；侧栏保存使用过的游戏位置并显示其名称，
-首次使用或列表为空时至少保留默认的 `~/.minecraft`，其显示名由当前语言提供
-（简体中文为“默认文件夹”）。右侧列表显示当前游戏位置中的全部已安装实例，
-点击实例进入详情页，可设为当前实例、打开文件夹、选择实例账号，或进入 Mod、资源包和存档管理。
-版本隔离在 **设置 → 游戏设置 → 版本隔离** 中选择，修改后立即生效并写入设置文件。
-额外 JVM 参数在 **设置 → 游戏设置 → JVM 参数** 中编辑，保存到
-`settings.properties` 的 `jvmArguments`，下一次启动时追加到版本自带参数之后。
-参数支持双引号和 `${game_directory}`、`${library_directory}` 等占位符。
-主页的 **浏览游戏实例** 会扫描当前游戏位置并列出 `versions/<id>/<id>.json`。
-
-### 版本隔离
-
-设置页提供两个选项：
-
-- **完全版本隔离**：`--gameDir` 始终指向 `versions/<id>`，这是默认值。
-- **不进行版本隔离**：`--gameDir` 始终指向 `.minecraft` 根目录。
-
-选择会影响下一次启动。切换模式不会自动搬运已有存档；从“不进行版本隔离”切换到
-“完全版本隔离”后，旧存档仍留在 `.minecraft/saves`，新存档写入
-`versions/<id>/saves`。需要沿用旧存档时应手动复制。
-
-CAML 只支持显式的 FULL/NONE，不再自动检测 PCL/HMCL 混合布局，也不会根据
-`versions/<id>` 中已有的 `saves`、`options.txt` 等文件猜测模式。导入第三方实例时，
-需要自行选择与目录实际布局匹配的模式。
-
-无论选择哪种模式，`libraries`、`assets` 都来自 `.minecraft` 根目录。游戏进程继承系统环境
-（不再改写 `APPDATA`）。主页会根据当前选择显示实际存档位置。
-
----
-
-## 使用流程
-
-1. 启动 CAML，主界面显示后端状态与数据目录。
-2. 进入 **实例** 页，在左侧选择游戏位置；首次使用默认为 `~/.minecraft`。
-3. 回到主页，点击 **浏览游戏实例**，从当前游戏位置扫描出的列表中选择实例。
-4. 填写 **离线用户名**；如需调整主题、内存或 JVM 参数，进入 **设置**。
-5. 点击 **启动游戏**。
-   - 本地已有该版本时直接复用，不访问官方清单。
-   - 本地没有该版本时，从官方清单安装并补齐文件。
-
-版本 ID 即 `versions/` 下的文件夹名，因此第三方启动器/整合包的自定义名称
-（例如 `1.21.4-DeepSeek`）可以直接选中并启动。
-
----
-
-## 后端 API
-
-主要入口：`org.chs.camlauncher.backend.api.CAMLBackend`
-
-```java
-CAMLBackend backend = new CAMLBackend(BackendConfig.defaults());
-backend.start();
-
-Path gameDirectory = backend.settings().savedGameDirectory()
-        .orElse(backend.status().gameDirectory());
-InstalledVersion installed = backend.downloads().installVersion(
-        "1.21.5", gameDirectory, DownloadListener.NONE);
-
-// 一步启动（必须指定当前游戏目录）
-GameLaunch launch = backend.launch().launchGame(
-        "1.21.5", gameDirectory, "Steve", LaunchOptions.defaults(), listener, processListener);
-```
-
-后端入口按领域访问：`settings()`、`java()`、`accounts()`、`downloads()`、
-`instances()` 和 `launch()`。
-
-界面侧的目录探测同样由后端完成：
-
-```java
-GameDirectoryInfo info = backend.instances()
-        .inspectGameDirectory(Path.of("D:/games/.minecraft"));
-info.directoryExists();
-info.installedVersions();
-```
-
----
-
-## 文档
-
-- [总体架构](design/architecture.md)
-- [界面设计](design/ui.md)
-- [版本下载与启动链路](design/version-download-and-launch.md)
-- [runtime 包](design/runtime.md)
-- [第三方账号登录](design/auth.md)
-- [当前实现情况](design/Implement.md)
-- [变更记录](design/change-log.md)
-
----
-
-## 已知问题
-
-`./gradlew test` 目前在 Windows 与 Linux 上全部通过，CI 的 `build` 会在两个平台
-通过矩阵各跑一遍。
-
-历史上的平台相关失败（POSIX 路径断言、`fml.toml` 换行符、`java` / `java.exe` 文件名、
-JavaFX 文本节点里的路径分隔符）都已修掉。新增用例如果出现平台相关失败，请用
-`Path.toString()`、`File.pathSeparator` 或平台可执行文件名拼期望值来修复，
-不要跳过测试，也不要只在 Linux 上保留用例。
-
----
-
-## 分支
-
-| 分支 | 说明 |
-|---|---|
-| `main` | 主分支，保持可构建状态 |
-| `crimson` | CrimsonSirius 的开发分支 |
-| `namelessgod2008` | namelessgod2008 的开发分支 |
-
----
-
-## 协作约定
-
-本项目为双人合作。
-
-| 成员 | 提交邮箱 | 分支 |
-|---|---|---|
-| CrimsonSirius | `227993016@qq.com` | `crimson` |
-| namelessgod2008 | `3505488164@qq.com` | `namelessgod2008` |
-
-- 各自在自己的分支开发，通过 Pull Request 合入 `main`。
-- 提交前请确认仓库级 Git 身份正确，避免提交错记为他人。
-- 仓库根目录的 `.mailmap` 用于统一作者邮箱；
-  namelessgod2008 早期的 GitHub noreply 地址已归并到主邮箱，
-  使贡献者统计保持为两人。`.mailmap` 只影响展示，不改写历史提交。
-
----
-
-## 贡献者
-
-- [CrimsonSirius](https://github.com/CrimsonSirius)
-- [namelessgod2008](https://github.com/namelessgod2008)
-
----
-
-## 许可证
-
-本项目基于 [GPL-3.0-only](LICENSE) 发布
+- CurseForge 项目详情按 `pageSize=50` 分页抓取文件列表（最多 200 页），依赖名按 100 个
+  一批查询，详情带 5 分钟、最多 64 项的内存缓存；下载地址只替换 URL 路径末段，地址为空或
+  不可解析时按 `fileId` 回退 CDN，并对文件 ID 低位补零（如 `1000/001`）。
+````
