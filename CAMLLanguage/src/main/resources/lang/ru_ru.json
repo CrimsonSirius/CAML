@@ -339,6 +339,7 @@
   "launch.permissionDenied": "Нет разрешения на запуск Java или доступ к каталогу игры. Проверьте права доступа к файлам.",
   "launch.processStartFailed": "Не удалось запустить процесс игры. Подробности смотрите в журнале.",
   "launch.warning.java.force": "Всё равно запустить",
+  "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Для этой игры требуется Java %s, но выбрана Java %s. Принудительный запуск может не удаться.",
   "launch.warning.java.stop": "Остановить",
   "launch.warning.java.title": "Версия Java может быть несовместима",

@@ -1,15 +1,20 @@
 package org.chs.camlauncher.front.view;
 
+import javafx.application.Platform;
 import javafx.event.ActionEvent;
+import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
+import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
+import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
@@ -17,17 +22,22 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.ui.control.CamlPageHost;
+import org.chs.camlauncher.ui.control.CamlButton;
+import org.chs.camlauncher.ui.control.CamlSelectableText;
 import org.chs.camlauncher.ui.control.CamlSideNav;
 import org.chs.camlauncher.ui.control.CamlSideNavItem;
 
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 /** 下载页：左侧版本类别导航和右侧版本列表/下载设置页。 */
 final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
     private final DownloadsController controller;
     private final LaunchSettings launchSettings;
+    private final Consumer<Node> showOverlay;
+    private final Runnable hideOverlay;
     private final CamlSideNav sidebar;
     private final CamlSideNavItem releaseItem;
     private final CamlSideNavItem snapshotItem;
@@ -46,11 +56,15 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
     private Runnable backAction;
     private Runnable backStateListener = () -> {
     };
+    private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
     private boolean disposed;
 
-    DownloadsView(DownloadsController controller, LaunchSettings launchSettings) {
+    DownloadsView(DownloadsController controller, LaunchSettings launchSettings,
+                  Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.launchSettings = launchSettings;
+        this.showOverlay = showOverlay;
+        this.hideOverlay = hideOverlay;
         sidebar = new CamlSideNav();
         sidebar.getStyleClass().add("app-sidebar");
         sidebar.setMaxHeight(Double.MAX_VALUE);
@@ -273,6 +287,84 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
     }
 
     private void startDownload(DownloadRequest request) {
+        if (!needsJavaAdvice(request)) {
+            startDownloadNow(request);
+            return;
+        }
+        if (javaCheckTask != null && !javaCheckTask.isDone()) {
+            return;
+        }
+        javaCheckTask = controller.inspectJavaForInstall(request.version().id(), true,
+                check -> {
+                    javaCheckTask = null;
+                    if (check.compatible()) {
+                        startDownloadNow(request);
+                    } else {
+                        showInstallJavaWarning(check, () -> startDownloadNow(request));
+                    }
+                },
+                message -> {
+                    javaCheckTask = null;
+                    showInstallJavaFailure(message, () -> startDownloadNow(request));
+                });
+    }
+
+    private static boolean needsJavaAdvice(DownloadRequest request) {
+        return request.optiFine() != null
+                || request.forge() != null
+                || request.neoForge() != null;
+    }
+
+    private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {
+        String adviceText = check.advice().stream()
+                .map(advice -> UiText.tr(advice.code(), advice.args().toArray()))
+                .collect(Collectors.joining("\n"));
+        showInstallJavaPrompt(
+                UiText.tr("launch.warning.java.message",
+                        check.requiredMajorVersion(), check.selectedMajorVersion()),
+                adviceText,
+                forceInstall);
+    }
+
+    private void showInstallJavaFailure(String message, Runnable forceInstall) {
+        showInstallJavaPrompt(message, "", forceInstall);
+    }
+
+    private void showInstallJavaPrompt(String messageText, String adviceText,
+                                       Runnable forceInstall) {
+        Label title = new Label(UiText.tr("launch.warning.java.title"));
+        title.getStyleClass().add("app-launch-warning-title");
+
+        Label message = new Label(messageText);
+        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
+        message.setWrapText(true);
+
+        VBox content = new VBox(title, message);
+        content.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
+        if (!adviceText.isBlank()) {
+            CamlSelectableText advice = new CamlSelectableText(adviceText);
+            advice.setMaxWidth(Double.MAX_VALUE);
+            advice.getStyleClass().add("app-launch-warning-commands");
+            content.getChildren().add(advice);
+        }
+
+        CamlButton stop = CamlButton.outlined(UiText.tr("launch.warning.java.stop"));
+        stop.setOnAction(event -> hideOverlay.run());
+        CamlButton force = CamlButton.filled(UiText.tr("launch.warning.java.forceInstall"));
+        force.setOnAction(event -> {
+            hideOverlay.run();
+            forceInstall.run();
+        });
+        HBox actions = new HBox(stop, force);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("app-launch-warning-actions");
+        content.getChildren().add(actions);
+        content.setMaxHeight(Region.USE_PREF_SIZE);
+        showOverlay.accept(content);
+        Platform.runLater(stop::requestFocus);
+    }
+
+    private void startDownloadNow(DownloadRequest request) {
         DownloadTelemetry telemetry = new DownloadTelemetry();
         DownloadCancellationToken token = new DownloadCancellationToken();
         DownloadTask downloadTask = new DownloadTask(
@@ -406,6 +498,10 @@ final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, Ba
     @Override
     public void dispose() {
         disposed = true;
+        if (javaCheckTask != null) {
+            javaCheckTask.cancel();
+            javaCheckTask = null;
+        }
         if (activeContentPage != null) {
             activeContentPage.onHide();
             activeContentPage.dispose();

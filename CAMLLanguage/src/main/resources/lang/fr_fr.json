@@ -339,6 +339,7 @@
   "launch.permissionDenied": "Permission refusée lors de l’exécution de Java ou de l’accès au répertoire de jeu. Vérifiez les permissions des fichiers.",
   "launch.processStartFailed": "Échec du démarrage du processus de jeu. Consultez les journaux pour plus de détails.",
   "launch.warning.java.force": "Forcer le lancement",
+  "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Ce jeu nécessite Java %s, mais Java %s est sélectionné. Forcer le lancement peut échouer.",
   "launch.warning.java.stop": "Arrêter",
   "launch.warning.java.title": "La version de Java peut être incompatible",

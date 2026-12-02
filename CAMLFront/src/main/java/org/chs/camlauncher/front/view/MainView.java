@@ -200,7 +200,8 @@ public final class MainView extends StackPane {
         );
         homeView = new HomeView(homeController, controller.accountController(), launchSettings,
                 this::showOverlay, this::hideOverlay);
-        downloadsView = new DownloadsView(downloadsController, launchSettings);
+        downloadsView = new DownloadsView(downloadsController, launchSettings,
+                this::showOverlay, this::hideOverlay);
         tasksView = new TasksView(downloadsController);
         instancesView = new InstancesView(settingsController, controller.homeController(),
                 controller.accountController(), launchSettings, gameLocations,

@@ -37,23 +37,44 @@ public final class JavaVersionAdvisor {
 
     public static Assessment assess(VersionInfo manifest) {
         Objects.requireNonNull(manifest, "manifest");
-        String gameVersion = gameVersion(manifest);
-        int manifestMinimum = manifest.javaVersion() != null
-                && manifest.javaVersion().majorVersion() != null
-                ? manifest.javaVersion().majorVersion()
+        Integer manifestJava = manifest.javaVersion() == null
+                ? null
+                : manifest.javaVersion().majorVersion();
+        return assess(
+                gameVersion(manifest),
+                isForge(manifest),
+                manifestJava,
+                LAUNCH_WRAPPER_MAIN.equals(manifest.mainClass())
+        );
+    }
+
+    /** 安装前只有游戏版本和 loader 信息时使用。 */
+    public static Assessment assess(String gameVersion, boolean forgeLike) {
+        return assess(
+                gameVersion,
+                forgeLike,
+                null,
+                forgeLike && compareGameVersion(gameVersion, "1.12.999") <= 0
+        );
+    }
+
+    private static Assessment assess(String gameVersion, boolean forgeLike,
+                                     Integer manifestJava, boolean launchWrapper) {
+        int manifestMinimum = manifestJava != null
+                ? manifestJava
                 : minimumForGame(gameVersion);
         int recommended = manifestMinimum;
         Integer maximum = null;
         boolean forgeRecommendation = false;
 
-        if (isForge(manifest)) {
+        if (forgeLike) {
             recommended = recommendForForge(gameVersion);
             // Forge/NeoForge 的推荐主版本也是该组合的软下限，但仍然只产生建议。
             manifestMinimum = recommended;
             forgeRecommendation = true;
         }
 
-        boolean launchWrapperLimit = LAUNCH_WRAPPER_MAIN.equals(manifest.mainClass())
+        boolean launchWrapperLimit = launchWrapper
                 && compareGameVersion(gameVersion, "1.12.999") <= 0;
         boolean legacyLinuxLimit = isLegacyLinux(gameVersion);
         if (launchWrapperLimit || legacyLinuxLimit) {
@@ -75,7 +96,11 @@ public final class JavaVersionAdvisor {
             Assessment assessment,
             JavaRuntime runtime
     ) {
-        Objects.requireNonNull(manifest, "manifest");
+        return evaluate(assessment, runtime);
+    }
+
+    public static List<JavaVersionAdvice> evaluate(Assessment assessment,
+                                                   JavaRuntime runtime) {
         Objects.requireNonNull(assessment, "assessment");
         Objects.requireNonNull(runtime, "runtime");
 
@@ -107,6 +132,18 @@ public final class JavaVersionAdvisor {
                     "launch.javaAdvice.newer", assessment.recommendedMajorVersion()));
         }
         return List.copyOf(advice);
+    }
+
+    public static JavaRequirement requirementFor(Assessment assessment) {
+        Objects.requireNonNull(assessment, "assessment");
+        return new JavaRequirement(
+                Math.max(1, assessment.recommendedMajorVersion()),
+                RuleEvaluator.currentOsArch(),
+                JavaRuntimeParser.parseBits(
+                        System.getProperty("sun.arch.data.model"),
+                        RuleEvaluator.currentOsArch()
+                )
+        );
     }
 
     /**
