@@ -6,6 +6,8 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 - **CAMLUI** —— 纯 JavaFX + CSS 的 CAML 组件库，不依赖后端。
 - **CAMLFront** —— JavaFX 界面，只负责展示和交互。
 
+> 规划中：**CAMLVersion** —— 纯 Java 的启动器版本号叶子模块（读取构建期注入的 `caml-version.properties`、优先级、回退与 `User-Agent`），尚未创建，规范见 [design/architecture.md](design/architecture.md) 第 11.2 节。
+
 许可证：[GPL-3.0-only](LICENSE)
 
 ---
@@ -327,6 +329,8 @@ IDE 里点任务但希望固定某个 JDK 时，在用户级 `~/.gradle/gradle.p
 cd build/packages && sha256sum -c SHA256SUMS.txt
 ```
 
+> **L0 落地后（当前尚未实施）**：打包任务的 `camlVersion` 默认值会从 `1.0.0` 改为 `dev`，由已有 `validatePackageVersion` 拦截。届时本文所有打包命令（含下方的 Docker / WSL 示例与 `collectPackages`）都必须显式带 `-PcamlVersion=<版本号>`，否则会在校验阶段失败。这是有意为之：避免「漏注入的包自称 1.0.0」。规范见 [design/architecture.md](design/architecture.md) 第 11.2 节。
+
 ```powershell
 # Windows 没有自带 sha256sum，用 PowerShell 逐项比对
 cd build\packages
@@ -490,8 +494,8 @@ GitHub Actions 的 `Build` workflow 会在所有分支 push、所有 PR 和手�
 （账号文件损坏隔离、版本 JSON 按原始字节校验、安装器重试上限等）对老用户完全不可达。
 代码签名同样未做（见上文"发布包不做代码签名"），因此静默自更新在签名落地前不应实现。
 
-分级改造方案（L0 版本号可信 → L1 检查与提示 → L2 下载校验与引导 → L3 签名后自更新）
-见 [design/architecture.md](design/architecture.md) 第 11 节。
+分级改造方案（L0 版本号可信 → L0.5 发布链路加固 → L1 检查与提示 → L2 下载校验与引导 → L3 签名后自更新）见 [design/architecture.md](design/architecture.md) 第 11 节。
+其中 L0 的规范已定稿（新建 CAMLVersion 模块、caml-version.properties 注入、四个出口同源、打包默认值改 dev、tag 与 -PcamlVersion 不一致即失败）；L0.5 负责「同一 tag 不重发」的发布校验（去掉 --clobber、版本单调性、--latest=false、tag 指向校验）。
 
 ### CAMLUI 组件库
 
