@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 本文按当前代码与构建产物重写，最后核对时间：2026-12-02；基线提交：`46aca43`。
+> 本文按当前代码与构建产物重写，最后核对时间：2026-12-02；基线提交：`f30ceba`。
 
 ## 1. 总体状态
 
@@ -204,17 +204,31 @@ CAML/
 - 启动器关闭策略（隐藏/保留/关闭）。
 - 崩溃分析与异常退出分类；实例修复向导。
 - 启动器自更新和代码签名。
+- 启动器版本号不可信：`CAMLBackend.VERSION` 与 `LaunchPlaceholders.LAUNCHER_VERSION` 硬编码
+  `1.0-SNAPSHOT`，打包的 `-PcamlVersion` 只进包元数据；关于页和 `launcher_version` 都不是真实版本。
+- 更新检查与提示：不查询 GitHub releases，没有"有新版本"徽标和 `updateCheckMode` 设置。
+- 更新包下载与 SHA-256 校验：校验和已随 release 发布，客户端不读取。
 - macOS 正式安装包。
-- 实例删除/重命名/复制/导出。
-- 存档写操作（删除/备份/导入）；截图管理（`screenshots`）。
-- 服务器列表管理与服务器直连、quick play。
 - 下载任务的暂停/继续 UI；自动断点续传已存在。
-- 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
-- `CAMLUI` 组件库单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
-- `settings.properties` schema 版本化与迁移；`BackendError.code()` 枚举化。
 - 完整 CurseForge Key 获取渠道：需要构建环境或系统属性提供。
 - Microsoft Client ID 未注入时无法登录微软账号。
 - 第三方服务器的两步验证/OAuth 辅助登录、账号头像和账号导入/导出。
+
+### 7.1 启动器版本与更新（方案已定，未实施）
+
+用户端版本管理目前**完全缺失**：老用户既不知道有新版本，也没有升级入口（详见
+[architecture.md](architecture.md) 第 11 节）。已确定的实施顺序：
+
+1. **L0 版本号可信**：把 `-PcamlVersion` 写进 `caml.properties`，`CAMLBackend.VERSION` 与
+   `LaunchPlaceholders.LAUNCHER_VERSION` 改为读取；新增 `Version` 解析与比较；未发布构建回退 `dev`。
+2. **L1 检查与提示**：后端 `update/` 包查 `releases/latest`，结果缓存 24 小时，失败静默；
+   关于页提供"检查更新"，顶栏给非阻塞徽标；新增 `updateCheckMode` 设置。
+3. **L2 下载校验与引导**：用现有 `FileDownloader` 下载产物与 `SHA256SUMS-<platform>.txt`，
+   校验后**引导**用户安装，不做静默替换。
+4. **L3 自更新**：必须排在代码签名之后，不做增量更新，不加遥测。
+
+发布侧前置依赖：release notes 现在只有 `CAML <tag>`，若要在提示里展示更新内容，
+需要先把 `change-log.md` 的轮次提炼进 release notes。
 
 ## 8. 构建与运行
 
