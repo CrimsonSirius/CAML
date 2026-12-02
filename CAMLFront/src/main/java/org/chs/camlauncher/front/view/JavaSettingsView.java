@@ -122,7 +122,9 @@ final class JavaSettingsView extends VBox {
     private void applyCandidates(List<JavaCandidate> candidates) {
         scanning = false;
         Path desired = launchSettings.selectedJavaPath();
-        List<JavaCandidate> sorted = new ArrayList<>(candidates);
+        List<JavaCandidate> sorted = new ArrayList<>(candidates.stream()
+                .filter(candidate -> !candidate.disabled())
+                .toList());
         sortCandidates(sorted);
 
         javaBox.getItems().setAll(sorted);
@@ -208,7 +210,7 @@ final class JavaSettingsView extends VBox {
             detailLabel.setText(UiText.tr("settings.game.java.select"));
             return;
         }
-        if (!selected.available()) {
+        if (!selected.available() || selected.disabled()) {
             detailLabel.setText(UiText.tr("settings.game.java.unavailable", selected.executable()));
             detailLabel.getStyleClass().add("field-hint-error");
             return;

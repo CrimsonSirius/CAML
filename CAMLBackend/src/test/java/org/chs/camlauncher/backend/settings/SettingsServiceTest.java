@@ -82,6 +82,19 @@ class SettingsServiceTest {
     }
 
     @Test
+    void persistsDisabledJavaPathsAndCanReenableThem() throws Exception {
+        Path executable = dataDirectory.resolve("jdk").resolve("bin").resolve("java");
+        SettingsService service = new SettingsService(dataDirectory);
+
+        service.setJavaDisabled(executable, true);
+        assertEquals(List.of(executable.toAbsolutePath().normalize()),
+                new SettingsService(dataDirectory).disabledJavaPaths());
+
+        service.setJavaDisabled(executable, false);
+        assertTrue(new SettingsService(dataDirectory).disabledJavaPaths().isEmpty());
+    }
+
+    @Test
     void persistsGameDirectoryAcrossInstances() throws Exception {
         Path gameDirectory = dataDirectory.resolve("games").resolve(".minecraft");
         new SettingsService(dataDirectory).setGameDirectory(gameDirectory);

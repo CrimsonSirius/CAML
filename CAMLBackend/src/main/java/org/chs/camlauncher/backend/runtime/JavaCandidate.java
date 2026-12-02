@@ -13,7 +13,8 @@ public record JavaCandidate(
         int bits,
         boolean jdk,
         boolean manual,
-        boolean available
+        boolean available,
+        boolean disabled
 ) {
     public JavaCandidate {
         Objects.requireNonNull(executable, "executable");
@@ -23,6 +24,10 @@ public record JavaCandidate(
     }
 
     public static JavaCandidate from(JavaRuntime runtime, boolean manual) {
+        return from(runtime, manual, false);
+    }
+
+    public static JavaCandidate from(JavaRuntime runtime, boolean manual, boolean disabled) {
         return new JavaCandidate(
                 runtime.executable(),
                 runtime.version(),
@@ -32,16 +37,28 @@ public record JavaCandidate(
                 runtime.bits(),
                 runtime.jdk(),
                 manual,
-                true
+                true,
+                disabled
         );
     }
 
     public static JavaCandidate unavailable(Path executable, boolean manual) {
-        return new JavaCandidate(executable, "", 0, "", "", 0, false, manual, false);
+        return unavailable(executable, manual, false);
+    }
+
+    public static JavaCandidate unavailable(Path executable, boolean manual, boolean disabled) {
+        return new JavaCandidate(executable, "", 0, "", "", 0, false, manual, false, disabled);
     }
 
     public JavaCandidate withManual(boolean value) {
         return new JavaCandidate(
-                executable, version, majorVersion, vendor, architecture, bits, jdk, value, available);
+                executable, version, majorVersion, vendor, architecture, bits, jdk, value, available,
+                disabled);
+    }
+
+    public JavaCandidate withDisabled(boolean value) {
+        return new JavaCandidate(
+                executable, version, majorVersion, vendor, architecture, bits, jdk, manual,
+                available, value);
     }
 }

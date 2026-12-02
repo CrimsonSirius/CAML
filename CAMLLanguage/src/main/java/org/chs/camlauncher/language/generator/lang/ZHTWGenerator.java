@@ -323,6 +323,9 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.javaManagement.openFolder", "開啟所在資料夾");
         t.put("settings.javaManagement.openFolder.opening", "正在開啟資料夾...");
         t.put("settings.javaManagement.openFolder.failed", "開啟 Java 資料夾失敗：%s");
+        t.put("settings.javaManagement.disable", "停用");
+        t.put("settings.javaManagement.enable", "啟用");
+        t.put("settings.javaManagement.toggleFailed", "更新 Java 狀態失敗：%s");
         t.put("settings.javaManagement.download", "下載 Java");
         t.put("settings.javaManagement.distribution", "發行版");
         t.put("settings.javaManagement.packageType", "套件類型");
@@ -340,6 +343,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
                 "Linux 上建議使用發行版套件管理員（如 apt、dnf 或 pacman）安裝 JDK 或 JRE，"
                         + "不建議使用 CAML 託管 Java。");
         t.put("operation.openJavaFolder", "開啟 Java 資料夾");
+        t.put("operation.setJavaDisabled", "更新 Java 停用狀態");
         t.put("operation.fetchJavaDownloadList", "取得 Java 下載清單：%s");
         t.put("operation.downloadJava", "下載並安裝 Java %s");
         t.put("common.close", "關閉");

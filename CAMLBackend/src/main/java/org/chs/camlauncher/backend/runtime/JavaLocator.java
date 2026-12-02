@@ -10,6 +10,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
 import java.util.LinkedHashMap;
@@ -41,6 +42,7 @@ public final class JavaLocator {
 
     private final long cacheTtlMillis;
     private volatile CachedDiscovery cache;
+    private volatile Set<String> disabledExecutables = Set.of();
     /** 实际执行扫描的次数；仅用于测试断言缓存是否生效。 */
     private int scans;
 
@@ -58,6 +60,20 @@ public final class JavaLocator {
     /** 丢弃已缓存的扫描结果；设置页“重新扫描”和安装/添加 Java 后调用。 */
     public void invalidate() {
         cache = null;
+    }
+
+    /** 禁用路径不参与自动选择，但仍由设置页单独展示。 */
+    public void setDisabledPaths(Collection<Path> paths) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (paths != null) {
+            for (Path path : paths) {
+                if (path != null) {
+                    keys.add(canonicalKey(path));
+                }
+            }
+        }
+        disabledExecutables = Set.copyOf(keys);
+        invalidate();
     }
 
     /** 实际执行的扫描次数（测试用，用于断言缓存命中）。 */
@@ -94,6 +110,13 @@ public final class JavaLocator {
     }
 
     private List<JavaRuntime> scan() {
+        return scanAll().stream()
+                .filter(runtime -> !disabledExecutables.contains(
+                        canonicalKey(runtime.executable())))
+                .toList();
+    }
+
+    private List<JavaRuntime> scanAll() {
         scans++;
         Map<String, JavaRuntime> runtimes = new LinkedHashMap<>();
         for (Path candidate : candidates()) {
@@ -117,6 +140,12 @@ public final class JavaLocator {
      * @param selectedPath 当前选中的 Java，即使已经不可用也保留在结果中
      */
     public List<JavaCandidate> discoverCandidates(List<Path> manualPaths, Path selectedPath) {
+        return discoverCandidates(manualPaths, Set.of(), selectedPath);
+    }
+
+    public List<JavaCandidate> discoverCandidates(List<Path> manualPaths,
+                                                  Collection<Path> disabledPaths,
+                                                  Path selectedPath) {
         Map<String, JavaCandidate> candidates = new LinkedHashMap<>();
         Set<String> manualKeys = new LinkedHashSet<>();
         for (Path path : manualPaths) {
@@ -124,10 +153,17 @@ public final class JavaLocator {
                 manualKeys.add(canonicalKey(path));
             }
         }
+        Set<String> disabledKeys = new LinkedHashSet<>();
+        for (Path path : disabledPaths) {
+            if (path != null) {
+                disabledKeys.add(canonicalKey(path));
+            }
+        }
 
-        for (JavaRuntime runtime : discover()) {
+        for (JavaRuntime runtime : scanAll()) {
             String key = canonicalKey(runtime.executable());
-            candidates.put(key, JavaCandidate.from(runtime, manualKeys.contains(key)));
+            candidates.put(key, JavaCandidate.from(
+                    runtime, manualKeys.contains(key), disabledKeys.contains(key)));
         }
 
         for (Path path : manualPaths) {
@@ -141,9 +177,10 @@ public final class JavaLocator {
                 continue;
             }
             inspect(path).ifPresentOrElse(
-                    runtime -> candidates.put(key, JavaCandidate.from(runtime, true)),
+                    runtime -> candidates.put(key, JavaCandidate.from(
+                            runtime, true, disabledKeys.contains(key))),
                     () -> candidates.put(key, JavaCandidate.unavailable(
-                            path.toAbsolutePath().normalize(), true))
+                            path.toAbsolutePath().normalize(), true, disabledKeys.contains(key)))
             );
         }
 
@@ -151,9 +188,11 @@ public final class JavaLocator {
             String selectedKey = canonicalKey(selectedPath);
             if (!candidates.containsKey(selectedKey)) {
                 inspect(selectedPath).ifPresentOrElse(
-                        runtime -> candidates.put(selectedKey, JavaCandidate.from(runtime, false)),
+                        runtime -> candidates.put(selectedKey, JavaCandidate.from(
+                                runtime, false, disabledKeys.contains(selectedKey))),
                         () -> candidates.put(selectedKey, JavaCandidate.unavailable(
-                                selectedPath.toAbsolutePath().normalize(), false))
+                                selectedPath.toAbsolutePath().normalize(), false,
+                                disabledKeys.contains(selectedKey)))
                 );
             }
         }

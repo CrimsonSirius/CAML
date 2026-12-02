@@ -55,6 +55,7 @@ public final class BackendJava {
 
     void initialize() {
         try {
+            javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
             gameLaunchService.setJavaSelection(
                     settingsService.javaSelectionMode(),
                     settingsService.selectedJavaPath().orElse(null)
@@ -77,17 +78,26 @@ public final class BackendJava {
         return settingsService.manualJavaPaths();
     }
 
+    public List<Path> disabledJavaPaths() throws IOException {
+        return settingsService.disabledJavaPaths();
+    }
+
     public List<JavaCandidate> listJavaCandidates() throws IOException {
         // 这个入口就是设置页的“重新扫描”，因此先丢弃启动流程使用的扫描缓存。
         javaLocator.invalidate();
         Map<String, JavaCandidate> candidates = new LinkedHashMap<>();
+        List<Path> disabledPaths = settingsService.disabledJavaPaths();
         for (JavaCandidate candidate : javaLocator.discoverCandidates(
                 settingsService.manualJavaPaths(),
+                disabledPaths,
                 settingsService.selectedJavaPath().orElse(null)
         )) {
             candidates.put(candidate.executable().toAbsolutePath().normalize().toString(), candidate);
         }
         for (JavaCandidate candidate : managedJavaRepository.listCandidates()) {
+            if (isDisabled(candidate, disabledPaths)) {
+                candidate = candidate.withDisabled(true);
+            }
             candidates.putIfAbsent(
                     candidate.executable().toAbsolutePath().normalize().toString(), candidate);
         }
@@ -120,14 +130,31 @@ public final class BackendJava {
         return installed;
     }
 
+    public void setJavaDisabled(Path executable, boolean disabled) throws IOException {
+        Path normalized = Objects.requireNonNull(executable, "executable")
+                .toAbsolutePath()
+                .normalize();
+        settingsService.setJavaDisabled(normalized, disabled);
+        javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
+        if (disabled) {
+            Path selected = settingsService.selectedJavaPath().orElse(null);
+            if (selected != null && selected.equals(normalized)) {
+                settingsService.setJavaSelection(JavaSelectionMode.AUTO, null);
+                gameLaunchService.setJavaSelection(JavaSelectionMode.AUTO, null);
+            }
+        }
+    }
+
     public JavaCandidate addManualJavaPath(Path executable) throws IOException {
         Objects.requireNonNull(executable, "executable");
         Path normalized = executable.toAbsolutePath().normalize();
         JavaRuntime runtime = javaLocator.inspect(normalized)
                 .orElseThrow(() -> new IOException("不是有效的 Java 可执行文件：" + normalized));
+        settingsService.setJavaDisabled(normalized, false);
         settingsService.addManualJavaPath(normalized);
+        javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
         javaLocator.invalidate();
-        return JavaCandidate.from(runtime, true);
+        return JavaCandidate.from(runtime, true, false);
     }
 
     public void setJavaSelection(JavaSelectionMode mode, Path selectedJavaPath) throws IOException {
@@ -148,5 +175,12 @@ public final class BackendJava {
             throw new IOException("无法确定 Java 所在目录: " + normalized);
         }
         DirectoryOpener.open(folder);
+    }
+
+    private static boolean isDisabled(JavaCandidate candidate, List<Path> disabledPaths) {
+        Path executable = candidate.executable().toAbsolutePath().normalize();
+        return disabledPaths.stream()
+                .map(path -> path.toAbsolutePath().normalize())
+                .anyMatch(executable::equals);
     }
 }

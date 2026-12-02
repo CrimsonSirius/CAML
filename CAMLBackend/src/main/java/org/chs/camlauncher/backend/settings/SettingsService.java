@@ -74,6 +74,7 @@ public final class SettingsService {
     private static final String JAVA_SELECTION_MODE_KEY = "javaSelectionMode";
     private static final String SELECTED_JAVA_PATH_KEY = "selectedJavaPath";
     private static final String MANUAL_JAVA_PATHS_KEY = "manualJavaPaths";
+    private static final String DISABLED_JAVA_PATHS_KEY = "disabledJavaPaths";
     private static final String LANGUAGE_MODE_KEY = "languageMode";
     private static final String LANGUAGE_KEY = "language";
     private static final String LANGUAGE_FALLBACK_MODE_KEY = "languageFallbackMode";
@@ -435,6 +436,43 @@ public final class SettingsService {
                 values.add(value);
             }
             properties.setProperty(MANUAL_JAVA_PATHS_KEY, String.join("\n", values));
+        });
+    }
+
+    public List<Path> disabledJavaPaths() throws IOException {
+        String raw = load().getProperty(DISABLED_JAVA_PATHS_KEY);
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        List<Path> paths = new ArrayList<>();
+        for (String line : raw.split("\\R")) {
+            parsePath(line).ifPresent(paths::add);
+        }
+        return List.copyOf(paths);
+    }
+
+    public void setJavaDisabled(Path path, boolean disabled) throws IOException {
+        Objects.requireNonNull(path, "path");
+        String value = path.toAbsolutePath().normalize().toString();
+        update(properties -> {
+            List<String> values = new ArrayList<>();
+            String raw = properties.getProperty(DISABLED_JAVA_PATHS_KEY);
+            if (raw != null && !raw.isBlank()) {
+                for (String line : raw.split("\\R")) {
+                    if (!line.isBlank()) {
+                        values.add(line.trim());
+                    }
+                }
+            }
+            values.removeIf(value::equals);
+            if (disabled) {
+                values.add(value);
+            }
+            if (values.isEmpty()) {
+                properties.remove(DISABLED_JAVA_PATHS_KEY);
+            } else {
+                properties.setProperty(DISABLED_JAVA_PATHS_KEY, String.join("\n", values));
+            }
         });
     }
 
