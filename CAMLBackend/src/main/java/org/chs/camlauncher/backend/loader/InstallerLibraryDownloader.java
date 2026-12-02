@@ -121,7 +121,7 @@ final class InstallerLibraryDownloader {
             } catch (IOException e) {
                 lastFailure = e;
                 LOGGER.warn("{} 安装器库第 {} 轮重试失败（上限 {} 轮），稍后继续: {}",
-                        loaderName, retryRound, maxRetryRounds, rootCauseMessage(e));
+                        loaderName, retryRound, maxRetryRounds, failureMessage(e));
             }
         }
         throw new BackendException(
