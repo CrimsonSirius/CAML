@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 本文按当前代码重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前代码重写，最后核对时间：2026-12-02；基线提交：`46aca43`。
 > 涉及“已实现/未实现”的表述以仓库代码和测试为准，不以历史计划为准。
 
 ## 1. 目标与硬边界
@@ -52,6 +52,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `log` | UI 日志 `latest.log`、失败归档 |
 | `metadata` | 版本清单、版本 JSON、规则、继承合并 |
 | `mod` | Modrinth/CurseForge 搜索、详情、依赖展示、下载和图标 |
+| `modpack` | Modrinth `.mrpack` 与 CurseForge `manifest.json` 整合包安装（staging + 原子发布） |
 | `runtime` | 游戏 Java 检测、要求匹配、托管仓库和 Foojay 下载 |
 | `settings` | `settings.properties` 持久化 |
 | `system` | 系统/设备/内存/依赖信息和目录打开 |
@@ -206,6 +207,11 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
   按下载量合并排序后裁剪回 pageSize，并返回请求的 pageSize，前端按 pageIndex*pageSize
   计算偏移时不会重复或跳过条目。
 - 文件下载支持 SHA-1，CURSEFORGE 文件缺少 SHA-1 时可回退 MD5。
+- CurseForge 项目详情的文件列表按 `pageSize=50` 分页抓取（最多 200 页，超出截断并记录日志），
+  按实际返回条数推进 `index`；依赖名按 100 个一批查询，单批失败时回退为 `modId`。
+  项目详情在 `CurseForgeClient` 内做 5 分钟、最多 64 项的内存缓存。
+- CurseForge 下载地址只替换 URL 路径的最后一段；地址为空或不可解析时按 `fileId` 回退 CDN，
+  低位补足三位（如 `1000/001`）。
 - 图标由后端下载并缓存；Modrinth WebP 在后端转 PNG 后交给 JavaFX。
 - 地图下载 ZIP 后由后端安全解压为实例数据目录下的 `saves/<世界名>`，已有同名世界不覆盖。
 - 管理当前实例页可检查本地 Mod 更新：Modrinth 使用哈希匹配，CurseForge 使用 MurmurHash2 指纹匹配；更新在实例锁内 staging，备份旧文件后原子替换，设置失败时恢复。
@@ -229,7 +235,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 
 页面控制器通过 `ControllerContext` 访问后端。控制器只处理参数、任务派发和 UI 回调，不直接触碰磁盘/网络/进程。
 
-`CAMLApplication.rebuildView()` 用于语言切换后重建整个场景；重建前保存页面状态，重建后恢复设置页子项和下载分类，并处理程序化焦点落点。
+实例页（`InstancesView`）是唯一自带侧栏的非下载页面：左侧 `CamlSideNav` 列出全部游戏位置并提供“添加文件夹”遮罩表单，右侧 `CamlPageHost` 依次承载 `InstanceListView` → `InstanceDetailView` → `ManageInstancesView` / `InstanceResourcePackManagementView` / `ManageSavesView`，返回动作由 `BackNavigable` 逐级回退。主页二级页另有 `InstancePickerView`（选择当前实例）、`InstanceManagementView`（管理入口）和 `InstanceAccountView`（实例账号）。存档页当前只读：列出 `saves` 中的世界名与文件夹名，仅提供打开文件夹。
 
 ## 8. 并发与线程模型
 
@@ -258,16 +264,27 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 10. 测试与当前限制
 
-当前测试共 132 个测试类、554 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。
+当前测试共 133 个测试类、559 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
 
 当前明确未提供：
 
 - 本地整合包导入/导出、更新/修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已经可用。
 - Mod 依赖的递归下载；详情页只展示依赖信息。
 - 游戏进程停止按钮；后端 `GameProcess.stop()` 已有，前端未接入。
+- 启动器隐藏 / 保留 / 关闭策略。
+- 崩溃分析、异常退出分类与实例修复向导。
+- 实例删除 / 重命名 / 复制 / 导出。
+- 存档删除 / 备份 / 导入与截图管理。
+- 服务器列表管理与服务器直连、quick play。
+- 下载任务的暂停 / 继续 UI；自动断点续传已存在。
+- 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
+- CurseForge 详情页仍会抓取项目的全部历史文件（已收敛分页、加上限和缓存，但尚未改为
+  按游戏版本/加载器在服务端过滤的懒加载）。
 - 启动器自更新、代码签名和 macOS 正式包。
 - CurseForge 无内置可用 Key 时的自动获取；需要构建环境或系统属性提供 Key。
 - Microsoft OAuth Client ID 未注入时无法登录微软账号。
+- `settings.properties` 的 schema 版本化与迁移；`BackendError.code()` 仍是字符串。
+- `CAMLUI` 组件库单元测试。
 
 ## 11. 相关文档
 
