@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 本文按当前代码重写，最后核对时间：2026-12-02；基线提交：`46aca43`。
+> 本文按当前代码重写，最后核对时间：2026-12-02；基线提交：`f30ceba`。
 > 涉及“已实现/未实现”的表述以仓库代码和测试为准，不以历史计划为准。
 
 ## 1. 目标与硬边界
@@ -207,11 +207,11 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
   按下载量合并排序后裁剪回 pageSize，并返回请求的 pageSize，前端按 pageIndex*pageSize
   计算偏移时不会重复或跳过条目。
 - 文件下载支持 SHA-1，CURSEFORGE 文件缺少 SHA-1 时可回退 MD5。
-- CurseForge 项目详情的文件列表按 `pageSize=50` 分页抓取（最多 200 页，超出截断并记录日志），
-  按实际返回条数推进 `index`；依赖名按 100 个一批查询，单批失败时回退为 `modId`。
-  项目详情在 `CurseForgeClient` 内做 5 分钟、最多 64 项的内存缓存。
-- CurseForge 下载地址只替换 URL 路径的最后一段；地址为空或不可解析时按 `fileId` 回退 CDN，
-  低位补足三位（如 `1000/001`）。
+- CurseForge 详情页文件列表按 `pageSize=50` 抓取，最多 200 页（超出截断并 `WARN`），
+  按实际返回条数推进 `index`；依赖名按 `API_BATCH_SIZE=100` 分批，单批失败回退为 `modId`；
+  项目详情有 5 分钟、最多 64 项的实例级缓存。
+- CurseForge 下载地址保留原始 URL，只在 URL 路径最后一段确实是文件名时替换为编码形式；
+  地址为空或全部无法解析时才按 `fileId` 回退 CDN，低位补足三位（如 `1000/001`）。
 - 图标由后端下载并缓存；Modrinth WebP 在后端转 PNG 后交给 JavaFX。
 - 地图下载 ZIP 后由后端安全解压为实例数据目录下的 `saves/<世界名>`，已有同名世界不覆盖。
 - 管理当前实例页可检查本地 Mod 更新：Modrinth 使用哈希匹配，CurseForge 使用 MurmurHash2 指纹匹配；更新在实例锁内 staging，备份旧文件后原子替换，设置失败时恢复。
@@ -278,15 +278,106 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 - 服务器列表管理与服务器直连、quick play。
 - 下载任务的暂停 / 继续 UI；自动断点续传已存在。
 - 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
-- CurseForge 详情页仍会抓取项目的全部历史文件（已收敛分页、加上限和缓存，但尚未改为
-  按游戏版本/加载器在服务端过滤的懒加载）。
 - 启动器自更新、代码签名和 macOS 正式包。
+- 启动器版本号注入：应用内版本固定 `1.0-SNAPSHOT`，与打包版本号不联动。
+- 更新检查与提示：不查询 releases、无更新徽标、无相关设置项。
+- 更新包下载与 SHA-256 校验（校验和已随 release 发布，客户端不读取）。
 - CurseForge 无内置可用 Key 时的自动获取；需要构建环境或系统属性提供 Key。
 - Microsoft OAuth Client ID 未注入时无法登录微软账号。
 - `settings.properties` 的 schema 版本化与迁移；`BackendError.code()` 仍是字符串。
 - `CAMLUI` 组件库单元测试。
 
-## 11. 相关文档
+## 11. 启动器版本与更新（设计，尚未实现）
+
+### 11.1 现状核查
+
+| 事实 | 位置 | 后果 |
+|---|---|---|
+| 应用内版本号硬编码 `1.0-SNAPSHOT` | `CAMLBackend.VERSION`、`LaunchPlaceholders.LAUNCHER_VERSION` | 关于页与游戏内 `launcher_version` 都不是真实版本 |
+| 打包版本号只进包元数据 | `gradle/packaging.gradle.kts` 的 `camlVersion` → jpackage `--app-version`、deb/rpm `Version` | 应用无法知道自己是哪个发布版 |
+| `caml.properties` 不含版本号 | `CAMLBackend` 的 `generateBuildProperties` 只写 CurseForge Key 与 Microsoft Client ID | 没有"应用版本"的注入通道 |
+| 无任何更新检查 | 全仓库只有 `AuthlibInjectorService` 的 authlib-injector releases 链接 | 用户既得不到通知也无升级入口 |
+| 发布侧已可用 | `Package Linux` / `Package Windows` 在 `v*` tag 上 `gh release create` + 上传产物与 `SHA256SUMS-<platform>.txt` | 新版信息已公开，客户端不读取 |
+| 无 apt/dnf 仓库 | README 让用户 `apt install ./xxx.deb` | 包管理器也无法升级 |
+| 无代码签名 | 见 README「发布包不做代码签名」 | 静默自更新会引入供应链风险 |
+
+release notes 目前由 `gh release create --notes "CAML $GITHUB_REF_NAME"` 生成，
+内容只有标题，**没有变更说明**；若要在更新提示里展示"更新了什么"，必须先改发布流程，
+把 `design/change-log.md` 的对应轮次提炼进 release notes（或改用 release 正文维护）。
+
+### 11.2 版本号语义
+
+三条编号必须统一，否则会出现"关于页说 A、安装包说 B、tag 说 C"：
+
+- **git tag 是唯一真相**：`v<major>.<minor>.<patch>`。
+- **包元数据**：`camlVersion` 取 tag 去掉 `v` 的部分，`camlRelease` 是打包序号（CI 用 PR 号或
+  run number），只影响包名与 `Version:` 字段，**不参与应用内版本比较**。
+- **应用内版本**：与 tag 相同。`-PcamlVersion` 应写入 `caml.properties`（例如
+  `caml.version=1.0.0`），`CAMLBackend.VERSION` 与 `LaunchPlaceholders.LAUNCHER_VERSION`
+  改为读取该属性；缺失时回退到 `dev`，避免把 `1.0-SNAPSHOT` 当成正式版本去比较。
+- 未发布构建（`dev` / `SNAPSHOT` / 无 tag）**跳过更新检查**，否则开发者会持续看到误报。
+- 比较使用自实现的三段数值比较，不能用字符串比较（`1.10.0 < 1.9.0` 会出错）。
+- 同时把 `SourceAwareHttpClient` 与 `ModApiHttpClient` 里硬编码的 `User-Agent: CAML/1.0`
+  改为带真实版本；GitHub API 强制要求 `User-Agent`，缺失或缺省值容易被限流/403。
+
+### 11.3 分级方案
+
+| 级别 | 内容 | 依赖 | 主要风险 |
+|---|---|---|---|
+| L0 版本号可信 | `caml.properties` 注入版本；`Version` record + 比较器；关于页显示真实版本；`User-Agent` 带版本 | 无 | 低；纯增量，可单独发布 |
+| L1 检查与提示 | 后端 `update/` 包查询 `GET /repos/{owner}/{repo}/releases/latest`；解析 `tag_name` / `body` / `html_url` / `assets[]`；按平台与安装形态选 asset；关于页"检查更新"按钮 + 启动后静默检查一次；有新版时给非阻塞徽标；`updateCheckMode` 设置（自动 / 手动 / 关闭） | L0 | GitHub 未认证限流 60 次/小时/IP；必须缓存并静默失败 |
+| L2 下载校验与引导 | 复用 `FileDownloader` 下载 asset 与 `SHA256SUMS-<platform>.txt`，校验后落到 `~/.caml/update/<version>/`；默认**引导**而非静默替换：Linux 打开目录并展示安装命令，Windows 启动安装包或提示解压 portable zip | L1 | 校验和与产物同源，只能防传输损坏，不能防仓库被攻破 |
+| L3 签名后自更新 | Windows 由外部 helper 在进程退出后替换 `app/` 与 `runtime/`；Linux 需 root 或改用用户级安装；配合代码签名 | L2 + 代码签名 | 高；签名落地前不应实现 |
+
+### 11.4 约束与设计要点
+
+- **不走下载源镜像。** `SourceAwareHttpClient` 会按 `DownloadSource` 改写 URL（BMCLAPI 等只镜像
+  Mojang，不镜像 GitHub）。更新检查应像 `ModApiHttpClient` 一样直连 GitHub，或把"非镜像 JSON
+  GET"下沉为独立组件后再复用。
+- **缓存与限流。** 结果写 `~/.caml/cache/update.json`，24 小时内不重复请求；403/限流按"暂时
+  无法检查"处理，不报错、不阻塞启动、不进 UI 日志的错误级别。
+- **启动路径零影响。** 检查必须走既有的 `caml-check-worker`（`ControllerContext` 已提供），
+  失败静默；启动游戏流程不得等待更新检查。
+- **安装形态识别。** 需要区分 deb / rpm / Windows EXE 安装式 / Windows portable zip / 源码运行：
+  portable 无法自更新，只能提示下载新 zip；源码运行（`dev`）直接跳过。
+- **asset 命名契约。** 现有产物名固定为 `caml-launcher-<version>-<release>-<platform>.{deb,rpm,exe}`、
+  `...-portable.zip`，校验和文件名在上传时被改写为 `SHA256SUMS-linux.txt` /
+  `SHA256SUMS-windows.txt`。客户端按这组名字匹配，改名即破坏更新链路。
+- **预发布过滤。** `releases/latest` 不返回 prerelease/draft，但若将来改用 `releases` 列表，
+  必须显式过滤 `prerelease` 与 `draft`。
+- **多语言。** 新增提示文案必须通过 `CAMLLanguage` 生成器登记（`update.*` 键），不手改 JSON。
+- **错误码。** 复用 `BackendError` 约定，新增 `update.checkFailed` 等稳定 code；本轮已记录
+  "`BackendError.code()` 仍是字符串"这一既有技术债。
+- **不需要的东西（明确不做）**：增量/差分更新、内嵌遥测或使用统计、强制更新（除非将来需要
+  "旧版 Key 失效"这类场景，届时改为维护独立版本清单而非直接读 releases）。
+
+### 11.5 规划中的接口形态
+
+仅作为实现参考，当前代码中不存在：
+
+```text
+backend/update/
+  UpdateService      查询、缓存、比较、平台 asset 选择
+  UpdateInfo         最新版本、当前版本、是否可更新、产物列表、发布时间、说明、发布页
+  UpdateAsset        name、url、size、sha256、platform、安装形态
+api/BackendUpdate    facade：checkForUpdate() / downloadUpdate(asset, listener) / launchInstaller()
+settings             新增 updateCheckMode（AUTO / MANUAL / OFF）与 lastUpdateCheckEpoch
+cache                ~/.caml/cache/update.json
+```
+
+前端侧：`AboutSettingsView` 增加"检查更新"与结果行；`MainView` 顶栏在有新版时显示非阻塞徽标，
+点击进入关于页。不新增独立页面。
+
+### 11.6 测试要点
+
+- 版本解析与比较：`v1.0.0` / `1.0.0` / `1.0.0-1` / `dev` / 非数字段；`1.10.0 > 1.9.0`。
+- asset 选择：Linux deb 安装版、Linux rpm、Windows EXE、Windows portable、无法识别的形态。
+- 网络异常：本地 `HttpServer` 模拟 200 正常、404 无 release、403 限流、超时、坏 JSON，
+  断言全部落入"暂时无法检查"且不抛到 UI。
+- 缓存：24 小时内第二次调用不发起请求；手动检查强制刷新。
+- 未发布构建跳过检查。
+
+## 12. 相关文档
 
 - [change-log.md](change-log.md)（按轮次记录已落地的修复与未实施项）
 - [version-download-and-launch.md](version-download-and-launch.md)

@@ -223,8 +223,7 @@
 - 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
 - macOS 正式包与代码签名；启动器自更新。
 - `CurseForgeClient` 的两处隐患：用 `downloadUrl.replace(fileName, …)` 做全局替换（文件名
-  出现在目录名里时会替换错），以及 `pageSize=10000` 的全量历史抓取。
-  **已在「CurseForge 文件列表抓取加固」轮次修复。**
+  出现在目录名里时会替换错），以及 `pageSize=10000` 的全量历史抓取。**已在「CurseForge 文件列表抓取加固」轮次修复。**
 - `CAMLFront` 退出时对“进行中安装”的中断顺序（目前只保证不再抛 `RejectedExecutionException`）。
 - `settings.properties` 的 schema 版本化与迁移框架。
 - 错误码枚举化：`BackendError.code()` 目前仍是字符串常量。
@@ -347,3 +346,62 @@
 - 详情页仍是全量抓取，尚未改为按 `gameVersion`/`modLoaderType` 的服务端过滤懒加载；
   这需要拆分 `ModProjectDetail.files` 并改造 `ModDetailView` 的筛选与分组。
 - `CAMLFront` 的 `javafx.fxml` 死依赖仍未处理。
+
+---
+
+## 2026-12-02 crimson：更新机制方案讨论（未实施）
+
+### 0. 起因与范围
+
+用户提出：本项目是否缺少用户端版本管理——使用旧版的用户无法得知并升级到新版本。
+本轮**只做核查、方案与文档**，不改任何代码。核查对象为 `CAMLBackend.VERSION`、
+`LaunchPlaceholders`、`CAMLBackend/build.gradle.kts` 的 `generateBuildProperties`、
+`gradle/packaging.gradle.kts`、`.github/workflows/package-{linux,windows}.yml`、
+`README.md` 的“发布包不做代码签名”以及全仓库的 HTTP 客户端。
+
+结论：问题成立，且比“只能提示不能自动更新”更严重——**客户端连自己是哪个版本都不知道**。
+
+### 1. 核查结果
+
+| 事实 | 位置 | 说明 |
+|---|---|---|
+| 应用内版本硬编码 `1.0-SNAPSHOT` | `CAMLBackend.VERSION`、`LaunchPlaceholders.LAUNCHER_VERSION` | 关于页（`AboutSettingsView` 读 `status.version()`）与游戏内 `-Dlauncher_version` 都取这个值 |
+| 打包版本号不进应用 | `packaging.gradle.kts` 的 `camlVersion` → jpackage `--app-version`、deb/rpm `Version:` | 只影响包名与安装器元数据 |
+| 版本注入通道未使用 | `CAMLBackend/build.gradle.kts` 的 `generateBuildProperties` | `caml.properties` 只写 `caml.curseforge.apikey.enc` 与 `caml.microsoft.clientId` |
+| 无更新检查 | 全仓库唯一 `github.com/.../releases` 在 `AuthlibInjectorService` | 那是 authlib-injector 项目页链接，用于把用户带到浏览器 |
+| 发布侧已可用 | `package-linux.yml` / `package-windows.yml` 的 `release` job | `v*` tag 上 `gh release create` + 上传 deb/rpm/exe/portable zip 与 `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`（由 `SHA256SUMS.txt` 改名） |
+| release notes 无内容 | 两个 workflow 都用 `--notes "CAML $GITHUB_REF_NAME"` | 若更新提示要展示“更新了什么”，必须先改发布流程 |
+| deb/rpm 无仓库 | README 让用户 `apt install ./xxx.deb` | 包管理器也无法升级 |
+| 无代码签名 | README「发布包不做代码签名」 | 自更新在签名前不应实现 |
+| 客户端 UA 硬编码 | `SourceAwareHttpClient`、`ModApiHttpClient` 的 `CAML/1.0` | GitHub API 强制 `User-Agent`，应带真实版本 |
+
+### 2. 方案（写入 `architecture.md` 第 11 节）
+
+分级实施，每级可独立发布：
+
+- **L0 版本号可信**：`-PcamlVersion` 写入 `caml.properties`；`Version` 解析与数值比较；
+  未发布构建回退 `dev` 并跳过检查；`User-Agent` 带版本。
+- **L1 检查与提示**：后端 `update/` 查询 `releases/latest`，24 小时缓存、失败静默；
+  关于页“检查更新”，顶栏非阻塞徽标；`updateCheckMode` 设置。
+- **L2 下载校验与引导**：复用 `FileDownloader` 下载产物与 `SHA256SUMS-<platform>.txt`，
+  校验后引导安装，**不做静默替换**。
+- **L3 签名后自更新**：Windows 需 helper 替换运行中的文件，Linux 写 `/opt` 需 root。
+
+关键约束已记录：不走下载源镜像（`SourceAwareHttpClient` 会按 BMCLAPI 改写 URL，
+而 BMCLAPI 只镜像 Mojang）、GitHub 未认证限流 60 次/小时/IP、portable 无法自更新、
+`releases/latest` 不返回 prerelease/draft、新增文案必须走翻译生成器。
+
+### 3. 同步的文档
+
+- `README.md`：新增「启动器版本与自更新（当前状态）」；“尚未实现”里把原本一条
+  “启动器自更新和代码签名”拆成版本号注入 / 更新检查 / 下载校验 / 签名与自更新四条。
+- `design/architecture.md`：新增第 11 节（现状核查表、版本号语义、L0–L3、约束、接口形态、
+  测试要点）；“相关文档”顺延为第 12 节。
+- `design/Implement.md`：§7 补齐三条更新相关缺口，新增 §7.1 记录实施顺序与发布侧前置依赖。
+- `design/ui.md`：§14 补“关于页版本恒为 `1.0-SNAPSHOT`、无检查更新入口与徽标”。
+
+### 4. 未实施与前置条件
+
+- 本轮**没有任何代码改动**；L0–L3 全部待做。
+- L1 若要展示更新说明，需先改两个 `Package` workflow 的 release notes 生成方式。
+- L3 以前置条件“代码签名 + 明确升级路径（Windows helper、Linux 权限）”为准，不引入增量更新与遥测。

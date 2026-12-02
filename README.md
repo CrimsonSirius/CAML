@@ -49,7 +49,11 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 - 用户自填 CurseForge Key（实现前只能构建期注入）
 - 账号头像、账号导入 / 导出、第三方服务器两步验证
 - `settings.properties` schema 版本化与迁移；`BackendError.code()` 枚举化
-- macOS 正式安装包、代码签名、启动器自更新
+- 启动器版本号注入：应用内版本硬编码 `1.0-SNAPSHOT`，与打包版本号不联动
+- 更新检查与提示：不查询 releases、无更新徽标、无相关设置项
+- 更新包下载与 SHA-256 校验（校验和已随 release 发布，客户端不读取）
+- 代码签名与自更新（Windows 需 helper 替换运行中的 exe，Linux 写 `/opt` 需 root）
+- macOS 正式安装包
 - `CAMLUI` 组件库单元测试（其余三个模块均有；当前 `:CAMLUI:test` 为 NO-SOURCE）
 
 ---
@@ -463,6 +467,32 @@ GitHub Actions 的 `Build` workflow 会在所有分支 push、所有 PR 和手�
   “数字和点组成”；带后缀的 tag（例如 `v1.0.0-beta`）会在解析阶段直接报错，
   不会拖到 Gradle 才失败。
 
+#### 启动器版本与自更新（当前状态）
+
+**当前没有任何用户端版本管理**：客户端不检查新版本，也不会提示或升级。
+
+- **应用内版本号是硬编码的。** `CAMLBackend.VERSION` 与
+  `LaunchPlaceholders.LAUNCHER_VERSION` 都是 `1.0-SNAPSHOT`。打包时的 `-PcamlVersion`
+  只写入**包元数据**（jpackage `--app-version`、deb/rpm 的 `Version` 字段），
+  `generateBuildProperties` 生成的 `caml.properties` 只含 CurseForge Key 与 Microsoft
+  Client ID，**不含版本号**。因此装好 `caml-launcher_1.0.0-1_amd64.deb` 后，关于页显示的
+  仍是 `1.0-SNAPSHOT`，传给游戏的 `-Dlauncher_version` 同样是 `1.0-SNAPSHOT`。
+- **没有任何更新检查代码。** 全仓库唯一的 `github.com/.../releases` 出现在
+  `AuthlibInjectorService`，只是把用户带往 authlib-injector 项目页。
+- **发布侧其实是通的。** `v*` tag 会由 `Package Linux` / `Package Windows` 自动
+  `gh release create` 并上传 deb/rpm/exe/portable zip，以及
+  `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`（上传前由各自的 `SHA256SUMS.txt`
+  改名）。也就是说"最新版本号 + 校验和 + 平台产物"这些信息已经公开，只是客户端从不读取。
+- **deb/rpm 没有 apt/dnf 仓库。** 用户按下面文档 `apt install ./xxx.deb` 直接安装，
+  包管理器同样无法把旧版升级。
+
+后果：使用旧版的用户既得不到通知，也没有升级入口；`design/change-log.md` 里那些正确性修复
+（账号文件损坏隔离、版本 JSON 按原始字节校验、安装器重试上限等）对老用户完全不可达。
+代码签名同样未做（见上文"发布包不做代码签名"），因此静默自更新在签名落地前不应实现。
+
+分级改造方案（L0 版本号可信 → L1 检查与提示 → L2 下载校验与引导 → L3 签名后自更新）
+见 [design/architecture.md](design/architecture.md) 第 11 节。
+
 ### CAMLUI 组件库
 
 `CAMLUI` 不引入第三方主题库。`caml.css` 只包含布局、字体层级、圆角和
@@ -595,7 +625,8 @@ CurseForge `classId=17`。下载的 ZIP 会解压为实例数据目录下的 `sa
   未配置时选择 CurseForge 会显示明确错误；“全部来源”仍会返回 Modrinth 结果。
   编码只是让发布包里不出现能被 `grep` 直接命中的明文，**不构成安全边界**：
   拿到 jar 的人仍可还原出 Key，因此务必使用专用 Key 并定期轮换。
-- CurseForge 项目详情按 `pageSize=50` 分页抓取文件列表（最多 200 页），依赖名按 100 个
-  一批查询，详情带 5 分钟、最多 64 项的内存缓存；下载地址只替换 URL 路径末段，地址为空或
-  不可解析时按 `fileId` 回退 CDN，并对文件 ID 低位补零（如 `1000/001`）。
-````
+- CurseForge 项目详情按 `pageSize=50` 抓取文件列表，最多 200 页（超出截断并记录 WARN），
+  按实际返回条数推进 `index`；依赖名按 100 个一批查询，单批失败只回退为 `modId`；
+  项目详情有 5 分钟、最多 64 项的实例级缓存。
+- CurseForge 下载地址优先保留原始 URL，只在 URL 路径最后一段确实是文件名时替换为编码形式；
+  地址为空或全部无法解析时才按 `fileId` 回退 CDN，低位补足三位（如 `1000/001`）。
