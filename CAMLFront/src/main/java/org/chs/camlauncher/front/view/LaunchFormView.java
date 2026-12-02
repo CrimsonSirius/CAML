@@ -378,6 +378,13 @@ final class LaunchFormView extends BorderPane {
         message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
         message.setWrapText(true);
 
+        String adviceText = check.advice().stream()
+                .map(advice -> UiText.tr(advice.code(), advice.args().toArray()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        CamlSelectableText advice = new CamlSelectableText(adviceText);
+        advice.setMaxWidth(Double.MAX_VALUE);
+        advice.getStyleClass().add("app-launch-warning-commands");
+
         CamlButton stop = CamlButton.outlined(UiText.tr("launch.warning.java.stop"));
         stop.setOnAction(event -> {
             hideOverlay.run();
@@ -393,7 +400,7 @@ final class LaunchFormView extends BorderPane {
         actions.setAlignment(Pos.CENTER_RIGHT);
         actions.getStyleClass().add("app-launch-warning-actions");
 
-        VBox dialog = new VBox(title, message, actions);
+        VBox dialog = new VBox(title, message, advice, actions);
         dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
         dialog.setMaxHeight(Region.USE_PREF_SIZE);
         showOverlay.accept(dialog);

@@ -36,7 +36,6 @@ public final class CamlSelectableText extends StackPane {
         textNode.getStyleClass().add("caml-selectable-text-text");
         textNode.setCursor(Cursor.TEXT);
         textNode.setPickOnBounds(true);
-        textNode.setSelectionFill(Color.TRANSPARENT);
         textNode.textProperty().addListener((observable, oldValue, value) -> {
             setAccessibleText(value);
             clearSelection();
@@ -96,8 +95,6 @@ public final class CamlSelectableText extends StackPane {
     public void clearSelection() {
         selectionStart = -1;
         selectionEnd = -1;
-        textNode.setSelectionStart(-1);
-        textNode.setSelectionEnd(-1);
         updateSelectionClip();
     }
 
@@ -211,8 +208,6 @@ public final class CamlSelectableText extends StackPane {
         }
         selectionStart = start;
         selectionEnd = end;
-        textNode.setSelectionStart(start);
-        textNode.setSelectionEnd(end);
         updateSelectionClip();
     }
 

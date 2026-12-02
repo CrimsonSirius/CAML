@@ -181,7 +181,7 @@ Fabric 版本列表来自 `v2/versions/loader/<game>`；Quilt 来自 `v3/version
 `ExternalLoaderInstaller` 流程：
 
 1. 安装基础原版。
-2. 按基础版本 Java 要求选择 installer 运行 Java。
+2. 按 JavaVersionAdvisor 的建议选择 installer 运行 Java；找不到精确版本时使用最接近的可用运行时。
 3. 在游戏目录创建 staging，准备父版本 JSON/jar。
 4. 下载 installer；优先读取 `.sha1`，没有时至少校验 ZIP 内存在 `version.json` 或 `install_profile.json`。
 5. 从 installer 的 `version.json` / `install_profile.json` 收集 libraries；优先提取 installer JAR 内嵌 `maven/` 文件，其余预下载到 staging。
@@ -222,10 +222,10 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 
 自动模式：
 
-- `JavaRequirement.from(installed.manifest())` 读取版本要求；
-- `JavaLocator.findSuitable()` 在系统、PATH、常见目录和 `~/.caml/java` 中查找；
-- 只选择主版本严格匹配的 Java；没有精确版本时前端弹出阻塞确认。
-- 用户选择“强制启动”时使用主版本最接近的可用运行时。
+- `JavaVersionAdvisor.assess(installed.manifest())` 读取版本 JSON、游戏版本和 loader 信息；
+- `JavaVersionAdvisor.selectBest()` 在系统、PATH、常见目录和 `~/.caml/java` 中找到最接近建议范围的 Java；
+- 推荐范围、旧版 LaunchWrapper/Linux 限制和 Forge/NeoForge 建议都只是提示，不强制拒绝；
+- 找不到精确主版本时继续使用最接近的可用 Java，由前端展示建议。
 
 手动模式：
 
@@ -233,7 +233,8 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 - 路径不存在或无法识别时抛出 `LaunchException`；
 - 不回退自动选择。
 
-旧版 Forge 的 `net.minecraft.launchwrapper.Launch` 需要 Java 8；CAML 的托管仓库递归扫描保证 Java 管理页安装的 Zulu 8 能被自动模式选中。
+旧版 Forge 的 `net.minecraft.launchwrapper.Launch` 会建议 Java 8；CAML 的托管仓库递归扫描
+保证 Java 管理页安装的 Zulu 8 能被自动模式优先选中，但不会阻止用户使用其它版本。
 
 ## 14. 启动前准备
 
