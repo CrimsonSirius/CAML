@@ -150,7 +150,7 @@ class ModServiceTest {
                 "categories":[{"name":"API"}],"latestFilesIndexes":[]}}
                 """));
         server.createContext("/v1/mods/123/files", exchange -> {
-            assertTrue(exchange.getRequestURI().getRawQuery().contains("pageSize=10000"));
+            assertTrue(exchange.getRequestURI().getRawQuery().contains("pageSize=50"));
             respond(exchange, """
                 {"data":[{"id":9,"modId":123,"displayName":"JEI 1","fileName":"jei.jar",
                 "fileDate":"2026-01-01T00:00:00Z","fileLength":100,"downloadCount":5,
