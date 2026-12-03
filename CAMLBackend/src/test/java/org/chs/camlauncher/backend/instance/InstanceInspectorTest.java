@@ -61,6 +61,17 @@ class InstanceInspectorTest {
     }
 
     @Test
+    void resolvesLogsDirectoryForBothIsolationModes() {
+        Path game = root.resolve("game");
+        Path version = game.resolve("versions").resolve("1.21.4-test");
+
+        assertEquals(version.resolve("logs"), InstanceInspector.logsDirectory(
+                game, "1.21.4-test", VersionIsolationMode.FULL));
+        assertEquals(game.resolve("logs"), InstanceInspector.logsDirectory(
+                game, "1.21.4-test", VersionIsolationMode.NONE));
+    }
+
+    @Test
     void readsResourcePacksAndPackFormat() throws Exception {
         Path game = root.resolve("game");
         Path version = game.resolve("versions").resolve("1.21.4-test");

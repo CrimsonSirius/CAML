@@ -59,6 +59,37 @@ public abstract class LanguageTranslationGenerator {
                 "Game exited because of a permission error (code %d)");
         translations.putIfAbsent("log.gameProcess.exit.unknown",
                 "Game process exited unexpectedly (code %d)");
+        translations.putIfAbsent("crash.analysis.finding", "[Crash analysis] %s");
+        translations.putIfAbsent("crash.exit.title", "Game exited unexpectedly");
+        translations.putIfAbsent("crash.exit.instance", "Instance: %s");
+        translations.putIfAbsent("crash.exit.analysisTitle", "Crash analysis");
+        translations.putIfAbsent("crash.exit.openLogs", "Open logs");
+        translations.putIfAbsent("crash.exit.noFindings", "No known cause was identified.");
+        translations.putIfAbsent("crash.exit.openLogsFailed", "Failed to open logs folder: %s");
+        translations.putIfAbsent("crash.rule.outOfMemory",
+                "Possible cause: the game ran out of memory.");
+        translations.putIfAbsent("crash.rule.javaIncompatible",
+                "Possible cause: the Java version is incompatible with this game or mod.");
+        translations.putIfAbsent("crash.rule.jvmStartFailed",
+                "Possible cause: the JVM failed to initialize or load the main class.");
+        translations.putIfAbsent("crash.rule.modMissing",
+                "Possible cause: a required mod or dependency is missing.");
+        translations.putIfAbsent("crash.rule.modConflict",
+                "Possible cause: duplicate or conflicting mods.");
+        translations.putIfAbsent("crash.rule.loaderError",
+                "Possible cause: the mod loader or Mixin initialization failed.");
+        translations.putIfAbsent("crash.rule.graphics",
+                "Possible cause: an OpenGL driver or graphics initialization error.");
+        translations.putIfAbsent("crash.rule.permission",
+                "Possible cause: the game could not access a required file or directory.");
+        translations.putIfAbsent("crash.rule.path",
+                "Possible cause: an invalid or missing game path.");
+        translations.putIfAbsent("crash.rule.crashReport",
+                "A Minecraft crash report was written; check the crash-reports folder.");
+        translations.putIfAbsent("crash.rule.unknown",
+                "The available log does not identify a known cause.");
+        translations.putIfAbsent("operation.openInstanceLogsFolder",
+                "Open instance logs folder");
         translations.putIfAbsent("launch.javaAdvice.minimum",
                 "Recommended: use Java %s or newer.");
         translations.putIfAbsent("launch.javaAdvice.maximum",

@@ -57,6 +57,16 @@ class GameExitClassifierTest {
     }
 
     @Test
+    void attachesCrashAnalysisToExitResult() {
+        GameExit exit = GameExitClassifier.classify(1, false, true, List.of(
+                "java.lang.OutOfMemoryError: Java heap space"
+        ));
+
+        assertEquals(GameExitType.GAME_CRASHED, exit.type());
+        assertTrue(exit.crashAnalysis().contains("crash.rule.outOfMemory"));
+    }
+
+    @Test
     void leavesEarlyNonZeroExitWithoutEvidenceUnknown() {
         assertEquals(GameExitType.UNKNOWN,
                 GameExitClassifier.classify(2, false, false, List.of(

@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-03 崩溃规则分析
+
+基线：`3a1b952`。为异常退出增加基于最近日志的崩溃规则分析：
+
+- 新增 `CrashFinding`、`CrashAnalysis` 和 `CrashAnalyzer`；`GameExit` 携带结构化分析结果。
+- 当前规则覆盖内存不足、Java/JVM 不兼容、JVM 启动失败、Mod 缺失/冲突、加载器或 Mixin 失败、
+  OpenGL/图形、权限、无效路径和未知原因。
+- `HomeController` 在异常退出时把规则结论追加到日志面板；正常退出和用户停止不分析。
+- 补充中英文文案与 `CrashAnalyzerTest`；规则基于 `GameProcess` 已有的最近 200 行输出。
+- 前端新增异常退出遮罩卡片，显示实例、退出原因和分析结论，并提供“关闭”与“打开日志”；
+  日志目录由后端按实例隔离/整合包规则解析，前端不直接访问文件。
+- 崩溃报告文件采集、完整修复建议和脱敏诊断 ZIP 仍未实现，统一记录在 roadmap。
+
+验证：`./gradlew test` 通过；136 个测试类、593 个测试方法，0 failure / 0 error / 0 skipped；
+JaCoCo 行覆盖约为 Backend 75.2%、Front 13.7%、Language 99.4%。
+
+---
+
 ## 2026-12-03 文档与 roadmap 对齐
 
 基线：`3a1b952`。本轮只更新文档，不改变代码行为：
@@ -27,7 +45,7 @@
 - `TODO.md`：更新基线、真实客户端冒烟状态和测试矩阵。
 - 现状类 design 文档统一更新为 2026-12-03 / `3a1b952`。
 
-验证：`./gradlew test` 通过；135 个测试类、578 个测试方法，0 failure / 0 error / 0 skipped；
+验证（当时）：`./gradlew test` 通过；135 个测试类、578 个测试方法，0 failure / 0 error / 0 skipped；
 JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 ---

@@ -88,6 +88,7 @@ CAML/
 - `VirtualAssetInstaller` 处理旧版 virtual assets/map_to_resources。
 - `ProcessLauncher` 启动子进程，Java 9+ 支持 argfile，命令行过长时再回退 manifest classpath jar。
 - `GameProcess` 异步读日志、分类退出结果（正常/用户停止/JVM 启动失败/游戏崩溃/权限错误/未知）并在退出后清理临时文件。
+- `CrashAnalyzer` 对异常退出时的最近日志做规则分析，输出 OOM、Java/JVM、Mod 缺失/冲突、加载器、图形、权限、路径和未知原因。
 - Java 版本建议由后端计算，自动模式优先选择最接近建议的运行时；前端在存在建议时显示阻塞确认，用户可选择停止或强制启动/安装。后端本身不按主版本硬拒绝。
 
 ### 3.5 账号
@@ -185,7 +186,7 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **135 个测试类、578 个测试方法**，最近一次全量测试无失败/错误/跳过
+当前构建产物中共有 **136 个测试类、593 个测试方法**，最近一次全量测试无失败/错误/跳过
 （`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类；`CAMLUI` 无用例）。
 
 测试覆盖重点：
@@ -193,7 +194,7 @@ CAML/
 - 规则、继承合并、版本清单缓存；
 - 下载计划、文件下载、Range/续传、并发、哈希；
 - 实例安装、本地版本、Forge/NeoForge/Fabric/Quilt/OptiFine；
-- classpath、参数、进程、退出分类、natives、virtual assets、兼容修复；
+- classpath、参数、进程、退出分类、崩溃规则分析、natives、virtual assets、兼容修复；
 - Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
 - `realClientSmoke`：手动真实客户端冒烟，已跑通 Linux 上 Fabric / Forge / NeoForge / Quilt / OptiFine；
   原版、Windows、中文/空格路径和多 Java 版本矩阵仍待验证；
