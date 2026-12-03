@@ -3,6 +3,8 @@ package org.chs.camlauncher.backend.mod.source;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.mod.model.ModDependency;
@@ -23,8 +25,10 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -34,11 +38,16 @@ import java.util.Set;
 
 /** CurseForge 官方 v1 API；需要 API Key。 */
 public final class CurseForgeClient {
+    private static final Logger LOGGER = LogManager.getLogger(CurseForgeClient.class);
     private static final URI DEFAULT_BASE = URI.create("https://api.curseforge.com/v1/");
     private static final int MINECRAFT_GAME_ID = 432;
-    private static final int FILE_PAGE_SIZE = 10_000;
+    /** CurseForge 的文件列表端点会把 pageSize 收敛到较小上限，这里按官方常见上限请求。 */
+    private static final int FILE_PAGE_SIZE = 50;
+    /** 文件列表最多翻多少页；超过后截断并记录日志，避免极端项目无限翻页。 */
+    private static final int MAX_FILE_PAGES = 200;
     private static final int API_BATCH_SIZE = 100;
-
+    private static final Duration DEFAULT_PROJECT_CACHE_TTL = Duration.ofMinutes(5);
+    private static final int PROJECT_CACHE_MAX_ENTRIES = 64;
     private static final String BUNDLED_KEY_RESOURCE = "/caml.properties";
     /** 构建期写入的编码 Key，见 CAMLBackend/build.gradle.kts 的 generateBuildProperties。 */
     static final String ENCODED_KEY_PROPERTY = "caml.curseforge.apikey.enc";
@@ -56,15 +65,27 @@ public final class CurseForgeClient {
     private final URI base;
     private final ModApiHttpClient http;
     private final String apiKey;
+    private final long projectCacheTtlNanos;
+    private final ProjectCache projectCache = new ProjectCache();
 
     public CurseForgeClient() {
         this(defaultClient(), DEFAULT_BASE, configuredApiKey());
     }
 
     public CurseForgeClient(HttpClient httpClient, URI base, String apiKey) {
+        this(httpClient, base, apiKey, DEFAULT_PROJECT_CACHE_TTL);
+    }
+
+    /** cacheTtl 为 0 或负数表示不做缓存；测试可注入更短或更长的 TTL。 */
+    CurseForgeClient(HttpClient httpClient, URI base, String apiKey, Duration cacheTtl) {
         this.base = base.toString().endsWith("/") ? base : URI.create(base + "/");
         this.http = new ModApiHttpClient(httpClient);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
+        Duration ttl = cacheTtl == null ? Duration.ZERO : cacheTtl;
+        if (ttl.isNegative()) {
+            throw new IllegalArgumentException("cacheTtl must not be negative");
+        }
+        this.projectCacheTtlNanos = ttl.toNanos();
     }
 
     public boolean configured() {
@@ -115,6 +136,10 @@ public final class CurseForgeClient {
 
     public ModProjectDetail project(String id) throws IOException, InterruptedException {
         requireApiKey();
+        ModProjectDetail cached = cachedProject(id);
+        if (cached != null) {
+            return cached;
+        }
         JsonObject root = http.get(base.resolve("mods/" + encodePath(id)), headers())
                 .getAsJsonObject();
         JsonObject project = root.getAsJsonObject("data");
@@ -143,7 +168,10 @@ public final class CurseForgeClient {
         for (JsonObject file : fileObjects) {
             files.add(parseFile(file, dependencyNames));
         }
-        return new ModProjectDetail(summary, string(project, "summary"), List.copyOf(files));
+        ModProjectDetail detail = new ModProjectDetail(
+                summary, string(project, "summary"), List.copyOf(files));
+        storeProject(id, detail);
+        return detail;
     }
 
     /** 批量查询 CurseForge 指纹对应的工程 ID。 */
@@ -344,12 +372,18 @@ public final class CurseForgeClient {
         List<JsonObject> result = new ArrayList<>();
         Set<Long> seenFileIds = new LinkedHashSet<>();
         int index = 0;
-        int total;
-        do {
+        int requests = 0;
+        while (true) {
+            if (requests++ >= MAX_FILE_PAGES) {
+                LOGGER.warn("CurseForge 文件列表超过 {} 页，已截断: project={}",
+                        MAX_FILE_PAGES, projectId);
+                break;
+            }
             URI uri = URI.create(base.resolve("mods/" + encodePath(projectId) + "/files")
                     + "?index=" + index + "&pageSize=" + FILE_PAGE_SIZE);
             JsonObject root = http.get(uri, headers()).getAsJsonObject();
             JsonArray data = root.getAsJsonArray("data");
+            int returned = data == null ? 0 : data.size();
             if (data != null) {
                 for (JsonElement element : data) {
                     if (element.isJsonObject()) {
@@ -361,15 +395,17 @@ public final class CurseForgeClient {
                     }
                 }
             }
-            JsonObject pagination = root.has("pagination") && root.get("pagination").isJsonObject()
-                    ? root.getAsJsonObject("pagination") : new JsonObject();
-            total = intValue(pagination, "totalCount");
-            int returned = data == null ? 0 : data.size();
             if (returned == 0) {
                 break;
             }
             index += returned;
-        } while (index < total);
+            JsonObject pagination = root.has("pagination") && root.get("pagination").isJsonObject()
+                    ? root.getAsJsonObject("pagination") : new JsonObject();
+            int total = intValue(pagination, "totalCount");
+            if (total > 0 && index >= total) {
+                break;
+            }
+        }
         return result;
     }
 
@@ -378,23 +414,37 @@ public final class CurseForgeClient {
         if (modIds.isEmpty()) {
             return Map.of();
         }
-        JsonObject body = new JsonObject();
-        JsonArray ids = new JsonArray();
-        modIds.forEach(ids::add);
-        body.add("modIds", ids);
-        JsonObject root = http.post(base.resolve("mods"), body.toString(), headers())
-                .getAsJsonObject();
-        JsonArray data = root.getAsJsonArray("data");
-        Map<Long, String> result = new java.util.LinkedHashMap<>();
-        if (data != null) {
-            for (JsonElement element : data) {
-                if (element.isJsonObject()) {
-                    JsonObject mod = element.getAsJsonObject();
-                    result.put(mod.get("id").getAsLong(), string(mod, "name"));
+        List<Long> ids = new ArrayList<>(modIds);
+        Map<Long, String> result = new LinkedHashMap<>();
+        for (int start = 0; start < ids.size(); start += API_BATCH_SIZE) {
+            List<Long> batch = ids.subList(start, Math.min(ids.size(), start + API_BATCH_SIZE));
+            JsonObject body = new JsonObject();
+            JsonArray values = new JsonArray();
+            batch.forEach(values::add);
+            body.add("modIds", values);
+            try {
+                JsonObject root = http.post(base.resolve("mods"), body.toString(), headers())
+                        .getAsJsonObject();
+                JsonArray data = root.getAsJsonArray("data");
+                if (data == null) {
+                    continue;
                 }
+                for (JsonElement element : data) {
+                    if (!element.isJsonObject()) {
+                        continue;
+                    }
+                    JsonObject mod = element.getAsJsonObject();
+                    long modId = longValue(mod, "id");
+                    String name = string(mod, "name");
+                    if (modId > 0 && name != null) {
+                        result.put(modId, name);
+                    }
+                }
+            } catch (IOException | RuntimeException e) {
+                // 依赖名只是展示信息；单个批次失败时回退为 modId，不影响详情页。
             }
         }
-        return result;
+        return Map.copyOf(result);
     }
 
     private ModProjectSummary parseSummary(JsonObject object) {
@@ -470,14 +520,63 @@ public final class CurseForgeClient {
             return List.of();
         }
         String encodedName = encodePathSegment(fileName);
-        Set<String> urls = new LinkedHashSet<>();
+        Set<String> bases = new LinkedHashSet<>();
         if (downloadUrl != null && !downloadUrl.isBlank()) {
-            addDownloadUrlVariants(downloadUrl.replace(fileName, encodedName), urls);
-        } else if (fileId > 0) {
-            addDownloadUrlVariants("https://edge.forgecdn.net/files/"
-                    + (fileId / 1000) + "/" + (fileId % 1000) + "/" + encodedName, urls);
+            // 原样保留 API 地址；只有末段确实是文件名时才生成编码后的变体，
+            // 避免 replace 把目录段里同名的部分一起改掉。
+            bases.add(downloadUrl);
+            String replaced = replaceLastSegment(downloadUrl, fileName, encodedName);
+            if (replaced != null) {
+                bases.add(replaced);
+            }
         }
+        Set<String> urls = new LinkedHashSet<>();
+        for (String candidate : bases) {
+            addDownloadUrlVariants(candidate, urls);
+        }
+        List<URI> result = parseUris(urls);
+        if (result.isEmpty() && fileId > 0) {
+            // 地址为空或全部无法解析时，按 fileId 回退 CDN。
+            Set<String> fallback = new LinkedHashSet<>();
+            addDownloadUrlVariants(cdnUrl(fileId, encodedName), fallback);
+            result = parseUris(fallback);
+        }
+        return List.copyOf(result);
+    }
 
+    /** 只替换 URL 路径的最后一段；最后一段不是文件名时返回 null。 */
+    private static String replaceLastSegment(String url, String fileName, String encodedName) {
+        int end = url.length();
+        int query = url.indexOf('?');
+        if (query >= 0) {
+            end = Math.min(end, query);
+        }
+        int fragment = url.indexOf('#');
+        if (fragment >= 0) {
+            end = Math.min(end, fragment);
+        }
+        String path = url.substring(0, end);
+        String suffix = url.substring(end);
+        int slash = path.lastIndexOf('/');
+        if (slash < 0 || slash == path.length() - 1) {
+            return null;
+        }
+        String last = path.substring(slash + 1);
+        if (!last.equals(fileName) && !last.equals(encodedName)) {
+            return null;
+        }
+        return path.substring(0, slash + 1) + encodedName + suffix;
+    }
+
+    /** CurseForge 文件 CDN 地址：fileId 拆成高位和三位补零的低位。 */
+    private static String cdnUrl(long fileId, String encodedName) {
+        long high = fileId / 1000;
+        long low = fileId % 1000;
+        String tail = low < 10 ? "00" + low : low < 100 ? "0" + low : Long.toString(low);
+        return "https://edge.forgecdn.net/files/" + high + "/" + tail + "/" + encodedName;
+    }
+
+    private static List<URI> parseUris(Set<String> urls) {
         List<URI> result = new ArrayList<>();
         for (String candidate : urls) {
             try {
@@ -486,7 +585,7 @@ public final class CurseForgeClient {
                 // 跳过无法解析的历史地址，继续尝试其它 CDN 变体。
             }
         }
-        return List.copyOf(result);
+        return result;
     }
 
     private static void addDownloadUrlVariants(String url, Set<String> urls) {
@@ -732,5 +831,48 @@ public final class CurseForgeClient {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(java.time.Duration.ofSeconds(15))
                 .build();
+    }
+
+    private ModProjectDetail cachedProject(String id) {
+        if (projectCacheTtlNanos <= 0) {
+            return null;
+        }
+        synchronized (projectCache) {
+            CachedProject cached = projectCache.get(id);
+            if (cached == null) {
+                return null;
+            }
+            if (System.nanoTime() - cached.expiresAtNanos() < 0) {
+                return cached.detail();
+            }
+            projectCache.remove(id);
+            return null;
+        }
+    }
+
+    private void storeProject(String id, ModProjectDetail detail) {
+        if (projectCacheTtlNanos <= 0) {
+            return;
+        }
+        long expiresAt = System.nanoTime() + projectCacheTtlNanos;
+        synchronized (projectCache) {
+            projectCache.put(id, new CachedProject(detail, expiresAt));
+        }
+    }
+
+    private record CachedProject(ModProjectDetail detail, long expiresAtNanos) {
+    }
+
+    private static final class ProjectCache extends LinkedHashMap<String, CachedProject> {
+        private static final long serialVersionUID = 1L;
+
+        ProjectCache() {
+            super(16, 0.75f, true);
+        }
+
+        @Override
+        protected boolean removeEldestEntry(Map.Entry<String, CachedProject> eldest) {
+            return size() > PROJECT_CACHE_MAX_ENTRIES;
+        }
     }
 }

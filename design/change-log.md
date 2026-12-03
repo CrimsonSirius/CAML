@@ -252,7 +252,7 @@
 - 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
 - macOS 正式包与代码签名；启动器自更新。
 - `CurseForgeClient` 的两处隐患：用 `downloadUrl.replace(fileName, …)` 做全局替换（文件名
-  出现在目录名里时会替换错），以及 `pageSize=10000` 的全量历史抓取。
+  出现在目录名里时会替换错），以及 `pageSize=10000` 的全量历史抓取。**已在「CurseForge 文件列表抓取加固」轮次修复。**
 - `CAMLFront` 退出时对“进行中安装”的中断顺序（目前只保证不再抛 `RejectedExecutionException`）。
 - `settings.properties` 的 schema 版本化与迁移框架。
 - 错误码枚举化：`BackendError.code()` 目前仍是字符串常量。
@@ -270,3 +270,233 @@
 用例统计以 `*/build/test-results/test/TEST-*.xml` 的 `tests` / `failures` / `errors` /
 `skipped` 累加为准，不依赖控制台输出。
 
+---
+
+## 2026-12-02 crimson：文档同步（实例页现状与待新增能力）
+
+### 0. 范围与验证
+
+触发原因：全项目检查发现两类文档脱节——**实例页相关代码早已完成，但 `Implement.md`
+仍写着“实例页当前为空白占位”**；以及“尚未实现”清单没有覆盖检查中确认的实际缺口
+（实例删改、存档写操作、截图、服务器列表、`CAMLUI` 无测试等）。本轮**只改文档，不改代码**。
+
+验证方式（单次、非并行运行）：
+
+```powershell
+.\gradlew.bat test --console=plain --no-daemon
+```
+
+结果：`BUILD SUCCESSFUL`；按 `*/build/test-results/test/TEST-*.xml` 累加为
+**133 个测试类 / 559 个测试方法 / 0 failure / 0 error / 0 skipped**
+（`CAMLBackend` 100 类、`CAMLFront` 32 类、`CAMLLanguage` 1 类；`CAMLUI` 为 `NO-SOURCE`）。
+此前文档写的是 132/554 和 131/553，均低于实际值，本轮统一改为 133/559。
+
+### 1. 已实现但此前未记入文档
+
+| 能力 | 代码位置 | 补记位置 |
+|---|---|---|
+| 实例页游戏位置侧栏 + 添加游戏位置表单 | `InstancesView`（`CamlSideNav` + 遮罩表单 + `DirectoryChooser`） | README 已实现表、`Implement.md` §4.1、`architecture.md` §7 |
+| 实例列表 / 实例详情（设为当前、打开文件夹、绑定账号） | `InstanceListView`、`InstanceDetailView`、`InstanceAccountView` | 同上 |
+| 实例存档管理（只读：世界名 + 文件夹名 + 打开文件夹） | `ManageSavesView`、`InstanceDetails.saves()` | README 已实现表、`ui.md` §8.2、`architecture.md` §7 |
+| 后端 `modpack` 包 | `CAMLBackend/.../modpack/` | README 结构树、`architecture.md` §3 |
+| 后端 `mod` / `language` / `log` / `error` / `io` 包与 `optifineBridge` 源集 | 对应包目录与 `CAMLBackend/build.gradle.kts` | README 结构树 |
+| 前端 `task/`（`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`）与 `text/UiText` | `CAMLFront/.../task`、`.../text` | README 结构树 |
+
+同时修正结构树中的名字错位：旧文档把管理入口写成 `ManageInstancesView`、把 Mod 管理写成
+`InstanceModManagementView`；实际是 `InstanceManagementView`（入口）与
+`ManageInstancesView`（Mod 启停与更新）。另补齐 `ModChoice`、`ModViewSupport`、
+`ModDownloadLayout`、`VersionCategory`。
+
+### 2. 记为“待新增”的能力
+
+以下不是缺陷，而是本轮检查确认的**功能空白**，已写入 `README.md` 的“尚未实现”、
+`Implement.md` §7、`architecture.md` §10 和 `ui.md` §14：
+
+- 实例删除 / 重命名 / 复制 / 导出；本地整合包导入。
+- 存档删除 / 备份 / 导入；截图管理（`screenshots`）。
+- 服务器列表管理与服务器直连、quick play。
+- 游戏运行中的停止按钮（后端 `GameProcess.stop()` 已具备，前端未接入）。
+- 启动器隐藏 / 保留 / 关闭策略；崩溃分析与实例修复向导。
+- 下载任务的暂停 / 继续 UI（自动断点续传已存在）。
+- 内容寻址缓存；`settings.properties` schema 版本化；`BackendError.code()` 枚举化。
+- `CAMLUI` 组件库单元测试（当前 `:CAMLUI:test` 为 NO-SOURCE）。
+
+### 3. 本轮仍未处理的已知隐患
+
+检查中确认、但本轮按“只做文档”的约定**未修改代码**，继续保留在
+`architecture.md` §10 与本文件上一轮的“未实施项”中：
+
+- `CurseForgeClient` 的 `FILE_PAGE_SIZE = 10_000` 全量抓取分页。
+- `CurseForgeClient.downloadUris` 用 `downloadUrl.replace(fileName, encodedName)` 做全局替换，
+  文件名出现在目录名里时会替换错。
+- `CAMLFront` 声明了 `javafx.fxml` 模块但仓库没有 `.fxml` 文件，属可清理的死依赖。
+
+这些需要独立提交 + 回归测试，不在文档同步的范围内。
+
+**前两项已在下一轮「CurseForge 文件列表抓取加固」中修复，`javafx.fxml` 死依赖仍未处理。**
+
+---
+
+## 2026-12-02 crimson：CurseForge 文件列表抓取加固
+
+### 0. 范围与验证
+
+触发原因：详情页打开 CurseForge 项目时会用 `pageSize=10000` 抓取全部历史文件，遇到上千文件的
+项目会产生大量串行请求；依赖名查询不分批；下载地址用字符串全局替换；项目详情没有缓存。
+
+验证方式（单次、非并行运行）：
+
+```powershell
+.\gradlew.bat :CAMLBackend:test --console=plain --no-daemon
+```
+
+结果：`BUILD SUCCESSFUL`。新增 `CurseForgeFileListTest` 6 个用例，覆盖分页、依赖名批量、
+下载地址末段替换、CDN 低位补零、缓存命中与 TTL=0 禁用缓存。
+
+### 1. 修复内容
+
+| 问题 | 位置 | 修复 |
+|---|---|---|
+| 文件列表按 `pageSize=10000` 请求，服务端仍会收敛到较小上限 | `CurseForgeClient` | 改为 `FILE_PAGE_SIZE=50`，按实际返回条数推进 `index`；新增 `MAX_FILE_PAGES=200`，超出截断并 `WARN` |
+| 依赖名查询把所有 `modIds` 塞进一个 POST | `CurseForgeClient.fetchModNames` | 按 `API_BATCH_SIZE=100` 分批；单批失败只回退为 `modId`，不影响详情页 |
+| `downloadUrl.replace(fileName, …)` 全局替换 | `CurseForgeClient.downloadUris` | 原地址保留；只在 URL 路径最后一段确实是文件名时替换，目录段不动 |
+| CDN 回退 `fileId % 1000` 未补零 | `CurseForgeClient.downloadUris` | 低位补足三位（如 `1000/001`）；地址为空或全部无法解析时才回退 |
+| 每次打开详情页都全量重拉 | `CurseForgeClient.project` | 实例级缓存：5 分钟 TTL、最多 64 项、访问顺序淘汰；测试可注入 TTL |
+
+### 2. 行为与影响面
+
+- 详情页首次打开仍然抓取全部历史文件，但请求数和单页体积显著下降；重复打开命中缓存。
+- 依赖名查询失败不再导致整个详情页失败，依赖名回退为数字 `modId`。
+- 下载候选地址从“只有一个被全局替换过的 URL”变为“原始 URL + 末段编码变体 + 可用时的 CDN 回退”。
+- 公网 API 的返回结构未变，前端无需改动。
+
+### 3. 未实施项
+
+- 详情页仍是全量抓取，尚未改为按 `gameVersion`/`modLoaderType` 的服务端过滤懒加载；
+  这需要拆分 `ModProjectDetail.files` 并改造 `ModDetailView` 的筛选与分组。
+- `CAMLFront` 的 `javafx.fxml` 死依赖仍未处理。
+
+---
+
+## 2026-12-02 crimson：更新机制方案讨论（未实施）
+
+### 0. 起因与范围
+
+用户提出：本项目是否缺少用户端版本管理——使用旧版的用户无法得知并升级到新版本。
+本轮**只做核查、方案与文档**，不改任何代码。核查对象为 `CAMLBackend.VERSION`、
+`LaunchPlaceholders`、`CAMLBackend/build.gradle.kts` 的 `generateBuildProperties`、
+`gradle/packaging.gradle.kts`、`.github/workflows/package-{linux,windows}.yml`、
+`README.md` 的“发布包不做代码签名”以及全仓库的 HTTP 客户端。
+
+结论：问题成立，且比“只能提示不能自动更新”更严重——**客户端连自己是哪个版本都不知道**。
+
+### 1. 核查结果
+
+| 事实 | 位置 | 说明 |
+|---|---|---|
+| 应用内版本硬编码 `1.0-SNAPSHOT` | `CAMLBackend.VERSION`、`LaunchPlaceholders.LAUNCHER_VERSION` | 关于页（`AboutSettingsView` 读 `status.version()`）与游戏内 `-Dlauncher_version` 都取这个值 |
+| 打包版本号不进应用 | `packaging.gradle.kts` 的 `camlVersion` → jpackage `--app-version`、deb/rpm `Version:` | 只影响包名与安装器元数据 |
+| 版本注入通道未使用 | `CAMLBackend/build.gradle.kts` 的 `generateBuildProperties` | `caml.properties` 只写 `caml.curseforge.apikey.enc` 与 `caml.microsoft.clientId` |
+| 无更新检查 | 全仓库唯一 `github.com/.../releases` 在 `AuthlibInjectorService` | 那是 authlib-injector 项目页链接，用于把用户带到浏览器 |
+| 发布侧已可用 | `package-linux.yml` / `package-windows.yml` 的 `release` job | `v*` tag 上 `gh release create` + 上传 deb/rpm/exe/portable zip 与 `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`（由 `SHA256SUMS.txt` 改名） |
+| release notes 无内容 | 两个 workflow 都用 `--notes "CAML $GITHUB_REF_NAME"` | 若更新提示要展示“更新了什么”，必须先改发布流程 |
+| deb/rpm 无仓库 | README 让用户 `apt install ./xxx.deb` | 包管理器也无法升级 |
+| 无代码签名 | README「发布包不做代码签名」 | 自更新在签名前不应实现 |
+| 客户端 UA 硬编码 | `SourceAwareHttpClient`、`ModApiHttpClient` 的 `CAML/1.0` | GitHub API 强制 `User-Agent`，应带真实版本 |
+
+### 2. 方案（写入 `architecture.md` 第 11 节）
+
+分级实施，每级可独立发布：
+
+- **L0 版本号可信**：`-PcamlVersion` 写入 `caml.properties`；`Version` 解析与数值比较；
+  未发布构建回退 `dev` 并跳过检查；`User-Agent` 带版本。
+- **L1 检查与提示**：后端 `update/` 查询 `releases/latest`，24 小时缓存、失败静默；
+  关于页“检查更新”，顶栏非阻塞徽标；`updateCheckMode` 设置。
+- **L2 下载校验与引导**：复用 `FileDownloader` 下载产物与 `SHA256SUMS-<platform>.txt`，
+  校验后引导安装，**不做静默替换**。
+- **L3 签名后自更新**：Windows 需 helper 替换运行中的文件，Linux 写 `/opt` 需 root。
+
+关键约束已记录：不走下载源镜像（`SourceAwareHttpClient` 会按 BMCLAPI 改写 URL，
+而 BMCLAPI 只镜像 Mojang）、GitHub 未认证限流 60 次/小时/IP、portable 无法自更新、
+`releases/latest` 不返回 prerelease/draft、新增文案必须走翻译生成器。
+
+### 3. 同步的文档
+
+- `README.md`：新增「启动器版本与自更新（当前状态）」；“尚未实现”里把原本一条
+  “启动器自更新和代码签名”拆成版本号注入 / 更新检查 / 下载校验 / 签名与自更新四条。
+- `design/architecture.md`：新增第 11 节（现状核查表、版本号语义、L0–L3、约束、接口形态、
+  测试要点）；“相关文档”顺延为第 12 节。
+- `design/Implement.md`：§7 补齐三条更新相关缺口，新增 §7.1 记录实施顺序与发布侧前置依赖。
+- `design/ui.md`：§14 补“关于页版本恒为 `1.0-SNAPSHOT`、无检查更新入口与徽标”。
+
+### 4. 未实施与前置条件
+
+- 本轮**没有任何代码改动**；L0–L3 全部待做。
+- L1 若要展示更新说明，需先改两个 `Package` workflow 的 release notes 生成方式。
+- L3 以前置条件“代码签名 + 明确升级路径（Windows helper、Linux 权限）”为准，不引入增量更新与遥测。
+
+---
+
+## 2026-12-02 crimson：L0 版本号方案定稿 + L0.5 发布加固（未实施）
+
+### 0. 范围与决策
+
+继续上一轮讨论，定稿 L0 规范并新增 **L0.5 发布链路加固**。本轮**只改文档，不改代码**。
+
+用户确认的四点：
+
+1. 采用**新模块** `CAMLVersion`（不是 backend 内的包）；
+2. 版本号"提示框/文本框"按推荐方案：**只在 CI 提供 `workflow_dispatch` 输入框，构建期零交互**；
+3. 发布加固**单独列为 L0.5**，不混进 L0；
+4. 预发布采用 **A**：版本号永远纯数字，靠 GitHub `--prerelease` 标记表达；
+5. **不打 tag 就默认不是发布包**（构建期回退 `dev`，R4 在无 tag 时静默跳过）。
+
+### 1. L0 规范要点
+
+- 新 leaf 模块 `CAMLVersion`，包名 `org.chs.camlauncher.version`，**零第三方依赖**；
+  资源名 `caml-version.properties`（**不可**复用 `CAMLBackend` 的 `caml.properties`，
+  否则两个 jar 同时挂在 `--module-path=$APPDIR` 时同名资源解析取决于类路径顺序）。
+- 读取锚点必须在本模块内：命名（自动）模块的 `Class.getResourceAsStream` 只看本模块资源；
+  放错模块会在安装版里稳定返回 `null` 并静默回退 `dev`，而 IDE 里一切正常。
+  同一坑已记录在 `BundledLanguageResources` 的注释中。
+- 构建期优先级 `-PcamlVersion` > HEAD `v*` tag > `dev`；运行期
+  `-Dcaml.version` > 内置资源 > `dev`，并在 `latest.log` 记录来源。
+- 四个出口同源：关于页（`AboutSettingsView`）、底栏（`MainView` 的 `footer.status`）、
+  `${launcher_version}`、`User-Agent: CAML/<version>`（`SourceAwareHttpClient`、
+  `ModApiHttpClient` 目前都硬编码 `CAML/1.0`）。
+- `packaging.gradle.kts` 的 `camlVersion` 默认值 `1.0.0` 改为 `dev`，由已有
+  `validatePackageVersion` 拦截"漏注入"；HEAD 有 tag 时校验 tag 与 `-P` 一致。
+- `BackendStatus.version` 在 L0 保持 `String`，前端零改动；`Version` 解析与比较留到 L1。
+- 明确不做：Gradle 构建期弹窗 / `readLine`（CI 无 TTY；Linux runner 会 `HeadlessException`
+  或挂死到 45/60 分钟超时）、应用内可编辑版本号、`git describe` 自动推版本。
+
+### 2. L0.5 发布链路加固（新增）
+
+核查出四个现状漏洞：
+
+| # | 问题 | 后果 |
+|---|---|---|
+| V1 | release job 用 `gh release view \|\| create \|\| view` 后 `upload --clobber` | 同 tag 重跑**静默覆盖**已发布产物 |
+| V2 | `concurrency` 的 `cancel-in-progress: false` | 同 tag 连推会排队，两次都发布 |
+| V3 | `build.yml` 的 `on.push` 只含 `branches: '**'`，不含 tag | **tag 发布路径不跑测试**；README 声称的"Windows 用例先通过"在 tag 路径上不成立 |
+| V4 | `gh release create` 默认 `--latest=true` | `releases/latest` 按 created_at 取最新而非 semver 最高，重建旧版本会让 L1 客户端永远收不到新版 |
+
+建议校验：`workflow_dispatch` 输入必填并删掉 `default: 1.0.0` 与 shell 兜底；release 已存在即失败
+（去掉 `--clobber`，重发需显式 `--force`）；版本单调性检查（`sort -V` 取最大值）；
+`--latest=false`；tag 指向校验；tag 路径补跑测试。
+
+### 3. 同步的文档
+
+- `design/architecture.md`：§2 模块图与表格加入 `CAMLVersion`（规划中）；
+  §11.2 扩写为 L0 定稿规范（来源优先级、R1–R8、四个出口、模块形态、登记清单、明确不做、验收标准）；
+  §11.3 分级方案加入 L0.5 行与「L0.5 发布链路加固」小节（V1–V4 + 四层校验）；
+  §11.4 增加"构建期零交互"；§11.5/§11.6 按 L0 / L0.5 / L1 分层。
+- `README.md`：顶部模块说明加入规划中的 `CAMLVersion`；版本与更新章节补 L0.5 与 L0 的关键决定。
+- `design/Implement.md`：§2 结构树加入 `CAMLVersion`；§7.1 改写为 L0 规范清单 + L0.5 清单 + 明确不做。
+
+### 4. 本轮仍未实施
+
+- 代码零改动：`CAMLVersion` 模块未创建，`caml.properties` / 打包默认值 / workflow 均未修改。
+- 实施顺序建议：**L0 单独一个提交**（可独立发布与回滚）→ **L0.5 单独一个提交**（只动 workflow 与 Gradle 校验）。
+- L0 落地时必须同步：`settings.gradle.kts`、`ArchitectureBoundaryTest` 第 6 条规则、
+  README/architecture 的结构与模块表、`smokeTestPackagedApp` 的版本一致性断言。

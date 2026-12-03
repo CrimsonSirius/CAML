@@ -34,6 +34,7 @@ CAML/
 ├─ CAMLBackend/    纯 Java 核心
 ├─ CAMLUI/         JavaFX 控件库与结构 CSS
 ├─ CAMLLanguage/   语言契约、生成器、JSON
+├─ CAMLVersion/    启动器版本号叶子模块（L0 规划中，尚未创建）
 ├─ CAMLFront/      JavaFX 应用、控制器、页面
 ├─ packaging/      图标、许可证、Linux/Windows 打包资源
 ├─ gradle/         packaging.gradle.kts、版本目录
@@ -51,8 +52,8 @@ CAML/
 
 - 状态、主题、设置、系统/设备信息；
 - 版本清单、下载源、下载器和安装器；
-- Java 扫描、手动添加、下载安装、禁用/重新启用和选择；
-- 实例检查、文件夹打开、Mod/资源包开关和更新；
+- Java 扫描、手动添加、下载安装和选择；
+- 实例检查、文件夹打开、Mod/资源包开关和更新；实例检查一次返回 Mod、资源包与存档清单及各自数量；
 - 账号登录、默认账号、实例账号和 authlib-injector；
 - 启动计划、classpath、参数和进程启动；
 - 语言快照和语言选择；
@@ -130,6 +131,7 @@ CAML/
 ### 4.1 页面
 
 - 主页：启动表单、日志、实例选择、实例管理、实例账号。
+- 实例页：左侧游戏位置侧栏（胶囊列表 + 添加文件夹遮罩表单），右侧实例列表；实例详情页提供设为当前实例、打开实例文件夹、绑定实例账号，以及进入 Mod、资源包、存档管理；子页逐级返回。
 - 任务页：任务列表、状态、进度和详情；点击任务复用下载进度页。
 - 下载页：正式/快照/远古/整合包/Mod/光影/资源包/地图；版本设置、Java 安装建议、进度、内容搜索/详情。
 - 实例页：游戏位置侧栏、当前位置的实例列表、实例详情、实例账号和 Mod/资源包/存档管理。
@@ -155,7 +157,7 @@ CAML/
 - `AsyncTaskHandle<T>`：可取消后台任务。
 - `DownloadTask`：跨页面保留标题、主题、遥测、token 和取消动作。
 - `DownloadTelemetry`：汇总阶段、速度、字节、文件数，处理未知大小与跨下载计划累计。
-- 顶部主导航为：主页 / 下载 / 任务 / 实例 / 设置；实例页包含游戏位置侧栏、实例列表和逐级返回的详情页。
+- 顶部主导航为：主页 / 下载 / 任务 / 实例 / 设置；五个页面均已实现，页面清单见 4.1。
 - 任务中心列表每 250ms 刷新；详情页复用下载进度界面，支持取消和返回任务列表。
 
 ### 4.4 缩放与布局
@@ -183,7 +185,8 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **133 个测试类、561 个测试方法**，最近一次全量测试无失败/错误/跳过。最近一次 JaCoCo 行覆盖约为后端 74.9%、前端 13.8%、语言 99.4%。
+当前构建产物中共有 **133 个测试类、559 个测试方法**，最近一次全量测试无失败/错误/跳过
+（`CAMLBackend` 100 类 / `CAMLFront` 32 类 / `CAMLLanguage` 1 类；`CAMLUI` 无用例）。
 
 测试覆盖重点：
 
@@ -204,17 +207,57 @@ CAML/
 
 - 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
 - Mod 依赖递归下载。
-- 游戏进程停止按钮、停止超时/强制终止和退出类型分类（后端仅有 `GameProcess.stop()`）。
-- 崩溃诊断、诊断 ZIP 和启动器自身未捕获异常窗口。
-- 实例重命名/复制/删除，以及 staging 强杀/断电残留的自动恢复。
-- `GameLaunch` 公开 DTO 的敏感字段移除；目前仍包含 `AuthSession`、`LaunchPlan` 和 `GameProcess`。
-- 原版真实客户端端到端启动，以及 Windows/Linux 中文路径、空格路径和多 Java 版本矩阵。
+- 游戏进程停止按钮（后端 `GameProcess.stop()` 已有停止能力，前端未接入）。
+- 启动器关闭策略（隐藏/保留/关闭）。
+- 崩溃分析与异常退出分类；实例修复向导。
 - 启动器自更新和代码签名。
+- 启动器版本号不可信：`CAMLBackend.VERSION` 与 `LaunchPlaceholders.LAUNCHER_VERSION` 硬编码
+  `1.0-SNAPSHOT`，打包的 `-PcamlVersion` 只进包元数据；关于页和 `launcher_version` 都不是真实版本。
+- 更新检查与提示：不查询 GitHub releases，没有"有新版本"徽标和 `updateCheckMode` 设置。
+- 更新包下载与 SHA-256 校验：校验和已随 release 发布，客户端不读取。
 - macOS 正式安装包。
 - 下载任务的暂停/继续 UI；自动断点续传已存在。
 - 完整 CurseForge Key 获取渠道：需要构建环境或系统属性提供。
 - Microsoft Client ID 未注入时无法登录微软账号。
 - 第三方服务器的两步验证/OAuth 辅助登录、账号头像和账号导入/导出。
+
+### 7.1 启动器版本与更新（方案已定，未实施）
+
+用户端版本管理目前**完全缺失**：老用户既不知道有新版本，也没有升级入口（详见
+[architecture.md](architecture.md) 第 11 节）。**L0 与 L0.5 的规范已定稿，L1 及以后仅列方向。**
+
+**L0 版本号可信**（新建 `CAMLVersion` 模块）：
+
+1. 新建 leaf 模块 `CAMLVersion`（包名 `org.chs.camlauncher.version`，零第三方依赖），
+   资源名 `caml-version.properties`（**不可**复用 `CAMLBackend` 已有的 `caml.properties`），
+   读取锚点必须在本模块内（命名模块只能看到本模块资源，见 `BundledLanguageResources` 的注释）。
+2. `CAMLVersion/build.gradle.kts` 生成 `caml.version`；`CAMLBackend` 以 `api` 依赖它。
+3. 取值优先级：构建期 `-PcamlVersion` > HEAD 的 `v*` tag > `dev`；
+   运行期 `-Dcaml.version` > 内置资源 > `dev`，并在 `latest.log` 记录来源。
+4. 四个出口同源：关于页、底栏、`${launcher_version}`、`User-Agent: CAML/<version>`。
+5. `packaging.gradle.kts` 的 `camlVersion` 默认值由 `1.0.0` 改为 `dev`，让已有
+   `validatePackageVersion` 拦住"漏注入"；HEAD 有 tag 时校验 tag 与 `-P` 一致。
+6. 登记：`settings.gradle.kts`、`ArchitectureBoundaryTest` 第 6 条 leaf 规则、
+   README 模块表与结构树、`smokeTestPackagedApp` 的版本一致性断言。
+
+**L0.5 发布链路加固**（与 L0 分开提交）：
+
+1. `workflow_dispatch` 的 `version` 输入改为必填、删掉 `default: 1.0.0`、删掉 shell 里的兜底；
+2. release 已存在即失败，去掉 `--clobber`（重发需显式 `--force`）；
+3. 版本单调性检查：新版本必须严格大于已发布最大版本；
+4. `--latest=false`，除最高版本外不改写 latest 指针；
+5. tag 指向校验（`git rev-parse <tag>^{commit}` == `GITHUB_SHA`）；
+6. tag 路径补跑测试（`build.yml` 加 `on.push.tags: v*`，或在 `package-*.yml` 里加 `./gradlew test`）。
+
+明确**不做**：Gradle 构建期弹窗 / `readLine` 询问版本号（CI 无 TTY、Linux runner 会
+`HeadlessException` 或挂死到超时）；应用内可编辑版本号；`git describe` 自动推版本。
+"提示"落在 CI 的输入框与 Gradle 的清晰失败信息上。
+
+后续方向：L1 增加 `version` 解析与比较、查 `releases/latest`、关于页"检查更新"与顶栏徽标；
+L2 下载并用 `SHA256SUMS-<platform>.txt` 校验后**引导**安装；L3 必须排在代码签名之后。
+
+发布侧前置依赖：release notes 现在只有 `CAML <tag>`，若要在提示里展示更新内容，
+需要先把 `change-log.md` 的轮次提炼进 release notes。
 
 ## 8. 构建与运行
 
