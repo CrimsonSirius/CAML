@@ -12,6 +12,26 @@
 
 ---
 
+## 2026-12-03 文档全量同步（05efb1a）
+
+基线：`05efb1a`。本轮只更新文档，不改变代码行为：
+
+- 现状类 design 文档、README、TODO 与 HANDOFF 统一到 `05efb1a`。
+- 同步 `CAMLVersion` L0：版本号读取、`-D` 覆盖、回退、打包默认 `dev`、
+  四处出口同源和 1 个版本模块测试类。
+- 同步异常退出链路：六类退出分类、最近 200 行规则分析、异常退出遮罩卡片、
+  打开实例 `logs` 目录，以及已知 Forge early display 日志噪声处理。
+- 同步 Linux 五加载器真实客户端冒烟已通过；原版、Windows、中文/空格路径和多 Java
+  版本矩阵仍待验证。
+- 更新测试规模为 137 个测试类、605 个测试方法；行覆盖 Backend 75.2%、
+  Front 13.7%、Language 99.4%、CAMLVersion 80.4%。
+- `roadmap.md` 保持唯一未实现清单：崩溃分析为“部分”，版本号 L0 为“已完成”，
+  其余更新/签名/诊断项按现状分级。
+
+`DANGER.md` 与 `DIFFER.md` 保留为历史审计快照，不作为当前实现状态依据。
+
+---
+
 ## 2026-12-03 崩溃规则分析
 
 基线：`3a1b952`。为异常退出增加基于最近日志的崩溃规则分析：
@@ -25,7 +45,7 @@
   日志目录由后端按实例隔离/整合包规则解析，前端不直接访问文件。
 - 崩溃报告文件采集、完整修复建议和脱敏诊断 ZIP 仍未实现，统一记录在 roadmap。
 
-验证：`./gradlew test` 通过；136 个测试类、593 个测试方法，0 failure / 0 error / 0 skipped；
+验证（当时）：`./gradlew test` 通过；136 个测试类、593 个测试方法，0 failure / 0 error / 0 skipped；
 JaCoCo 行覆盖约为 Backend 75.2%、Front 13.7%、Language 99.4%。
 
 ---
@@ -619,7 +639,6 @@ JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 ### 3. 未实施项
 
-```
 - 代码零改动，`roadmap.md` 里的条目都还是待办。
 
 ---
@@ -666,7 +685,7 @@ JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 .\gradlew.bat test
 ```
 
-- 全量测试：136 个测试类、590 个测试方法，0 failure / 0 error / 0 skipped（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类 / `CAMLVersion` 1 类）。
+- 全量测试（当时）：136 个测试类、590 个测试方法，0 failure / 0 error / 0 skipped（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类 / `CAMLVersion` 1 类）。
 - 构建期注入：不带 `-P` 时 `caml.version=dev`；`-PcamlVersion=1.2.3` 时为 `1.2.3`；`-PcamlVersion=1.0.0-beta` 直接构建失败。
 - 运行期取值：`VersionInfo` 探针输出 `version=1.2.3 source=bundled ua=CAML/1.2.3`；加 `-Dcaml.version=9.9.9` 后为 `version=9.9.9 source=system-property ua=CAML/9.9.9`。
 - 打包装配：`:CAMLFront:installDist` 的 `lib/` 已包含 `CAMLVersion-<project.version>.jar`，jar 内 `caml-version.properties` 为传入的版本号。

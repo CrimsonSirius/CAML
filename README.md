@@ -28,14 +28,14 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 | 地图 | 搜索并下载地图压缩包，解压为实例 `saves/<世界名>`，重名自动追加序号 |
 | 实例 | 游戏位置侧栏（可添加文件夹）、实例列表与详情、设为当前实例、打开实例文件夹、绑定实例账号；管理 Mod / 资源包 / 存档 |
 | 账号 | 离线登录、微软设备码登录、第三方 Yggdrasil（LittleSkin 等）登录；多角色切换；token 加密保存与启动前自动续期；authlib-injector 按需下载并注入；实例账号优先于全局默认账号 |
-| Java | 扫描系统 Java、手动添加、从 Adoptium / Zulu 等发行版下载安装；按版本要求自动选择，也可手动指定 |
+| Java | 扫描系统 Java、手动添加、禁用/重新启用、从 Adoptium / Zulu 等发行版下载安装；按版本建议自动选择，也可手动指定 |
 | 启动 | 启动计划与 classpath 构建、JVM / 游戏参数与占位符、natives 解压、旧版本虚拟资源重建、日志转发、退出分类与崩溃规则分析；异常退出卡片可打开实例日志目录 |
 | 界面 | 自绘标题栏、缩放与断点布局、外部 CSS 主题（内置 coffee / night）、可复用组件库 |
 | 多语言 | 11 种内置语言，自动检测与手动切换，支持系统语言 / 默认语言 / 裸键 / 自定义四类回退 |
 
 ### 尚未实现
 
-实例与内容的高级管理、游戏运行控制、账号扩展、下载暂停、启动器版本与更新等能力尚未提供。
+实例与内容的高级管理、游戏运行控制、账号扩展、下载暂停、更新检查与自更新等能力尚未提供。
 完整清单（含每项状态与原因）见 [design/roadmap.md](design/roadmap.md)。
 
 ---
@@ -204,7 +204,7 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 - [design/runtime.md](design/runtime.md)：游戏 Java 运行时
 - [design/ui.md](design/ui.md)：界面、布局、主题与无障碍
 - [design/package.md](design/package.md)：打包、发布与冒烟测试
-- [design/version.md](design/version.md)：启动器版本号与更新（规划中）
+- [design/version.md](design/version.md)：启动器版本号与更新（L0 已实施，L0.5/L1–L3 规划中）
 - [design/roadmap.md](design/roadmap.md)：未实现功能清单
 - [design/Implement.md](design/Implement.md)：当前实现情况
 - [design/change-log.md](design/change-log.md)：按轮次的改动记录
