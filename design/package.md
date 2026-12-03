@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`3a1b952`。
+> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`05efb1a`。
 
 ## 1. 边界
 
@@ -269,7 +269,7 @@ build/packages/SHA256SUMS.txt
 ### 12.1 `Build`
 
 - 触发：所有分支 push、PR、手动；
-- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 136 个测试类、593 个用例）；
+- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 137 个测试类、605 个用例）；
 - Linux 单元执行 `xvfb-run ./gradlew test :CAMLFront:distZip`
   （`distZip` 必须一起跑，否则上传 debug distribution 的步骤永远拿不到文件）；
 - Windows 单元执行 `.\gradlew.bat test`；失败时按操作系统上传独立测试报告；
