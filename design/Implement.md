@@ -87,7 +87,7 @@ CAML/
 - `NativeExtractor` 增量解压当前平台 natives，并清理不再需要的旧文件。
 - `VirtualAssetInstaller` 处理旧版 virtual assets/map_to_resources。
 - `ProcessLauncher` 启动子进程，Java 9+ 支持 argfile，命令行过长时再回退 manifest classpath jar。
-- `GameProcess` 异步读日志、回调退出码、在退出后清理临时文件。
+- `GameProcess` 异步读日志、分类退出结果（正常/用户停止/JVM 启动失败/游戏崩溃/权限错误/未知）并在退出后清理临时文件。
 - Java 版本建议由后端计算，自动模式优先选择最接近建议的运行时；前端在存在建议时显示阻塞确认，用户可选择停止或强制启动/安装。后端本身不按主版本硬拒绝。
 
 ### 3.5 账号
@@ -185,15 +185,15 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **133 个测试类、559 个测试方法**，最近一次全量测试无失败/错误/跳过
-（`CAMLBackend` 100 类 / `CAMLFront` 32 类 / `CAMLLanguage` 1 类；`CAMLUI` 无用例）。
+当前构建产物中共有 **135 个测试类、578 个测试方法**，最近一次全量测试无失败/错误/跳过
+（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类；`CAMLUI` 无用例）。
 
 测试覆盖重点：
 
 - 规则、继承合并、版本清单缓存；
 - 下载计划、文件下载、Range/续传、并发、哈希；
 - 实例安装、本地版本、Forge/NeoForge/Fabric/Quilt/OptiFine；
-- classpath、参数、进程、natives、virtual assets、兼容修复；
+- classpath、参数、进程、退出分类、natives、virtual assets、兼容修复；
 - Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
 - `realClientSmoke`：手动触发的真实客户端冒烟任务，只使用离线用户名，默认覆盖五个加载器；
 - Java 定位/要求/归档；
@@ -209,7 +209,7 @@ CAML/
 - Mod 依赖递归下载。
 - 游戏进程停止按钮（后端 `GameProcess.stop()` 已有停止能力，前端未接入）。
 - 启动器关闭策略（隐藏/保留/关闭）。
-- 崩溃分析与异常退出分类；实例修复向导。
+- 崩溃分析与实例修复向导。
 - 启动器自更新和代码签名。
 - 启动器版本号不可信：`CAMLBackend.VERSION` 与 `LaunchPlaceholders.LAUNCHER_VERSION` 硬编码
   `1.0-SNAPSHOT`，打包的 `-PcamlVersion` 只进包元数据；关于页和 `launcher_version` 都不是真实版本。

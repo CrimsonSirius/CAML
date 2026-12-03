@@ -189,7 +189,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 5. 创建不可变 `LaunchPlan`，可选注入 authlib-injector。
 6. 为旧资源索引准备 virtual assets；natives 增量解压，并在成功后清理不再需要的旧文件。
 7. 构建 classpath、JVM 参数和游戏参数，启动子进程。
-8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`，退出时回调退出码。
+8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`；退出时结合退出码、用户停止标记和最近日志分类为正常退出、用户停止、JVM 启动失败、游戏崩溃、权限错误或未知退出。
 
 Java 建议不是后端硬拒绝：后端只给出推荐范围和最接近的运行时，前端在建议非空时显示“停止 /
 强制启动”；Forge/NeoForge/OptiFine 安装前也会先做同样的建议检查并显示“停止 / 强制安装”。
@@ -286,7 +286,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 10. 测试与当前限制
 
-当前测试共 133 个测试类、559 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
+当前测试共 135 个测试类、578 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。最近一次 JaCoCo 行覆盖约为后端 75.1%、前端 13.8%、语言 99.4%。
 
 当前明确未提供：
 
@@ -294,7 +294,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 - Mod 依赖的递归下载；详情页只展示依赖信息。
 - 游戏进程停止按钮；后端 `GameProcess.stop()` 已有，前端未接入。
 - 启动器隐藏 / 保留 / 关闭策略。
-- 崩溃分析、异常退出分类与实例修复向导。
+- 崩溃分析与实例修复向导。
 - 实例删除 / 重命名 / 复制 / 导出。
 - 存档删除 / 备份 / 导入与截图管理。
 - 服务器列表管理与服务器直连、quick play。

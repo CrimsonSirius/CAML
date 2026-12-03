@@ -47,6 +47,18 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("launch.warning.java.stop", "Stop");
         translations.putIfAbsent("launch.warning.java.force", "Force launch");
         translations.putIfAbsent("launch.warning.java.forceInstall", "Force install");
+        translations.putIfAbsent("log.gameProcess.exit.normal",
+                "Game process exited normally (code %d)");
+        translations.putIfAbsent("log.gameProcess.exit.userStopped",
+                "Game process stopped by user (code %d)");
+        translations.putIfAbsent("log.gameProcess.exit.jvmStartFailed",
+                "Game failed to start because the JVM could not initialize (code %d)");
+        translations.putIfAbsent("log.gameProcess.exit.crashed",
+                "Game crashed (code %d)");
+        translations.putIfAbsent("log.gameProcess.exit.permission",
+                "Game exited because of a permission error (code %d)");
+        translations.putIfAbsent("log.gameProcess.exit.unknown",
+                "Game process exited unexpectedly (code %d)");
         translations.putIfAbsent("launch.javaAdvice.minimum",
                 "Recommended: use Java %s or newer.");
         translations.putIfAbsent("launch.javaAdvice.maximum",

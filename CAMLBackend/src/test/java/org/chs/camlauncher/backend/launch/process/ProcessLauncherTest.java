@@ -22,6 +22,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ProcessLauncherTest {
@@ -39,6 +40,33 @@ class ProcessLauncherTest {
             assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
             assertTrue(listener.output.toString().contains("fake-main-hello"));
             assertTrue(listener.output.toString().contains("fake-main-error"));
+            assertEquals(GameExitType.UNKNOWN, listener.exit.type());
+        }
+    }
+
+    @Test
+    void classifiesCrashOutputFromGameProcess() throws Exception {
+        RecordingListener listener = new RecordingListener();
+
+        try (GameProcess process = new ProcessLauncher().launch(
+                plan(javaExecutable(), CrashMain.class), realClasspath(), listener)) {
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
+            assertEquals(GameExitType.GAME_CRASHED, listener.exit.type());
+        }
+    }
+
+    @Test
+    void classifiesUserStopFromGameProcess() throws Exception {
+        RecordingListener listener = new RecordingListener();
+
+        try (GameProcess process = new ProcessLauncher().launch(
+                plan(javaExecutable(), SleepMain.class), realClasspath(), listener)) {
+            assertTrue(waitForOutput(listener, "Setting user:", 5, TimeUnit.SECONDS));
+            process.stop();
+            assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
+            assertEquals(GameExitType.USER_STOPPED, listener.exit.type());
+            assertFalse(listener.exit.isFailure());
         }
     }
 
@@ -100,8 +128,12 @@ class ProcessLauncherTest {
     }
 
     private LaunchPlan plan(Path javaExecutable) {
+        return plan(javaExecutable, FakeMain.class);
+    }
+
+    private LaunchPlan plan(Path javaExecutable, Class<?> mainClass) {
         VersionInfo manifest = new VersionInfo(
-                "1.20.1", "release", null, FakeMain.class.getName(), "5", null, null, null,
+                "1.20.1", "release", null, mainClass.getName(), "5", null, null, null,
                 null, new JavaVersion("java-runtime-gamma", 17), List.of(), null,
                 null, null, null, null, null
         );
@@ -147,9 +179,22 @@ class ProcessLauncherTest {
                 .toList();
     }
 
+    private static boolean waitForOutput(RecordingListener listener, String text,
+                                         long timeout, TimeUnit unit) throws InterruptedException {
+        long deadline = System.nanoTime() + unit.toNanos(timeout);
+        while (System.nanoTime() < deadline) {
+            if (listener.output.toString().contains(text)) {
+                return true;
+            }
+            Thread.sleep(20);
+        }
+        return false;
+    }
+
     private static final class RecordingListener implements ProcessListener {
         private final StringBuffer output = new StringBuffer();
         private final CountDownLatch exited = new CountDownLatch(1);
+        private volatile GameExit exit;
 
         @Override
         public void onLog(String line, boolean error) {
@@ -157,7 +202,8 @@ class ProcessLauncherTest {
         }
 
         @Override
-        public void onExit(int exitCode) {
+        public void onExit(GameExit exit) {
+            this.exit = exit;
             exited.countDown();
         }
     }
@@ -170,6 +216,26 @@ class ProcessLauncherTest {
             System.out.println("fake-main-hello");
             System.err.println("fake-main-error");
             System.exit(7);
+        }
+    }
+
+    public static final class CrashMain {
+        private CrashMain() {
+        }
+
+        public static void main(String[] args) {
+            System.out.println("Crash report saved to: crash-reports/crash.txt");
+            System.exit(1);
+        }
+    }
+
+    public static final class SleepMain {
+        private SleepMain() {
+        }
+
+        public static void main(String[] args) throws InterruptedException {
+            System.out.println("Setting user: Steve");
+            Thread.sleep(60_000);
         }
     }
 }
