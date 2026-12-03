@@ -18,14 +18,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>JavaFX 工具包在每个 JVM 中只能启动一次，因此多个测试类共享这里的启动逻辑；
  * 测试结束时也不退出工具包，避免后续测试类再次 {@code Platform.startup} 失败。</p>
  */
-final class FxTestSupport {
+public final class FxTestSupport {
     private static boolean started;
 
     private FxTestSupport() {
     }
 
     /** 首次调用时启动 JavaFX 工具包，之后复用同一个工具包。 */
-    static synchronized void ensureStarted() throws InterruptedException {
+    public static synchronized void ensureStarted() throws InterruptedException {
         if (started) {
             return;
         }
@@ -42,7 +42,7 @@ final class FxTestSupport {
     }
 
     /** 在 JavaFX 线程执行布局动作，并把异常带回测试线程。 */
-    static <T> T onFxThread(Supplier<T> action) throws Exception {
+    public static <T> T onFxThread(Supplier<T> action) throws Exception {
         AtomicReference<T> result = new AtomicReference<>();
         AtomicReference<Throwable> failure = new AtomicReference<>();
         CountDownLatch latch = new CountDownLatch(1);
@@ -63,7 +63,7 @@ final class FxTestSupport {
     }
 
     /** 挂载 CAML 真实样式表（结构样式由 {@code CamlTheme.install} 负责）。 */
-    static void addStylesheet(Scene scene, String path) {
+    public static void addStylesheet(Scene scene, String path) {
         URL url = FxTestSupport.class.getResource(path);
         assertNotNull(url, "缺少样式表 " + path);
         scene.getStylesheets().add(url.toExternalForm());

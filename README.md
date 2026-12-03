@@ -55,6 +55,10 @@ CAML/
 ├─ CAMLLanguage/     语言契约、生成器与内置语言 JSON
 ├─ CAMLVersion/      启动器版本号（零依赖 leaf 模块）
 ├─ CAMLFront/        JavaFX 应用、页面、控制器与异步任务
+│  └─ src/main/java/.../front/
+│     ├─ controller/ 页面控制器与 ControllerContext
+│     ├─ task/       可取消任务与下载遥测
+│     └─ view/       MainView + common/home/download/content/instance/settings/tasks 子包
 ├─ design/           架构、界面、打包、账号、运行时与变更文档
 ├─ gradle/           版本目录与打包脚本
 ├─ packaging/        图标、许可证与 Linux / Windows 打包资源

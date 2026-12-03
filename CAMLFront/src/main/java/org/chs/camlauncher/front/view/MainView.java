@@ -1,5 +1,18 @@
 package org.chs.camlauncher.front.view;
 
+import org.chs.camlauncher.front.view.common.BackNavigable;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.SidebarPage;
+import org.chs.camlauncher.front.view.common.FocusSupport;
+import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.home.HomeView;
+import org.chs.camlauncher.front.view.download.DownloadsView;
+import org.chs.camlauncher.front.view.download.VersionCategory;
+import org.chs.camlauncher.front.view.instance.InstancesView;
+import org.chs.camlauncher.front.view.settings.SettingsView;
+import org.chs.camlauncher.front.view.tasks.TasksView;
+
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.effect.GaussianBlur;
