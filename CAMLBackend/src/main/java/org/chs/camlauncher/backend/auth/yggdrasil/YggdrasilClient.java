@@ -8,6 +8,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;
@@ -38,7 +39,6 @@ public final class YggdrasilClient {
 
     private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
-    private static final String USER_AGENT = "CAML/1.0";
     private static final String AGENT_NAME = "Minecraft";
     private static final int AGENT_VERSION = 1;
     private static final int HTTP_TOO_MANY_REQUESTS = 429;
@@ -59,7 +59,7 @@ public final class YggdrasilClient {
         HttpRequest request = HttpRequest.newBuilder(URI.create(normalized))
                 .timeout(REQUEST_TIMEOUT)
                 .header("Accept", "application/json")
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", VersionInfo.userAgent())
                 .GET()
                 .build();
         HttpResponse<String> response = send(request, normalized);
@@ -318,7 +318,7 @@ public final class YggdrasilClient {
                 .timeout(REQUEST_TIMEOUT)
                 .header("Content-Type", "application/json; charset=utf-8")
                 .header("Accept", "application/json")
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", VersionInfo.userAgent())
                 .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
                 .build();
         return send(request, apiRoot);

@@ -16,17 +16,19 @@
 
 Gradle 属性：
 
-- `camlVersion`：默认 `1.0.0`；
+- `camlVersion`：**默认 `dev`**，未显式传入时打包任务直接失败；
 - `camlRelease`：默认 `1`；
 - `camlJdkHome`：打包用 Zulu 25 JDK。
 
 Linux/Deb/RPM 版本允许数字与点；Windows EXE 的 ProductVersion 额外要求 1–3 段且每段 0–255。
 
 当前项目自身构建版本仍是 `1.0-SNAPSHOT`，打包版本由 `camlVersion` 独立提供。
+两者不联动：`project.version` 只决定 jar 等产物名，应用内版本不看它。
 
-> 规划中的规则是**不从 Git tag 推断版本**，未显式传入 `-PcamlVersion` 时按 `dev` 处理；
-> 默认值 `1.0.0` 尚未改为 `dev`，方案仍在调整，见
-> [version.md](version.md)。
+> **Gradle 不从 Git tag 推断版本**，版本只由 `-PcamlVersion` 注入；未显式传入时按 `dev` 处理，
+> `validatePackageVersion` 会失败并给出可复制的命令与 tag 对应关系。`v*` tag 只在 CI 中作为版本输入，
+> 由 workflow 解析后传给 `-PcamlVersion`；`smokeTestPackagedApp` 断言 app-image 内版本与该值一致。
+> 应用内版本由 `CAMLVersion` 模块读取 `caml-version.properties`，见 [version.md](version.md)。
 
 ## 3. 打包 JDK
 
@@ -307,11 +309,17 @@ build/packages/SHA256SUMS.txt
 
 `packaging/smoke/BackendSmoke.java` 会断言 `CAMLBackend` 以命名模块加载，启动后端，检查 11 个内置语言和 `lang/zh_cn.json`。它专门捕获 jpackage 模块路径下跨 jar 资源不可见的问题，普通 classpath 单元测试无法覆盖。
 
+> 同一类问题也覆盖了 `CAMLVersion`：版本资源必须由本模块的类读取，否则安装版会静默回退 `dev`。
+
 任务在启动成功后还会校验裁剪运行时：
 
 - `runtime/release` 的 `MODULES` 必须覆盖 `packagedRuntimeModules`（Linux 与 Windows 共用
   同一份模块列表）；少列模块只会在用户机器上抛 `ClassNotFoundException`；
 - `runtime/bin/java(.exe)` 必须不存在，否则说明 `--strip-native-commands` 没生效。
+
+启动前还会读取 app 目录中任一 jar 里的 `caml-version.properties`，断言 `caml.version`
+等于 `-PcamlVersion`；不一致时任务失败，避免发出"应用自称 `dev`"的包。因此该任务必须与
+打包使用同一个 `-PcamlVersion`，两个 workflow 都已显式传入。
 
 ### 12.5 真实客户端冒烟（手动）
 

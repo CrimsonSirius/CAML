@@ -13,6 +13,7 @@ import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
+import java.util.jar.JarFile
 import javax.imageio.ImageIO
 
 project.evaluationDependsOn(":CAMLFront")
@@ -23,7 +24,7 @@ val frontMainClass = frontApplication.mainClass.get()
 val frontMainJarName = "CAMLFront-${frontProject.version}.jar"
 val frontJavaToolchains = frontProject.extensions.getByType(JavaToolchainService::class.java)
 
-val packageVersion = project.providers.gradleProperty("camlVersion").orElse("1.0.0")
+val packageVersion = project.providers.gradleProperty("camlVersion").orElse("dev")
 val packageRelease = project.providers.gradleProperty("camlRelease").orElse("1")
 val packagingDirectory = project.rootProject.layout.projectDirectory.dir("packaging").asFile
 val packagesDirectory = project.layout.buildDirectory.dir("packages").get().asFile
@@ -209,7 +210,15 @@ fun resolvePackageJdkHome(forWindows: Boolean): File {
 
 fun validatePackageVersion(version: String) {
     if (!version.matches(Regex("[0-9]+(\\.[0-9]+)*"))) {
-        throw GradleException("camlVersion 必须是数字和点组成的版本号，例如 1.0.0；当前值：$version")
+        throw GradleException(
+            buildString {
+                appendLine("camlVersion 必须是数字和点组成的版本号，例如 1.2.3；当前值：$version")
+                appendLine("发布包必须显式提供版本号，未传 -PcamlVersion 时按 dev 处理并在此失败：")
+                appendLine("  tag v1.2.3 → ./gradlew packageLinux -PcamlVersion=1.2.3")
+                appendLine("  tag v1.2.3 → .\\gradlew.bat packageWindows -PcamlVersion=1.2.3")
+                appendLine("Gradle 不读取 Git tag；tag 只在 CI 中被解析成 -PcamlVersion。")
+            }.trimEnd()
+        )
     }
 }
 
@@ -1079,6 +1088,32 @@ val smokeTestPackagedApp = project.tasks.register("smokeTestPackagedApp") {
             val appDirectory = cfgFile.parentFile
             note("启动配置：${cfgFile.relativeTo(appImage).invariantSeparatorsPath}")
             note("app 目录：${appDirectory.absolutePath}")
+
+            // 版本一致性：应用自称 dev 的包不能发出去。
+            val expectedVersion = packageVersion.get()
+            val versionResource = "caml-version.properties"
+            val appJarFiles = appDirectory.listFiles().orEmpty()
+                .filter { it.isFile && it.extension == "jar" }
+            val versionJar = appJarFiles.firstOrNull { jar ->
+                JarFile(jar).use { it.getEntry(versionResource) != null }
+            } ?: throw GradleException(
+                "app-image 中没有包含 $versionResource 的 jar：${appDirectory.absolutePath}。" +
+                    "这种包里的应用会自称 dev，请确认 CAMLVersion 已被 CAMLFront 传递依赖。"
+            )
+            val appVersion = JarFile(versionJar).use { jar ->
+                jar.getInputStream(jar.getEntry(versionResource)).use { stream ->
+                    java.util.Properties().apply { load(stream) }.getProperty("caml.version")
+                }
+            }
+            note("app-image 版本：$appVersion（来自 ${versionJar.name}）")
+            note("期望版本：$expectedVersion（-PcamlVersion）")
+            if (appVersion != expectedVersion) {
+                throw GradleException(
+                    "app-image 内版本（$appVersion）与 -PcamlVersion（$expectedVersion）不一致：" +
+                        versionJar.absolutePath +
+                        "。打包与 smokeTestPackagedApp 必须使用同一个 -PcamlVersion。"
+                )
+            }
 
             fun expandAppDir(value: String): String =
                 value.replace("\$APPDIR", appDirectory.absolutePath).replace('\\', File.separatorChar)

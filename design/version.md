@@ -1,42 +1,64 @@
 # CAML 启动器版本与更新
 
-> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出，正文沿用原描述，**尚未实施**。
-> 最后核对时间：2026-12-03；基线提交：`3a1b952`。
+> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出。**L0 已实施**，L0.5 与 L1–L3 仍是方案。
+> 最后核对时间：2026-12-03。
 > 未实现状态汇总见 [roadmap.md](roadmap.md)。
 
-**状态**：这是一份方案，不是当前实现。方案未最终确认，实施前不在其它文档另立规则。
+**状态**：§2（L0）已落地，见下方「实施记录」；§3 起的 L0.5 / L1–L3 仍是方案，不在其它文档另立规则。
 
-已确认的方向只有一条：**打包版本不从 Git tag 推断**；未显式传入 `-PcamlVersion=<版本>` 时，
-版本按 `dev` 处理。其余细则（包括 §2.1 中把 HEAD 的 `v*` tag 列为构建期来源）仍在讨论，
-落地时以本文修订为准。
+已确认的方向：
 
-## 1. 现状核查
+1. **打包版本不从 Git tag 推断**。Gradle 不执行任何 git 命令；版本只由 `-PcamlVersion=<版本>`
+   注入，未显式传入时按 `dev` 处理。
+2. **tag 只属于 CI**：CI 在 `v*` tag 触发时从 `GITHUB_REF_NAME` 解析版本并传给 `-PcamlVersion`；
+   本地构建与打包都不读 tag。
+3. `CAMLVersion` 是 leaf 模块，应用内版本与打包版本同源。
+
+### 实施记录（2026-12-03，L0）
+
+| 落地项 | 位置 |
+|---|---|
+| leaf 模块与构建期生成 | `CAMLVersion/`、`:CAMLVersion:generateVersionProperties` |
+| 取值优先级与回退 | `VersionInfo.version()` / `source()` / `userAgent()` |
+| 四处出口同源 | `BackendStatus.version()`、`${launcher_version}`、9 处 `User-Agent` |
+| 打包默认值改 `dev` | `gradle/packaging.gradle.kts` 的 `packageVersion` |
+| 打包失败时给出可复制命令 | `validatePackageVersion` |
+| app-image 版本一致性断言 | `smokeTestPackagedApp` |
+| CI 冒烟传同一版本号 | `.github/workflows/package-{linux,windows}.yml` |
+| leaf 边界规则 | `ArchitectureBoundaryTest.versionModuleIsALeaf` |
+| 单测 | `CAMLVersion` 的 `VersionInfoTest`（11 例） |
+
+## 1. 现状核查（L0 实施前）
 
 | 事实 | 位置 | 后果 |
 |---|---|---|
-| 应用内版本号硬编码 `1.0-SNAPSHOT` | `CAMLBackend.VERSION`、`LaunchPlaceholders.LAUNCHER_VERSION` | 关于页与游戏内 `launcher_version` 都不是真实版本 |
+| 应用内版本号硬编码 `1.0-SNAPSHOT` | 原 `CAMLBackend.VERSION`、`LaunchPlaceholders.LAUNCHER_VERSION` | 关于页与游戏内 `launcher_version` 都不是真实版本 |
 | 打包版本号只进包元数据 | `gradle/packaging.gradle.kts` 的 `camlVersion` → jpackage `--app-version`、deb/rpm `Version` | 应用无法知道自己是哪个发布版 |
 | `caml.properties` 不含版本号 | `CAMLBackend` 的 `generateBuildProperties` 只写 CurseForge Key 与 Microsoft Client ID | 没有"应用版本"的注入通道 |
 | 无任何更新检查 | 全仓库只有 `AuthlibInjectorService` 的 authlib-injector releases 链接 | 用户既得不到通知也无升级入口 |
 | 发布侧已可用 | `Package Linux` / `Package Windows` 在 `v*` tag 上 `gh release create` + 上传产物与 `SHA256SUMS-<platform>.txt` | 新版信息已公开，客户端不读取 |
+| `User-Agent` 不统一 | 9 处调用点、3 种字符串（`CAML/1.0` / `CAML Launcher` / `CAML`） | 接入 GitHub API 时无法按版本区分客户端 |
 | 无 apt/dnf 仓库 | README 让用户 `apt install ./xxx.deb` | 包管理器也无法升级 |
 | 无代码签名 | 见 `package.md`「发布包不做代码签名」 | 静默自更新会引入供应链风险 |
+
+上表前四行与 UA 一项已由 L0 修复；更新检查、包仓库与代码签名仍未实施。
 
 release notes 目前由 `gh release create --notes "CAML $GITHUB_REF_NAME"` 生成，
 内容只有标题，**没有变更说明**；若要在更新提示里展示"更新了什么"，必须先改发布流程，
 把 `change-log.md` 的对应轮次提炼进 release notes（或改用 release 正文维护）。
 
-## 2. L0：版本号规范（已定稿，未实施）
+## 2. L0：版本号规范（已实施）
 
 ### 2.1 来源与优先级
 
 **构建期**（决定打进包里的是什么）：
 
 1. `-PcamlVersion=X` —— CI 与本地发布都走这里，必须匹配 `[0-9]+(\.[0-9]+)*`；
-2. HEAD 上的 `v*` tag（本地没有 tag 时跳过这一步）；
-3. `dev` —— 以上都没有时的归属，**不打 tag 就默认不是发布包**。
+2. `dev` —— 以上都没有时的归属。打包任务拿到 `dev` 时由 `validatePackageVersion` 失败，
+   **不显式提供版本号就不产出发布包**。
 
-> 第 2 条与"打包不从 tag 推断"的确认方向不一致，待最终确定。
+> Gradle 不读取 Git tag。`v*` tag 只在 CI 中作为发布触发与版本输入，由 workflow 解析成
+> `-PcamlVersion`；本地浅克隆、无 tag、Windows 环境都不影响构建结果。
 
 **运行期**（决定界面与游戏看到什么）：
 
@@ -45,23 +67,33 @@ release notes 目前由 `gh release create --notes "CAML $GITHUB_REF_NAME"` 生�
 3. `dev`。
 
 运行期实际来源（`system-property` / `bundled` / `fallback`）必须在 `latest.log` 记录一次，
-否则出现 `dev` 时无法判断是"构建没注入"还是"`-D` 写错了"。
+否则出现 `dev` 时无法判断是"构建没注入"还是"`-D` 写错了"。`CAMLVersion` 零第三方依赖，
+只暴露 `source()`；记录动作由 `CAMLBackend.start()` 在 `latestLogService.start()` 之后完成。
 
 ### 2.2 规则清单
 
 | 规则 | 内容 | 落地位置 |
 |---|---|---|
-| R1 | **git tag 是唯一真相**，`camlVersion` = tag 去前导 `v` | CI + Gradle |
+| R1 | **CI 中 tag 是发布版本来源**，`camlVersion` = tag 去前导 `v`；Gradle 不读 tag | CI |
 | R2 | `camlRelease`（`1` / PR 号 / run number）只进包名与包 `Version:` 第二段，**永不参与应用内比较** | CI |
 | R3 | 打包必须显式提供版本号；`packaging.gradle.kts` 默认值由 `1.0.0` 改为 `dev`，靠已有 `validatePackageVersion` 拦截 | Gradle |
-| R4 | HEAD 有 `v*` tag 且与 `-PcamlVersion` 不一致 → 构建失败；**HEAD 无 tag 视为 `dev`，不报错** | Gradle |
+| R4 | **Gradle 不做 tag 校验**；tag 触发的 workflow 只使用 tag 解析值，忽略 `workflow_dispatch` 输入 | CI |
 | R5 | `-Dcaml.version` 只影响显示；L1 一旦检测到该属性被设置就跳过更新检查 | L1 |
 | R6 | 版本号只含数字与点，**不含** build number / commit sha | 校验正则 |
 | R7 | **同一 tag 不重发**，校验细则见 §3.1 L0.5 | CI |
 | R8 | 预发布不用版本后缀，改用 GitHub 的 `--prerelease` 标记；版本号永远纯数字 | CI |
 
-R4 的判定语义要写清楚：`git describe --tags --exact-match HEAD` 取不到 tag 时**静默跳过**，
-因为本地开发与浅克隆都可能没有 tag；取到了就必须与 `-PcamlVersion` 相等。
+R4 的语义是"tag 路径不接受人工版本号"：tag 触发时版本只来自 `GITHUB_REF_NAME`，
+`workflow_dispatch` 的 `inputs.version` 在该路径下不参与。不允许出现"tag 是 `v1.2.3`、
+包里是 `1.1.0`"的情况，也不需要在 Gradle 里为此调用 git。
+
+"打包必须 `-P`"与"无 tag 即 `dev`"是两条不同的规则，落地时不要混：
+
+| 场景 | 期望 |
+|---|---|
+| `:CAMLFront:run` / IDE / `build` | `dev`，不校验 |
+| `package*` 不带 `-P` | 构建**失败**（`dev` 过不了数字点正则） |
+| `package*` 带 `-P` | 校验格式后出包 |
 
 ### 2.3 四个显示出口必须同源
 
@@ -72,9 +104,21 @@ L0 完成后，以下四处都由同一份取值决定，不得各自硬编码�
 | 关于页 | `AboutSettingsView` → `BackendStatus.version()` |
 | 底栏 | `MainView` 的 `footer.status` → `BackendStatus.version()` |
 | 游戏参数 | `LaunchPlaceholders` 的 `${launcher_version}` |
-| HTTP 头 | `SourceAwareHttpClient` / `ModApiHttpClient` 的 `User-Agent: CAML/<version>` |
+| HTTP 头 | `VersionInfo.userAgent()`，统一为 `User-Agent: CAML/<version>` |
+
+`User-Agent` 在 L0 之前并不统一，改造时必须一次改完，否则会出现"一半带版本、一半不带"：
+
+| 当前值 | 调用点 |
+|---|---|
+| `CAML/1.0` | `SourceAwareHttpClient`、`ModApiHttpClient`、`AuthlibInjectorService`、`YggdrasilClient`、`OptiFineService` |
+| `CAML Launcher` | `JavaDownloadService` |
+| `CAML` | `VersionManifestService`、`ForgeService`、`NeoForgeService` |
 
 `BackendStatus.version` 在 L0 保持 `String`（前端只做展示、不解析），L1 才考虑换成 `Version` 类型。
+
+`project.version`（决定 `CAMLFront-1.0-SNAPSHOT.jar` 等产物名）**不联动**应用版本：
+jar 名是构建产物命名，应用版本只看 `caml-version.properties`。改动 `project.version` 会牵动
+jpackage 的 `app.classpath` 与打包脚本的 `frontMainJarName`，收益只有"名字好看"，不做。
 
 ### 2.4 `CAMLVersion` 模块形态
 
@@ -90,7 +134,7 @@ CAMLVersion/
    └─ resources/caml-version.properties   ← 构建期生成，勿手改
 ```
 
-三条硬约束：
+四条硬约束：
 
 1. **资源名必须是 `caml-version.properties`，不能复用 `caml.properties`。**
    `CAMLBackend` 的 jar 里已有 `/caml.properties`（CurseForge Key 与 Microsoft Client ID）。
@@ -101,6 +145,8 @@ CAMLVersion/
    `BundledLanguageResources` 的注释里。同时保留 context classloader 兜底以支持 IDE / 单测。
 3. **构建期生成任务住在本模块**，带 `outputs.upToDateWhen { false }`；
    `CAMLBackend` 那份 `generateBuildProperties` 继续只管密钥，两者互不依赖。
+4. **不引日志依赖**。`VersionInfo` 只提供 `version()` / `userAgent()` / `source()`；
+   把来源写进 `latest.log` 由 `CAMLBackend` 负责，leaf 模块保持零第三方依赖。
 
 L0 阶段**只放**"读 + 优先级 + 回退 + UA"四件事：不解析、不比较、不含 channel 与更新源 URL。
 `Version` 解析与数值比较属于 L1，理由是没有调用方的类型会成为死代码。
@@ -142,6 +188,7 @@ noClasses().that().resideInAPackage("org.chs.camlauncher.version..")
 |---|---|
 | Gradle 构建期弹窗或 `readLine()` 询问版本号 | `System.console()` 在 CI 无 TTY；`JOptionPane` 在 Linux runner 上 `HeadlessException` 或**卡住直到 45/60 分钟超时**；"构建结果取决于是否有人点确认"破坏可复现性 |
 | 应用内可编辑版本号 | 版本号是**产物属性**，让用户能改会让 L1 与日志失去基准 |
+| Gradle 读取 Git tag | 浅克隆与 Docker 拿不到 tag；构建结果不应依赖本地 git 状态。tag 解析放在 CI |
 | `git describe` 自动推版本 | 浅克隆/Docker 拿不到 tag；输出 `v1.2.3-4-gabcdef` 不符合数字点规则；不可复现 |
 | 在 L0 引入版本比较器 | 没有调用方；正确性只对"与远端 tag 比对"有意义，属 L1 |
 
@@ -153,11 +200,11 @@ CI 侧的"输入框"是 `workflow_dispatch` 的 `inputs.version`。
 
 | 场景 | 期望 |
 |---|---|
-| `:CAMLFront:run`（无 `-P`、HEAD 无 tag） | 关于页与底栏显示 `dev` |
+| `:CAMLFront:run`（无 `-P`） | 关于页与底栏显示 `dev` |
 | 打包不带 `-PcamlVersion` | 构建**失败**并提示版本号规则与示例命令 |
-| 打包 `-PcamlVersion=1.2.3` | app-image 内 `caml.version=1.2.3`；关于页、底栏、`${launcher_version}`、`User-Agent` 全部为 `1.2.3` |
-| HEAD 有 tag `v1.2.3` 且 `-PcamlVersion=1.1.0` | 构建失败（R4） |
-| HEAD 有 tag `v1.2.3` 且不传 `-P` | 取 tag 值 `1.2.3`（构建期优先级第 2 条） |
+| 打包 `-PcamlVersion=1.2.3` | app-image 内 `caml.version=1.2.3`；关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 全部为 `1.2.3` |
+| 本地 HEAD 有 tag `v1.2.3`、打包传 `-PcamlVersion=1.1.0` | 构建成功（Gradle 不读 tag）；只有 CI 的 tag 路径不接受这个组合 |
+| CI 在 tag `v1.2.3` 上发布 | 包内版本必定是 `1.2.3`（workflow 从 `GITHUB_REF_NAME` 解析，忽略 dispatch 输入） |
 | `-Dcaml.version=9.9.9` | 覆盖生效，且 `latest.log` 记录来源为 `system-property` |
 | `caml-version.properties` 缺失或损坏 | 回退 `dev`，不抛异常、不影响启动 |
 | 单测 | 覆盖：正常值、`v1.2.3` 前缀、空白值、缺键、无文件、`-D` 覆盖、非法值回退 |
@@ -168,7 +215,7 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 
 | 级别 | 内容 | 依赖 | 主要风险 |
 |---|---|---|---|
-| **L0 版本号可信** | 新建 `CAMLVersion` 模块；`caml-version.properties` 注入版本；四处出口同源；`-Dcaml.version` 覆盖；打包默认值改 `dev` + R4 tag 一致性校验 | 无 | 低；纯增量、前端零改动、可单独发布与回滚 |
+| **L0 版本号可信** | 新建 `CAMLVersion` 模块；`caml-version.properties` 注入版本；四处出口同源；`-Dcaml.version` 覆盖；打包默认值改 `dev`；tag 解析只在 CI | 无 | 低；纯增量、前端零改动、可单独发布与回滚 |
 | **L0.5 发布链路加固** | `workflow_dispatch` 输入必填且去默认值；release 已存在即失败、去掉 `--clobber`；版本单调性检查；`--latest=false` 规则；tag 指向校验；tag 路径补跑测试 | L0（共用版本解析） | 中；会改变现有发布习惯为"失败而非覆盖" |
 | **L1 检查与提示** | 后端 `update/` 包查询 `GET /repos/{owner}/{repo}/releases/latest`；解析 `tag_name` / `body` / `html_url` / `assets[]`；按平台与安装形态选 asset；关于页"检查更新"按钮 + 启动后静默检查一次；有新版时给非阻塞徽标；`updateCheckMode` 设置；`Version` 类型与数值比较 | L0 | GitHub 未认证限流 60 次/小时/IP；必须缓存并静默失败 |
 | **L2 下载校验与引导** | 复用 `FileDownloader` 下载 asset 与 `SHA256SUMS-<platform>.txt`，校验后落到 `~/.caml/update/<version>/`；默认**引导**而非静默替换：Linux 打开目录并展示安装命令，Windows 启动安装包或提示解压 portable zip | L1 | 校验和与产物同源，只能防传输损坏，不能防仓库被攻破 |
@@ -187,11 +234,12 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 
 四层校验：
 
-1. **构建期**（Gradle）：格式校验（已有）+ 显式 `-PcamlVersion`（R3）+ tag 一致性（R4）。
+1. **构建期**（Gradle）：格式校验（已有）+ 显式 `-PcamlVersion`（R3）；不读 tag（R4 移到 CI）。
 2. **CI 发布期**（真正的闸门）：
    - **幂等检查**：`gh release view <tag>` 成功即**失败**；不吞错、不加 `--clobber`；需要重发时用显式 `--force` 输入（默认 false）；
    - **单调性检查**：取已发布 tag，`sort -V` 取最大值，要求新版本严格大于它（同时治 V1/V4）；
    - **tag 指向校验**：`git rev-parse <tag>^{commit}` 必须等于 `GITHUB_SHA`，防 tag 被 `-f` 移动后仍发布；
+   - **tag 输入唯一**：tag 路径忽略 `workflow_dispatch` 的 `inputs.version`，版本只来自 `GITHUB_REF_NAME`；
    - **`--latest=false`**：除当前最高版本外，一律不碰 latest 指针。
 3. **发布后自校验**：`smokeTestPackagedApp` 断言 app-image 内版本等于 `-PcamlVersion`；上传后回读 `SHA256SUMS-*.txt` 与本地产物比对。
 4. **平台侧**：GitHub Repository ruleset 对 `v*` tag 禁止删除与 force-update，把"不移动 tag"从约定变成强制。
@@ -222,6 +270,11 @@ V3 的修法：把 `v*` 加入 `build.yml` 的 `on.push.tags`，让 `windows-pac
   必须显式过滤 `prerelease` 与 `draft`。
 - **构建期零交互。** 任何需要人工确认的构建步骤都不进入 Gradle：CI 用 `workflow_dispatch`
   输入，本地用清晰失败 + 可复制命令（见 §2.6）。
+- **Gradle 不读 Git。** 构建结果只由 `-PcamlVersion` 决定；"tag → 版本"的解析是 CI 的职责，
+  本地浅克隆、Docker、Windows 都不影响产物。
+- **版本比较规则先定，代码后写。** L0 不实现比较器，但规则现在固定：按点分段、逐段数值比较、
+  长度不足补 0；`dev`、含非数字段、或 `-Dcaml.version` 诊断值一律视为不可比较。L1 的 `Version`
+  只是把这段规则翻译成代码。
 
 ## 5. 规划中的接口形态
 
@@ -246,10 +299,10 @@ cache                  （L1）~/.caml/cache/update.json
 ## 6. 测试要点
 
 - **L0**：`VersionInfo` 的取值优先级与回退（正常值、`v1.2.3` 前缀、空白、缺键、无文件、`-D` 覆盖、
-  非法值回退）；`User-Agent` 拼接；四处出口同源（`:CAMLFront:run` 下显示 `dev`）。
+  非法值回退）；`User-Agent` 拼接；9 处 `User-Agent` 与四处出口同源（`:CAMLFront:run` 下显示 `dev`）。
 - **L0**：ArchUnit 第 6 条 leaf 规则；`smokeTestPackagedApp` 的版本一致性断言。
-- **L0.5**：`workflow_dispatch` 空版本号必须失败；重复 tag 发布必须失败；非最高版本不得改写
-  latest 指针；tag 指向与 `GITHUB_SHA` 不一致必须失败。
+- **L0.5**：`workflow_dispatch` 空版本号必须失败；tag 路径忽略 dispatch 输入；重复 tag 发布必须失败；
+  非最高版本不得改写 latest 指针；tag 指向与 `GITHUB_SHA` 不一致必须失败。
 - **L1**：版本解析与比较（`v1.0.0` / `1.0.0` / `1.0.0-1` / `dev` / 非数字段；`1.10.0 > 1.9.0`）。
 - **L1**：asset 选择（Linux deb 安装版、Linux rpm、Windows EXE、Windows portable、无法识别的形态）。
 - **L1**：网络异常（本地 `HttpServer` 模拟 200 / 404 无 release / 403 限流 / 超时 / 坏 JSON），

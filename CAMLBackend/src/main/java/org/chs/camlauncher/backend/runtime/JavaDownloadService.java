@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -173,7 +174,7 @@ public final class JavaDownloadService {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
                 .timeout(Duration.ofSeconds(45))
                 .header("Accept", "application/json")
-                .header("User-Agent", "CAML Launcher")
+                .header("User-Agent", VersionInfo.userAgent())
                 .GET()
                 .build();
         HttpResponse<String> response = httpClient.send(

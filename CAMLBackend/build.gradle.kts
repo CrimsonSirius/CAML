@@ -80,6 +80,9 @@ dependencies {
     // CAMLLanguage 的类型出现在公开 API 签名里（BackendSettings 的 language* 方法），
     // 必须是 api 依赖，否则消费者拿不到其中的枚举与 LanguageTextProvider。
     api(project(":CAMLLanguage"))
+    // 版本号同样出现在公开签名里（BackendStatus.version、启动占位符、User-Agent），
+    // 用 api 让 CAMLFront 与打包脚本无需重复声明。
+    api(project(":CAMLVersion"))
     implementation(libs.gson)
     implementation(libs.log4j.api)
     implementation(libs.twelvemonkeys.imageio.webp)

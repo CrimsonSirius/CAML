@@ -619,4 +619,59 @@ JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 ### 3. 未实施项
 
+```
 - 代码零改动，`roadmap.md` 里的条目都还是待办。
+
+---
+
+## 2026-12-03 crimson：L0 启动器版本号实施
+
+### 0. 范围
+
+实施 `version.md` §2 的 L0（版本号可信）。本节只记 L0，L0.5 与 L1–L3 仍未开始。
+
+### 1. 代码改动
+
+| 文件 | 改动 |
+|---|---|
+| `CAMLVersion/build.gradle.kts` | **新建**。`java-library`、零第三方依赖；`generateVersionProperties` 写 `caml-version.properties`（默认 `dev`，非法值直接失败） |
+| `CAMLVersion/.../VersionInfo.java` | **新建**。`version()` / `userAgent()` / `source()`；类初始化期完成一次解析，任何失败都回退 `dev` |
+| `CAMLVersion/.../BuildProperties.java` | **新建**。用本模块的类作读取锚点，读不到再用 context classloader 兜底 |
+| `CAMLVersion/src/test/.../VersionInfoTest.java` | **新建**，11 个用例：正常值、`v` 前缀、空白、非法值、`-D` 覆盖、回退、UA 拼接、资源可读 |
+| `settings.gradle.kts` | include `CAMLVersion` |
+| `CAMLBackend/build.gradle.kts` | `api(project(":CAMLVersion"))` |
+| `CAMLBackend` | 删除 `VERSION = "1.0-SNAPSHOT"`；`status()` 与启动日志改用 `VersionInfo`，并记录 `Version source: <source>` |
+| `LaunchPlaceholders` | 删除 `LAUNCHER_VERSION`，`${launcher_version}` 改取 `VersionInfo.version()` |
+| 9 处 HTTP 客户端 | `User-Agent` 统一为 `VersionInfo.userAgent()`（`SourceAwareHttpClient`、`ModApiHttpClient`、`AuthlibInjectorService`、`YggdrasilClient`、`OptiFineService`、`JavaDownloadService`、`VersionManifestService`、`ForgeService`、`NeoForgeService`） |
+| `ArchitectureBoundaryTest` | 新增 `versionModuleIsALeaf`（第 6 条规则） |
+| `gradle/packaging.gradle.kts` | `camlVersion` 默认值改 `dev`；`validatePackageVersion` 失败时给出可复制的命令与 tag 对应关系；`smokeTestPackagedApp` 增加 app-image 版本一致性断言 |
+| `.github/workflows/package-{linux,windows}.yml` | 冒烟步骤显式传 `-PcamlVersion=<解析出的版本>` |
+
+### 2. 行为变化
+
+- `:CAMLFront:run`、IDE、`build`：应用内版本为 `dev`，不报错。
+- `package*` 不带 `-PcamlVersion`：构建失败（`dev` 过不了校验），报错含示例命令。
+- `package* -PcamlVersion=1.2.3`：包内 `caml.version=1.2.3`，关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 全部为 `1.2.3`。
+- `-Dcaml.version=9.9.9`：覆盖生效，`latest.log` 记录来源为 `system-property`。
+- 本地 HEAD 有 `v*` tag 不再影响构建（Gradle 不读 tag）。
+
+### 3. 命名冲突与处理
+
+`org.chs.camlauncher.version.VersionInfo` 与后端原有的 `org.chs.camlauncher.backend.metadata.model.VersionInfo`（版本 JSON 记录）同名。`VersionManifestService` 已经 `import` 后者，因此该文件改用全限定名调用 `org.chs.camlauncher.version.VersionInfo.userAgent()`，其余文件正常 import。
+
+### 4. 验证
+
+```powershell
+.\gradlew.bat :CAMLVersion:test
+.\gradlew.bat test
+```
+
+- 全量测试：136 个测试类、590 个测试方法，0 failure / 0 error / 0 skipped（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类 / `CAMLVersion` 1 类）。
+- 构建期注入：不带 `-P` 时 `caml.version=dev`；`-PcamlVersion=1.2.3` 时为 `1.2.3`；`-PcamlVersion=1.0.0-beta` 直接构建失败。
+- 运行期取值：`VersionInfo` 探针输出 `version=1.2.3 source=bundled ua=CAML/1.2.3`；加 `-Dcaml.version=9.9.9` 后为 `version=9.9.9 source=system-property ua=CAML/9.9.9`。
+- 打包装配：`:CAMLFront:installDist` 的 `lib/` 已包含 `CAMLVersion-<project.version>.jar`，jar 内 `caml-version.properties` 为传入的版本号。
+
+### 5. 未实施项
+
+- `.github/workflows` 发布侧加固（V1–V4）、更新检查、下载校验与签名后自更新仍未开始。
+- `AboutSettingsViewTest` 仍用字面量 `"1.0-SNAPSHOT"` 作为夹具字符串，不影响断言；版本号展示由 `BackendStatus.version()` 决定。

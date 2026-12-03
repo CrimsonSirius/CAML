@@ -21,20 +21,20 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，架构目标是把协议、�
 ```text
 CAMLFront ──> CAMLBackend ──> CAMLLanguage
     │              │
-    │              ├───────> CAMLVersion（规划中，L0）
+    │              ├───────> CAMLVersion
     └──────────────┴──────> CAMLUI
 ```
 
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言标识、语言文本契约、生成期翻译工具、11 套内置 JSON | Gson |
-| `CAMLVersion`（规划中） | 启动器版本号：读取 `caml-version.properties`、优先级、回退与 `User-Agent`；L1 增加解析与比较 | 无（零第三方依赖） |
+| `CAMLVersion` | 启动器版本号：读取 `caml-version.properties`、优先级、回退与 `User-Agent`；L1 增加解析与比较 | 无（零第三方依赖） |
 | `CAMLBackend` | 组合服务、生命周期、状态；按领域暴露 facade | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | JavaFX 控件库、页面宿主、缩放工具、结构样式 | JavaFX Controls |
 | `CAMLFront` | JavaFX 应用入口、页面、控制器、异步任务、进程日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
 
 `CAMLVersion` 是 leaf 模块，与 `CAMLLanguage` 对称：被后端依赖，自己谁也不依赖，
-并由 `ArchitectureBoundaryTest` 新增的第 6 条规则固化（详见
+并由 `ArchitectureBoundaryTest` 的第 6 条规则固化（详见
 [version.md](version.md) §2.5）。
 
 ## 3. 后端包结构
@@ -290,15 +290,14 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 尚未实现的功能不在此处罗列，统一维护在 [roadmap.md](roadmap.md)。
 
-## 11. 启动器版本与更新（规划，尚未实施）
+## 11. 启动器版本与更新
 
-启动器版本号与更新方案篇幅较大且尚未实施，已移到独立文档
-[version.md](version.md)：现状核查、L0 版本号规范、L0.5 发布链路加固、
-L1–L3 分级方案、约束与测试要点都在那里。
+L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `caml-version.properties`，
+运行期按 `-Dcaml.version` → 内置资源 → `dev` 取值，并在 `latest.log` 记录一次来源；
+关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
 
-本文只保留一句状态：应用内版本号仍固定 `1.0-SNAPSHOT`，与打包版本号不联动，
-客户端没有更新检查和升级入口；打包版本不从 Git tag 推断，未显式传入 `-PcamlVersion`
-时按 `dev` 处理（细则待定，见上述文档）。
+L0.5（发布链路加固）与 L1–L3（检查提示、下载校验、签名后自更新）仍是方案，
+详见 [version.md](version.md)。
 
 ## 12. 相关文档
 
@@ -307,7 +306,7 @@ L1–L3 分级方案、约束与测试要点都在那里。
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)
 - [ui.md](ui.md)
-- [version.md](version.md)（启动器版本号与更新，规划中）
+- [version.md](version.md)（启动器版本号与更新；L0 已实施，L0.5 与 L1–L3 规划中）
 - [roadmap.md](roadmap.md)（未实现功能清单）
 - [Implement.md](Implement.md)
 - [package.md](package.md)

@@ -65,12 +65,14 @@
 
 ## 6. 启动器版本与更新
 
-方案（L0 版本号 → L0.5 发布链路加固 → L1 检查提示 → L2 下载校验 → L3 签名后自更新）尚未实施，
-细则见 [version.md](version.md)。要点：
+方案分五级：L0 版本号 → L0.5 发布链路加固 → L1 检查提示 → L2 下载校验 → L3 签名后自更新。
+**L0 已实施**，其余仍待做，细则见 [version.md](version.md)。
 
 | 项 | 状态 | 说明 |
 |---|---|---|
-| 启动器版本号注入 | 未开始 | 应用内固定 `1.0-SNAPSHOT`，打包版本只进包元数据 |
+| 启动器版本号注入 | 已完成 | `CAMLVersion` 模块 + `caml-version.properties`；关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 同源，启动时记录来源 |
+| 打包版本号默认值 | 已完成 | 默认 `dev`，未传 `-PcamlVersion` 时打包失败；`smokeTestPackagedApp` 断言包内版本 |
+| 发布链路加固（L0.5） | 未开始 | 仍是 `upload --clobber`、`cancel-in-progress: false`、无 `--latest=false`、tag 路径不跑测试 |
 | 更新检查与提示 | 未开始 | 不查询 releases，无更新徽标与 `updateCheckMode` |
 | 更新包下载与 SHA-256 校验 | 未开始 | 校验和已随 release 发布，客户端不读取 |
 | 自更新 | 不做 | 排在代码签名之后，签名落地前不实现 |
@@ -90,7 +92,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 可视化主题编辑器 | 不做 | 主题只支持外部 CSS 文件 |
-| 关于页的真实版本号与「检查更新」入口 | 未开始 | 依赖第 6 节 |
+| 关于页的「检查更新」入口 | 未开始 | 版本号已改为真实值（`CAMLVersion`），检查更新依赖第 6 节 |
 
 ## 9. 工程与测试
 
@@ -107,5 +109,5 @@
 
 - [architecture.md](architecture.md)：模块、生命周期、并发与边界
 - [Implement.md](Implement.md)：当前实现情况
-- [version.md](version.md)：启动器版本号与更新方案（规划中）
+- [version.md](version.md)：启动器版本号与更新方案（L0 已实施）
 - [change-log.md](change-log.md)：按轮次的改动记录
