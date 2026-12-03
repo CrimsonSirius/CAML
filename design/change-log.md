@@ -177,7 +177,7 @@
 #### 2.7 线程池关闭后仍有提交
 
 - **位置**：`CAMLFront` `controller/ControllerContext.java`
-- **现象**：应用退出��� `shutdownNow()`，但已排队的 `Platform.runLater` 回调仍会调用
+- **现象**：应用退出时 `shutdownNow()`，但已排队的 `Platform.runLater` 回调仍会调用
   `submit(...)`，`RejectedExecutionException` 直接抛到 JavaFX 事件线程，退出时刷一堆异常栈。
 - **修复**：`submit` 捕获 `RejectedExecutionException`，返回 `cancelledTask()`，
   让调用方走正常的“已取消”分支（进度条收尾、按钮复位），而不是崩在事件线程上。
@@ -480,8 +480,7 @@
 - `packaging.gradle.kts` 的 `camlVersion` 默认值 `1.0.0` 改为 `dev`，由已有
   `validatePackageVersion` 拦截"漏注入"；HEAD 有 tag 时校验 tag 与 `-P` 一致。
 - `BackendStatus.version` 在 L0 保持 `String`，前端零改动；`Version` 解析与比较留到 L1。
-- 明确不做：Gradle 构建期弹窗 / `readLine`（CI 无 TTY；Linux runner 会 `HeadlessException`
-  或挂死到 45/60 分钟超时）、应用内可编辑版本号、`git describe` 自动推版本。
+- 明确不做：Gradle 构建期弹窗 / `readLine` 自动推版本。
 
 ### 2. L0.5 发布链路加固（新增）
 
@@ -513,3 +512,38 @@
 - 实施顺序建议：**L0 单独一个提交**（可独立发布与回滚）→ **L0.5 单独一个提交**（只动 workflow 与 Gradle 校验）。
 - L0 落地时必须同步：`settings.gradle.kts`、`ArchitectureBoundaryTest` 第 6 条规则、
   README/architecture 的结构与模块表、`smokeTestPackagedApp` 的版本一致性断言。
+
+---
+
+## 2026-12-03 crimson：文档体系整理（README 精简 + 版本方案独立成文）
+
+### 0. 范围
+
+本轮**只改文档，不改代码**。目标是让 README 回到"介绍性入口"的定位，把实现细节、排障步骤和
+未落地方案收进 `design/`，并消除同一份规范在多处重复维护的情况。
+
+`README.md` 由 636 行缩减到 215 行。
+
+### 1. 改动
+
+| 文件 | 改动 |
+|---|---|
+| `README.md` | 重写为：简介 / 功能（按领域拆分的能力表 + 简短"尚未实现"）/ 模块级结构树 / 技术栈 / 构建与运行 / 打包与发布 / 主题与组件库 / 多语言 / 内容下载 / 版本与更新 / 文档索引；架构约束只保留一句并指向 `architecture.md` |
+| `design/version-and-update.md` | **新建**。原 `architecture.md` 第 11 节整体移入（现状核查、L0 规范、L0.5 发布加固、L1–L3 分级、约束、接口形态、测试要点），正文保持原样，仅补一段状态说明 |
+| `design/architecture.md` | 第 11 节收敛为一段状态摘要并指向新文档；§6.7 补"新增内置语言四处登记"清单；§2 与 §12 的引用同步指向新文档 |
+| `design/package.md` | §3 补 JDK 解析顺序与 fail-fast 语义（显式 `-PcamlJdkHome` 必须合格、隐式候选按 PATH → `JAVA_HOME` → 工具链 → 常见目录）；新增 §12.5 真实客户端冒烟（自 README 迁入），后续小节顺延；§2 标注版本默认值的规划变更 |
+| `design/Implement.md` | §7.1 与 §9 文档索引改为指向 `version-and-update.md` |
+| `CONTRIBUTING.md` | 分支约定直接写进本文，去掉对 README 已删除的"协作约定"一节的引用；新增"文档分工"约定（README 只做介绍，规划中方案单独成文） |
+| `design/change-log.md` | 修复一处既有乱码字符；新增本轮记录 |
+
+### 2. 版本规则状态
+
+打包版本**不从 Git tag 推断**；未显式传入 `-PcamlVersion` 时按 `dev` 处理。
+该规则尚未实施（当前 `packaging.gradle.kts` 默认值仍是 `1.0.0`），L0/L0.5 的其余细则也仍会调整，
+因此 `version-and-update.md` 保留原描述，只在开头标注"方案，未最终确认"。
+
+### 3. 未实施项
+
+- 代码零改动：`CAMLVersion` 模块、打包默认值、workflow 校验都未修改。
+- `README.md` 中"尚未实现"与 `architecture.md` §10、`Implement.md` §7 仍需同步维护，
+  三处清单存在重复，后续可考虑只保留 `architecture.md` 一处并让其余链接过去。

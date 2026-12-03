@@ -224,7 +224,8 @@ CAML/
 ### 7.1 启动器版本与更新（方案已定，未实施）
 
 用户端版本管理目前**完全缺失**：老用户既不知道有新版本，也没有升级入口（详见
-[architecture.md](architecture.md) 第 11 节）。**L0 与 L0.5 的规范已定稿，L1 及以后仅列方向。**
+[version-and-update.md](version-and-update.md)）。**L0 与 L0.5 的规范已定稿，L1 及以后仅列方向；
+打包版本不从 Git tag 推断、未显式传入 `-PcamlVersion` 时按 `dev` 处理的规则仍在调整。**
 
 **L0 版本号可信**（新建 `CAMLVersion` 模块）：
 
@@ -295,4 +296,5 @@ L2 下载并用 `SHA256SUMS-<platform>.txt` 校验后**引导**安装；L3 必�
 - [auth.md](auth.md)：账号与认证；
 - [runtime.md](runtime.md)：游戏 Java；
 - [ui.md](ui.md)：界面、布局、主题和测试；
+- [version-and-update.md](version-and-update.md)：启动器版本号与更新（规划中）；
 - [package.md](package.md)：打包与发布；

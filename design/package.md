@@ -24,6 +24,10 @@ Linux/Deb/RPM 版本允许数字与点；Windows EXE 的 ProductVersion 额外�
 
 当前项目自身构建版本仍是 `1.0-SNAPSHOT`，打包版本由 `camlVersion` 独立提供。
 
+> 规划中的规则是**不从 Git tag 推断版本**，未显式传入 `-PcamlVersion` 时按 `dev` 处理；
+> 默认值 `1.0.0` 尚未改为 `dev`，方案仍在调整，见
+> [version-and-update.md](version-and-update.md)。
+
 ## 3. 打包 JDK
 
 只接受 **Azul Zulu 25**：
@@ -32,23 +36,22 @@ Linux/Deb/RPM 版本允许数字与点；Windows EXE 的 ProductVersion 额外�
 - `JAVA_VERSION` 以 `25` 开头；
 - 存在 `bin/jpackage` / `bin/jpackage.exe`。
 
-显式 `-PcamlJdkHome=<path>` 优先；未显式配置时按以下来源查找：
+显式 `-PcamlJdkHome=<path>` **必须可靠**：指向非 Zulu 25 的 JDK 时直接失败，
+避免打出版权文本与实际运行时不一致的包。
 
-- `ZULU_HOME`；
-- `~/.jdks`；
-- `~/.sdkman/candidates/java`；
-- `~/.gradle/jdks`；
-- Windows 的 Program Files/LOCALAPPDATA 常见目录；
-- `PATH` 中的 `jpackage` 反推 JDK；
-- Gradle Java 25 toolchain。
+未显式配置时按以下顺序挑第一个合格的 JDK，不合格的候选直接跳过、不报错：
 
-使用其他供应商 JDK 会直接失败，避免把不可再分发的 JDK 打进安装包，也避免许可证文本与实际运行时不一致。
+1. `PATH` 上的 `jpackage` 反推所在 JDK；
+2. `JAVA_HOME`；
+3. Gradle 工具链解析到的 JDK 25；
+4. 常见安装位置：`ZULU_HOME`、`~/.jdks`、`~/.sdkman/candidates/java`、`~/.gradle/jdks`，
+   Windows 的 `ProgramFiles` / `ProgramFiles(x86)` / `LOCALAPPDATA` 下的
+   Zulu、Azul、Eclipse Adoptium、Microsoft 目录，Linux 的 `/usr/lib/jvm`、
+   `/usr/lib64/jvm`、`/opt`。
 
-排查：
-
-```bash
-./gradlew printPackagingJdk
-```
+全部候选都不合格时，报错会列出已检查的路径和三种解决办法。所以在 IDE 里直接点打包任务也能用，
+只要本机存在 Zulu 25；想固定某个 JDK 时，在用户级 `~/.gradle/gradle.properties` 写入
+`camlJdkHome=<Zulu 25 路径>`，不必改仓库文件。
 
 ## 4. 发布输入
 
@@ -175,6 +178,15 @@ SHA256SUMS.txt
 
 CI 在 Ubuntu 22.04（glibc 2.35）构建，以提高跨发行版兼容性。
 
+安装：
+
+```bash
+sudo apt install ./caml-launcher_<version>-<release>_amd64.deb     # Debian / Ubuntu
+sudo dnf install ./caml-launcher-<version>-<release>.x86_64.rpm    # Fedora / RHEL
+```
+
+安装后应用与裁剪运行时都位于 `/opt/caml-launcher/`，卸载只删除安装目录。
+
 ## 9. Windows 任务图
 
 ```text
@@ -215,7 +227,8 @@ EXE 安装包参数：
 - 附带许可证文件、图标和帮助 URL；
 - 使用 WiX Toolset 3.14 或兼容版本。
 
-便携包直接压缩 app-image，不需要 WiX，适合免安装试用。
+便携包直接压缩 app-image，不需要 WiX，适合免安装试用。解压后是单层 `CAML/` 目录，
+双击 `CAML.exe` 运行；应用数据仍写在 `%USERPROFILE%\.caml`，游戏目录仍是 `%USERPROFILE%\.minecraft`。
 
 产物目录：`build/packages/windows/`
 
@@ -224,6 +237,16 @@ caml-launcher-<version>-<release>-windows-x64.exe
 caml-launcher-<version>-<release>-windows-x64-portable.zip
 SHA256SUMS.txt
 ```
+
+EXE 安装后的布局：
+
+```text
+C:\Program Files\CAML\           应用与内置 JDK/JavaFX
+C:\Program Files\CAML\app\       应用 jar 与 licenses/（含 Zulu/ 许可文本）
+C:\Program Files\CAML\runtime\   裁剪后的 Java 运行时
+```
+
+卸载只删除安装目录，保留 `%USERPROFILE%\.caml` 与游戏数据。
 
 ## 11. 汇总任务
 
@@ -290,7 +313,35 @@ build/packages/SHA256SUMS.txt
   同一份模块列表）；少列模块只会在用户机器上抛 `ClassNotFoundException`；
 - `runtime/bin/java(.exe)` 必须不存在，否则说明 `--strip-native-commands` 没生效。
 
-### 12.5 失败诊断
+### 12.5 真实客户端冒烟（手动）
+
+`:CAMLBackend:realClientSmoke` 会下载真实客户端资源、启动真实客户端，并读取日志判定加载器与
+主菜单是否就绪；日志写入 `build/real-client-smoke/logs/`。
+
+- 只允许手动触发（`.github/workflows/real-client-smoke.yml`），不进入普通 PR 测试；
+- 默认固定 Fabric / Forge / NeoForge / Quilt / OptiFine 五个加载器，使用离线用户名，不读取正版账号；
+- 通过 `CAML_REAL_CLIENT_LOADERS` 选择加载器，`CAML_REAL_CLIENT_SOURCE` 在
+  `OFFICIAL` / `MIRROR` / `CUSTOM` 间切换下载源；
+- `CAML_REAL_CLIENT_JAVA_<主版本>` 指定各游戏版本使用的 Java，缺失时直接报错；
+- 冒烟下载使用 HTTP/1.1，避免 HTTP/2 连接复用把单个超时扩散到其它文件；
+- GitHub Actions 默认使用 `OFFICIAL`，并通过 `CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY` 降低并发；
+  完整 Gradle 输出写入该目录的 `gradle.log` 并上传为 artifact，失败时末尾 200 行写进 Actions Summary。
+
+Linux 本地手动运行：
+
+```bash
+CAML_REAL_CLIENT_SMOKE=true \
+CAML_REAL_CLIENT_JAVA_17=/path/to/jdk17/bin/java \
+CAML_REAL_CLIENT_JAVA_21=/path/to/jdk21/bin/java \
+LIBGL_ALWAYS_SOFTWARE=1 \
+xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
+  ./gradlew :CAMLBackend:realClientSmoke
+```
+
+Windows 设好相同环境变量（`$env:CAML_REAL_CLIENT_SMOKE='true'` 等）后直接运行
+`.\gradlew.bat :CAMLBackend:realClientSmoke`，不需要 xvfb。
+
+### 12.6 失败诊断
 
 `build` 的 Linux/Windows 矩阵单元在失败时会把 JUnit XML 里的失败用例名和首行断言消息写进 Run Summary，
 两个打包 job 则在打包前把 `JAVA_HOME`、JDK 的 `IMPLEMENTOR`/`JAVA_VERSION` 以及
@@ -301,7 +352,7 @@ build/packages/SHA256SUMS.txt
 PowerShell 步骤的脚本正文保持 ASCII：GitHub 把 `run` 保存为无 BOM 的 UTF-8，
 非 ASCII 字符在 PowerShell 5.1 下会被按 ANSI 解码而破坏引号配对。
 
-### 12.6 并发与超时
+### 12.7 并发与超时
 
 - `Build` 用 `cancel-in-progress: true`，同一分支连续推送取消旧运行；
 - 两个 `Package` workflow 用固定前缀 `caml-linux-packages-<ref>` /
