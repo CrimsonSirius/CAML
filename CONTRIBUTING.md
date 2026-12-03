@@ -6,7 +6,7 @@
 
 ## 分支与协作
 
-项目当前为双人协作，分支约定见 [README.md](README.md) 的“协作约定”一节：
+项目当前为双人协作：
 
 - `main`：主分支，保持可构建状态；
 - `crimson`：CrimsonSirius 的开发分支；
@@ -127,5 +127,13 @@ PR 由维护者人工审查后合并，不依赖自动提交规范检查。审�
 - `CAMLLanguage` 的语言 JSON 由生成器生成，不直接手改后遗漏生成任务；
 - 不引入第三方 Minecraft 启动库，不提交 Minecraft 客户端、assets、libraries 或游戏资源；
 - 改动相关行为时同步更新测试和文档，避免文档描述与当前代码不一致。
+
+文档分工：
+
+- `README.md` 保持介绍性，只写项目定位、能力概览、构建与打包入口，细节交给 `design/`；
+- `design/architecture.md` 是模块边界、生命周期与核心链路的权威描述；
+- `design/Implement.md` 记录当前实现状态，`design/change-log.md` 按轮次记录改动；
+- 尚未实施的方案单独成文（例如 `design/version-and-update.md`），并在文档开头标明"规划中"；
+- 每份文档开头写最后核对时间与基线提交，描述已实现行为时以代码和测试为准。
 
 提交前请避免把构建产物、临时文件、个人配置或与本 PR 无关的修改混入提交。
