@@ -26,7 +26,7 @@ Linux/Deb/RPM 版本允许数字与点；Windows EXE 的 ProductVersion 额外�
 
 > 规划中的规则是**不从 Git tag 推断版本**，未显式传入 `-PcamlVersion` 时按 `dev` 处理；
 > 默认值 `1.0.0` 尚未改为 `dev`，方案仍在调整，见
-> [version-and-update.md](version-and-update.md)。
+> [version.md](version.md)。
 
 ## 3. 打包 JDK
 
@@ -318,7 +318,7 @@ build/packages/SHA256SUMS.txt
 `:CAMLBackend:realClientSmoke` 会下载真实客户端资源、启动真实客户端，并读取日志判定加载器与
 主菜单是否就绪；日志写入 `build/real-client-smoke/logs/`。
 
-- 只允许手动触发（`.github/workflows/real-client-smoke.yml`），不进入普通 PR 测试；
+- 只允许手动触发（`.github/workflows/real-client-smoke.yml`，超时 90 分钟），不进入普通 PR 测试；
 - 默认固定 Fabric / Forge / NeoForge / Quilt / OptiFine 五个加载器，使用离线用户名，不读取正版账号；
 - 通过 `CAML_REAL_CLIENT_LOADERS` 选择加载器，`CAML_REAL_CLIENT_SOURCE` 在
   `OFFICIAL` / `MIRROR` / `CUSTOM` 间切换下载源；
@@ -359,13 +359,6 @@ PowerShell 步骤的脚本正文保持 ASCII：GitHub 把 `run` 保存为无 BOM
   `caml-windows-packages-<ref>` 且 `cancel-in-progress: false`：
   被 `workflow_call` 调用时 `github.workflow` 是调用方名字，用它会让两个平台互相排队；
 - 超时：每个 `build` 矩阵单元 30 分钟、Linux 打包 45 分钟、Windows 打包 60 分钟、发布 15 分钟。
-
-### 12.7 真实客户端冒烟
-
-`.github/workflows/real-client-smoke.yml` 是手动触发的工作流，超时 90 分钟。它使用 Xvfb、
-`CAML_REAL_CLIENT_SMOKE=true` 和真实客户端资源运行
-`:CAMLBackend:realClientSmoke`，只使用离线用户名，默认覆盖 Fabric、Forge、NeoForge、Quilt、
-OptiFine 五个加载器。该工作流不阻塞普通 PR；普通 `build` 仍只跑单元/集成测试和假客户端进程冒烟。
 
 ## 13. 本地命令
 

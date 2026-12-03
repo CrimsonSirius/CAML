@@ -35,7 +35,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 
 `CAMLVersion` 是 leaf 模块，与 `CAMLLanguage` 对称：被后端依赖，自己谁也不依赖，
 并由 `ArchitectureBoundaryTest` 新增的第 6 条规则固化（详见
-[version-and-update.md](version-and-update.md) §2.5）。
+[version.md](version.md) §2.5）。
 
 ## 3. 后端包结构
 
@@ -204,7 +204,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 - `accounts.json` 解析失败时先改名隔离为 `accounts.json.corrupt-*`，再按空列表继续；`secret.key` 缺失或损坏时同样先隔离再重建。单个 token 解密失败只丢弃该 token，不删除账号条目。
 - 实例账号优先，其次全局默认账号；未配置账号时主页可退回输入的离线用户名；游戏位置变化后可检测并套用旧位置的实例绑定。
 - 第三方账号通过 authlib-injector `-javaagent` 注入，不修改版本 JSON、libraries 或 classpath。
-- 尚未提供第三方服务器的两步验证/OAuth 辅助登录、账号头像和账号导入/导出。
+- 账号相关的功能缺口见 [roadmap.md](roadmap.md)。
 
 ### 6.6 内容下载
 
@@ -288,31 +288,12 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 当前测试共 133 个测试类、559 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
 
-当前明确未提供：
-
-- 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
-- Mod 依赖的递归下载；详情页只展示依赖信息。
-- 游戏进程停止按钮；后端 `GameProcess.stop()` 已有，前端未接入。
-- 启动器隐藏 / 保留 / 关闭策略。
-- 崩溃分析、异常退出分类与实例修复向导。
-- 实例删除 / 重命名 / 复制 / 导出。
-- 存档删除 / 备份 / 导入与截图管理。
-- 服务器列表管理与服务器直连、quick play。
-- 下载任务的暂停 / 继续 UI；自动断点续传已存在。
-- 内容寻址缓存：同一文件被多个版本引用时仍会重复下载。
-- 启动器自更新、代码签名和 macOS 正式包。
-- 启动器版本号注入：应用内版本固定 `1.0-SNAPSHOT`，与打包版本号不联动。
-- 更新检查与提示：不查询 releases、无更新徽标、无相关设置项。
-- 更新包下载与 SHA-256 校验（校验和已随 release 发布，客户端不读取）。
-- CurseForge 无内置可用 Key 时的自动获取；需要构建环境或系统属性提供 Key。
-- Microsoft OAuth Client ID 未注入时无法登录微软账号。
-- `settings.properties` 的 schema 版本化与迁移；`BackendError.code()` 仍是字符串。
-- `CAMLUI` 组件库单元测试。
+尚未实现的功能不在此处罗列，统一维护在 [roadmap.md](roadmap.md)。
 
 ## 11. 启动器版本与更新（规划，尚未实施）
 
 启动器版本号与更新方案篇幅较大且尚未实施，已移到独立文档
-[version-and-update.md](version-and-update.md)：现状核查、L0 版本号规范、L0.5 发布链路加固、
+[version.md](version.md)：现状核查、L0 版本号规范、L0.5 发布链路加固、
 L1–L3 分级方案、约束与测试要点都在那里。
 
 本文只保留一句状态：应用内版本号仍固定 `1.0-SNAPSHOT`，与打包版本号不联动，
@@ -326,6 +307,7 @@ L1–L3 分级方案、约束与测试要点都在那里。
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)
 - [ui.md](ui.md)
-- [version-and-update.md](version-and-update.md)（启动器版本号与更新，规划中）
+- [version.md](version.md)（启动器版本号与更新，规划中）
+- [roadmap.md](roadmap.md)（未实现功能清单）
 - [Implement.md](Implement.md)
 - [package.md](package.md)

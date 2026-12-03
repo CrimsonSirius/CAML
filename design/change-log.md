@@ -534,3 +534,38 @@
 - 代码零改动：`CAMLVersion` 模块、打包默认值、workflow 校验都未修改。
 - `README.md` 中"尚未实现"与 `architecture.md` §10、`Implement.md` §7 仍需同步维护，
   三处清单存在重复，后续可考虑只保留 `architecture.md` 一处并让其余链接过去。
+
+---
+
+## 2026-12-03 crimson：未实现清单集中 + 版本方案改名
+
+### 0. 范围
+
+继续上一轮的文档整理，**只改文档，不改代码**：
+
+1. `design/version-and-update.md` 改名为 `design/version.md`；
+2. 原先分散在六份文档里的「尚未实现 / 已知限制」清单合并为 `design/roadmap.md`。
+
+### 1. 改动
+
+| 文件 | 改动 |
+|---|---|
+| `design/version.md` | 由 `version-and-update.md` 改名（`git mv`），内容不变；开头补一句指向 roadmap |
+| `design/roadmap.md` | **新建**。按「实例与内容 / 游戏运行 / 账号 / Java / 下载缓存 / 版本更新 / 配置 / 界面 / 工程测试」九组整理，每项标「未开始 / 部分 / 不做」，并区分「计划中」与「有意的设计取舍」 |
+| `README.md` | 「尚未实现」压缩为两行概述加链接，不再罗列条目 |
+| `design/architecture.md` | §6.5、§10 的清单改为链接；文档索引补 roadmap |
+| `design/Implement.md` | §7 清单改为链接，§7.1 只留 L0–L3 一句话摘要；索引补 roadmap 与 change-log |
+| `design/ui.md` | §14 只保留界面自身的设计取舍，功能缺口指向 roadmap |
+| `design/runtime.md` | §12 只保留 Java 相关的设计取舍，功能缺口指向 roadmap |
+| `design/auth.md` | §10 保留安全边界与两条影响使用的说明，功能缺口指向 roadmap |
+| `design/version-download-and-launch.md` | §21 改为设计取舍，功能缺口指向 roadmap |
+| `CONTRIBUTING.md` | 文档分工新增「『尚未实现』只维护 roadmap 一处」，示例文件名同步为 `version.md` |
+
+### 2. 约定
+
+- 新增功能缺口一律写进 `roadmap.md`，其他文档只允许链接，避免同一条限制在五处出现不同说法。
+- `roadmap.md` 保留「状态」列，`不做` 表示有意的设计取舍，避免以后被当成遗漏重新提出。
+
+### 3. 未实施项
+
+- 代码零改动，`roadmap.md` 里的条目都还是待办。

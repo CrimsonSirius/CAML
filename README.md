@@ -8,7 +8,7 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 - **CAMLFront** —— JavaFX 界面，只负责展示和交互。
 
 > 规划中：**CAMLVersion** —— 启动器版本号叶子模块，尚未创建，
-> 见 [design/version-and-update.md](design/version-and-update.md)。
+> 见 [design/version.md](design/version.md)。
 
 许可证：[GPL-3.0-only](LICENSE)
 
@@ -37,13 +37,8 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 
 ### 尚未实现
 
-- 内容与实例的高级管理：Mod 依赖递归安装，整合包更新 / 修复 / 导出，本地整合包导入，
-  实例删除 / 重命名 / 复制 / 导出，存档删除 / 备份 / 导入，截图与服务器列表管理
-- 游戏运行中的停止按钮、崩溃分析与异常退出分类、启动器隐藏 / 保留 / 关闭策略
-- 微软浏览器回调登录、皮肤 / 披风上传、账号头像与导入导出、系统凭据库
-- 下载任务的暂停 / 继续入口（断点续传已可用）、内容寻址缓存
-- 启动器版本号注入、更新检查与自更新、代码签名、macOS 正式安装包
-- 用户自填 CurseForge Key、`CAMLUI` 组件库单元测试
+实例与内容的高级管理、游戏运行控制、账号扩展、下载暂停、启动器版本与更新等能力尚未提供。
+完整清单（含每项状态与原因）见 [design/roadmap.md](design/roadmap.md)。
 
 ---
 
@@ -196,7 +191,7 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 
 版本规则的方向是**不从 Git tag 推断**，未显式传入 `-PcamlVersion` 时按 `dev` 处理；
 该规则与后续的分级改造（L0 版本号 → 发布链路加固 → 检查提示 → 下载校验 → 签名后自更新）
-都尚未实施，仍会继续调整，见 [design/version-and-update.md](design/version-and-update.md)。
+都尚未实施，仍会继续调整，见 [design/version.md](design/version.md)。
 
 ---
 
@@ -208,7 +203,8 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 - [design/runtime.md](design/runtime.md)：游戏 Java 运行时
 - [design/ui.md](design/ui.md)：界面、布局、主题与无障碍
 - [design/package.md](design/package.md)：打包、发布与冒烟测试
-- [design/version-and-update.md](design/version-and-update.md)：启动器版本号与更新（规划中）
+- [design/version.md](design/version.md)：启动器版本号与更新（规划中）
+- [design/roadmap.md](design/roadmap.md)：未实现功能清单
 - [design/Implement.md](design/Implement.md)：当前实现情况
 - [design/change-log.md](design/change-log.md)：按轮次的改动记录
 - [CONTRIBUTING.md](CONTRIBUTING.md)：协作与审查约定
