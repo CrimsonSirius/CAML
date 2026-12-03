@@ -30,7 +30,6 @@ public final class OptiFineService {
     private static final URI DEFAULT_BASE = URI.create("https://bmclapi2.bangbang93.com/optifine/");
     private static final URI OFFICIAL_BASE = URI.create("https://optifine.net/");
     private static final URI OFFICIAL_DOWNLOADS = URI.create("https://optifine.net/downloads");
-    private static final String USER_AGENT = "CAML/1.0";
 
     private final SourceAwareHttpClient httpClient;
     private final Gson gson;

@@ -11,6 +11,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;
@@ -92,7 +93,7 @@ public final class NeoForgeService {
         URI uri = URI.create(apiRoot + "/neoforge/list/" + encodePath(gameVersion));
         HttpRequest request = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(20))
-                .header("User-Agent", "CAML")
+                .header("User-Agent", VersionInfo.userAgent())
                 .GET()
                 .build();
         HttpResponse<String> response = httpClient.send(

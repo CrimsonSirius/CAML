@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.source;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;
@@ -25,9 +26,8 @@ import java.util.concurrent.TimeoutException;
  * {@link #getParsedText} / {@link #getParsedBytes}。</p>
  */
 public final class SourceAwareHttpClient {
-    private static final String USER_AGENT = "CAML/1.0";
-
     private final HttpClient httpClient;
+
     private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
 
     public SourceAwareHttpClient(HttpClient httpClient) {
@@ -122,7 +122,7 @@ public final class SourceAwareHttpClient {
             throws IOException, InterruptedException {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(timeout)
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", VersionInfo.userAgent())
                 .GET();
         if (accept != null && !accept.isBlank()) {
             builder.header("Accept", accept);

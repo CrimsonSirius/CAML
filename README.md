@@ -3,12 +3,10 @@
 CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后端分离的多模块结构。
 
 - **CAMLBackend** —— 纯 Java 核心，负责元数据、下载、账号、Java 检测与游戏启动。
+- **CAMLVersion** —— 启动器版本号的唯一取值来源，零第三方依赖的 leaf 模块。
 - **CAMLUI** —— 纯 JavaFX + CSS 的组件库，不依赖后端。
 - **CAMLLanguage** —— 语言契约、生成器与内置语言资源。
 - **CAMLFront** —— JavaFX 界面，只负责展示和交互。
-
-> 规划中：**CAMLVersion** —— 启动器版本号叶子模块，尚未创建，
-> 见 [design/version.md](design/version.md)。
 
 许可证：[GPL-3.0-only](LICENSE)
 
@@ -55,6 +53,7 @@ CAML/
 │  └─ src/test/java/               单元与集成测试
 ├─ CAMLUI/           JavaFX 控件库与结构 CSS
 ├─ CAMLLanguage/     语言契约、生成器与内置语言 JSON
+├─ CAMLVersion/      启动器版本号（零依赖 leaf 模块）
 ├─ CAMLFront/        JavaFX 应用、页面、控制器与异步任务
 ├─ design/           架构、界面、打包、账号、运行时与变更文档
 ├─ gradle/           版本目录与打包脚本
@@ -187,11 +186,13 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 
 ## 版本与更新
 
-应用内版本号目前固定为 `1.0-SNAPSHOT`，与打包版本号不联动；客户端不检查也不提示新版本。
+应用内版本号由 `CAMLVersion` 模块统一提供：构建期写入 `caml-version.properties`，
+运行期按 `-Dcaml.version` → 内置资源 → `dev` 取值，并在 `latest.log` 记录一次来源。
+关于页、底栏、游戏参数 `${launcher_version}` 与全部 `User-Agent: CAML/<version>` 同源。
 
-版本规则的方向是**不从 Git tag 推断**，未显式传入 `-PcamlVersion` 时按 `dev` 处理；
-该规则与后续的分级改造（L0 版本号 → 发布链路加固 → 检查提示 → 下载校验 → 签名后自更新）
-都尚未实施，仍会继续调整，见 [design/version.md](design/version.md)。
+版本号**不从 Git tag 推断**：Gradle 不读 Git，只认 `-PcamlVersion`，未传入时按 `dev` 处理，
+打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。检查更新、下载校验与签名后自更新
+仍未实施，见 [design/version.md](design/version.md)。
 
 ---
 

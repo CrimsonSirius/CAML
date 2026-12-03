@@ -52,6 +52,7 @@ import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.backend.system.SystemInfoService;
 import org.chs.camlauncher.backend.system.SystemMemoryService;
 import org.chs.camlauncher.backend.theme.ThemeService;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -60,8 +61,6 @@ import java.util.Objects;
 
 /** 后端组合根：创建领域服务，暴露稳定 facade，并管理生命周期。 */
 public final class CAMLBackend implements AutoCloseable {
-    public static final String VERSION = "1.0-SNAPSHOT";
-
     private static final Logger LOGGER = LogManager.getLogger(CAMLBackend.class);
 
     private final BackendConfig config;
@@ -295,14 +294,16 @@ public final class CAMLBackend implements AutoCloseable {
         accounts.initialize();
 
         started = true;
-        LOGGER.info("CAML backend {} started", VERSION);
+        LOGGER.info("CAML backend {} started", VersionInfo.version());
+        LOGGER.info("Version source: {}", VersionInfo.source().logName());
         LOGGER.info("Data directory: {}", config.dataDirectory());
         LOGGER.info("Game directory: {}", config.gameDirectory());
         LOGGER.info("Themes directory: {}", settings.themesDirectory());
     }
 
     public BackendStatus status() {
-        return new BackendStatus(started, VERSION, config.dataDirectory(), config.gameDirectory());
+        return new BackendStatus(
+                started, VersionInfo.version(), config.dataDirectory(), config.gameDirectory());
     }
 
     public void appendUiLog(String line) {

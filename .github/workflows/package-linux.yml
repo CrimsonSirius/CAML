@@ -131,7 +131,7 @@ jobs:
           cat build/packages/linux/SHA256SUMS.txt
       - name: Smoke test packaged app-image
         # 用 app-image 自身的启动配置启动后端，并校验裁剪运行时的模块集与 --strip-native-commands。
-        run: ./gradlew smokeTestPackagedApp "-PcamlJdkHome=$JAVA_HOME" --no-daemon
+        run: ./gradlew smokeTestPackagedApp "-PcamlJdkHome=$JAVA_HOME" "-PcamlVersion=${{ steps.package.outputs.version }}" --no-daemon
 
   release:
     if: startsWith(github.ref, 'refs/tags/')

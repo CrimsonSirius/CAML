@@ -34,7 +34,7 @@ CAML/
 ├─ CAMLBackend/    纯 Java 核心
 ├─ CAMLUI/         JavaFX 控件库与结构 CSS
 ├─ CAMLLanguage/   语言契约、生成器、JSON
-├─ CAMLVersion/    启动器版本号叶子模块（L0 规划中，尚未创建）
+├─ CAMLVersion/    启动器版本号 leaf 模块（零第三方依赖）
 ├─ CAMLFront/      JavaFX 应用、控制器、页面
 ├─ packaging/      图标、许可证、Linux/Windows 打包资源
 ├─ gradle/         packaging.gradle.kts、版本目录
@@ -51,6 +51,7 @@ CAML/
 当前对外能力包括：
 
 - 状态、主题、设置、系统/设备信息；
+- 版本号（`CAMLVersion`）：关于页、底栏、`${launcher_version}` 与 `User-Agent` 同源，启动时记录取值来源；
 - 版本清单、下载源、下载器和安装器；
 - Java 扫描、手动添加、禁用/重新启用、版本建议、下载安装和选择；
 - 实例检查、文件夹打开、Mod/资源包开关和更新；实例检查一次返回 Mod、资源包与存档清单及各自数量；
@@ -185,8 +186,8 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **135 个测试类、578 个测试方法**，最近一次全量测试无失败/错误/跳过
-（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类；`CAMLUI` 无用例）。
+当前构建产物中共有 **136 个测试类、590 个测试方法**，最近一次全量测试无失败/错误/跳过
+（`CAMLBackend` 104 类 / `CAMLFront` 30 类 / `CAMLLanguage` 1 类 / `CAMLVersion` 1 类；`CAMLUI` 无用例）。
 
 测试覆盖重点：
 
@@ -207,7 +208,9 @@ CAML/
 ## 7. 未实现与规划
 
 完整功能缺口、状态和有意取舍统一维护在 [roadmap.md](roadmap.md)，本文不再复制清单。
-启动器版本号与更新方案单独维护在 [version.md](version.md)，当前尚未实施。
+
+启动器版本号 L0 已实施（`CAMLVersion` leaf 模块）；发布链路加固与更新检查仍待做，
+见 [version.md](version.md)。
 
 ## 8. 构建与运行
 
@@ -245,6 +248,6 @@ CAML/
 - [auth.md](auth.md)：账号与认证；
 - [runtime.md](runtime.md)：游戏 Java；
 - [ui.md](ui.md)：界面、布局、主题和测试；
-- [version.md](version.md)：启动器版本号与更新（规划中）；
+- [version.md](version.md)：启动器版本号与更新（L0 已实施，其余规划中）；
 - [roadmap.md](roadmap.md)：未实现功能清单；
 - [change-log.md](change-log.md)：按轮次的改动记录。
