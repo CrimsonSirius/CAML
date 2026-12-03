@@ -250,6 +250,9 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 
 `CAMLApplication` 负责后端初始化、主题/语言加载、窗口几何、场景根切换和关闭清理。`MainView` 是应用壳层：
 
+`view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包；
+`MainView` 作为壳层保留在根包，只负责页面装配和导航。
+
 - 顶栏主导航：主页 / 下载 / 任务 / 实例 / 设置。
 - 页面内容交给 `CamlPageHost`，支持页面与侧栏的淡入/位移过渡。
 - 全局 `StackPane` 遮罩层承载 Java 下载、Java 版本确认与安装建议、xrandr 提示、异常退出崩溃卡片等应用内弹窗。
