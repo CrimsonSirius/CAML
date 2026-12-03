@@ -69,7 +69,7 @@
 2. 存在则读取本地 JSON，合并父版本并补齐缺失文件，**不重写**本地 JSON。
 3. 不存在时才访问版本清单，按官方 `versionId` 拉取版本 JSON。
 
-因此 PCL/HMCL/整合包留下的自定义实例 ID 只要目录里有同名 JSON 就能直接启动；JSON 内部 `id` 与文件夹名不一致时，启动使用的 ID 统一改成文件夹名。
+因此第三方启动器或整合包留下的自定义实例 ID 只要目录里有同名 JSON 就能直接启动；JSON 内部 `id` 与文件夹名不一致时，启动使用的 ID 统一改成文件夹名。
 
 远程原版和直接 profile 安装先写 `versions/.caml-version-install-*` staging；client jar 在需要时也下载到 staging。全部文件校验完成后才把 staging 原子移动到 `versions/<instanceId>`，失败时删除 staging，不会提前占用最终实例名。
 
@@ -322,7 +322,7 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 manifest 回退会移除 `-cp value`、`-classpath value`、`-cp=value` 和 `--class-path=value`
 等所有已有 classpath 形式，避免旧 classpath 与 manifest jar 同时生效。
 
-`GameProcess` 用独立线程读取 stdout/stderr，并等待退出；与游戏无关的临时 argfile/manifest jar 在退出后清理。`stop()` 目前只调用 `Process.destroy()`，没有超时、强制终止或子进程树处理。
+`GameProcess` 用独立线程读取 stdout/stderr，并等待退出；与游戏无关的临时 argfile/manifest jar 在退出后清理。`stop()` 会先记录用户停止标记，再调用 `Process.destroy()`；目前没有超时、强制终止或子进程树处理。
 
 ## 19. 日志与退出
 
@@ -332,7 +332,19 @@ manifest 回退会移除 `-cp value`、`-classpath value`、`-cp=value` 和 `--c
 [HH:mm:ss] [线程/级别]: 消息
 ```
 
-异常堆栈保留后续行。前端把 stdout 原样、stderr 加上 `[ERR]` 前缀写入日志面板；非零退出码标记失败并写入 `log.gameProcess.exitError`。
+异常堆栈保留后续行。前端把 stdout 原样、stderr 加上 `[ERR]` 前缀写入日志面板。
+
+`GameExitClassifier` 保留最近 200 行输出，在进程退出时按以下优先级分类：
+
+1. 用户停止标记 → 用户停止；
+2. `AccessDeniedException`、`Permission denied`、`拒绝访问` 等 → 权限错误；
+3. JVM 初始化、主类加载、JVM 参数错误 → JVM 启动失败；
+4. `Someone is closing me!`、`Restarting Minecraft with command` → 正常退出；
+5. 崩溃报告、Forge/Fabric 错误屏、OOM、访问冲突，或启动完成后非零退出 → 游戏崩溃；
+6. 其余 0 退出 → 正常退出，其余非零 → 未知退出。
+
+启动完成使用常见日志标记（`Setting user:`、LWJGL、SoundSystem、材质 atlas 等）。
+前端按类型显示 `log.gameProcess.exit.*` 文案，并只对非正常/非用户停止的退出标记失败。
 
 ## 20. Linux + LWJGL 2 的 `xrandr` 预检
 
@@ -375,7 +387,7 @@ CAML 处理：
 - `FabricInstallerTest` / `QuiltInstallerTest` / `OptiFineInstallerTest`
 - `LaunchPlannerTest` / `ClasspathBuilderTest`
 - `LaunchArgumentsBuilderTest` / `LaunchCommandBuilderTest` / `JavaVersionAdvisorTest`
-- `ProcessLauncherTest` / `ArgumentFileTest` / `ClasspathManifestTest`
+- `ProcessLauncherTest` / `GameExitClassifierTest` / `ArgumentFileTest` / `ClasspathManifestTest`
 - `NativeExtractorTest` / `VirtualAssetInstallerTest`
 - `LaunchCompatibilityServiceTest`
 

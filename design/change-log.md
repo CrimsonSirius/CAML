@@ -12,6 +12,19 @@
 
 ---
 
+## 2026-12-03 游戏退出分类
+
+基于 `8be1a4c`，新增后端退出分类：
+
+- `GameExit` / `GameExitType` 定义正常退出、用户停止、JVM 启动失败、游戏崩溃、权限错误和未知退出。
+- `GameProcess` 保留最近 200 行输出，记录用户停止标记和启动阶段；`GameExitClassifier` 在退出时结合退出码及日志特征分类。
+- 日志特征包括崩溃报告、Forge/Fabric 错误屏、关闭日志和启动完成标记；权限错误优先于普通 JVM/崩溃判断。
+- `ProcessListener.onExit(GameExit)` 为新增回调，默认桥接旧的 `onExit(int)`，现有监听器无需改动。
+- `HomeController` 按类型显示本地化状态和日志，并只把异常退出标记为失败；`launchActive` 防止极快退出后又被启动成功回调设回 RUNNING。
+- 新增 `GameExitClassifierTest` 与假客户端崩溃进程测试。
+
+---
+
 ## 2026-12-03 文档全量同步
 
 基线：`8be1a4c`。本轮只更新文档，不改变代码行为；历史审计小节保留原样，用于追溯当时的
@@ -36,8 +49,8 @@
 ./gradlew test --console=plain
 ```
 
-结果为 `BUILD SUCCESSFUL`；测试产物统计 133 个测试类、561 个测试方法，0 failure / 0 error /
-0 skipped。最近一次 JaCoCo 行覆盖约为 Backend 74.9%、Front 13.8%、Language 99.4%。
+结果为 `BUILD SUCCESSFUL`；测试产物统计 135 个测试类、578 个测试方法，0 failure / 0 error /
+0 skipped。最近一次 JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 ---
 

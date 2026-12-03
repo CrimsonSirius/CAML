@@ -267,7 +267,7 @@ build/packages/SHA256SUMS.txt
 ### 12.1 `Build`
 
 - 触发：所有分支 push、PR、手动；
-- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 133 个测试类、561 个用例）；
+- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 135 个测试类、578 个用例）；
 - Linux 单元执行 `xvfb-run ./gradlew test :CAMLFront:distZip`
   （`distZip` 必须一起跑，否则上传 debug distribution 的步骤永远拿不到文件）；
 - Windows 单元执行 `.\gradlew.bat test`；失败时按操作系统上传独立测试报告；

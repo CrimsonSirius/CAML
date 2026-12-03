@@ -11,6 +11,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.instance.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.GameLaunch;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
+import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
@@ -22,6 +23,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -34,6 +36,7 @@ public final class HomeController {
     private Runnable onGameStarted;
     private Consumer<String> onLaunchFailed;
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
+    private final AtomicBoolean launchActive = new AtomicBoolean();
 
     HomeController(ControllerContext context) {
         this.context = Objects.requireNonNull(context, "context");
@@ -112,6 +115,7 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
         ProcessListener processListener = createProcessListener();
         VersionIsolationMode isolationMode = isolationMode(fullVersionIsolation);
 
+        launchActive.set(true);
         sendStatus(UiText.tr("status.starting", version), false);
         return context.runLaunch(UiText.tr("operation.launchGame", version),
                 () -> launch(version, gameDirectory, username, accountChoice,
@@ -119,10 +123,14 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
                         downloadListener, processListener),
                 launch -> {
                     saveLastLaunchedInstance(version);
+                    if (!launchActive.get()) {
+                        return;
+                    }
                     sendStatus(UiText.tr("status.started"), false);
                     notifyGameStarted();
                 },
                 message -> {
+                    launchActive.set(false);
                     sendStatus(UiText.tr("status.launchFailedDetail", message), true);
                     notifyLaunchFinished();
                     notifyLaunchFailed(message);
@@ -165,15 +173,27 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
             }
 
             @Override
-            public void onExit(int exitCode) {
-                if (exitCode != 0) {
+            public void onExit(GameExit exit) {
+                launchActive.set(false);
+                String message = UiText.tr(exitMessageKey(exit), exit.exitCode());
+                if (exit.isFailure()) {
                     context.markFailure();
-                    context.sendLog(UiText.tr("log.gameProcess.exitError", exitCode));
-                } else {
-                    context.sendLog(UiText.tr("log.gameProcess.exit", exitCode));
                 }
+                context.sendLog(message);
+                sendStatus(message, exit.isFailure());
                 notifyLaunchFinished();
             }
+        };
+    }
+
+    private static String exitMessageKey(GameExit exit) {
+        return switch (exit.type()) {
+            case NORMAL -> "log.gameProcess.exit.normal";
+            case USER_STOPPED -> "log.gameProcess.exit.userStopped";
+            case JVM_START_FAILED -> "log.gameProcess.exit.jvmStartFailed";
+            case GAME_CRASHED -> "log.gameProcess.exit.crashed";
+            case PERMISSION_DENIED -> "log.gameProcess.exit.permission";
+            case UNKNOWN -> "log.gameProcess.exit.unknown";
         };
     }
 

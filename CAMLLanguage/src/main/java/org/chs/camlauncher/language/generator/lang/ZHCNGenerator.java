@@ -85,6 +85,12 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("log.download.progressNoTotal", "[下载] %s (%d)");
         t.put("log.gameProcess.exit", "游戏进程已退出，代码: %d");
         t.put("log.gameProcess.exitError", "游戏进程异常退出，代码: %d");
+        t.put("log.gameProcess.exit.normal", "游戏进程已正常退出，代码: %d");
+        t.put("log.gameProcess.exit.userStopped", "游戏已被用户停止，代码: %d");
+        t.put("log.gameProcess.exit.jvmStartFailed", "游戏启动失败：JVM 初始化失败，代码: %d");
+        t.put("log.gameProcess.exit.crashed", "游戏崩溃，代码: %d");
+        t.put("log.gameProcess.exit.permission", "游戏因权限错误退出，代码: %d");
+        t.put("log.gameProcess.exit.unknown", "游戏进程异常退出（原因未知），代码: %d");
         t.put("log.error.operationFailed", "[%s] 失败: %s");
 
         // 启动状态
