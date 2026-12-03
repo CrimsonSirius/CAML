@@ -12,6 +12,35 @@
 
 ---
 
+## 2026-12-03 文档全量同步
+
+基线：`8be1a4c`。本轮只更新文档，不改变代码行为；历史审计小节保留原样，用于追溯当时的
+问题与修复，不作为当前实现状态。
+
+- 现状类 `design` 文档（architecture/auth/runtime/ui/version-download-and-launch/Implement/package）
+  的核对日期更新为 2026-12-03，基线更新为 `8be1a4c`。
+- `architecture.md`：同步组合根/域工厂、ArchUnit 边界、Java 建议与禁用、账号损坏隔离、
+  natives 增量解压、安装器重试上限、内容事务和当前限制。
+- `version-download-and-launch.md`：补充安装前 Java 建议、最接近运行时选择、manifest
+  classpath 回退、natives 增量清理、停止能力边界和 staging 残留风险。
+- `auth.md`：补充 `accounts.json`/`secret.key` 损坏隔离、authlib-injector TOFU 语义和恢复测试。
+- `runtime.md`：补充 60 秒扫描缓存、禁用路径、JavaVersionAdvisor 软建议和前端阻塞确认。
+- `ui.md`：补充 Java 安装/启动建议窗口、Java 禁用/重新启用状态和实例页现状。
+- `Implement.md`：移除“实例页空白占位”等过时表述，更新测试规模与未实现清单。
+- `package.md`：补充当前测试规模和手动 `real-client-smoke` 工作流。
+- `TODO.md`：按当前代码重排已完成基线、P0/P1 待办、实施顺序和测试矩阵。
+
+验证：
+
+```bash
+./gradlew test --console=plain
+```
+
+结果为 `BUILD SUCCESSFUL`；测试产物统计 133 个测试类、561 个测试方法，0 failure / 0 error /
+0 skipped。最近一次 JaCoCo 行覆盖约为 Backend 74.9%、Front 13.8%、Language 99.4%。
+
+---
+
 ## 2026-12 crimson：全项目审计后的修复
 
 ### 0. 范围与验证

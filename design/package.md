@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 边界
 
@@ -267,7 +267,7 @@ build/packages/SHA256SUMS.txt
 ### 12.1 `Build`
 
 - 触发：所有分支 push、PR、手动；
-- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试；
+- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 133 个测试类、561 个用例）；
 - Linux 单元执行 `xvfb-run ./gradlew test :CAMLFront:distZip`
   （`distZip` 必须一起跑，否则上传 debug distribution 的步骤永远拿不到文件）；
 - Windows 单元执行 `.\gradlew.bat test`；失败时按操作系统上传独立测试报告；
@@ -359,6 +359,13 @@ PowerShell 步骤的脚本正文保持 ASCII：GitHub 把 `run` 保存为无 BOM
   `caml-windows-packages-<ref>` 且 `cancel-in-progress: false`：
   被 `workflow_call` 调用时 `github.workflow` 是调用方名字，用它会让两个平台互相排队；
 - 超时：每个 `build` 矩阵单元 30 分钟、Linux 打包 45 分钟、Windows 打包 60 分钟、发布 15 分钟。
+
+### 12.7 真实客户端冒烟
+
+`.github/workflows/real-client-smoke.yml` 是手动触发的工作流，超时 90 分钟。它使用 Xvfb、
+`CAML_REAL_CLIENT_SMOKE=true` 和真实客户端资源运行
+`:CAMLBackend:realClientSmoke`，只使用离线用户名，默认覆盖 Fabric、Forge、NeoForge、Quilt、
+OptiFine 五个加载器。该工作流不阻塞普通 PR；普通 `build` 仍只跑单元/集成测试和假客户端进程冒烟。
 
 ## 13. 本地命令
 

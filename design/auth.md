@@ -1,6 +1,6 @@
 # CAML 账号与认证
 
-> 本文按当前认证代码重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前认证代码重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 支持范围
 
@@ -20,7 +20,7 @@
 主要类：
 
 - `AccountService`：账号列表、登录、删除、角色切换、实例绑定和启动会话解析。
-- `AccountStore`：`~/.caml/accounts/accounts.json` 的原子读写和 token 加解密。
+- `AccountStore`：`~/.caml/accounts/accounts.json` 的原子读写和 token 加解密；索引损坏时先隔离为 `accounts.json.corrupt-*`，再按空列表继续。
 - `SecretCipher`：AES-GCM 加密，密钥保存在 `~/.caml/accounts/secret.key`。
 - `MicrosoftAuthService`：设备码、refresh、Xbox Live、XSTS、Minecraft Services 流程。
 - `YggdrasilClient`：metadata、authenticate、refresh、validate。
@@ -140,6 +140,8 @@ metadata 失败不能阻塞 Yggdrasil 密码登录或已有 token 启动；只�
 - Client ID 是公共客户端 ID，不是 secret。
 - CurseForge API Key 与账号认证无关，见 Mod 下载文档。
 - Windows 没有系统级安全存储集成；账号 token 仅依赖本机 key 文件加密，能访问用户目录的攻击者仍可能同时取得 key 和密文。
+- `secret.key` 缺失、不可读或长度异常时，会先改名隔离为 `secret.key.corrupt-*` 再重建；旧密文解不出来时退化为需要重新登录，但不会让账号体系永久无法写入。
+- authlib-injector 上游 `.sha256` 不可用时，会信任本次下载内容并固化本地 SHA-256，属于首次使用信任（TOFU）。
 - 暂不支持第三方服务器的两步验证 / OAuth 辅助登录，只做用户名 + 密码；这类账号需要先在皮肤站关闭二次验证或改用应用密码。
 - 账号列表不显示皮肤头像（B4），也不提供账号导入/导出（B7）。
 - 没有 Mojang 旧版 Yggdrasil 官方登录；微软账号使用官方 OAuth 设备码流程。
@@ -149,8 +151,9 @@ metadata 失败不能阻塞 Yggdrasil 密码登录或已有 token 启动；只�
 
 - `AccountModelTest`
 - `OfflineAccountTest`
-  - `AccountServiceTest`
+- `AccountServiceTest`
 - `MicrosoftAuthServiceTest`
 - `YggdrasilClientTest`
 - `AuthServerStoreTest`
+- `AccountStoreRecoveryTest`
 - `InstanceAccountBindingTest`
