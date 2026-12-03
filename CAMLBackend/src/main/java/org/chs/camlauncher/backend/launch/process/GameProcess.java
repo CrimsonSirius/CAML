@@ -7,15 +7,23 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GameProcess implements AutoCloseable {
+    private static final int MAX_RECENT_LINES = 200;
+
     private final Process process;
     private final List<String> command;
     private final Thread stdoutPump;
     private final Thread stderrPump;
     private final Thread exitWatcher;
+    private final Deque<String> recentLines = new ArrayDeque<>();
+    private final AtomicBoolean startupObserved = new AtomicBoolean();
+    private volatile boolean userStopRequested;
 
     GameProcess(Process process, List<String> command, ProcessListener listener, Path cleanupFile) {
         this.process = process;
@@ -28,7 +36,8 @@ public final class GameProcess implements AutoCloseable {
                 int exitCode = process.waitFor();
                 stdoutPump.join();
                 stderrPump.join();
-                actualListener.onExit(exitCode);
+                actualListener.onExit(GameExitClassifier.classify(
+                        exitCode, userStopRequested, startupObserved.get(), recentLines()));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -65,6 +74,7 @@ public final class GameProcess implements AutoCloseable {
     }
 
     public void stop() {
+        userStopRequested = true;
         process.destroy();
     }
 
@@ -73,7 +83,7 @@ public final class GameProcess implements AutoCloseable {
         stop();
     }
 
-    private static Thread pump(InputStream input, boolean error, ProcessListener listener, String name) {
+    private Thread pump(InputStream input, boolean error, ProcessListener listener, String name) {
         Thread thread = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(input, StandardCharsets.UTF_8))) {
@@ -81,10 +91,12 @@ public final class GameProcess implements AutoCloseable {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     for (String formatted : formatter.accept(line)) {
+                        recordLine(formatted);
                         listener.onLog(formatted, error);
                     }
                 }
                 for (String formatted : formatter.flush()) {
+                    recordLine(formatted);
                     listener.onLog(formatted, error);
                 }
             } catch (IOException e) {
@@ -94,5 +106,26 @@ public final class GameProcess implements AutoCloseable {
         thread.setDaemon(true);
         thread.start();
         return thread;
+    }
+
+    private void recordLine(String line) {
+        if (line == null || line.isBlank()) {
+            return;
+        }
+        if (!startupObserved.get() && GameExitClassifier.looksStarted(line)) {
+            startupObserved.set(true);
+        }
+        synchronized (recentLines) {
+            recentLines.addLast(line);
+            while (recentLines.size() > MAX_RECENT_LINES) {
+                recentLines.removeFirst();
+            }
+        }
+    }
+
+    private List<String> recentLines() {
+        synchronized (recentLines) {
+            return List.copyOf(recentLines);
+        }
     }
 }
