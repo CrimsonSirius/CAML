@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 本文按当前代码与构建产物重写，最后核对时间：2026-12-02；基线提交：`f30ceba`。
+> 本文按当前代码与构建产物重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 总体状态
 
@@ -23,7 +23,7 @@ CAML 已经覆盖一条可运行的完整链路：
 - 多来源 Mod/光影/资源包/地图搜索与下载；
 - Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 整合包搜索与安装为新实例，先在隐藏 staging 完成加载器和内容，再原子发布；
 - Microsoft/Yggdrasil/离线账号；
-- Java 扫描、手动添加、Foojay 托管下载；
+- Java 扫描、手动添加、禁用/重新启用、版本建议、Foojay 托管下载；
 - 外部 CSS 主题和 11 种内置语言；
 - Linux deb/rpm、Windows EXE/便携 ZIP 打包。
 
@@ -64,7 +64,7 @@ CAML/
 - `MetadataService` 用 Gson 解析版本清单、版本 JSON、asset index 和规则参数。
 - `ManifestResolver` 完成 `inheritsFrom` 合并。
 - `RuleEvaluator` 支持 OS 名称/架构/版本正则和 features 规则；最后一个匹配规则生效。
-- 版本 JSON SHA-1 校验在下载阶段完成。
+- 版本 JSON SHA-1 在下载阶段按原始响应字节校验，而不是按解码后的字符串校验。
 
 ### 3.3 下载与安装
 
@@ -84,11 +84,11 @@ CAML/
 - `LaunchPlanner` 生成不可变 `LaunchPlan`。
 - `ClasspathBuilder` 完成规则过滤、去重、client jar 顺序和 OptiFine `anb.class` 兼容处理。
 - `JvmArgumentsBuilder` / `GameArgumentsBuilder` 处理新旧参数格式、规则和占位符。
-- `NativeExtractor` 清理并解压当前平台 natives。
+- `NativeExtractor` 增量解压当前平台 natives，并清理不再需要的旧文件。
 - `VirtualAssetInstaller` 处理旧版 virtual assets/map_to_resources。
 - `ProcessLauncher` 启动子进程，Java 9+ 支持 argfile，命令行过长时再回退 manifest classpath jar。
 - `GameProcess` 异步读日志、回调退出码、在退出后清理临时文件。
-- Java 主版本不匹配时阻塞确认，可选择停止或强制启动；强制启动仍使用最接近的可用运行时。
+- Java 版本建议由后端计算，自动模式优先选择最接近建议的运行时；前端在存在建议时显示阻塞确认，用户可选择停止或强制启动/安装。后端本身不按主版本硬拒绝。
 
 ### 3.5 账号
 
@@ -96,14 +96,17 @@ CAML/
 - Microsoft OAuth 设备码 + Xbox/XSTS/Minecraft Services。
 - Yggdrasil authenticate/refresh/validate、多角色切换和 `selectedProfile` 修复；每次启动 refresh 后把最新角色名与角色列表写回账号，角色 id 统一规范化为 32 位小写十六进制。
 - accessToken/refreshToken AES-GCM 加密落盘；密码不保存。
+- 账号索引解析失败时先隔离为 `accounts.json.corrupt-*`；密钥损坏时隔离后重建；单个 token 解密失败只丢弃 token，不删除账号条目。
 - 实例账号优先于全局默认账号；游戏位置变化后可检测并一键套用旧位置的实例绑定。
 - authlib-injector 1.2.5 自动缓存、SHA-256 校验、可覆盖。
 
 ### 3.6 Java
 
 - 扫描 `java.home`、`JAVA_HOME`、PATH、常见 JDK 目录、`~/.caml/java` 嵌套托管仓库。
-- Java 要求来自版本 JSON，缺省 8。
-- 精确主版本优先。
+- 扫描结果缓存 60 秒；设置页重新扫描、手动添加或安装 Java 后显式失效。
+- Java 要求来自版本 JSON，缺省 8；`JavaVersionAdvisor` 结合游戏版本和 Forge/NeoForge 组合给出推荐范围、软下限和旧版上限。
+- 自动模式优先选择最接近建议的 Java，找不到精确版本时仍使用可用运行时；手动模式只使用用户指定路径。
+- 禁用的 Java 路径保留在管理页展示，但不参与自动选择；禁用当前手动选择的 Java 会回到自动模式。
 - 托管仓库安装到 `~/.caml/java/<platform>/<name>`。
 - Foojay Disco 下载六种发行版，支持 JDK/JRE，SHA-1/256/512 校验，zip/tar.gz 解压。
 
@@ -130,7 +133,8 @@ CAML/
 - 主页：启动表单、日志、实例选择、实例管理、实例账号。
 - 实例页：左侧游戏位置侧栏（胶囊列表 + 添加文件夹遮罩表单），右侧实例列表；实例详情页提供设为当前实例、打开实例文件夹、绑定实例账号，以及进入 Mod、资源包、存档管理；子页逐级返回。
 - 任务页：任务列表、状态、进度和详情；点击任务复用下载进度页。
-- 下载页：正式/快照/远古/Mod/光影/资源包/地图；版本设置、进度、内容搜索/详情。
+- 下载页：正式/快照/远古/整合包/Mod/光影/资源包/地图；版本设置、Java 安装建议、进度、内容搜索/详情。
+- 实例页：游戏位置侧栏、当前位置的实例列表、实例详情、实例账号和 Mod/资源包/存档管理。
 - 设置页：游戏、Java 管理、下载、账号、外观、关于。
 
 ### 4.2 线程模型
@@ -193,13 +197,15 @@ CAML/
 - Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
 - `realClientSmoke`：手动触发的真实客户端冒烟任务，只使用离线用户名，默认覆盖五个加载器；
 - Java 定位/要求/归档；
+- Java 版本建议、禁用路径、扫描缓存和探测回退；
 - Microsoft/Yggdrasil/账号存储；
+- 账号索引/密钥损坏隔离恢复；
 - 设置、主题、语言一致性；
 - UI 缩放、断点、焦点、对比度、下载布局、可选文本、Mod 布局。
 
 ## 7. 当前明确未实现
 
-- 本地整合包导入/导出、更新和修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已可用。
+- 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
 - Mod 依赖递归下载。
 - 游戏进程停止按钮（后端 `GameProcess.stop()` 已有停止能力，前端未接入）。
 - 启动器关闭策略（隐藏/保留/关闭）。
@@ -270,6 +276,9 @@ L2 下载并用 `SHA256SUMS-<platform>.txt` 校验后**引导**安装；L3 必�
 
 # 重新生成语言文件
 ./gradlew :CAMLLanguage:generateTranslation
+
+# 手动真实客户端冒烟（需 CAML_REAL_CLIENT_SMOKE=true、Xvfb 与真实客户端资源）
+./gradlew :CAMLBackend:realClientSmoke
 
 # 打包当前平台
 ./gradlew packageLinux

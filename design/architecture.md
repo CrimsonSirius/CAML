@@ -50,7 +50,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `io` | 路径越界防护 `SafePaths` |
 | `json` | Gson 文件读写 |
 | `language` | 语言初始化、发现、目录加载、回退、格式化与事件发布 |
-| `launch` | 启动计划、classpath、参数、natives、进程、兼容修复与预检 |
+| `launch` | 启动计划、classpath、参数、natives、virtual assets、旧版兼容补丁、进程与预检 |
 | `loader` | Fabric/Quilt/Forge/NeoForge/OptiFine 版本查询和安装 |
 | `log` | UI 日志 `latest.log`、失败归档 |
 | `metadata` | 版本清单、版本 JSON、规则、继承合并 |
@@ -74,7 +74,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 5. `BackendSettings.initializeLanguage()` 同步内置语言、读取语言设置并建立语言快照。
 6. 读取自动游戏语言。
 7. `BackendDownloads.initialize()` 读取下载并发、解压限制和下载源，并应用到安装器与 HTTP 客户端。
-8. `BackendJava.initialize()` 应用 Java 选择；`BackendAccounts.initialize()` 应用 authlib-injector 覆盖路径。
+8. `BackendJava.initialize()` 应用 Java 选择并恢复禁用路径；`BackendAccounts.initialize()` 应用 authlib-injector 覆盖路径。
 9. 标记 backend ready。
 
 `CAMLBackend` 只保留组合和生命周期，领域调用通过 `settings()`、`java()`、
@@ -124,7 +124,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 
 | 路径 | 内容 |
 |---|---|
-| `~/.caml/settings.properties` | 游戏位置、隔离、内存、JVM 参数、下载、Java、语言、窗口、账号绑定、禁用 Mod 等；损坏文件会改名为 `settings.properties.corrupt-*` 后从默认值恢复 |
+| `~/.caml/settings.properties` | 游戏位置、隔离、内存、JVM 参数、下载、Java 选择与禁用路径、语言、窗口、账号绑定、禁用 Mod 等；损坏文件会改名为 `settings.properties.corrupt-*` 后从默认值恢复 |
 | `~/.caml/theme.txt` | 当前主题 ID |
 | `~/.caml/themes/*.css` | 外部主题；内置 `coffee.css` / `night.css` 首次启动复制 |
 | `~/.caml/lang/*.json` | 运行时语言文件；内置语言随启动器版本同步 |
@@ -182,13 +182,16 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 `GameLaunchService.launch()` 的顺序：
 
 1. `VersionInstaller.install()` 确保版本文件完整。
-2. 按自动或手动模式选择 Java；自动模式读取版本 `javaVersion.majorVersion`，缺省为 8。
+2. 按自动或手动模式选择 Java；`JavaVersionAdvisor` 结合版本 JSON、游戏版本和 Forge/NeoForge 组合给出推荐范围，自动模式优先选择最接近建议的运行时，找不到精确版本时仍使用可用运行时。
 3. 按 `VersionIsolationMode` 解析游戏数据目录。
 4. 可选写入首次游戏语言；应用 NeoForge 26.2 + Vulkan 修复。
 5. 创建不可变 `LaunchPlan`，可选注入 authlib-injector。
-6. 为旧资源索引准备 virtual assets，解压 natives。
+6. 为旧资源索引准备 virtual assets；natives 增量解压，并在成功后清理不再需要的旧文件。
 7. 构建 classpath、JVM 参数和游戏参数，启动子进程。
 8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`，退出时回调退出码。
+
+Java 建议不是后端硬拒绝：后端只给出推荐范围和最接近的运行时，前端在建议非空时显示“停止 /
+强制启动”；Forge/NeoForge/OptiFine 安装前也会先做同样的建议检查并显示“停止 / 强制安装”。
 
 Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻塞提示，但启动任务已经提交，不改变启动结果。
 
@@ -197,6 +200,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 - 离线账号：稳定离线 UUID，仅本地。
 - 微软账号：OAuth 2.0 设备码 → Xbox Live → XSTS → Minecraft Services → entitlements/profile；accessToken 与 refreshToken 加密保存，启动前按过期时间刷新。
 - Yggdrasil：metadata、authenticate、refresh、validate；支持多角色切换，启动刷新时把服务器最新角色名与角色列表写回账号。网络/5xx/限流按“暂不可用”分类，可继续使用已有 token。
+- `accounts.json` 解析失败时先改名隔离为 `accounts.json.corrupt-*`，再按空列表继续；`secret.key` 缺失或损坏时同样先隔离再重建。单个 token 解密失败只丢弃该 token，不删除账号条目。
 - 实例账号优先，其次全局默认账号；未配置账号时主页可退回输入的离线用户名；游戏位置变化后可检测并套用旧位置的实例绑定。
 - 第三方账号通过 authlib-injector `-javaagent` 注入，不修改版本 JSON、libraries 或 classpath。
 - 尚未提供第三方服务器的两步验证/OAuth 辅助登录、账号头像和账号导入/导出。
@@ -233,7 +237,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 
 - 顶栏主导航：主页 / 下载 / 任务 / 实例 / 设置。
 - 页面内容交给 `CamlPageHost`，支持页面与侧栏的淡入/位移过渡。
-- 全局 `StackPane` 遮罩层承载 Java 下载、xrandr 提示等应用内弹窗。
+- 全局 `StackPane` 遮罩层承载 Java 下载、Java 版本确认与安装建议、xrandr 提示等应用内弹窗。
 - 底栏显示版本、后端就绪状态和数据目录。
 
 页面控制器通过 `ControllerContext` 访问后端。控制器只处理参数、任务派发和 UI 回调，不直接触碰磁盘/网络/进程。
@@ -271,7 +275,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 当前明确未提供：
 
-- 本地整合包导入/导出、更新/修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已经可用。
+- 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
 - Mod 依赖的递归下载；详情页只展示依赖信息。
 - 游戏进程停止按钮；后端 `GameProcess.stop()` 已有，前端未接入。
 - 启动器隐藏 / 保留 / 关闭策略。

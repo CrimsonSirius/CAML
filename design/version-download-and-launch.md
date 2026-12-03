@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 本文按当前下载/实例/启动代码重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前下载/实例/启动代码重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 范围
 
@@ -57,6 +57,9 @@
 - Forge + OptiFine：`downloadForgeOptiFineVersion`
 
 前端创建不可变 `DownloadRequest`，包含官方版本、实例 ID、游戏目录和所选加载器版本。
+选择 Forge、NeoForge 或 Forge+OptiFine 时，前端会先调用
+`BackendLaunch.inspectJavaForLoaderInstall()`；建议非空时显示“停止 / 强制安装”确认，
+后端不会按 Java 主版本直接拒绝安装。
 
 ## 4. 本地已有版本优先
 
@@ -187,7 +190,7 @@ Fabric 版本列表来自 `v2/versions/loader/<game>`；Quilt 来自 `v3/version
 5. 从 installer 的 `version.json` / `install_profile.json` 收集 libraries；优先提取 installer JAR 内嵌 `maven/` 文件，其余预下载到 staging。
 6. 缺失 URL 的 Forge/NeoForge 库按坐标回退到对应 Maven，而不是 Mojang 库站。
 7. 安装器库首轮最多 6 次下载，失败后每 5 秒按候选源重试一轮，最多 10 轮；仍然失败就抛
-   `loader.libraries.downloadFailed` 并停止安装。
+   `loader.libraries.downloadFailed` 并停止安装，最后一次 IO 失败作为 cause 保留。
 8. 运行 installer headless，最多重试 2 次；每次使用全新 staging，20 分钟超时。
 9. 校验生成的版本 JSON、合并 staging libraries、移动版本目录。
 10. 再次用 `VersionInstaller` 补齐/验证库文件。
@@ -224,8 +227,9 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 
 - `JavaVersionAdvisor.assess(installed.manifest())` 读取版本 JSON、游戏版本和 loader 信息；
 - `JavaVersionAdvisor.selectBest()` 在系统、PATH、常见目录和 `~/.caml/java` 中找到最接近建议范围的 Java；
-- 推荐范围、旧版 LaunchWrapper/Linux 限制和 Forge/NeoForge 建议都只是提示，不强制拒绝；
-- 找不到精确主版本时继续使用最接近的可用 Java，由前端展示建议。
+- 推荐范围、旧版 LaunchWrapper/Linux 限制和 Forge/NeoForge 建议不构成后端硬拒绝；
+- 找不到精确主版本时继续使用最接近的可用 Java；建议非空时前端显示阻塞确认，用户可选择停止或强制启动；
+- 禁用的 Java 路径不参与自动选择；找不到平台匹配的运行时才报 `launch.javaRequirementNotFound`。
 
 手动模式：
 
@@ -244,7 +248,7 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 4. NeoForge 26.2 + Vulkan：若 `options.txt` 使用 Vulkan，修改 `config/fml.toml` 的 `earlyWindowControl=false`。
 5. 创建 `LaunchPlan`，可选注入 authlib-injector。
 6. virtual assets 准备。
-7. natives 解压到 `versions/<id>/natives`。
+7. natives 增量解压到 `versions/<id>/natives`，启动成功后清理不再需要的旧文件。
 8. 构建 classpath 和命令。
 
 ## 15. `LaunchPlan` 与 `LaunchOptions`
@@ -315,7 +319,10 @@ Forge 镜像源优先读取 BMCLAPI 的 per-game JSON；官方源读取 Maven me
 2. 仍失败则生成 manifest classpath jar，把 `-cp` 指向该 jar；
 3. 两种回退都失败时抛出 `launch.commandTooLongAfterFallback`。
 
-`GameProcess` 用独立线程读取 stdout/stderr，并等待退出；与游戏无关的临时 argfile/manifest jar 在退出后清理。
+manifest 回退会移除 `-cp value`、`-classpath value`、`-cp=value` 和 `--class-path=value`
+等所有已有 classpath 形式，避免旧 classpath 与 manifest jar 同时生效。
+
+`GameProcess` 用独立线程读取 stdout/stderr，并等待退出；与游戏无关的临时 argfile/manifest jar 在退出后清理。`stop()` 目前只调用 `Process.destroy()`，没有超时、强制终止或子进程树处理。
 
 ## 19. 日志与退出
 
@@ -343,7 +350,9 @@ CAML 处理：
 
 - 没有本地整合包导入、导出、更新和修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已可用。
 - 下载任务可取消，但大型文件没有暂停/继续 UI；断点续传由文件层自动使用 `.part.json`。
-- 游戏启动后没有前端停止按钮；后端 `GameProcess.stop()` 已存在。
+- 游戏启动后没有前端停止按钮；后端 `GameProcess.stop()` 已存在，但没有超时/强制终止，也没有退出类型分类。
+- 启动结果 `GameLaunch` 仍包含 `AuthSession`、`LaunchPlan` 和 `GameProcess`，敏感字段尚未从公开 DTO 中移除。
+- 版本/整合包/Mod 更新的 staging 在进程强杀或断电后不会自动恢复或清理。
 - OptiFine 仅支持 Forge 组合。
 - 不支持 Mojang 官方旧版登录端点；微软账号使用 OAuth 设备码。
 - 没有 macOS 正式安装包和代码签名。
@@ -362,10 +371,11 @@ CAML 处理：
 - `LocalVersionInstallerTest`
 - `VersionInstallerTest`
 - `ExternalLoaderInstallerTest`
+- `InstallerLibraryDownloaderTest` / `VersionDirectoryStageTest`
 - `FabricInstallerTest` / `QuiltInstallerTest` / `OptiFineInstallerTest`
 - `LaunchPlannerTest` / `ClasspathBuilderTest`
-- `LaunchArgumentsBuilderTest` / `LaunchCommandBuilderTest`
-- `ProcessLauncherTest`
+- `LaunchArgumentsBuilderTest` / `LaunchCommandBuilderTest` / `JavaVersionAdvisorTest`
+- `ProcessLauncherTest` / `ArgumentFileTest` / `ClasspathManifestTest`
 - `NativeExtractorTest` / `VirtualAssetInstallerTest`
 - `LaunchCompatibilityServiceTest`
 
