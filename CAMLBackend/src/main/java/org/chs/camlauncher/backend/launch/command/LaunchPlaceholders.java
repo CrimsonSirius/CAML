@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.launch.command;
 
 import org.chs.camlauncher.backend.launch.LaunchPlan;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.File;
 import java.util.LinkedHashMap;
@@ -10,7 +11,6 @@ import java.nio.file.Path;
 
 public final class LaunchPlaceholders {
     public static final String LAUNCHER_NAME = "CAML";
-    public static final String LAUNCHER_VERSION = "1.0-SNAPSHOT";
 
     private LaunchPlaceholders() {
     }
@@ -41,7 +41,7 @@ public final class LaunchPlaceholders {
         values.put("natives_directory", plan.nativesDirectory().toString());
         values.put("classpath", classpathValue);
         values.put("launcher_name", LAUNCHER_NAME);
-        values.put("launcher_version", LAUNCHER_VERSION);
+        values.put("launcher_version", VersionInfo.version());
         values.put("library_directory", plan.instance().librariesDirectory().toString());
         values.put("classpath_separator", File.pathSeparator);
         values.put("primary_jar", plan.instance().clientJar().toString());

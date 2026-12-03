@@ -4,6 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;
@@ -16,7 +17,6 @@ import java.util.Objects;
 
 /** Mod API 的同步 JSON 客户端；不使用启动器镜像源。 */
 final class ModApiHttpClient {
-    private static final String USER_AGENT = "CAML/1.0";
     private static final int MAX_ATTEMPTS = 3;
     private static final long RETRY_DELAY_MILLIS = 250L;
     private final HttpClient httpClient;
@@ -40,7 +40,7 @@ final class ModApiHttpClient {
     private HttpRequest.Builder request(URI uri, Map<String, String> headers) {
         HttpRequest.Builder builder = HttpRequest.newBuilder(uri)
                 .timeout(Duration.ofSeconds(20))
-                .header("User-Agent", USER_AGENT)
+                .header("User-Agent", VersionInfo.userAgent())
                 .header("Accept", "application/json");
         headers.forEach(builder::header);
         return builder;

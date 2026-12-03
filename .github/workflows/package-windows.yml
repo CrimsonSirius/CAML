@@ -159,7 +159,7 @@ jobs:
       - name: Smoke test packaged app-image
         shell: pwsh
         # 用 app-image 自身的 CAML.cfg 启动后端，并校验裁剪运行时的模块集与 --strip-native-commands。
-        run: .\gradlew.bat smokeTestPackagedApp "-PcamlJdkHome=$env:JAVA_HOME" --no-daemon
+        run: .\gradlew.bat smokeTestPackagedApp "-PcamlJdkHome=$env:JAVA_HOME" "-PcamlVersion=${{ steps.package.outputs.version }}" --no-daemon
       - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:

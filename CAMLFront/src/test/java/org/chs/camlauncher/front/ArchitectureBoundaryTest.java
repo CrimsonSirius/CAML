@@ -75,6 +75,21 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
+    void versionModuleIsALeaf() {
+        ArchRule rule = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.version..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "javafx..",
+                        "org.chs.camlauncher.backend..",
+                        "org.chs.camlauncher.front..",
+                        "org.chs.camlauncher.ui..",
+                        "org.chs.camlauncher.language..")
+                .because("CAMLVersion 是零依赖 leaf 模块，只能被其它模块依赖");
+
+        rule.check(classes);
+    }
+
+    @Test
     void frontDoesNotUseProcessesOrHttpDirectly() {
         ArchRule rule = noClasses()
                 .that().resideInAPackage("org.chs.camlauncher.front..")
@@ -85,4 +100,3 @@ class ArchitectureBoundaryTest {
         rule.check(classes);
     }
 }
-

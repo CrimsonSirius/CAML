@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,7 +46,6 @@ public final class AuthlibInjectorService {
     private static final String ARTIFACT_BASE =
             "https://authlib-injector.yushi.moe/artifact/" + VERSION;
     private static final String FILE_NAME = "authlib-injector-" + VERSION + ".jar";
-    private static final String USER_AGENT = "CAML/1.0";
     private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     private final Path cacheDirectory;
@@ -124,7 +124,7 @@ public final class AuthlibInjectorService {
                 jar,
                 null,
                 0,
-                java.util.Map.of("User-Agent", USER_AGENT));
+                java.util.Map.of("User-Agent", VersionInfo.userAgent()));
         downloader.download(item, DownloadListener.NONE, file -> verify(file, expected),
                 new DownloadCancellationToken());
 
@@ -153,7 +153,7 @@ public final class AuthlibInjectorService {
             HttpRequest request = HttpRequest.newBuilder(
                             URI.create(ARTIFACT_BASE + "/" + FILE_NAME + ".sha256"))
                     .timeout(TIMEOUT)
-                    .header("User-Agent", USER_AGENT)
+                    .header("User-Agent", VersionInfo.userAgent())
                     .GET()
                     .build();
             HttpResponse<String> response = httpClient.send(

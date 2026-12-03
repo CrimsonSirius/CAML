@@ -1,3 +1,3 @@
 rootProject.name = "CAML"
 
-include("CAMLBackend", "CAMLUI", "CAMLLanguage", "CAMLFront")
+include("CAMLBackend", "CAMLUI", "CAMLLanguage", "CAMLVersion", "CAMLFront")
