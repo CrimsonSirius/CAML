@@ -1,6 +1,6 @@
 # CAML 游戏 Java 运行时
 
-> 本文按当前 `runtime` 包与相关启动逻辑重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
+> 本文按当前 `runtime` 包与相关启动逻辑重写，最后核对时间：2026-12-03；基线提交：`3a1b952`。
 
 ## 1. 范围
 
@@ -214,7 +214,7 @@ Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页
 
 `ProcessLauncher` 会为游戏子进程把 `~/.local/bin` 前插到 `PATH`，让用户级安装的 `xrandr` 也能被 LWJGL 2 找到。
 
-## 12. 测试与限制
+## 12. 测试与设计取舍
 
 测试覆盖：
 
@@ -225,7 +225,8 @@ Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页
 - `JavaArchiveExtractorTest`
 - `LaunchCompatibilityServiceTest`
 
-功能缺口（自动下载缺失 Java、Java 下载暂停、musl 支持等）统一记录在 [roadmap.md](roadmap.md)。
+功能缺口（自动下载缺失 Java、Java 下载暂停、托管 Java 解压上限等）统一记录在
+[roadmap.md](roadmap.md)。
 
 本模块有意的设计取舍：
 

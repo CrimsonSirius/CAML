@@ -1,6 +1,6 @@
 # CAML 界面设计
 
-> 本文按当前 JavaFX 页面、CSS 和缩放代码重写，最后核对时间：2026-12-02；基线提交：`f30ceba`。
+> 本文按当前 JavaFX 页面、CSS 和缩放代码重写，最后核对时间：2026-12-03；基线提交：`3a1b952`。
 
 ## 1. 设计意图
 
@@ -120,7 +120,7 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 - 保留 UI 日志；
 - 支持清空；
 - 折叠/展开；
-- 游戏 stdout/stderr 和退出码由后端事件写入。
+- 游戏 stdout/stderr 和退出分类由后端事件写入。
 
 主页二级页：
 
@@ -367,7 +367,7 @@ Linux 系统组显示发行版名称和内核版本；Windows/macOS 显示系统
 - `ArchitectureBoundaryTest` / `FocusSupportTest` / `LogPaneStyleTest`；
 - `ModDetailViewQuiltFilterTest` / `LaunchSettingsTest`。
 
-## 14. 当前界面限制
+## 14. 界面设计取舍
 
 界面层的功能缺口（停止按钮、整合包导入导出、存档写操作、截图与服务器列表页、检查更新入口等）
 统一记录在 [roadmap.md](roadmap.md)，本文只保留与控件和布局直接相关的说明。
@@ -375,5 +375,4 @@ Linux 系统组显示发行版名称和内核版本；Windows/macOS 显示系统
 界面层有意的设计取舍：
 
 - 主题只支持外部 CSS 文件，不提供可视化编辑器；
-- Mod 依赖只展示，不在详情页递归安装；
-- 下载任务支持取消，暂停/继续入口尚未提供。
+- 界面结构不内置固定配色，所有颜色令牌由主题文件提供。
