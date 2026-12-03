@@ -1,6 +1,6 @@
 # CAML 游戏 Java 运行时
 
-> 本文按当前 `runtime` 包与相关启动逻辑重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前 `runtime` 包与相关启动逻辑重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 范围
 
@@ -51,9 +51,9 @@ JavaVersionAdvisor ──> JavaLocator.discover
 - 要求位数大于 0 时位数相同。
 
 `JavaVersionAdvisor` 根据版本 JSON、游戏版本和 Forge/NeoForge 组合给出推荐主版本、软下限和
-旧版 Java 上限；这些规则全部只是建议，不参与硬性拒绝。自动模式先按建议排序，找不到精确
-版本时使用最接近的可用 Java，前端只显示提示。旧版 LaunchWrapper、Linux 旧版 native 和
-Forge/NeoForge 组合的版本差异都不会阻止启动或安装，只会在提示中说明。
+旧版 Java 上限；后端不按主版本硬拒绝，自动模式先按建议排序，找不到精确版本时使用最接近的
+可用 Java。建议非空时，前端会显示阻塞确认窗口，用户可选择停止或强制启动/安装；旧版
+LaunchWrapper、Linux 旧版 native 和 Forge/NeoForge 组合的版本差异都在这里给出提示。
 
 ## 4. 扫描来源
 
@@ -68,6 +68,9 @@ Forge/NeoForge 组合的版本差异都不会阻止启动或安装，只会在�
 - `~/.caml/java`，最多向下扫描 6 层，识别 `<platform>/<name>/bin/java` 和 macOS 的 `Contents/Home/bin/java`；
 - Linux：`/usr/lib/jvm`、`/usr/java`、`/opt`；
 - Windows：`ProgramFiles` 下 Java/Adoptium/Zulu/Microsoft 等目录、`LOCALAPPDATA/Programs`。
+
+扫描结果默认缓存 60 秒；设置页“重新扫描”、手动添加 Java、安装 Java 和修改禁用路径都会显式
+失效缓存，避免一次启动连续触发多轮全机扫描。
 
 托管仓库必须递归扫描，因为 CAML 实际布局是：
 
@@ -110,8 +113,9 @@ Windows 启动时，如果同目录存在 `javaw.exe`，优先使用 `javaw.exe`
 
 1. 扫描系统 Java；
 2. 合并手动添加路径，同一真实路径只保留一项并标记 `manual=true`；
-3. 当前选中的路径即使无效也保留，标记 `available=false`；
-4. 排序：可用优先、主版本降序、路径稳定排序。
+3. 标记已禁用路径 `disabled=true`；禁用项仍展示，但不参与自动启动选择；
+4. 当前选中的路径即使无效也保留，标记 `available=false`；
+5. 排序：可用优先、主版本降序、路径稳定排序。
 
 设置页的“重新扫描”只刷新扫描结果，不丢弃手动项；Java 管理页提供“重新扫描 / 添加 Java / 下载 Java”，并可禁用或重新启用扫描到的 Java。
 
@@ -189,7 +193,11 @@ Linux UI 会提示优先使用 `apt`、`dnf`、`pacman` 等包管理器；Window
 - `selectedJavaPath`；
 - `manualJavaPaths`。
 
-自动模式在每次启动时重新按版本要求选择 Java，不固定某个旧路径。手动模式只使用用户选定路径；路径缺失或无法识别时抛出结构化启动错误，不静默回退。
+自动模式在每次启动时从缓存的扫描结果重新按建议范围选择 Java，不固定某个旧路径。手动模式只使用用户选定路径；路径缺失或无法识别时抛出结构化启动错误，不静默回退。
+
+自动选择使用 `JavaVersionAdvisor.selectBest()`：先按推荐范围、软下限和旧版上限打分，再优先
+JDK、按路径稳定排序；没有平台匹配的运行时才报 `launch.javaRequirementNotFound`。禁用的
+Java 不进入候选。禁用当前手动选中的 Java 时，前端会切回自动模式。
 
 Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页下载或手动添加。下载完成后仍由
 同一设置页保存选择。
@@ -213,6 +221,7 @@ Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页
 - `JavaRequirementTest`
 - `JavaRuntimeParserTest`
 - `JavaLocatorTest`
+- `JavaVersionAdvisorTest`
 - `JavaArchiveExtractorTest`
 - `LaunchCompatibilityServiceTest`
 
@@ -220,5 +229,6 @@ Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页
 
 - 不自动下载缺失的 Java；启动前只做兼容性检查，需用户进入 Java 管理页下载或手动添加。
 - 托管仓库只使用 Foojay 提供的 glibc Linux 包；musl/Alpine 不在当前筛选范围内。
+- 托管 Java 归档解压没有条目数、单条目大小和总解压量上限；归档来自 Foojay 且带校验，但仍缺少与 Modpack/World 同级的资源上限。
 - Java 下载未提供暂停/续传 UI；文件下载层仍支持断点续传。
 - Windows 没有注册表级 JDK 全量枚举，只扫描常见目录与 PATH。

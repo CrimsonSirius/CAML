@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 本文按当前代码与构建产物重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前代码与构建产物重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 总体状态
 
@@ -23,7 +23,7 @@ CAML 已经覆盖一条可运行的完整链路：
 - 多来源 Mod/光影/资源包/地图搜索与下载；
 - Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 整合包搜索与安装为新实例，先在隐藏 staging 完成加载器和内容，再原子发布；
 - Microsoft/Yggdrasil/离线账号；
-- Java 扫描、手动添加、Foojay 托管下载；
+- Java 扫描、手动添加、禁用/重新启用、版本建议、Foojay 托管下载；
 - 外部 CSS 主题和 11 种内置语言；
 - Linux deb/rpm、Windows EXE/便携 ZIP 打包。
 
@@ -51,7 +51,7 @@ CAML/
 
 - 状态、主题、设置、系统/设备信息；
 - 版本清单、下载源、下载器和安装器；
-- Java 扫描、手动添加、下载安装和选择；
+- Java 扫描、手动添加、下载安装、禁用/重新启用和选择；
 - 实例检查、文件夹打开、Mod/资源包开关和更新；
 - 账号登录、默认账号、实例账号和 authlib-injector；
 - 启动计划、classpath、参数和进程启动；
@@ -63,7 +63,7 @@ CAML/
 - `MetadataService` 用 Gson 解析版本清单、版本 JSON、asset index 和规则参数。
 - `ManifestResolver` 完成 `inheritsFrom` 合并。
 - `RuleEvaluator` 支持 OS 名称/架构/版本正则和 features 规则；最后一个匹配规则生效。
-- 版本 JSON SHA-1 校验在下载阶段完成。
+- 版本 JSON SHA-1 在下载阶段按原始响应字节校验，而不是按解码后的字符串校验。
 
 ### 3.3 下载与安装
 
@@ -83,11 +83,11 @@ CAML/
 - `LaunchPlanner` 生成不可变 `LaunchPlan`。
 - `ClasspathBuilder` 完成规则过滤、去重、client jar 顺序和 OptiFine `anb.class` 兼容处理。
 - `JvmArgumentsBuilder` / `GameArgumentsBuilder` 处理新旧参数格式、规则和占位符。
-- `NativeExtractor` 清理并解压当前平台 natives。
+- `NativeExtractor` 增量解压当前平台 natives，并清理不再需要的旧文件。
 - `VirtualAssetInstaller` 处理旧版 virtual assets/map_to_resources。
 - `ProcessLauncher` 启动子进程，Java 9+ 支持 argfile，命令行过长时再回退 manifest classpath jar。
 - `GameProcess` 异步读日志、回调退出码、在退出后清理临时文件。
-- Java 主版本不匹配时阻塞确认，可选择停止或强制启动；强制启动仍使用最接近的可用运行时。
+- Java 版本建议由后端计算，自动模式优先选择最接近建议的运行时；前端在存在建议时显示阻塞确认，用户可选择停止或强制启动/安装。后端本身不按主版本硬拒绝。
 
 ### 3.5 账号
 
@@ -95,14 +95,17 @@ CAML/
 - Microsoft OAuth 设备码 + Xbox/XSTS/Minecraft Services。
 - Yggdrasil authenticate/refresh/validate、多角色切换和 `selectedProfile` 修复；每次启动 refresh 后把最新角色名与角色列表写回账号，角色 id 统一规范化为 32 位小写十六进制。
 - accessToken/refreshToken AES-GCM 加密落盘；密码不保存。
+- 账号索引解析失败时先隔离为 `accounts.json.corrupt-*`；密钥损坏时隔离后重建；单个 token 解密失败只丢弃 token，不删除账号条目。
 - 实例账号优先于全局默认账号；游戏位置变化后可检测并一键套用旧位置的实例绑定。
 - authlib-injector 1.2.5 自动缓存、SHA-256 校验、可覆盖。
 
 ### 3.6 Java
 
 - 扫描 `java.home`、`JAVA_HOME`、PATH、常见 JDK 目录、`~/.caml/java` 嵌套托管仓库。
-- Java 要求来自版本 JSON，缺省 8。
-- 精确主版本优先。
+- 扫描结果缓存 60 秒；设置页重新扫描、手动添加或安装 Java 后显式失效。
+- Java 要求来自版本 JSON，缺省 8；`JavaVersionAdvisor` 结合游戏版本和 Forge/NeoForge 组合给出推荐范围、软下限和旧版上限。
+- 自动模式优先选择最接近建议的 Java，找不到精确版本时仍使用可用运行时；手动模式只使用用户指定路径。
+- 禁用的 Java 路径保留在管理页展示，但不参与自动选择；禁用当前手动选择的 Java 会回到自动模式。
 - 托管仓库安装到 `~/.caml/java/<platform>/<name>`。
 - Foojay Disco 下载六种发行版，支持 JDK/JRE，SHA-1/256/512 校验，zip/tar.gz 解压。
 
@@ -128,7 +131,8 @@ CAML/
 
 - 主页：启动表单、日志、实例选择、实例管理、实例账号。
 - 任务页：任务列表、状态、进度和详情；点击任务复用下载进度页。
-- 下载页：正式/快照/远古/Mod/光影/资源包/地图；版本设置、进度、内容搜索/详情。
+- 下载页：正式/快照/远古/整合包/Mod/光影/资源包/地图；版本设置、Java 安装建议、进度、内容搜索/详情。
+- 实例页：游戏位置侧栏、当前位置的实例列表、实例详情、实例账号和 Mod/资源包/存档管理。
 - 设置页：游戏、Java 管理、下载、账号、外观、关于。
 
 ### 4.2 线程模型
@@ -151,7 +155,7 @@ CAML/
 - `AsyncTaskHandle<T>`：可取消后台任务。
 - `DownloadTask`：跨页面保留标题、主题、遥测、token 和取消动作。
 - `DownloadTelemetry`：汇总阶段、速度、字节、文件数，处理未知大小与跨下载计划累计。
-- 顶部主导航为：主页 / 下载 / 任务 / 实例 / 设置；实例页当前为空白占位。
+- 顶部主导航为：主页 / 下载 / 任务 / 实例 / 设置；实例页包含游戏位置侧栏、实例列表和逐级返回的详情页。
 - 任务中心列表每 250ms 刷新；详情页复用下载进度界面，支持取消和返回任务列表。
 
 ### 4.4 缩放与布局
@@ -179,7 +183,7 @@ CAML/
 
 ## 6. 测试与验证
 
-当前构建产物中共有 **132 个测试类、554 个测试方法**，最近一次全量测试无失败/错误/跳过。
+当前构建产物中共有 **133 个测试类、561 个测试方法**，最近一次全量测试无失败/错误/跳过。最近一次 JaCoCo 行覆盖约为后端 74.9%、前端 13.8%、语言 99.4%。
 
 测试覆盖重点：
 
@@ -190,15 +194,21 @@ CAML/
 - Fabric/Forge/NeoForge/Quilt/OptiFine 从本地版本元数据到假客户端进程启动的冒烟测试；
 - `realClientSmoke`：手动触发的真实客户端冒烟任务，只使用离线用户名，默认覆盖五个加载器；
 - Java 定位/要求/归档；
+- Java 版本建议、禁用路径、扫描缓存和探测回退；
 - Microsoft/Yggdrasil/账号存储；
+- 账号索引/密钥损坏隔离恢复；
 - 设置、主题、语言一致性；
 - UI 缩放、断点、焦点、对比度、下载布局、可选文本、Mod 布局。
 
 ## 7. 当前明确未实现
 
-- 本地整合包导入/导出、更新和修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已可用。
+- 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
 - Mod 依赖递归下载。
-- 游戏进程停止按钮（后端已有停止能力）。
+- 游戏进程停止按钮、停止超时/强制终止和退出类型分类（后端仅有 `GameProcess.stop()`）。
+- 崩溃诊断、诊断 ZIP 和启动器自身未捕获异常窗口。
+- 实例重命名/复制/删除，以及 staging 强杀/断电残留的自动恢复。
+- `GameLaunch` 公开 DTO 的敏感字段移除；目前仍包含 `AuthSession`、`LaunchPlan` 和 `GameProcess`。
+- 原版真实客户端端到端启动，以及 Windows/Linux 中文路径、空格路径和多 Java 版本矩阵。
 - 启动器自更新和代码签名。
 - macOS 正式安装包。
 - 下载任务的暂停/继续 UI；自动断点续传已存在。
@@ -223,6 +233,9 @@ CAML/
 
 # 重新生成语言文件
 ./gradlew :CAMLLanguage:generateTranslation
+
+# 手动真实客户端冒烟（需 CAML_REAL_CLIENT_SMOKE=true、Xvfb 与真实客户端资源）
+./gradlew :CAMLBackend:realClientSmoke
 
 # 打包当前平台
 ./gradlew packageLinux

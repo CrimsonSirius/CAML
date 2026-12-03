@@ -1,6 +1,6 @@
 # CAML 界面设计
 
-> 本文按当前 JavaFX 页面、CSS 和缩放代码重写，最后核对时间：2026-11-27；基线提交：`5d56e08`。
+> 本文按当前 JavaFX 页面、CSS 和缩放代码重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
 
 ## 1. 设计意图
 
@@ -80,9 +80,9 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 
 - Java 下载卡片；
 - Linux 缺少 `xrandr` 的启动提示。
-- Java 主版本不匹配的阻塞确认窗口，必须选择“停止”或“强制启动”。
+- Java 版本建议非空时的阻塞确认窗口：启动前显示“停止 / 强制启动”，为 Forge/NeoForge/OptiFine 下载实例前显示“停止 / 强制安装”。
 
-普通遮罩可点击关闭；Java 兼容性警告带 `app-overlay-blocking`，点击背景不会关闭。Java 下载卡片包含发行版、JDK/JRE、版本和下载进度。xrandr 提示包含说明、常见发行版命令和“复制命令”按钮；命令展示使用 `CamlSelectableText`，可鼠标拖动选择、双击选词、三击全选、`Ctrl/Cmd+A`、`Ctrl/Cmd+C`，但不包含 ScrollPane，原生不可滚动。
+普通遮罩可点击关闭；Java 兼容性警告带 `app-overlay-blocking`，点击背景不会关闭。Java 下载卡片包含发行版、JDK/JRE、版本和下载进度。xrandr 提示包含说明、常见发行版命令和“复制命令”按钮；Java 建议窗口中的建议文本也使用 `CamlSelectableText`。该组件可鼠标拖动选择、双击选词、三击全选、`Ctrl/Cmd+A`、`Ctrl/Cmd+C`，但不包含 ScrollPane，原生不可滚动。
 
 ## 5. 任务页
 
@@ -207,7 +207,7 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 
 - 版本隔离：完全版本隔离 / 不进行版本隔离。
 - 游戏语言：首次启动实例时自动写入游戏语言；仅当 `options.txt` 尚无 `lang:` 时生效。
-- Java：自动/手动选择；手动时显示运行时详情；扫描/添加/下载按钮在独立 Java 管理页。
+- Java：自动/手动选择；手动时显示运行时详情；扫描/添加/下载/禁用按钮在独立 Java 管理页。
 - 内存：滑块最小 512 MB，上限为物理内存，步进 256 MB；显示已使用、游戏分配、可用和总内存；停止约 300ms 后保存。
 - JVM 参数：额外参数文本区，保存后生效；支持引号和占位符。
 
@@ -241,6 +241,9 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 - 打开所在文件夹按钮（方形圆角焦糖色描边，按下略缩小）；
 - 不可用状态；
 - 手动添加标记。
+
+每张卡还提供“已启用/已禁用”状态按钮，点击切换：禁用项仍显示但标记为禁用，不参与自动启动选择；
+禁用当前手动选中的 Java 时，选择模式会切回自动。按钮失败时保留原状态并显示错误文案。
 
 下载 Java 使用应用内遮罩卡片，不打开新 Stage：发行版、JDK/JRE、版本、进度、关闭和下载安装。Linux 显示“建议使用包管理器”的提示，Windows 不显示。
 
@@ -357,11 +360,13 @@ Linux 系统组显示发行版名称和内核版本；Windows/macOS 显示系统
 - `FocusStyleTest` / `InputContrastTest`；
 - `AboutSettingsViewTest` / `SelectableTextControlTest`；
 - `ComboBoxTextLayoutTest` / `MinecraftVersionComparatorTest`。
+- `ArchitectureBoundaryTest` / `FocusSupportTest` / `LogPaneStyleTest`；
+- `ModDetailViewQuiltFilterTest` / `LaunchSettingsTest`。
 
 ## 14. 当前界面限制
 
 - 没有游戏运行中的停止按钮；
-- 没有整合包导入/导出、更新和修复页；Modrinth `.mrpack` 搜索与安装可用；
+- 没有整合包导入/导出、更新和修复页；Modrinth `.mrpack` 与 CurseForge 整合包安装可用；
 - Mod 依赖只展示，不递归安装；
 - 没有 macOS 原生安装包；
 - 下载任务支持取消，但不提供暂停/继续按钮；
