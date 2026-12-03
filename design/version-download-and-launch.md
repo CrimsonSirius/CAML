@@ -346,6 +346,11 @@ manifest 回退会移除 `-cp value`、`-classpath value`、`-cp=value` 和 `--c
 启动完成使用常见日志标记（`Setting user:`、LWJGL、SoundSystem、材质 atlas 等）。
 前端按类型显示 `log.gameProcess.exit.*` 文案，并只对非正常/非用户停止的退出标记失败。
 
+异常退出时 `CrashAnalyzer` 会对最近日志做规则匹配，当前覆盖内存不足、Java/JVM 不兼容、
+Mod 缺失/冲突、加载器或 Mixin 失败、OpenGL/图形、权限、无效路径和未知原因。分析结果以
+`crash.rule.*` 文案追加到日志面板；前端同时显示异常退出遮罩卡片，可关闭或打开实例
+`logs` 文件夹。崩溃报告文件采集、完整修复建议和诊断 ZIP 尚未实现。
+
 ## 20. Linux + LWJGL 2 的 `xrandr` 预检
 
 LWJGL 2 的 `LinuxDisplay` 会执行外部 `xrandr -q`。系统只有 `libXrandr` 而没有 `xrandr` 命令时，显示模式列表为空并抛出 `ArrayIndexOutOfBoundsException`。
@@ -386,7 +391,7 @@ CAML 处理：
 - `FabricInstallerTest` / `QuiltInstallerTest` / `OptiFineInstallerTest`
 - `LaunchPlannerTest` / `ClasspathBuilderTest`
 - `LaunchArgumentsBuilderTest` / `LaunchCommandBuilderTest` / `JavaVersionAdvisorTest`
-- `ProcessLauncherTest` / `GameExitClassifierTest` / `ArgumentFileTest` / `ClasspathManifestTest`
+- `ProcessLauncherTest` / `GameExitClassifierTest` / `CrashAnalyzerTest` / `ArgumentFileTest` / `ClasspathManifestTest`
 - `NativeExtractorTest` / `VirtualAssetInstallerTest`
 - `LaunchCompatibilityServiceTest`
 

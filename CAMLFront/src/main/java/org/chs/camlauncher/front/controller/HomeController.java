@@ -29,12 +29,17 @@ import java.util.function.Consumer;
 
 /** 主页控制器：启动游戏、日志/状态回调和实例目录扫描。 */
 public final class HomeController {
+    public record GameExitNotice(GameExit exit, String instanceId, Path gameDirectory,
+                                 String message) {
+    }
+
     private final ControllerContext context;
 
     private BiConsumer<String, Boolean> onStatusChanged;
     private Runnable onLaunchFinished;
     private Runnable onGameStarted;
     private Consumer<String> onLaunchFailed;
+    private Consumer<GameExitNotice> onGameExited;
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
     private final AtomicBoolean launchActive = new AtomicBoolean();
 
@@ -60,6 +65,10 @@ public final class HomeController {
 
     public void setOnLaunchFailed(Consumer<String> onLaunchFailed) {
         this.onLaunchFailed = onLaunchFailed;
+    }
+
+    public void setOnGameExited(Consumer<GameExitNotice> onGameExited) {
+        this.onGameExited = onGameExited;
     }
 
     public void setOnGameDirectoryInspected(Consumer<GameDirectoryInfo> onGameDirectoryInspected) {
@@ -112,7 +121,7 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
         );
 
         DownloadListener downloadListener = new ThrottledDownloadLogger();
-        ProcessListener processListener = createProcessListener();
+        ProcessListener processListener = createProcessListener(version, gameDirectory);
         VersionIsolationMode isolationMode = isolationMode(fullVersionIsolation);
 
         launchActive.set(true);
@@ -165,7 +174,7 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
                 onChecked, onError);
     }
 
-    private ProcessListener createProcessListener() {
+    private ProcessListener createProcessListener(String version, Path gameDirectory) {
         return new ProcessListener() {
             @Override
             public void onLog(String line, boolean error) {
@@ -180,13 +189,20 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
                     context.markFailure();
                 }
                 context.sendLog(message);
+                for (var finding : exit.crashAnalysis().findings()) {
+                    context.sendLog(UiText.tr("crash.analysis.finding",
+                            UiText.tr(finding.code(), finding.args().toArray())));
+                }
                 sendStatus(message, exit.isFailure());
+                if (exit.isFailure()) {
+                    notifyGameExited(new GameExitNotice(exit, version, gameDirectory, message));
+                }
                 notifyLaunchFinished();
             }
         };
     }
 
-    private static String exitMessageKey(GameExit exit) {
+    public static String exitMessageKey(GameExit exit) {
         return switch (exit.type()) {
             case NORMAL -> "log.gameProcess.exit.normal";
             case USER_STOPPED -> "log.gameProcess.exit.userStopped";
@@ -255,6 +271,22 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
         return context.runJava(UiText.tr("operation.openInstanceContentFolder"), () -> {
             context.instances().openInstanceContentFolder(
                     gameDirectory, instanceId, directoryName);
+            return null;
+        }, ignored -> {
+            if (onOpened != null) {
+                onOpened.run();
+            }
+        }, onError);
+    }
+
+    public AsyncTaskHandle<Void> openInstanceLogsFolder(
+            Path gameDirectory, String instanceId,
+            Runnable onOpened, Consumer<String> onError) {
+        if (gameDirectory == null || instanceId == null || instanceId.isBlank()) {
+            return null;
+        }
+        return context.runJava(UiText.tr("operation.openInstanceLogsFolder"), () -> {
+            context.instances().openInstanceLogsFolder(gameDirectory, instanceId);
             return null;
         }, ignored -> {
             if (onOpened != null) {
@@ -343,6 +375,12 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
     private void notifyLaunchFailed(String message) {
         if (onLaunchFailed != null) {
             Platform.runLater(() -> onLaunchFailed.accept(message));
+        }
+    }
+
+    private void notifyGameExited(GameExitNotice notice) {
+        if (onGameExited != null) {
+            Platform.runLater(() -> onGameExited.accept(notice));
         }
     }
 

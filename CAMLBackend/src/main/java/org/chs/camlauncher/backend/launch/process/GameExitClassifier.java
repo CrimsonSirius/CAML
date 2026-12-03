@@ -69,26 +69,30 @@ public final class GameExitClassifier {
     public static GameExit classify(int exitCode, boolean userStopped,
                                     boolean startupObserved, List<String> recentLines) {
         if (userStopped) {
-            return new GameExit(exitCode, GameExitType.USER_STOPPED);
+            return result(exitCode, GameExitType.USER_STOPPED, recentLines);
         }
 
         String output = normalize(recentLines);
         if (containsAny(output, PERMISSION_MARKERS)) {
-            return new GameExit(exitCode, GameExitType.PERMISSION_DENIED);
+            return result(exitCode, GameExitType.PERMISSION_DENIED, recentLines);
         }
         if (containsAny(output, JVM_START_MARKERS)) {
-            return new GameExit(exitCode, GameExitType.JVM_START_FAILED);
+            return result(exitCode, GameExitType.JVM_START_FAILED, recentLines);
         }
         if (containsAny(output, NORMAL_EXIT_MARKERS)) {
-            return new GameExit(exitCode, GameExitType.NORMAL);
+            return result(exitCode, GameExitType.NORMAL, recentLines);
         }
         if (containsAny(output, CRASH_MARKERS) || (exitCode != 0 && startupObserved)) {
-            return new GameExit(exitCode, GameExitType.GAME_CRASHED);
+            return result(exitCode, GameExitType.GAME_CRASHED, recentLines);
         }
         if (exitCode == 0) {
-            return new GameExit(exitCode, GameExitType.NORMAL);
+            return result(exitCode, GameExitType.NORMAL, recentLines);
         }
-        return new GameExit(exitCode, GameExitType.UNKNOWN);
+        return result(exitCode, GameExitType.UNKNOWN, recentLines);
+    }
+
+    private static GameExit result(int exitCode, GameExitType type, List<String> recentLines) {
+        return new GameExit(exitCode, type, CrashAnalyzer.analyze(type, recentLines));
     }
 
     static boolean looksStarted(String line) {

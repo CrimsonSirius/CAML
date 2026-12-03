@@ -96,6 +96,25 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("log.gameProcess.exit.crashed", "遊戲崩潰，代碼: %d");
         t.put("log.gameProcess.exit.permission", "遊戲因權限錯誤結束，代碼: %d");
         t.put("log.gameProcess.exit.unknown", "遊戲程序異常結束（原因未知），代碼: %d");
+        t.put("crash.analysis.finding", "[崩潰分析] %s");
+        t.put("crash.exit.title", "遊戲異常結束");
+        t.put("crash.exit.instance", "實例：%s");
+        t.put("crash.exit.analysisTitle", "崩潰分析");
+        t.put("crash.exit.openLogs", "開啟日誌");
+        t.put("crash.exit.noFindings", "未辨識出已知原因。");
+        t.put("crash.exit.openLogsFailed", "無法開啟日誌資料夾：%s");
+        t.put("crash.rule.outOfMemory", "可能原因：遊戲記憶體不足。");
+        t.put("crash.rule.javaIncompatible", "可能原因：Java 版本與遊戲或 Mod 不相容。");
+        t.put("crash.rule.jvmStartFailed", "可能原因：JVM 初始化或主類別載入失敗。");
+        t.put("crash.rule.modMissing", "可能原因：缺少必要的前置 Mod 或依賴。");
+        t.put("crash.rule.modConflict", "可能原因：Mod 重複或衝突。");
+        t.put("crash.rule.loaderError", "可能原因：Mod 載入器或 Mixin 初始化失敗。");
+        t.put("crash.rule.graphics", "可能原因：OpenGL 驅動或圖形初始化錯誤。");
+        t.put("crash.rule.permission", "可能原因：遊戲無法存取所需檔案或目錄（權限錯誤）。");
+        t.put("crash.rule.path", "可能原因：遊戲路徑無效或不存在。");
+        t.put("crash.rule.crashReport", "已產生 Minecraft 崩潰報告，請查看 crash-reports 目錄。");
+        t.put("crash.rule.unknown", "現有日誌無法判定已知原因。");
+        t.put("operation.openInstanceLogsFolder", "開啟實例日誌資料夾");
         t.put("log.error.operationFailed", "[%s] 失敗: %s");
 
         // 啟動狀態

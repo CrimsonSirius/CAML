@@ -189,7 +189,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 5. 创建不可变 `LaunchPlan`，可选注入 authlib-injector。
 6. 为旧资源索引准备 virtual assets；natives 增量解压，并在成功后清理不再需要的旧文件。
 7. 构建 classpath、JVM 参数和游戏参数，启动子进程。
-8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`；退出时结合退出码、用户停止标记和最近日志分类为正常退出、用户停止、JVM 启动失败、游戏崩溃、权限错误或未知退出。
+8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`；退出时结合退出码、用户停止标记和最近日志分类为正常退出、用户停止、JVM 启动失败、游戏崩溃、权限错误或未知退出，并对异常退出运行崩溃规则分析。
 
 Java 建议不是后端硬拒绝：后端只给出推荐范围和最接近的运行时，前端在建议非空时显示“停止 /
 强制启动”；Forge/NeoForge/OptiFine 安装前也会先做同样的建议检查并显示“停止 / 强制安装”。
@@ -252,7 +252,7 @@ Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻�
 
 - 顶栏主导航：主页 / 下载 / 任务 / 实例 / 设置。
 - 页面内容交给 `CamlPageHost`，支持页面与侧栏的淡入/位移过渡。
-- 全局 `StackPane` 遮罩层承载 Java 下载、Java 版本确认与安装建议、xrandr 提示等应用内弹窗。
+- 全局 `StackPane` 遮罩层承载 Java 下载、Java 版本确认与安装建议、xrandr 提示、异常退出崩溃卡片等应用内弹窗。
 - 底栏显示版本、后端就绪状态和数据目录。
 
 页面控制器通过 `ControllerContext` 访问后端。控制器只处理参数、任务派发和 UI 回调，不直接触碰磁盘/网络/进程。
@@ -286,7 +286,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 10. 测试基线
 
-当前测试共 136 个测试类、590 个测试方法，覆盖后端、前端、语言一致性与版本号；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。最近一次 JaCoCo 行覆盖约为后端 75.1%、前端 13.8%、语言 99.4%。
+当前测试共 136 个测试类、593 个测试方法，覆盖后端、前端和语言一致性；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。最近一次 JaCoCo 行覆盖约为后端 75.2%、前端 13.7%、语言 99.4%。
 
 尚未实现的功能不在此处罗列，统一维护在 [roadmap.md](roadmap.md)。
 

@@ -91,6 +91,25 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("log.gameProcess.exit.crashed", "游戏崩溃，代码: %d");
         t.put("log.gameProcess.exit.permission", "游戏因权限错误退出，代码: %d");
         t.put("log.gameProcess.exit.unknown", "游戏进程异常退出（原因未知），代码: %d");
+        t.put("crash.analysis.finding", "[崩溃分析] %s");
+        t.put("crash.exit.title", "游戏异常退出");
+        t.put("crash.exit.instance", "实例：%s");
+        t.put("crash.exit.analysisTitle", "崩溃分析");
+        t.put("crash.exit.openLogs", "打开日志");
+        t.put("crash.exit.noFindings", "未识别出已知原因。");
+        t.put("crash.exit.openLogsFailed", "无法打开日志文件夹：%s");
+        t.put("crash.rule.outOfMemory", "可能原因：游戏内存不足。");
+        t.put("crash.rule.javaIncompatible", "可能原因：Java 版本与游戏或 Mod 不兼容。");
+        t.put("crash.rule.jvmStartFailed", "可能原因：JVM 初始化或主类加载失败。");
+        t.put("crash.rule.modMissing", "可能原因：缺少必需的前置 Mod 或依赖。");
+        t.put("crash.rule.modConflict", "可能原因：Mod 重复或冲突。");
+        t.put("crash.rule.loaderError", "可能原因：Mod 加载器或 Mixin 初始化失败。");
+        t.put("crash.rule.graphics", "可能原因：OpenGL 驱动或图形初始化错误。");
+        t.put("crash.rule.permission", "可能原因：游戏无法访问所需文件或目录（权限错误）。");
+        t.put("crash.rule.path", "可能原因：游戏路径无效或不存在。");
+        t.put("crash.rule.crashReport", "已生成 Minecraft 崩溃报告，请查看 crash-reports 目录。");
+        t.put("crash.rule.unknown", "现有日志无法确定已知原因。");
+        t.put("operation.openInstanceLogsFolder", "打开实例日志文件夹");
         t.put("log.error.operationFailed", "[%s] 失败: %s");
 
         // 启动状态

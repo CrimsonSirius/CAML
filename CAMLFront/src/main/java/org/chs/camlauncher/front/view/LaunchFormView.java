@@ -217,6 +217,7 @@ final class LaunchFormView extends BorderPane {
             setLaunchState(LaunchUiState.IDLE);
         });
         controller.setOnGameStarted(() -> setLaunchState(LaunchUiState.RUNNING));
+        controller.setOnGameExited(this::showGameExitOverlay);
         controller.setOnLaunchFailed(this::showLaunchError);
 
         controller.setOnGameDirectoryInspected(this::applyGameDirectoryInfo);
@@ -405,6 +406,60 @@ final class LaunchFormView extends BorderPane {
         dialog.setMaxHeight(Region.USE_PREF_SIZE);
         showOverlay.accept(dialog);
         Platform.runLater(stop::requestFocus);
+    }
+
+    private void showGameExitOverlay(HomeController.GameExitNotice notice) {
+        if (getScene() == null) {
+            return;
+        }
+        Label title = new Label(UiText.tr("crash.exit.title"));
+        title.getStyleClass().add("app-launch-warning-title");
+
+        Label instance = new Label(UiText.tr("crash.exit.instance", notice.instanceId()));
+        instance.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
+
+        Label message = new Label(notice.message());
+        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
+        message.setWrapText(true);
+
+        Label analysisTitle = new Label(UiText.tr("crash.exit.analysisTitle"));
+        analysisTitle.getStyleClass().add("caml-title-small");
+
+        String findingsText = notice.exit().crashAnalysis().findings().stream()
+                .map(finding -> UiText.tr(finding.code(), finding.args().toArray()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        Label findings = new Label(findingsText.isBlank()
+                ? UiText.tr("crash.exit.noFindings")
+                : findingsText);
+        findings.getStyleClass().addAll("caml-body-medium", "caml-on-surface");
+        findings.setWrapText(true);
+
+        Label status = new Label();
+        status.getStyleClass().addAll("caml-body-small", "field-hint-error");
+        status.setWrapText(true);
+
+        CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
+        close.setOnAction(event -> hideOverlay.run());
+        CamlButton openLogs = CamlButton.filled(UiText.tr("crash.exit.openLogs"));
+        openLogs.setOnAction(event -> {
+            openLogs.setDisable(true);
+            status.setText("");
+            controller.openInstanceLogsFolder(notice.gameDirectory(), notice.instanceId(),
+                    hideOverlay, failure -> {
+                        openLogs.setDisable(false);
+                        status.setText(UiText.tr("crash.exit.openLogsFailed", failure));
+                    });
+        });
+
+        HBox actions = new HBox(close, openLogs);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("app-launch-warning-actions");
+
+        VBox dialog = new VBox(title, instance, message, analysisTitle, findings, status, actions);
+        dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
+        dialog.setMaxHeight(Region.USE_PREF_SIZE);
+        showOverlay.accept(dialog);
+        Platform.runLater(close::requestFocus);
     }
 
     private void applyGameDirectoryInfo(GameDirectoryInfo info) {

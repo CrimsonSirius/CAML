@@ -23,6 +23,7 @@ import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.service.ModService;
 import org.chs.camlauncher.backend.mod.source.CurseForgeFingerprint;
+import org.chs.camlauncher.backend.modpack.ModpackLayout;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DirectoryOpener;
 
@@ -119,6 +120,22 @@ public final class BackendInstances {
                 settingsService.versionIsolationMode());
         Files.createDirectories(directory);
         DirectoryOpener.open(directory);
+    }
+
+    public void openInstanceLogsFolder(Path gameDirectory, String instanceId) throws IOException {
+        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
+                .toAbsolutePath()
+                .normalize();
+        String instance = InstanceNameRules.validate(instanceId);
+        Path versionDirectory = SafePaths.resolveChild(
+                normalizedGameDirectory.resolve("versions"), instance, "instance id");
+        VersionIsolationMode isolationMode = ModpackLayout.isModpack(versionDirectory)
+                ? VersionIsolationMode.FULL
+                : settingsService.versionIsolationMode();
+        Path logsDirectory = InstanceInspector.logsDirectory(
+                normalizedGameDirectory, instance, isolationMode);
+        Files.createDirectories(logsDirectory);
+        DirectoryOpener.open(logsDirectory);
     }
 
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,

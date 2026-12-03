@@ -84,6 +84,14 @@ public final class InstanceInspector {
                 directoryName, "instance content directory");
     }
 
+    /** 解析实例日志目录；目录可能尚不存在，由调用方决定是否创建。 */
+    public static Path logsDirectory(Path gameDirectory, String instanceId,
+                                     VersionIsolationMode isolationMode) {
+        return SafePaths.resolveChild(
+                dataDirectory(gameDirectory, instanceId, isolationMode),
+                "logs", "instance logs directory");
+    }
+
     /** 解析本地 Mod 的实际文件路径，兼容 .jar 和 .jar.disabled。 */
     public static Path modFile(Path gameDirectory, String instanceId, String fileName,
                                VersionIsolationMode isolationMode) {
