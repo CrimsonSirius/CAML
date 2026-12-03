@@ -1,14 +1,34 @@
 # 变更记录
 
 本文件按轮次记录“审计 → 修复”的落地情况。每条改动对应一个独立提交，说明现象、原因、
-修复方式、影响面和为它补上的回归测试。**没有实施的内容统一记在每轮末尾的“未实施项”**，
-并同步到 [architecture.md](architecture.md) 第 10 节“测试与当前限制”。
+修复方式、影响面和为它补上的回归测试。**没有实施的内容统一维护在
+[roadmap.md](roadmap.md)**，历史轮次中的“未实施项”仅保留当时的记录。
 
 约定：
 
 - 提交粒度 = 问题粒度，一个缺陷/一项架构改动一个提交，便于二分定位和单独回滚。
 - 每个正确性修复都必须带一个能复现原问题的用例；跨模块行为变化要顺带更新文档。
 - 语言文案通过 `:CAMLLanguage:generateTranslation` 生成，不手改 `lang/*.json`。
+
+---
+
+## 2026-12-03 文档与 roadmap 对齐
+
+基线：`3a1b952`。本轮只更新文档，不改变代码行为：
+
+- `roadmap.md`：退出分类改为已完成；崩溃分析拆为独立未实现项；补充 Linux 五加载器真实客户端冒烟、
+  OptiFine/Forge early display 日志噪声、退出分类回归测试和 JavaFX 交互覆盖率。
+- `Implement.md`：删除与 roadmap 重复的未实现清单和旧版更新方案正文，修正失效的
+  `version-and-update.md` 链接，统一指向 `roadmap.md` / `version.md`。
+- `ui.md`、`version-download-and-launch.md`、`runtime.md`：只保留真正的设计取舍，功能缺口链接 roadmap。
+- `package.md`：记录 Linux 五加载器真实客户端冒烟已通过，以及 OptiFine 日志中 Forge
+  `fmlearlydisplay` 的 `glBindTexture(non-gen name)` 上游噪声不影响通过。
+- `version.md`：更新基线并补 roadmap 链接。
+- `TODO.md`：更新基线、真实客户端冒烟状态和测试矩阵。
+- 现状类 design 文档统一更新为 2026-12-03 / `3a1b952`。
+
+验证：`./gradlew test` 通过；135 个测试类、578 个测试方法，0 failure / 0 error / 0 skipped；
+JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 ---
 

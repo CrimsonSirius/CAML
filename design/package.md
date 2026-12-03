@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`8be1a4c`。
+> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`3a1b952`。
 
 ## 1. 边界
 
@@ -326,6 +326,10 @@ build/packages/SHA256SUMS.txt
 - 冒烟下载使用 HTTP/1.1，避免 HTTP/2 连接复用把单个超时扩散到其它文件；
 - GitHub Actions 默认使用 `OFFICIAL`，并通过 `CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY` 降低并发；
   完整 Gradle 输出写入该目录的 `gradle.log` 并上传为 artifact，失败时末尾 200 行写进 Actions Summary。
+
+最近一次 Linux 云端 run 已跑通五个加载器。OptiFine 日志可能包含 Forge
+`fmlearlydisplay` 的 `GL_INVALID_OPERATION in glBindTexture(non-gen name)`：这是 Forge 早期窗口
+在独立 GL context 中绑定主上下文纹理名导致的上游噪声，不影响冒烟通过；当前尚未过滤日志。
 
 Linux 本地手动运行：
 
