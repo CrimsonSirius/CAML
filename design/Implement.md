@@ -205,6 +205,7 @@ CAML/
 
 ## 7. 当前明确未实现
 
+完整清单（含每项状态与原因）统一维护在 [roadmap.md](roadmap.md)，本文不再重复。
 - 本地整合包导入/导出、更新和修复；当前只支持 Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 安装。
 - Mod 依赖递归下载。
 - 游戏进程停止按钮（后端 `GameProcess.stop()` 已有停止能力，前端未接入）。
@@ -296,5 +297,6 @@ L2 下载并用 `SHA256SUMS-<platform>.txt` 校验后**引导**安装；L3 必�
 - [auth.md](auth.md)：账号与认证；
 - [runtime.md](runtime.md)：游戏 Java；
 - [ui.md](ui.md)：界面、布局、主题和测试；
-- [version-and-update.md](version-and-update.md)：启动器版本号与更新（规划中）；
-- [package.md](package.md)：打包与发布；
+- [version.md](version.md)：启动器版本号与更新（规划中）；
+- [roadmap.md](roadmap.md)：未实现功能清单；
+- [change-log.md](change-log.md)：按轮次的改动记录。

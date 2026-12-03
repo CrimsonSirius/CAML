@@ -225,10 +225,10 @@ Java 下载不会在启动失败时自动触发；用户需进入 Java 管理页
 - `JavaArchiveExtractorTest`
 - `LaunchCompatibilityServiceTest`
 
-限制：
+功能缺口（自动下载缺失 Java、Java 下载暂停、musl 支持等）统一记录在 [roadmap.md](roadmap.md)。
 
-- 不自动下载缺失的 Java；启动前只做兼容性检查，需用户进入 Java 管理页下载或手动添加。
-- 托管仓库只使用 Foojay 提供的 glibc Linux 包；musl/Alpine 不在当前筛选范围内。
-- 托管 Java 归档解压没有条目数、单条目大小和总解压量上限；归档来自 Foojay 且带校验，但仍缺少与 Modpack/World 同级的资源上限。
-- Java 下载未提供暂停/续传 UI；文件下载层仍支持断点续传。
-- Windows 没有注册表级 JDK 全量枚举，只扫描常见目录与 PATH。
+本模块有意的设计取舍：
+
+- 启动失败不会自动下载缺失的 Java，只提示用户进入 Java 管理页；
+- 托管仓库只使用 Foojay 提供的 glibc Linux 包，musl/Alpine 不在筛选范围内；
+- Windows 不做注册表级 JDK 全量枚举，只扫描常见目录与 `PATH`，避免把注册表当成唯一真相。

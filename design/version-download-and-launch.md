@@ -360,14 +360,14 @@ CAML 处理：
 
 ## 21. 已知限制
 
-- 没有本地整合包导入、导出、更新和修复；Modrinth `.mrpack` 与 CurseForge 整合包安装已可用。
-- 下载任务可取消，但大型文件没有暂停/继续 UI；断点续传由文件层自动使用 `.part.json`。
-- 游戏启动后没有前端停止按钮；后端 `GameProcess.stop()` 已存在，但没有超时/强制终止。退出类型分类已实现，但不包含崩溃窗口和诊断导出。
-- 启动结果 `GameLaunch` 仍包含 `AuthSession`、`LaunchPlan` 和 `GameProcess`，敏感字段尚未从公开 DTO 中移除。
-- 版本/整合包/Mod 更新的 staging 在进程强杀或断电后不会自动恢复或清理。
-- OptiFine 仅支持 Forge 组合。
-- 不支持 Mojang 官方旧版登录端点；微软账号使用 OAuth 设备码。
-- 没有 macOS 正式安装包和代码签名。
+本链路的功能缺口（整合包导入导出与更新、下载暂停、前端停止按钮、启动流程对象暴露内部状态、staging 残留、macOS 安装包等）
+统一记录在 [roadmap.md](roadmap.md)。
+
+本链路有意的设计取舍：
+
+- OptiFine 仅支持与 Forge 组合安装；
+- 不接入 Mojang 官方旧版登录端点，微软账号统一走 OAuth 设备码；
+- 下载任务可取消，暂停/继续入口尚未提供，断点续传由文件层自动使用 `.part.json`。
 
 ## 22. 相关测试
 
