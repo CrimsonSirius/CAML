@@ -8,7 +8,9 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
-/** 从已解析快照中取文案并完成占位符格式化。 */
+/**
+ * 从已解析快照中取文案并完成占位符格式化。
+ */
 final class TranslationRenderer {
     private static final Logger LOGGER = LogManager.getLogger(TranslationRenderer.class);
     private final LanguageEventPublisher events;

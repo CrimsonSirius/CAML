@@ -12,7 +12,9 @@ import org.chs.camlauncher.front.text.UiText;
 
 import java.nio.file.Path;
 
-/** 下载设置页提交给下载进度页的不可变快照。 */
+/**
+ * 下载设置页提交给下载进度页的不可变快照。
+ */
 public record DownloadRequest(
         VersionManifest.Version version,
         String instanceId,
@@ -36,13 +38,13 @@ public record DownloadRequest(
             return fabricApi == null
                     ? UiText.tr("download.description.fabric", fabricLoader.version())
                     : UiText.tr("download.description.fabricWithApi",
-                            fabricLoader.version(), fabricApi.versionNumber());
+                    fabricLoader.version(), fabricApi.versionNumber());
         }
         if (quiltLoader != null) {
             return quiltApi == null
                     ? UiText.tr("download.description.quilt", quiltLoader.version())
                     : UiText.tr("download.description.quiltWithApi",
-                            quiltLoader.version(), quiltApi.versionNumber());
+                    quiltLoader.version(), quiltApi.versionNumber());
         }
         if (neoForge != null) {
             return UiText.tr("download.description.neoforge", neoForge.version());

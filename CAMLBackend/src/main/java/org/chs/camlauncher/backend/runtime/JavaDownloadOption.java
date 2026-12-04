@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.runtime;
 
 import java.util.Objects;
 
-/** 一个可下载的 Java 归档。 */
+/**
+ * 一个可下载的 Java 归档。
+ */
 public record JavaDownloadOption(
         String packageId,
         String distributionId,

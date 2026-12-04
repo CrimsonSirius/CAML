@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.launch;
+package org.chs.camlauncher.backend.launch;import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
@@ -7,8 +9,6 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;

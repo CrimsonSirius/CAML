@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.download.source;
 import java.net.URI;
 import java.util.List;
 
-/** 根据设置创建按优先级排列的下载源。 */
+/**
+ * 根据设置创建按优先级排列的下载源。
+ */
 public final class DownloadSourceFactory {
     private DownloadSourceFactory() {
     }

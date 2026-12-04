@@ -15,12 +15,14 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-/** 设置页中的“关于”：启动器、启动器运行环境、系统、设备、目录和项目信息。 */
+/**
+ * 设置页中的“关于”：启动器、启动器运行环境、系统、设备、目录和项目信息。
+ */
 public final class AboutSettingsView extends VBox {
 
     public AboutSettingsView(BackendStatus status, SystemInfo systemInfo, DeviceInfo deviceInfo,
-                      List<ProjectDependency> dependencies,
-                      ObservableValue<Path> gameDirectory) {
+                             List<ProjectDependency> dependencies,
+                             ObservableValue<Path> gameDirectory) {
         setMinWidth(0);
         setMaxWidth(Double.MAX_VALUE);
         getStyleClass().add("app-settings-content");

@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.contract;
 
-/** 语言加载与切换的稳定错误码。 */
+/**
+ * 语言加载与切换的稳定错误码。
+ */
 public enum LanguageErrorCode {
     BOOTSTRAP_FAILED,
     LOCALE_INVALID,

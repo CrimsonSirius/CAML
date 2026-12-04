@@ -10,6 +10,12 @@ public record OfflineAccount(String username) implements Account {
         }
     }
 
+    public static UUID offlineUuid(String username) {
+        return UUID.nameUUIDFromBytes(
+                ("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8)
+        );
+    }
+
     @Override
     public AuthSession login() {
         return new AuthSession(
@@ -18,12 +24,6 @@ public record OfflineAccount(String username) implements Account {
                 UUID.randomUUID().toString().replace("-", ""),
                 "legacy",
                 "{}"
-        );
-    }
-
-    public static UUID offlineUuid(String username) {
-        return UUID.nameUUIDFromBytes(
-                ("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8)
         );
     }
 }

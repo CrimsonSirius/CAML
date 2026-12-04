@@ -2,16 +2,8 @@ package org.chs.camlauncher.backend.theme;
 
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
+import java.nio.file.*;
+import java.util.*;
 import java.util.stream.Stream;
 
 /**
@@ -40,6 +32,43 @@ public final class ThemeService {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.themesDirectory = dataDirectory.resolve(THEMES_DIRECTORY);
         this.configFile = dataDirectory.resolve(CONFIG_FILE);
+    }
+
+    static void copyAtomically(InputStream input, Path target) throws IOException {
+        Path parent = target.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        Path temporary = Files.createTempFile(parent, "caml-theme-", ".part");
+        try {
+            Files.copy(input, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            moveAtomically(temporary, target);
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void moveAtomically(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target,
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static boolean isCssFile(Path file) {
+        return file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(THEME_EXTENSION);
+    }
+
+    private static boolean isValidId(String id) {
+        return id != null
+                && !id.isBlank()
+                && !id.contains("/")
+                && !id.contains("\\")
+                && !id.contains(":")
+                && !id.equals(".")
+                && !id.equals("..")
+                && id.chars().noneMatch(Character::isISOControl);
     }
 
     /**
@@ -92,7 +121,9 @@ public final class ThemeService {
         }
     }
 
-    /** @return 按文件名排序的主题列表 */
+    /**
+     * @return 按文件名排序的主题列表
+     */
     public List<ThemeInfo> listThemes() throws IOException {
         ensureBundledThemes();
         try (Stream<Path> files = Files.list(themesDirectory)) {
@@ -106,7 +137,9 @@ public final class ThemeService {
         }
     }
 
-    /** @return 配置文件记录的主题；不存在或无效时回退到默认主题 */
+    /**
+     * @return 配置文件记录的主题；不存在或无效时回退到默认主题
+     */
     public ThemeInfo activeTheme() throws IOException {
         List<ThemeInfo> themes = listThemes();
         String configured = readConfiguredId();
@@ -123,7 +156,9 @@ public final class ThemeService {
                 .orElseThrow(() -> new IOException("主题目录中没有默认主题"));
     }
 
-    /** 记录当前主题。只允许主题目录下的普通 CSS 文件名。 */
+    /**
+     * 记录当前主题。只允许主题目录下的普通 CSS 文件名。
+     */
     public void selectTheme(String id) throws IOException {
         if (!isValidId(id)) {
             throw new IllegalArgumentException("非法主题 ID: " + id);
@@ -165,46 +200,9 @@ public final class ThemeService {
         }
     }
 
-    static void copyAtomically(InputStream input, Path target) throws IOException {
-        Path parent = target.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-theme-", ".part");
-        try {
-            Files.copy(input, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            moveAtomically(temporary, target);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void moveAtomically(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
     private ThemeInfo toThemeInfo(Path file) {
         String name = file.getFileName().toString();
         String id = name.substring(0, name.length() - THEME_EXTENSION.length());
         return new ThemeInfo(id, file.toAbsolutePath().normalize());
-    }
-
-    private static boolean isCssFile(Path file) {
-        return file.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(THEME_EXTENSION);
-    }
-
-    private static boolean isValidId(String id) {
-        return id != null
-                && !id.isBlank()
-                && !id.contains("/")
-                && !id.contains("\\")
-                && !id.contains(":")
-                && !id.equals(".")
-                && !id.equals("..")
-                && id.chars().noneMatch(Character::isISOControl);
     }
 }

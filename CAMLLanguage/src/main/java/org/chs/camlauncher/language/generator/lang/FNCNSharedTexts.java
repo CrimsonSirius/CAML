@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 地道中国话的账号、设置与任务文案。 */
+/**
+ * 地道中国话的账号、设置与任务文案。
+ */
 final class FNCNSharedTexts {
     private FNCNSharedTexts() {
     }

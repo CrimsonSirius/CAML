@@ -12,7 +12,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.TimeUnit;
 
-/** 运行 Forge/NeoForge 外部 installer 子进程并限制输出与超时。 */
+/**
+ * 运行 Forge/NeoForge 外部 installer 子进程并限制输出与超时。
+ */
 final class ExternalInstallerProcess {
     private static final long TIMEOUT_MINUTES = 20;
     private static final int OUTPUT_LIMIT = 64 * 1024;

@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-03；基线提交：`05efb1a`。
+> 本文按当前 `gradle/packaging.gradle.kts`、`packaging/` 和 GitHub Actions 重写，最后核对时间：2026-12-04；基线提交：`31d2f72`。
 
 ## 1. 边界
 

@@ -32,7 +32,9 @@ public record AccountSummary(
         return type == AccountType.YGGDRASIL;
     }
 
-    /** 是否有多个角色可切换。 */
+    /**
+     * 是否有多个角色可切换。
+     */
     public boolean multiProfile() {
         return profiles.size() > 1;
     }

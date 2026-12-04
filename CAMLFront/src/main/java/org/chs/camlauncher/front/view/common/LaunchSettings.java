@@ -1,17 +1,14 @@
 package org.chs.camlauncher.front.view.common;
 
-import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleBooleanProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.beans.property.SimpleStringProperty;
-import javafx.beans.property.StringProperty;
+import javafx.beans.property.*;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.front.text.AccountChoice;
 
 import java.nio.file.Path;
 
-/** 主页和设置页共享的启动参数。 */
+/**
+ * 主页和设置页共享的启动参数。
+ */
 public final class LaunchSettings {
     private final ObjectProperty<Path> gameDirectory = new SimpleObjectProperty<>(this, "gameDirectory");
     private final StringProperty selectedVersion = new SimpleStringProperty(this, "selectedVersion");
@@ -23,17 +20,16 @@ public final class LaunchSettings {
             new SimpleObjectProperty<>(this, "selectedJavaPath");
     private final BooleanProperty autoGameLanguage =
             new SimpleBooleanProperty(this, "autoGameLanguage");
-    private String jvmArguments;
     private final StringProperty selectedAccountChoice =
             new SimpleStringProperty(this, "selectedAccountChoice", AccountChoice.DEFAULT);
     private final StringProperty offlineUsername =
             new SimpleStringProperty(this, "offlineUsername", "player");
-
+    private String jvmArguments;
     private int maxMemoryMb;
 
     public LaunchSettings(int maxMemoryMb, Path gameDirectory, boolean fullVersionIsolation,
-                   String selectedVersion, JavaSelectionMode javaSelectionMode,
-                   Path selectedJavaPath, boolean autoGameLanguage, String jvmArguments) {
+                          String selectedVersion, JavaSelectionMode javaSelectionMode,
+                          Path selectedJavaPath, boolean autoGameLanguage, String jvmArguments) {
         this.maxMemoryMb = maxMemoryMb;
         this.gameDirectory.set(gameDirectory);
         this.fullVersionIsolation.set(fullVersionIsolation);

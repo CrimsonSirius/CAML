@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.content;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.animation.PauseTransition;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -11,35 +8,21 @@ import javafx.scene.control.OverrunStyle;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Pane;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
-import org.chs.camlauncher.backend.mod.model.ModLoader;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
-import org.chs.camlauncher.backend.mod.model.ModSearchPage;
-import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
-import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
 
 import java.io.ByteArrayInputStream;
-import java.util.ArrayList;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.function.Consumer;
 
 /**
@@ -79,6 +62,9 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     private final HBox pagination;
     private final VBox content = new VBox();
     private final ScrollPane pageScroll = new ScrollPane(content);
+    private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
+    private final List<AsyncTaskHandle<byte[]>> iconRetryTasks = new ArrayList<>();
+    private final List<PauseTransition> iconTimeouts = new ArrayList<>();
     private ModDownloadLayout.Plan appliedPlan;
     private List<ModProjectSummary> lastItems = List.of();
     private int pageIndex;
@@ -86,13 +72,10 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     private boolean loading;
     private boolean disposed;
     private AsyncTaskHandle<ModSearchPage> loadTask;
-    private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
-    private final List<AsyncTaskHandle<byte[]>> iconRetryTasks = new ArrayList<>();
-    private final List<PauseTransition> iconTimeouts = new ArrayList<>();
     private long iconGeneration;
 
     public ModSearchView(DownloadsController controller, ModContentType type,
-                  Consumer<ModProjectSummary> onProjectSelected) {
+                         Consumer<ModProjectSummary> onProjectSelected) {
         this.controller = controller;
         this.type = type;
         this.onProjectSelected = onProjectSelected;
@@ -180,6 +163,33 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         searchFirstPage();
     }
 
+    private static void applyIcon(IconTarget target, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return;
+        }
+        StackPane frame = target.frame();
+        if (frame.getChildren().size() > 1) {
+            return;
+        }
+        int size = target.size();
+        Image image = new Image(new ByteArrayInputStream(bytes), size, size, false, true);
+        if (image.isError()) {
+            return;
+        }
+        ImageView view = new ImageView(image);
+        view.setFitWidth(size);
+        view.setFitHeight(size);
+        view.setPreserveRatio(false);
+        view.setSmooth(true);
+        Rectangle clip = new Rectangle(size, size);
+        clip.setArcWidth(size * 0.24);
+        clip.setArcHeight(size * 0.24);
+        view.setClip(clip);
+        target.placeholder().setVisible(false);
+        target.placeholder().setManaged(false);
+        frame.getChildren().add(view);
+    }
+
     private void updateLayout() {
         double width = getWidth();
         if (width <= 0) {
@@ -213,7 +223,9 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         }
     }
 
-    /** 按当前缩放重建结果行，不重新请求接口、不重置分页。 */
+    /**
+     * 按当前缩放重建结果行，不重新请求接口、不重置分页。
+     */
     private void rebuildRows() {
         if (lastItems.isEmpty()) {
             return;
@@ -404,14 +416,14 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         summary.setMaxWidth(Double.MAX_VALUE);
         Label meta = new Label(type == ModContentType.MOD
                 ? UiText.tr("mods.list.meta",
-                        ModViewSupport.joinLoaders(project.loaders()),
-                        ModViewSupport.joinVersions(project.gameVersions()),
-                        ModViewSupport.downloads(project.downloads()),
-                        ViewSupport.releaseDate(project.updatedAt()))
+                ModViewSupport.joinLoaders(project.loaders()),
+                ModViewSupport.joinVersions(project.gameVersions()),
+                ModViewSupport.downloads(project.downloads()),
+                ViewSupport.releaseDate(project.updatedAt()))
                 : text("list.meta",
-                        ModViewSupport.joinVersions(project.gameVersions()),
-                        ModViewSupport.downloads(project.downloads()),
-                        ViewSupport.releaseDate(project.updatedAt())));
+                ModViewSupport.joinVersions(project.gameVersions()),
+                ModViewSupport.downloads(project.downloads()),
+                ViewSupport.releaseDate(project.updatedAt())));
         meta.getStyleClass().add("app-mod-meta");
         meta.setWrapText(false);
         meta.setTextOverrun(OverrunStyle.ELLIPSIS);
@@ -539,33 +551,6 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         return !disposed && generation == iconGeneration;
     }
 
-    private static void applyIcon(IconTarget target, byte[] bytes) {
-        if (bytes == null || bytes.length == 0) {
-            return;
-        }
-        StackPane frame = target.frame();
-        if (frame.getChildren().size() > 1) {
-            return;
-        }
-        int size = target.size();
-        Image image = new Image(new ByteArrayInputStream(bytes), size, size, false, true);
-        if (image.isError()) {
-            return;
-        }
-        ImageView view = new ImageView(image);
-        view.setFitWidth(size);
-        view.setFitHeight(size);
-        view.setPreserveRatio(false);
-        view.setSmooth(true);
-        Rectangle clip = new Rectangle(size, size);
-        clip.setArcWidth(size * 0.24);
-        clip.setArcHeight(size * 0.24);
-        view.setClip(clip);
-        target.placeholder().setVisible(false);
-        target.placeholder().setManaged(false);
-        frame.getChildren().add(view);
-    }
-
     private void reset() {
         queryField.clear();
         gameVersionField.clear();
@@ -586,7 +571,9 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         nextButton.setDisable(disabled || !hasNext);
     }
 
-    /** 把焦点移到仍可用的名称输入框，避免焦点留在即将被禁用的控件上。 */
+    /**
+     * 把焦点移到仍可用的名称输入框，避免焦点留在即将被禁用的控件上。
+     */
     private void releaseFocusBeforeDisabling() {
         if (searchButton.isFocused() || resetButton.isFocused()
                 || sourceBox.isFocused() || loaderBox.isFocused()

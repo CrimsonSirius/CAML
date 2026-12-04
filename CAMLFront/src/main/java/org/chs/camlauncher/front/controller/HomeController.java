@@ -1,20 +1,19 @@
 package org.chs.camlauncher.front.controller;
 
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
-
 import javafx.application.Platform;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
-import org.chs.camlauncher.backend.instance.InstanceModUpdate;
-import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.GameLaunch;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
+import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 
@@ -27,24 +26,35 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** 主页控制器：启动游戏、日志/状态回调和实例目录扫描。 */
+/**
+ * 主页控制器：启动游戏、日志/状态回调和实例目录扫描。
+ */
 public final class HomeController {
-    public record GameExitNotice(GameExit exit, String instanceId, Path gameDirectory,
-                                 String message) {
-    }
-
     private final ControllerContext context;
-
+    private final AtomicBoolean launchActive = new AtomicBoolean();
     private BiConsumer<String, Boolean> onStatusChanged;
     private Runnable onLaunchFinished;
     private Runnable onGameStarted;
     private Consumer<String> onLaunchFailed;
     private Consumer<GameExitNotice> onGameExited;
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
-    private final AtomicBoolean launchActive = new AtomicBoolean();
-
     HomeController(ControllerContext context) {
         this.context = Objects.requireNonNull(context, "context");
+    }
+
+    static VersionIsolationMode isolationMode(boolean fullVersionIsolation) {
+        return fullVersionIsolation ? VersionIsolationMode.FULL : VersionIsolationMode.NONE;
+    }
+
+    public static String exitMessageKey(GameExit exit) {
+        return switch (exit.type()) {
+            case NORMAL -> "log.gameProcess.exit.normal";
+            case USER_STOPPED -> "log.gameProcess.exit.userStopped";
+            case JVM_START_FAILED -> "log.gameProcess.exit.jvmStartFailed";
+            case GAME_CRASHED -> "log.gameProcess.exit.crashed";
+            case PERMISSION_DENIED -> "log.gameProcess.exit.permission";
+            case UNKNOWN -> "log.gameProcess.exit.unknown";
+        };
     }
 
     public void setOnLogReceived(Consumer<String> onLogReceived) {
@@ -75,7 +85,9 @@ public final class HomeController {
         this.onGameDirectoryInspected = onGameDirectoryInspected;
     }
 
-    /** 异步检查 Linux 启动环境；检查结果不参与是否启动游戏的判断。 */
+    /**
+     * 异步检查 Linux 启动环境；检查结果不参与是否启动游戏的判断。
+     */
     public AsyncTaskHandle<Boolean> checkXrandrWarning(
             String version, Path gameDirectory, Consumer<Boolean> onChecked) {
         return context.runCheck(UiText.tr("operation.launchGame", version),
@@ -90,30 +102,30 @@ public final class HomeController {
      * 都由 {@code CAMLBackend#launchGame} 在后端完成。</p>
      */
     public AsyncTaskHandle<GameLaunch> startGame(String version, String username, int memoryMb,
-                                       Path gameDirectory, boolean fullVersionIsolation,
-                                       String jvmArguments) {
-    return startGame(version, username, AccountChoice.OFFLINE, memoryMb,
-            gameDirectory, fullVersionIsolation, jvmArguments);
-}
+                                                 Path gameDirectory, boolean fullVersionIsolation,
+                                                 String jvmArguments) {
+        return startGame(version, username, AccountChoice.OFFLINE, memoryMb,
+                gameDirectory, fullVersionIsolation, jvmArguments);
+    }
 
-/**
- * 按账号选择启动游戏。
- *
- * @param accountChoice {@link AccountChoice#OFFLINE} 使用离线用户名；
- *                      {@link AccountChoice#DEFAULT} 走“实例账号 → 全局账号”。
- *                      其他值作为账号 id 直接使用
- */
-public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
-                                       int memoryMb, Path gameDirectory,
-                                       boolean fullVersionIsolation, String jvmArguments) {
+    /**
+     * 按账号选择启动游戏。
+     *
+     * @param accountChoice {@link AccountChoice#OFFLINE} 使用离线用户名；
+     *                      {@link AccountChoice#DEFAULT} 走“实例账号 → 全局账号”。
+     *                      其他值作为账号 id 直接使用
+     */
+    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
+                                                 int memoryMb, Path gameDirectory,
+                                                 boolean fullVersionIsolation, String jvmArguments) {
         return startGame(version, username, accountChoice, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments, false);
     }
 
     public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
-                                       int memoryMb, Path gameDirectory,
-                                       boolean fullVersionIsolation, String jvmArguments,
-                                       boolean allowIncompatibleJava) {
+                                                 int memoryMb, Path gameDirectory,
+                                                 boolean fullVersionIsolation, String jvmArguments,
+                                                 boolean allowIncompatibleJava) {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         LaunchOptions options = new LaunchOptions(
                 null, memoryMb, null, null, false,
@@ -144,10 +156,6 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
                     notifyLaunchFinished();
                     notifyLaunchFailed(message);
                 });
-    }
-
-    static VersionIsolationMode isolationMode(boolean fullVersionIsolation) {
-        return fullVersionIsolation ? VersionIsolationMode.FULL : VersionIsolationMode.NONE;
     }
 
     private GameLaunch launch(String version, Path gameDirectory, String username,
@@ -199,17 +207,6 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
                 }
                 notifyLaunchFinished();
             }
-        };
-    }
-
-    public static String exitMessageKey(GameExit exit) {
-        return switch (exit.type()) {
-            case NORMAL -> "log.gameProcess.exit.normal";
-            case USER_STOPPED -> "log.gameProcess.exit.userStopped";
-            case JVM_START_FAILED -> "log.gameProcess.exit.jvmStartFailed";
-            case GAME_CRASHED -> "log.gameProcess.exit.crashed";
-            case PERMISSION_DENIED -> "log.gameProcess.exit.permission";
-            case UNKNOWN -> "log.gameProcess.exit.unknown";
         };
     }
 
@@ -390,7 +387,13 @@ public AsyncTaskHandle<GameLaunch> startGame(String version, String username, St
         }
     }
 
-    /** 下载进度节流器，避免把每个 8KB 写入都刷进日志框。 */
+    public record GameExitNotice(GameExit exit, String instanceId, Path gameDirectory,
+                                 String message) {
+    }
+
+    /**
+     * 下载进度节流器，避免把每个 8KB 写入都刷进日志框。
+     */
     private final class ThrottledDownloadLogger implements DownloadListener {
         private String lastLabel;
         private int lastPercent = -1;

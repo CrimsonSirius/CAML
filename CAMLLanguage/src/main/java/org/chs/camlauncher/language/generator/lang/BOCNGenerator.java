@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** བོད་ཡིག་གི་བསྒྱུར་ཡིག ། */
+/**
+ * བོད་ཡིག་གི་བསྒྱུར་ཡིག །
+ */
 public final class BOCNGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

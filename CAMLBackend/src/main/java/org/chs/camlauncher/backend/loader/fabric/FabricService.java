@@ -13,13 +13,11 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
-/** Fabric Meta 与 Modrinth Fabric API 元数据客户端。 */
+/**
+ * Fabric Meta 与 Modrinth Fabric API 元数据客户端。
+ */
 public final class FabricService {
     private static final URI DEFAULT_META_BASE = URI.create("https://meta.fabricmc.net/");
     private static final URI DEFAULT_MODRINTH_BASE = URI.create("https://api.modrinth.com/");
@@ -38,6 +36,24 @@ public final class FabricService {
         this.gson = Objects.requireNonNull(gson, "gson");
         this.metaBase = ensureTrailingSlash(metaBase);
         this.modrinthBase = ensureTrailingSlash(modrinthBase);
+    }
+
+    private static URI ensureTrailingSlash(URI uri) {
+        String value = Objects.requireNonNull(uri, "uri").toString();
+        return URI.create(value.endsWith("/") ? value : value + "/");
+    }
+
+    private static String encodePath(String value) {
+        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -154,24 +170,6 @@ public final class FabricService {
                 Comparator.nullsLast(Comparator.reverseOrder())
         ));
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
-    }
-
-    private static URI ensureTrailingSlash(URI uri) {
-        String value = Objects.requireNonNull(uri, "uri").toString();
-        return URI.create(value.endsWith("/") ? value : value + "/");
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
-                .replace("+", "%20");
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 
     private record LoaderEntry(@SerializedName("loader") Loader loader) {

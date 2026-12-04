@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 
-/** 使用系统文件管理器打开目录，不依赖 JavaFX。 */
+/**
+ * 使用系统文件管理器打开目录，不依赖 JavaFX。
+ */
 public final class DirectoryOpener {
     private static final Logger LOGGER = LogManager.getLogger(DirectoryOpener.class);
 

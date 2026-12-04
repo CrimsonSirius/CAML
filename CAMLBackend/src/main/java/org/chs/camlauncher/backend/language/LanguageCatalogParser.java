@@ -9,7 +9,9 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 语言 JSON 到扁平键值表的解析器。 */
+/**
+ * 语言 JSON 到扁平键值表的解析器。
+ */
 final class LanguageCatalogParser {
     private LanguageCatalogParser() {
     }

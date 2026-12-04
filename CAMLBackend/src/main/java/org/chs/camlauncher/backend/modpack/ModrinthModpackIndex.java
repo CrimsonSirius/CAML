@@ -11,7 +11,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** Modrinth .mrpack 中的 modrinth.index.json。 */
+/**
+ * Modrinth .mrpack 中的 modrinth.index.json。
+ */
 public record ModrinthModpackIndex(
         String name,
         String versionId,
@@ -19,18 +21,6 @@ public record ModrinthModpackIndex(
         Map<String, String> dependencies,
         List<File> files
 ) {
-    public record File(
-            String path,
-            List<URI> downloads,
-            String sha1,
-            long size,
-            String clientEnvironment
-    ) {
-        public boolean clientUnsupported() {
-            return "unsupported".equalsIgnoreCase(clientEnvironment);
-        }
-    }
-
     public static ModrinthModpackIndex parse(String json) {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         Map<String, String> dependencies = new LinkedHashMap<>();
@@ -89,5 +79,17 @@ public record ModrinthModpackIndex(
         return object.has(key) && object.get(key).isJsonPrimitive()
                 ? object.get(key).getAsString()
                 : null;
+    }
+
+    public record File(
+            String path,
+            List<URI> downloads,
+            String sha1,
+            long size,
+            String clientEnvironment
+    ) {
+        public boolean clientUnsupported() {
+            return "unsupported".equalsIgnoreCase(clientEnvironment);
+        }
     }
 }

@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.settings;
 import java.nio.file.Path;
 import java.util.Objects;
 
-/** 一个使用过的游戏位置及其显示名称。 */
+/**
+ * 一个使用过的游戏位置及其显示名称。
+ */
 public record GameLocation(String displayName, Path path) {
     public GameLocation {
         Path normalizedPath = Objects.requireNonNull(path, "path")

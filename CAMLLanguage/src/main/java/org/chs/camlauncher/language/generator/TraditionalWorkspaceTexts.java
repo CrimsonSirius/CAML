@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.generator;
 
-/** 繁體中文的主頁工作區文案覆蓋。 */
+/**
+ * 繁體中文的主頁工作區文案覆蓋。
+ */
 public final class TraditionalWorkspaceTexts {
     private TraditionalWorkspaceTexts() {
     }

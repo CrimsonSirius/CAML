@@ -1,49 +1,35 @@
 package org.chs.camlauncher.front.view.content;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.animation.FadeTransition;
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Pane;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
-import org.chs.camlauncher.backend.mod.model.ModDependency;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModFile;
-import org.chs.camlauncher.backend.mod.model.ModLoader;
-import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
-import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
+import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
-import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Collectors;
 
-/** 单个 Mod 或光影包的详情、依赖和版本下载页面。 */
+/**
+ * 单个 Mod 或光影包的详情、依赖和版本下载页面。
+ */
 public final class ModDetailView extends VBox implements PageLifecycle {
     private final DownloadsController controller;
     private final LaunchSettings launchSettings;
@@ -67,7 +53,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     private List<ModFile> files = List.of();
 
     public ModDetailView(DownloadsController controller, LaunchSettings launchSettings,
-                  ModContentType type, ModProjectSummary summary) {
+                         ModContentType type, ModProjectSummary summary) {
         this.controller = controller;
         this.launchSettings = launchSettings;
         this.type = type;
@@ -131,6 +117,53 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
 
         loadProject();
+    }
+
+    /**
+     * Quilt 版本默认不参与“全部加载器”列表。
+     *
+     * <p>只有用户明确筛选 Quilt，或该 Mod 完全没有任何非 Quilt 版本时，才显示
+     * Quilt 分组。一个文件同时声明 Fabric + Quilt 时仍视为存在非 Quilt 版本。</p>
+     */
+    public static boolean shouldShowQuilt(String loaderFilter, List<ModFile> files) {
+        if (ModLoader.QUILT.apiName().equalsIgnoreCase(loaderFilter)) {
+            return true;
+        }
+        for (ModFile file : files) {
+            if (file.loaders().isEmpty()) {
+                return false;
+            }
+            for (String loader : file.loaders()) {
+                if (!ModLoader.QUILT.apiName().equalsIgnoreCase(loader)) {
+                    return false;
+                }
+            }
+        }
+        return true;
+    }
+
+    private static String dependencyText(List<ModDependency> dependencies) {
+        if (dependencies.isEmpty()) {
+            return UiText.tr("mods.detail.noDependencies");
+        }
+        return UiText.tr("mods.detail.dependencies") + " "
+                + dependencies.stream()
+                .map(dependency -> dependency.name() + " ("
+                        + ModViewSupport.dependencyType(dependency.type()) + ")")
+                .collect(Collectors.joining(", "));
+    }
+
+    private static String selectedValue(CamlComboBox<ModChoice<String>> box) {
+        return box.getValue() == null ? null : box.getValue().value();
+    }
+
+    private static String defaultInstanceName(ModProjectSummary summary) {
+        String name = summary.name() == null ? "modpack" : summary.name();
+        String cleaned = name
+                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
+                .trim()
+                .replaceAll("[. ]+$", "");
+        return cleaned.isBlank() ? "modpack" : cleaned;
     }
 
     private void updateLayout() {
@@ -294,29 +327,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             }
         }
         return groups;
-    }
-
-    /**
-     * Quilt 版本默认不参与“全部加载器”列表。
-     *
-     * <p>只有用户明确筛选 Quilt，或该 Mod 完全没有任何非 Quilt 版本时，才显示
-     * Quilt 分组。一个文件同时声明 Fabric + Quilt 时仍视为存在非 Quilt 版本。</p>
-     */
-    public static boolean shouldShowQuilt(String loaderFilter, List<ModFile> files) {
-        if (ModLoader.QUILT.apiName().equalsIgnoreCase(loaderFilter)) {
-            return true;
-        }
-        for (ModFile file : files) {
-            if (file.loaders().isEmpty()) {
-                return false;
-            }
-            for (String loader : file.loaders()) {
-                if (!ModLoader.QUILT.apiName().equalsIgnoreCase(loader)) {
-                    return false;
-                }
-            }
-        }
-        return true;
     }
 
     private VBox groupCard(String title, List<ModFile> groupFiles) {
@@ -518,21 +528,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         task.attach(running::cancel);
     }
 
-    private static String dependencyText(List<ModDependency> dependencies) {
-        if (dependencies.isEmpty()) {
-            return UiText.tr("mods.detail.noDependencies");
-        }
-        return UiText.tr("mods.detail.dependencies") + " "
-                + dependencies.stream()
-                .map(dependency -> dependency.name() + " ("
-                        + ModViewSupport.dependencyType(dependency.type()) + ")")
-                .collect(Collectors.joining(", "));
-    }
-
-    private static String selectedValue(CamlComboBox<ModChoice<String>> box) {
-        return box.getValue() == null ? null : box.getValue().value();
-    }
-
     private void showError(String message) {
         if (disposed) {
             return;
@@ -549,15 +544,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             case WORLD -> "maps";
         };
         return UiText.tr(prefix + "." + suffix, arguments);
-    }
-
-    private static String defaultInstanceName(ModProjectSummary summary) {
-        String name = summary.name() == null ? "modpack" : summary.name();
-        String cleaned = name
-                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
-                .trim()
-                .replaceAll("[. ]+$", "");
-        return cleaned.isBlank() ? "modpack" : cleaned;
     }
 
     private void setStatus(String text, boolean error) {

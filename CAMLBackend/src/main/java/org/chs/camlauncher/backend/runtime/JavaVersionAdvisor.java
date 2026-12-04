@@ -4,13 +4,7 @@ import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 /**
  * 根据游戏版本、版本 JSON 和加载器给出 Java 版本建议。
@@ -22,17 +16,6 @@ public final class JavaVersionAdvisor {
     private static final String LAUNCH_WRAPPER_MAIN = "net.minecraft.launchwrapper.Launch";
 
     private JavaVersionAdvisor() {
-    }
-
-    /** 推荐范围及建议来源；范围边界均只是建议。 */
-    public record Assessment(
-            int recommendedMajorVersion,
-            int minimumMajorVersion,
-            Integer maximumMajorVersion,
-            boolean forgeRecommendation,
-            boolean launchWrapperLimit,
-            boolean legacyLinuxLimit
-    ) {
     }
 
     public static Assessment assess(VersionInfo manifest) {
@@ -48,7 +31,9 @@ public final class JavaVersionAdvisor {
         );
     }
 
-    /** 安装前只有游戏版本和 loader 信息时使用。 */
+    /**
+     * 安装前只有游戏版本和 loader 信息时使用。
+     */
     public static Assessment assess(String gameVersion, boolean forgeLike) {
         return assess(
                 gameVersion,
@@ -279,5 +264,18 @@ public final class JavaVersionAdvisor {
             }
         }
         return parts;
+    }
+
+    /**
+     * 推荐范围及建议来源；范围边界均只是建议。
+     */
+    public record Assessment(
+            int recommendedMajorVersion,
+            int minimumMajorVersion,
+            Integer maximumMajorVersion,
+            boolean forgeRecommendation,
+            boolean launchWrapperLimit,
+            boolean legacyLinuxLimit
+    ) {
     }
 }

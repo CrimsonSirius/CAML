@@ -1,35 +1,19 @@
 package org.chs.camlauncher.front.controller;
 
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
-
 import javafx.application.Platform;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.api.BackendAccounts;
-import org.chs.camlauncher.backend.api.BackendDownloads;
-import org.chs.camlauncher.backend.api.BackendInstances;
-import org.chs.camlauncher.backend.api.BackendJava;
-import org.chs.camlauncher.backend.api.BackendLaunch;
-import org.chs.camlauncher.backend.api.BackendSettings;
-import org.chs.camlauncher.backend.api.CAMLBackend;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
+import org.chs.camlauncher.backend.api.*;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.function.Consumer;
 
 /**
@@ -90,6 +74,70 @@ final class ControllerContext {
         this.backend = Objects.requireNonNull(backend, "backend");
     }
 
+    private static <T> void notifyError(AsyncTaskHandle<T> task, Throwable root,
+                                        Consumer<String> onError) {
+        if (onError == null || root instanceof CancellationException) {
+            return;
+        }
+        String message = userMessage(root);
+        Platform.runLater(() -> {
+            if (!task.isCancelled()) {
+                onError.accept(message);
+            }
+        });
+    }
+
+    private static <T> void execute(IoSupplier<T> supplier, CompletableFuture<T> completion) {
+        try {
+            completion.complete(supplier.get());
+        } catch (IOException | InterruptedException e) {
+            if (e instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+            }
+            completion.completeExceptionally(e);
+        } catch (RuntimeException | Error e) {
+            completion.completeExceptionally(e);
+        }
+    }
+
+    private static <T> AsyncTaskHandle<T> cancelledTask() {
+        CompletableFuture<T> completion = new CompletableFuture<>();
+        completion.cancel(false);
+        return new AsyncTaskHandle<>(completion, completion);
+    }
+
+    private static Throwable unwrap(Throwable cause) {
+        Throwable current = cause;
+        while ((current instanceof CompletionException
+                || current instanceof java.util.concurrent.ExecutionException)
+                && current.getCause() != null) {
+            current = current.getCause();
+        }
+        return current;
+    }
+
+    private static String userMessage(Throwable cause) {
+        BackendError error = backendError(cause);
+        return error == null
+                ? UiText.tr("error.unknown")
+                : UiText.tr(error.code(), error.args().toArray());
+    }
+
+    private static BackendError backendError(Throwable cause) {
+        Throwable current = cause;
+        while (current != null) {
+            if (current instanceof BackendErrorCarrier carrier) {
+                return carrier.error();
+            }
+            Throwable next = current.getCause();
+            if (next == current) {
+                break;
+            }
+            current = next;
+        }
+        return null;
+    }
+
     CAMLBackend backend() {
         return backend;
     }
@@ -135,32 +183,34 @@ final class ControllerContext {
     }
 
     <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
-                                 Consumer<T> onSuccess, Consumer<String> onError) {
+                                       Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, downloadExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
     <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
-                              Consumer<T> onSuccess, Consumer<String> onError) {
+                                    Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, checkExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
     <T> AsyncTaskHandle<T> runMetadata(String operation, IoSupplier<T> supplier,
-                                 Consumer<T> onSuccess, Consumer<String> onError) {
+                                       Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, metadataExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
     <T> AsyncTaskHandle<T> runIcon(String operation, IoSupplier<T> supplier,
-                             Consumer<T> onSuccess, Consumer<String> onError) {
+                                   Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, iconExecutor, supplier, onSuccess, onError,
                 false, FailureMode.LOG_WARN);
     }
 
-    /** 图标重试使用独立线程池，不占用正常图标下载的 8 个并发槽。 */
+    /**
+     * 图标重试使用独立线程池，不占用正常图标下载的 8 个并发槽。
+     */
     <T> AsyncTaskHandle<T> runIconRetry(String operation, long delayMillis, IoSupplier<T> supplier,
-                                  Consumer<T> onSuccess, Consumer<String> onError) {
+                                        Consumer<T> onSuccess, Consumer<String> onError) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
         ScheduledFuture<?> running;
@@ -178,27 +228,27 @@ final class ControllerContext {
     }
 
     <T> AsyncTaskHandle<T> runJava(String operation, IoSupplier<T> supplier,
-                             Consumer<T> onSuccess, Consumer<String> onError) {
+                                   Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, javaExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
     <T> AsyncTaskHandle<T> runSettings(String operation, IoSupplier<T> supplier,
-                                 Consumer<T> onSuccess, Consumer<String> onError) {
+                                       Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, settingsExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
     <T> AsyncTaskHandle<T> runLaunch(String operation, IoSupplier<T> supplier,
-                               Consumer<T> onSuccess, Consumer<String> onError) {
+                                     Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, launchExecutor, supplier, onSuccess, onError,
                 true, FailureMode.REPORT);
     }
 
     private <T> AsyncTaskHandle<T> submit(String operation, ExecutorService executor,
-                                    IoSupplier<T> supplier, Consumer<T> onSuccess,
-                                    Consumer<String> onError, boolean fatal,
-                                    FailureMode failureMode) {
+                                          IoSupplier<T> supplier, Consumer<T> onSuccess,
+                                          Consumer<String> onError, boolean fatal,
+                                          FailureMode failureMode) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
         Future<?> running;
@@ -213,9 +263,9 @@ final class ControllerContext {
     }
 
     private <T> AsyncTaskHandle<T> newTask(String operation, CompletableFuture<T> completion,
-                                     Future<?> running, Consumer<T> onSuccess,
-                                     Consumer<String> onError, boolean fatal,
-                                     FailureMode failureMode) {
+                                           Future<?> running, Consumer<T> onSuccess,
+                                           Consumer<String> onError, boolean fatal,
+                                           FailureMode failureMode) {
         AsyncTaskHandle<T> task = new AsyncTaskHandle<>(completion, running);
         completion.whenComplete((value, failure) -> {
             if (task.isCancelled()) {
@@ -242,10 +292,10 @@ final class ControllerContext {
                 Consumer<String> guardedError = onError == null
                         ? null
                         : message -> {
-                            if (!task.isCancelled()) {
-                                onError.accept(message);
-                            }
-                        };
+                    if (!task.isCancelled()) {
+                        onError.accept(message);
+                    }
+                };
                 reportError(operation, failure, fatal, guardedError);
             }
             case LOG_WARN -> {
@@ -263,38 +313,6 @@ final class ControllerContext {
                 notifyError(task, root, onError);
             }
         }
-    }
-
-    private static <T> void notifyError(AsyncTaskHandle<T> task, Throwable root,
-                                        Consumer<String> onError) {
-        if (onError == null || root instanceof CancellationException) {
-            return;
-        }
-        String message = userMessage(root);
-        Platform.runLater(() -> {
-            if (!task.isCancelled()) {
-                onError.accept(message);
-            }
-        });
-    }
-
-    private static <T> void execute(IoSupplier<T> supplier, CompletableFuture<T> completion) {
-        try {
-            completion.complete(supplier.get());
-        } catch (IOException | InterruptedException e) {
-            if (e instanceof InterruptedException) {
-                Thread.currentThread().interrupt();
-            }
-            completion.completeExceptionally(e);
-        } catch (RuntimeException | Error e) {
-            completion.completeExceptionally(e);
-        }
-    }
-
-    private static <T> AsyncTaskHandle<T> cancelledTask() {
-        CompletableFuture<T> completion = new CompletableFuture<>();
-        completion.cancel(false);
-        return new AsyncTaskHandle<>(completion, completion);
     }
 
     void executeSettings(String operation, IoAction task) {
@@ -319,15 +337,17 @@ final class ControllerContext {
         }
     }
 
-    /** 目录扫描统一走后端，结果始终在 JavaFX 线程回调。 */
+    /**
+     * 目录扫描统一走后端，结果始终在 JavaFX 线程回调。
+     */
     AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
-                                                      Consumer<GameDirectoryInfo> callback) {
+                                                            Consumer<GameDirectoryInfo> callback) {
         return inspectGameDirectory(directory, callback, null);
     }
 
     AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
-                                                      Consumer<GameDirectoryInfo> callback,
-                                                      Consumer<String> onError) {
+                                                            Consumer<GameDirectoryInfo> callback,
+                                                            Consumer<String> onError) {
         if (directory == null) {
             return null;
         }
@@ -337,7 +357,7 @@ final class ControllerContext {
     }
 
     AsyncTaskHandle<Boolean> checkDirectory(Path directory, Consumer<Boolean> callback,
-                                      Consumer<String> onError) {
+                                            Consumer<String> onError) {
         if (directory == null) {
             return null;
         }
@@ -345,7 +365,9 @@ final class ControllerContext {
                 () -> settings().directoryExists(directory), callback, onError);
     }
 
-    /** 统一错误动作：记录日志、写入 UI 日志，并把可读消息切回 JavaFX 线程。 */
+    /**
+     * 统一错误动作：记录日志、写入 UI 日志，并把可读消息切回 JavaFX 线程。
+     */
     void reportError(String operation, Throwable cause, Consumer<String> onError) {
         reportError(operation, cause, false, onError);
     }
@@ -364,38 +386,6 @@ final class ControllerContext {
         if (onError != null) {
             Platform.runLater(() -> onError.accept(message));
         }
-    }
-
-    private static Throwable unwrap(Throwable cause) {
-        Throwable current = cause;
-        while ((current instanceof CompletionException
-                || current instanceof java.util.concurrent.ExecutionException)
-                && current.getCause() != null) {
-            current = current.getCause();
-        }
-        return current;
-    }
-
-    private static String userMessage(Throwable cause) {
-        BackendError error = backendError(cause);
-        return error == null
-                ? UiText.tr("error.unknown")
-                : UiText.tr(error.code(), error.args().toArray());
-    }
-
-    private static BackendError backendError(Throwable cause) {
-        Throwable current = cause;
-        while (current != null) {
-            if (current instanceof BackendErrorCarrier carrier) {
-                return carrier.error();
-            }
-            Throwable next = current.getCause();
-            if (next == current) {
-                break;
-            }
-            current = next;
-        }
-        return null;
     }
 
     void shutdown() {
@@ -417,6 +407,12 @@ final class ControllerContext {
         }
     }
 
+    private enum FailureMode {
+        REPORT,
+        LOG_WARN,
+        LOG_DEBUG
+    }
+
     @FunctionalInterface
     interface IoSupplier<T> {
         T get() throws IOException, InterruptedException;
@@ -425,11 +421,5 @@ final class ControllerContext {
     @FunctionalInterface
     interface IoAction {
         void run() throws IOException;
-    }
-
-    private enum FailureMode {
-        REPORT,
-        LOG_WARN,
-        LOG_DEBUG
     }
 }

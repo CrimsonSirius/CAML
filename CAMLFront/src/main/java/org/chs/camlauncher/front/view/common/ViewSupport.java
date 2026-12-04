@@ -11,7 +11,9 @@ import org.chs.camlauncher.front.UiScale;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
 
-/** 跨页面复用的轻量布局工具。 */
+/**
+ * 跨页面复用的轻量布局工具。
+ */
 public final class ViewSupport {
     private ViewSupport() {
     }

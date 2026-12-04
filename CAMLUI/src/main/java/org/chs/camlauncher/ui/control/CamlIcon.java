@@ -4,50 +4,18 @@ import javafx.beans.value.ChangeListener;
 import javafx.beans.value.WeakChangeListener;
 import javafx.scene.Group;
 import javafx.scene.layout.StackPane;
-import javafx.scene.shape.Arc;
-import javafx.scene.shape.ArcType;
-import javafx.scene.shape.Circle;
-import javafx.scene.shape.Line;
-import javafx.scene.shape.Polygon;
-import javafx.scene.shape.Polyline;
-import javafx.scene.shape.Rectangle;
-import javafx.scene.shape.Shape;
+import javafx.scene.shape.*;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
-/** CAML 内置矢量图标；使用 JavaFX 几何图元，不依赖第三方图标库。 */
+/**
+ * CAML 内置矢量图标；使用 JavaFX 几何图元，不依赖第三方图标库。
+ */
 public final class CamlIcon extends StackPane {
-    public enum Glyph {
-        HOME,
-        DOWNLOAD,
-        TASKS,
-        SETTINGS,
-        ACCOUNT,
-        JAVA,
-        PLAY,
-        FOLDER,
-        GRID,
-        INFO,
-        APPEARANCE,
-        CHECK,
-        WARNING,
-        MORE,
-        SEARCH,
-        COPY,
-        CHEVRON_DOWN,
-        CHEVRON_UP,
-        MINIMIZE,
-        MAXIMIZE,
-        RESTORE,
-        CLOSE,
-        BACK
-    }
-
     private static final double DESIGN_SIZE = 24;
     private final double designSize;
     private final Group shapeGroup;
     private final ChangeListener<Number> metricsListener;
     private final WeakChangeListener<Number> weakMetricsListener;
-
     public CamlIcon(Glyph glyph) {
         this(glyph, 18);
     }
@@ -73,16 +41,6 @@ public final class CamlIcon extends StackPane {
         weakMetricsListener = new WeakChangeListener<>(metricsListener);
         CamlMetrics.scaleProperty().addListener(weakMetricsListener);
         applyMetrics();
-    }
-
-    private void applyMetrics() {
-        double actualSize = CamlMetrics.size(designSize);
-        setMinSize(actualSize, actualSize);
-        setPrefSize(actualSize, actualSize);
-        setMaxSize(actualSize, actualSize);
-        double scale = actualSize / DESIGN_SIZE;
-        shapeGroup.setScaleX(scale);
-        shapeGroup.setScaleY(scale);
     }
 
     private static Shape[] createShapes(Glyph glyph) {
@@ -201,5 +159,41 @@ public final class CamlIcon extends StackPane {
         Arc arc = new Arc(12, 22, 8, 7, 180, 180);
         arc.setType(ArcType.CHORD);
         return arc;
+    }
+
+    private void applyMetrics() {
+        double actualSize = CamlMetrics.size(designSize);
+        setMinSize(actualSize, actualSize);
+        setPrefSize(actualSize, actualSize);
+        setMaxSize(actualSize, actualSize);
+        double scale = actualSize / DESIGN_SIZE;
+        shapeGroup.setScaleX(scale);
+        shapeGroup.setScaleY(scale);
+    }
+
+    public enum Glyph {
+        HOME,
+        DOWNLOAD,
+        TASKS,
+        SETTINGS,
+        ACCOUNT,
+        JAVA,
+        PLAY,
+        FOLDER,
+        GRID,
+        INFO,
+        APPEARANCE,
+        CHECK,
+        WARNING,
+        MORE,
+        SEARCH,
+        COPY,
+        CHEVRON_DOWN,
+        CHEVRON_UP,
+        MINIMIZE,
+        MAXIMIZE,
+        RESTORE,
+        CLOSE,
+        BACK
     }
 }

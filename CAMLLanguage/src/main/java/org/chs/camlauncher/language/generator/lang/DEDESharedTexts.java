@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Deutsche gemeinsame Texte für Konten, Einstellungen und Aufgaben. */
+/**
+ * Deutsche gemeinsame Texte für Konten, Einstellungen und Aufgaben.
+ */
 final class DEDESharedTexts {
     private DEDESharedTexts() {
     }

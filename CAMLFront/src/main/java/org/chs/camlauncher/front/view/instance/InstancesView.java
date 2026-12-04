@@ -1,23 +1,12 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.BackNavigable;
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.SidebarPage;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-import org.chs.camlauncher.front.view.content.ModDownloadLayout;
-
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.stage.DirectoryChooser;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.UiScale;
@@ -25,22 +14,18 @@ import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.control.CamlPageHost;
-import org.chs.camlauncher.ui.control.CamlSideNav;
-import org.chs.camlauncher.ui.control.CamlSideNavItem;
-import org.chs.camlauncher.ui.control.CamlTextField;
+import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.ui.control.*;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.function.Consumer;
 
-/** 实例页：左侧游戏位置侧栏，右侧实例列表和空白详情页。 */
+/**
+ * 实例页：左侧游戏位置侧栏，右侧实例列表和空白详情页。
+ */
 public final class InstancesView extends StackPane
         implements SidebarPage, PageLifecycle, BackNavigable {
     private final SettingsController controller;
@@ -66,9 +51,9 @@ public final class InstancesView extends StackPane
     private boolean disposed;
 
     public InstancesView(SettingsController controller, HomeController homeController,
-                  AccountController accountController, LaunchSettings launchSettings,
-                  List<GameLocation> initialLocations,
-                  Consumer<Node> showOverlay, Runnable hideOverlay) {
+                         AccountController accountController, LaunchSettings launchSettings,
+                         List<GameLocation> initialLocations,
+                         Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.homeController = Objects.requireNonNull(homeController, "homeController");
         this.accountController = Objects.requireNonNull(accountController, "accountController");
@@ -101,6 +86,23 @@ public final class InstancesView extends StackPane
 
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
         launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
+    }
+
+    private static void showHint(Label hint, String text, boolean error) {
+        hint.setText(text);
+        hint.getStyleClass().removeAll("field-hint", "field-hint-error");
+        hint.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+        hint.setVisible(true);
+        hint.setManaged(true);
+    }
+
+    private static void hideHint(Label hint) {
+        hint.setVisible(false);
+        hint.setManaged(false);
+    }
+
+    private static Path normalized(Path path) {
+        return path == null ? null : path.toAbsolutePath().normalize();
     }
 
     @Override
@@ -361,19 +363,6 @@ public final class InstancesView extends StackPane
         Platform.runLater(displayName::requestFocus);
     }
 
-    private static void showHint(Label hint, String text, boolean error) {
-        hint.setText(text);
-        hint.getStyleClass().removeAll("field-hint", "field-hint-error");
-        hint.getStyleClass().add(error ? "field-hint-error" : "field-hint");
-        hint.setVisible(true);
-        hint.setManaged(true);
-    }
-
-    private static void hideHint(Label hint) {
-        hint.setVisible(false);
-        hint.setManaged(false);
-    }
-
     private List<GameLocation> effectiveLocations(List<GameLocation> locations) {
         Map<Path, GameLocation> merged = new LinkedHashMap<>();
         if (locations != null) {
@@ -393,10 +382,6 @@ public final class InstancesView extends StackPane
                     new GameLocation(null, fallback));
         }
         return List.copyOf(merged.values());
-    }
-
-    private static Path normalized(Path path) {
-        return path == null ? null : path.toAbsolutePath().normalize();
     }
 
     private void updateSidebarWidth() {

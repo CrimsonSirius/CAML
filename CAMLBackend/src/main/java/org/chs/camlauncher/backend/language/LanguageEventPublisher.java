@@ -9,7 +9,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 
-/** 语言事件监听器注册与安全分发。 */
+/**
+ * 语言事件监听器注册与安全分发。
+ */
 final class LanguageEventPublisher {
     private static final Logger LOGGER = LogManager.getLogger(LanguageEventPublisher.class);
     private final List<LanguageEventListener> listeners = new CopyOnWriteArrayList<>();

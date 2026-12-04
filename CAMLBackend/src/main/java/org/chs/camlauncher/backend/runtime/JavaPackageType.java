@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.runtime;
 
-/** Java 下载包类型。 */
+/**
+ * Java 下载包类型。
+ */
 public enum JavaPackageType {
     JDK("jdk", "JDK"),
     JRE("jre", "JRE");
@@ -13,15 +15,15 @@ public enum JavaPackageType {
         this.displayName = displayName;
     }
 
+    public static JavaPackageType fromApi(String value) {
+        return "jre".equalsIgnoreCase(value) ? JRE : JDK;
+    }
+
     public String apiValue() {
         return apiValue;
     }
 
     public String displayName() {
         return displayName;
-    }
-
-    public static JavaPackageType fromApi(String value) {
-        return "jre".equalsIgnoreCase(value) ? JRE : JDK;
     }
 }

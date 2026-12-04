@@ -1,47 +1,30 @@
 package org.chs.camlauncher.backend.settings;
 
-import com.google.gson.Gson;
-import com.google.gson.JsonArray;
-import com.google.gson.JsonElement;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
+import com.google.gson.*;
 import com.google.gson.reflect.TypeToken;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.charset.StandardCharsets;
 import java.lang.reflect.Type;
-import java.util.ArrayList;
-import java.util.Base64;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
-import java.util.Properties;
-import java.util.Set;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.util.*;
 import java.util.function.Consumer;
 
-/** 启动器设置持久化：游戏位置、内存、隔离、下载、Java 和语言选择。 */
+/**
+ * 启动器设置持久化：游戏位置、内存、隔离、下载、Java 和语言选择。
+ */
 public final class SettingsService {
-    private static final Logger LOGGER = LogManager.getLogger(SettingsService.class);
     public static final int DEFAULT_MAX_MEMORY_MB = 4096;
     public static final int MIN_MAX_MEMORY_MB = 512;
     public static final String DEFAULT_JVM_ARGUMENTS = "";
@@ -59,6 +42,7 @@ public final class SettingsService {
     public static final int MAX_ARCHIVE_MAX_ENTRIES = 1_000_000;
     public static final long MIN_ARCHIVE_SIZE_MIB = 1;
     public static final long MAX_ARCHIVE_SIZE_MIB = 1_048_576;
+    private static final Logger LOGGER = LogManager.getLogger(SettingsService.class);
     private static final String MAX_MEMORY_KEY = "maxMemoryMb";
     private static final String JVM_ARGUMENTS_KEY = "jvmArguments";
     private static final String GAME_DIRECTORY_KEY = "gameDirectory";
@@ -92,9 +76,11 @@ public final class SettingsService {
     private static final String AUTHLIB_INJECTOR_KEY = "authlibInjectorPath";
     private static final Gson GSON = new Gson();
     private static final Type DISABLED_MODS_TYPE =
-            new TypeToken<Map<String, List<String>>>() { }.getType();
+            new TypeToken<Map<String, List<String>>>() {
+            }.getType();
     private static final Type INSTANCE_ACCOUNTS_TYPE =
-            new TypeToken<Map<String, String>>() { }.getType();
+            new TypeToken<Map<String, String>>() {
+            }.getType();
 
     private final Path settingsFile;
     private final Object writeLock = new Object();
@@ -102,6 +88,202 @@ public final class SettingsService {
     public SettingsService(Path dataDirectory) {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.settingsFile = dataDirectory.resolve("settings.properties");
+    }
+
+    private static void updateModState(Properties properties, Path gameDirectory,
+                                       String instanceId, String oldFileName,
+                                       String newFileName, boolean disabled) {
+        Map<String, List<String>> states = parseDisabledMods(
+                properties.getProperty(DISABLED_MODS_KEY));
+        String key = modStateKey(gameDirectory, instanceId);
+        LinkedHashSet<String> files = new LinkedHashSet<>(
+                states.getOrDefault(key, List.of()));
+        if (oldFileName != null) {
+            files.remove(oldFileName);
+        }
+        if (disabled) {
+            files.add(newFileName);
+        } else {
+            files.remove(newFileName);
+        }
+        if (files.isEmpty()) {
+            states.remove(key);
+        } else {
+            states.put(key, List.copyOf(files));
+        }
+        if (states.isEmpty()) {
+            properties.remove(DISABLED_MODS_KEY);
+        } else {
+            properties.setProperty(DISABLED_MODS_KEY, GSON.toJson(states));
+        }
+    }
+
+    /**
+     * 键：{@code Base64Url(绝对路径 + "\n" + 实例名)}；解析失败返回 {@code null}。
+     */
+    private static InstanceAccountBinding decodeBinding(String key, String accountId) {
+        if (key == null || key.isBlank() || accountId == null || accountId.isBlank()) {
+            return null;
+        }
+        try {
+            String decoded = new String(Base64.getUrlDecoder().decode(key), StandardCharsets.UTF_8);
+            int separator = decoded.lastIndexOf('\n');
+            if (separator <= 0 || separator == decoded.length() - 1) {
+                return null;
+            }
+            Path directory;
+            try {
+                directory = Path.of(decoded.substring(0, separator)).toAbsolutePath().normalize();
+            } catch (InvalidPathException e) {
+                return null;
+            }
+            return new InstanceAccountBinding(directory, decoded.substring(separator + 1), accountId);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    private static Map<String, String> parseInstanceAccounts(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, String> parsed = GSON.fromJson(raw, INSTANCE_ACCOUNTS_TYPE);
+            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
+        } catch (RuntimeException ignored) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private static Map<String, List<String>> parseDisabledMods(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return new LinkedHashMap<>();
+        }
+        try {
+            Map<String, List<String>> parsed = GSON.fromJson(raw, DISABLED_MODS_TYPE);
+            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
+        } catch (RuntimeException ignored) {
+            return new LinkedHashMap<>();
+        }
+    }
+
+    private static String modStateKey(Path gameDirectory, String instanceId) {
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(instanceId, "instanceId");
+        String value = gameDirectory.toAbsolutePath().normalize() + "\n" + instanceId;
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(
+                value.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static List<GameLocation> readGameLocations(Properties properties) {
+        String raw = properties.getProperty(GAME_LOCATIONS_KEY);
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(raw);
+            if (!parsed.isJsonArray()) {
+                return List.of();
+            }
+            List<GameLocation> result = new ArrayList<>();
+            for (JsonElement element : parsed.getAsJsonArray()) {
+                if (!element.isJsonObject()) {
+                    continue;
+                }
+                JsonObject entry = element.getAsJsonObject();
+                String path = jsonString(entry, "path");
+                if (path == null || path.isBlank()) {
+                    continue;
+                }
+                String displayName = jsonString(entry, "displayName");
+                if (displayName == null || displayName.isBlank()) {
+                    // 兼容早期只保存 name 的历史数据。
+                    displayName = jsonString(entry, "name");
+                }
+                try {
+                    result.add(new GameLocation(
+                            displayName, Path.of(path).toAbsolutePath().normalize()));
+                } catch (InvalidPathException ignored) {
+                    // 跳过损坏的历史路径，保留其它游戏位置。
+                }
+            }
+            return List.copyOf(result);
+        } catch (RuntimeException e) {
+            LOGGER.warn("无法解析游戏位置列表，将使用当前目录和默认目录", e);
+            return List.of();
+        }
+    }
+
+    private static void writeGameLocations(Properties properties, List<GameLocation> locations) {
+        if (locations == null || locations.isEmpty()) {
+            properties.remove(GAME_LOCATIONS_KEY);
+            return;
+        }
+        JsonArray stored = new JsonArray();
+        for (GameLocation location : locations) {
+            JsonObject entry = new JsonObject();
+            entry.addProperty("displayName", location.displayName());
+            entry.addProperty("path", location.path().toString());
+            stored.add(entry);
+        }
+        properties.setProperty(GAME_LOCATIONS_KEY, GSON.toJson(stored));
+    }
+
+    private static boolean sameLocations(List<GameLocation> left, List<GameLocation> right) {
+        if (left.size() != right.size()) {
+            return false;
+        }
+        for (int index = 0; index < left.size(); index++) {
+            GameLocation first = left.get(index);
+            GameLocation second = right.get(index);
+            if (!first.path().equals(second.path())
+                    || !first.displayName().equals(second.displayName())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static String jsonString(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
+    }
+
+    private static Optional<Path> parsePath(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.of(Path.of(raw.trim()).toAbsolutePath().normalize());
+        } catch (InvalidPathException ignored) {
+            return Optional.empty();
+        }
+    }
+
+    private static int parseArchiveEntries(String raw) {
+        if (raw == null) {
+            return DEFAULT_ARCHIVE_MAX_ENTRIES;
+        }
+        try {
+            int value = Integer.parseInt(raw.trim());
+            return value >= MIN_ARCHIVE_MAX_ENTRIES && value <= MAX_ARCHIVE_MAX_ENTRIES
+                    ? value : DEFAULT_ARCHIVE_MAX_ENTRIES;
+        } catch (NumberFormatException ignored) {
+            return DEFAULT_ARCHIVE_MAX_ENTRIES;
+        }
+    }
+
+    private static long parseArchiveSize(String raw, long defaultValue) {
+        if (raw == null) {
+            return defaultValue;
+        }
+        try {
+            long value = Long.parseLong(raw.trim());
+            return value >= MIN_ARCHIVE_SIZE_MIB && value <= MAX_ARCHIVE_SIZE_MIB
+                    ? value : defaultValue;
+        } catch (NumberFormatException ignored) {
+            return defaultValue;
+        }
     }
 
     public int maxMemoryMb() throws IOException {
@@ -166,7 +348,9 @@ public final class SettingsService {
         });
     }
 
-    /** 添加游戏位置、保存展示名称并立即切换为当前目录。 */
+    /**
+     * 添加游戏位置、保存展示名称并立即切换为当前目录。
+     */
     public GameLocation addGameLocation(Path directory, String displayName) throws IOException {
         Objects.requireNonNull(directory, "directory");
         Path normalized = directory.toAbsolutePath().normalize();
@@ -187,7 +371,9 @@ public final class SettingsService {
         return added;
     }
 
-    /** 返回至少包含默认目录的游戏位置列表，并补齐当前目录到历史中。 */
+    /**
+     * 返回至少包含默认目录的游戏位置列表，并补齐当前目录到历史中。
+     */
     public List<GameLocation> gameLocations(Path defaultDirectory, String defaultDisplayName)
             throws IOException {
         Objects.requireNonNull(defaultDirectory, "defaultDirectory");
@@ -240,7 +426,9 @@ public final class SettingsService {
         return result;
     }
 
-    /** 设置游戏位置的显示名称；路径尚不存在时同时加入历史。 */
+    /**
+     * 设置游戏位置的显示名称；路径尚不存在时同时加入历史。
+     */
     public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {
         Objects.requireNonNull(directory, "directory");
         Path normalized = directory.toAbsolutePath().normalize();
@@ -489,6 +677,8 @@ public final class SettingsService {
         });
     }
 
+    // ------------------------------------------------------------------ 账号
+
     public LanguageSelectionMode languageSelectionMode() throws IOException {
         String value = load().getProperty(LANGUAGE_MODE_KEY);
         return value != null && "manual".equalsIgnoreCase(value.trim())
@@ -561,7 +751,9 @@ public final class SettingsService {
                 AUTO_GAME_LANGUAGE_KEY, Boolean.toString(enabled)));
     }
 
-    /** 读取某个实例在 CAML 配置中的禁用 Mod 文件名。 */
+    /**
+     * 读取某个实例在 CAML 配置中的禁用 Mod 文件名。
+     */
     public Set<String> disabledMods(Path gameDirectory, String instanceId) throws IOException {
         Map<String, List<String>> states = parseDisabledMods(
                 load().getProperty(DISABLED_MODS_KEY));
@@ -569,7 +761,9 @@ public final class SettingsService {
         return Set.copyOf(new LinkedHashSet<>(files.stream().filter(Objects::nonNull).toList()));
     }
 
-    /** 更新某个实例的 Mod 禁用状态；文件名按未带 .disabled 的 jar 名保存。 */
+    /**
+     * 更新某个实例的 Mod 禁用状态；文件名按未带 .disabled 的 jar 名保存。
+     */
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                                boolean disabled) throws IOException {
         Objects.requireNonNull(fileName, "fileName");
@@ -577,7 +771,9 @@ public final class SettingsService {
                 properties, gameDirectory, instanceId, null, fileName, disabled));
     }
 
-    /** 在一次设置写入中移除旧 Mod 名并写入新 Mod 名及其禁用状态。 */
+    /**
+     * 在一次设置写入中移除旧 Mod 名并写入新 Mod 名及其禁用状态。
+     */
     public void replaceModState(Path gameDirectory, String instanceId,
                                 String oldFileName, String newFileName, boolean disabled)
             throws IOException {
@@ -587,37 +783,9 @@ public final class SettingsService {
                 properties, gameDirectory, instanceId, oldFileName, newFileName, disabled));
     }
 
-    private static void updateModState(Properties properties, Path gameDirectory,
-                                       String instanceId, String oldFileName,
-                                       String newFileName, boolean disabled) {
-        Map<String, List<String>> states = parseDisabledMods(
-                properties.getProperty(DISABLED_MODS_KEY));
-        String key = modStateKey(gameDirectory, instanceId);
-        LinkedHashSet<String> files = new LinkedHashSet<>(
-                states.getOrDefault(key, List.of()));
-        if (oldFileName != null) {
-            files.remove(oldFileName);
-        }
-        if (disabled) {
-            files.add(newFileName);
-        } else {
-            files.remove(newFileName);
-        }
-        if (files.isEmpty()) {
-            states.remove(key);
-        } else {
-            states.put(key, List.copyOf(files));
-        }
-        if (states.isEmpty()) {
-            properties.remove(DISABLED_MODS_KEY);
-        } else {
-            properties.setProperty(DISABLED_MODS_KEY, GSON.toJson(states));
-        }
-    }
-
-    // ------------------------------------------------------------------ 账号
-
-    /** 全局默认账号；没有设置时返回空。 */
+    /**
+     * 全局默认账号；没有设置时返回空。
+     */
     public Optional<String> defaultAccountId() throws IOException {
         String raw = load().getProperty(DEFAULT_ACCOUNT_KEY);
         return raw == null || raw.isBlank() ? Optional.empty() : Optional.of(raw.trim());
@@ -633,7 +801,9 @@ public final class SettingsService {
         });
     }
 
-    /** 某个实例指定的账号；没有单独设置时返回空，由调用方回退到全局默认账号。 */
+    /**
+     * 某个实例指定的账号；没有单独设置时返回空，由调用方回退到全局默认账号。
+     */
     public Optional<String> instanceAccountId(Path gameDirectory, String instanceId)
             throws IOException {
         Map<String, String> states = parseInstanceAccounts(
@@ -642,7 +812,9 @@ public final class SettingsService {
         return value == null || value.isBlank() ? Optional.empty() : Optional.of(value);
     }
 
-    /** 设置实例账号；{@code accountId} 为空表示清除该实例的单独设置。 */
+    /**
+     * 设置实例账号；{@code accountId} 为空表示清除该实例的单独设置。
+     */
     public void setInstanceAccountId(Path gameDirectory, String instanceId, String accountId)
             throws IOException {
         update(properties -> {
@@ -662,7 +834,9 @@ public final class SettingsService {
         });
     }
 
-    /** 删除账号时清理所有指向它的实例绑定。 */
+    /**
+     * 删除账号时清理所有指向它的实例绑定。
+     */
     public void clearInstanceAccount(String accountId) throws IOException {
         if (accountId == null || accountId.isBlank()) {
             return;
@@ -703,7 +877,7 @@ public final class SettingsService {
      * @return 实际迁移的绑定数量
      */
     public int moveInstanceAccountBindings(Path fromDirectory, Path toDirectory,
-                                          List<String> instances) throws IOException {
+                                           List<String> instances) throws IOException {
         if (fromDirectory == null || toDirectory == null
                 || instances == null || instances.isEmpty()) {
             return 0;
@@ -735,30 +909,9 @@ public final class SettingsService {
         return moved[0];
     }
 
-    /** 键：{@code Base64Url(绝对路径 + "\n" + 实例名)}；解析失败返回 {@code null}。 */
-    private static InstanceAccountBinding decodeBinding(String key, String accountId) {
-        if (key == null || key.isBlank() || accountId == null || accountId.isBlank()) {
-            return null;
-        }
-        try {
-            String decoded = new String(Base64.getUrlDecoder().decode(key), StandardCharsets.UTF_8);
-            int separator = decoded.lastIndexOf('\n');
-            if (separator <= 0 || separator == decoded.length() - 1) {
-                return null;
-            }
-            Path directory;
-            try {
-                directory = Path.of(decoded.substring(0, separator)).toAbsolutePath().normalize();
-            } catch (InvalidPathException e) {
-                return null;
-            }
-            return new InstanceAccountBinding(directory, decoded.substring(separator + 1), accountId);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    /** 稳定的 clientToken：第一次使用时生成并持久化，用于 refresh 校验。 */
+    /**
+     * 稳定的 clientToken：第一次使用时生成并持久化，用于 refresh 校验。
+     */
     public String clientToken() throws IOException {
         String existing = load().getProperty(CLIENT_TOKEN_KEY);
         if (existing != null && !existing.isBlank()) {
@@ -769,7 +922,9 @@ public final class SettingsService {
         return created;
     }
 
-    /** 用户自定义的 authlib-injector jar；为空表示使用内置固定版本。 */
+    /**
+     * 用户自定义的 authlib-injector jar；为空表示使用内置固定版本。
+     */
     public Optional<Path> authlibInjectorPath() throws IOException {
         return parsePath(load().getProperty(AUTHLIB_INJECTOR_KEY));
     }
@@ -783,116 +938,6 @@ public final class SettingsService {
                         jar.toAbsolutePath().normalize().toString());
             }
         });
-    }
-
-    private static Map<String, String> parseInstanceAccounts(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Map<String, String> parsed = GSON.fromJson(raw, INSTANCE_ACCOUNTS_TYPE);
-            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
-        } catch (RuntimeException ignored) {
-            return new LinkedHashMap<>();
-        }
-    }
-
-    private static Map<String, List<String>> parseDisabledMods(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Map<String, List<String>> parsed = GSON.fromJson(raw, DISABLED_MODS_TYPE);
-            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
-        } catch (RuntimeException ignored) {
-            return new LinkedHashMap<>();
-        }
-    }
-
-    /** 一条实例账号绑定：所属游戏目录 + 实例名 + 账号 id。 */
-    public record InstanceAccountBinding(Path gameDirectory, String instanceId, String accountId) {
-    }
-
-    private static String modStateKey(Path gameDirectory, String instanceId) {
-        Objects.requireNonNull(gameDirectory, "gameDirectory");
-        Objects.requireNonNull(instanceId, "instanceId");
-        String value = gameDirectory.toAbsolutePath().normalize() + "\n" + instanceId;
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(
-                value.getBytes(StandardCharsets.UTF_8));
-    }
-
-    private static List<GameLocation> readGameLocations(Properties properties) {
-        String raw = properties.getProperty(GAME_LOCATIONS_KEY);
-        if (raw == null || raw.isBlank()) {
-            return List.of();
-        }
-        try {
-            JsonElement parsed = JsonParser.parseString(raw);
-            if (!parsed.isJsonArray()) {
-                return List.of();
-            }
-            List<GameLocation> result = new ArrayList<>();
-            for (JsonElement element : parsed.getAsJsonArray()) {
-                if (!element.isJsonObject()) {
-                    continue;
-                }
-                JsonObject entry = element.getAsJsonObject();
-                String path = jsonString(entry, "path");
-                if (path == null || path.isBlank()) {
-                    continue;
-                }
-                String displayName = jsonString(entry, "displayName");
-                if (displayName == null || displayName.isBlank()) {
-                    // 兼容早期只保存 name 的历史数据。
-                    displayName = jsonString(entry, "name");
-                }
-                try {
-                    result.add(new GameLocation(
-                            displayName, Path.of(path).toAbsolutePath().normalize()));
-                } catch (InvalidPathException ignored) {
-                    // 跳过损坏的历史路径，保留其它游戏位置。
-                }
-            }
-            return List.copyOf(result);
-        } catch (RuntimeException e) {
-            LOGGER.warn("无法解析游戏位置列表，将使用当前目录和默认目录", e);
-            return List.of();
-        }
-    }
-
-    private static void writeGameLocations(Properties properties, List<GameLocation> locations) {
-        if (locations == null || locations.isEmpty()) {
-            properties.remove(GAME_LOCATIONS_KEY);
-            return;
-        }
-        JsonArray stored = new JsonArray();
-        for (GameLocation location : locations) {
-            JsonObject entry = new JsonObject();
-            entry.addProperty("displayName", location.displayName());
-            entry.addProperty("path", location.path().toString());
-            stored.add(entry);
-        }
-        properties.setProperty(GAME_LOCATIONS_KEY, GSON.toJson(stored));
-    }
-
-    private static boolean sameLocations(List<GameLocation> left, List<GameLocation> right) {
-        if (left.size() != right.size()) {
-            return false;
-        }
-        for (int index = 0; index < left.size(); index++) {
-            GameLocation first = left.get(index);
-            GameLocation second = right.get(index);
-            if (!first.path().equals(second.path())
-                    || !first.displayName().equals(second.displayName())) {
-                return false;
-            }
-        }
-        return true;
-    }
-
-    private static String jsonString(JsonObject object, String key) {
-        JsonElement value = object.get(key);
-        return value != null && value.isJsonPrimitive() ? value.getAsString() : null;
     }
 
     private Properties load() throws IOException {
@@ -918,43 +963,6 @@ public final class SettingsService {
             Files.move(settingsFile, backup);
         }
         LOGGER.warn("设置文件损坏，已备份到 {} 并使用默认值", backup, cause);
-    }
-
-    private static Optional<Path> parsePath(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return Optional.empty();
-        }
-        try {
-            return Optional.of(Path.of(raw.trim()).toAbsolutePath().normalize());
-        } catch (InvalidPathException ignored) {
-            return Optional.empty();
-        }
-    }
-
-    private static int parseArchiveEntries(String raw) {
-        if (raw == null) {
-            return DEFAULT_ARCHIVE_MAX_ENTRIES;
-        }
-        try {
-            int value = Integer.parseInt(raw.trim());
-            return value >= MIN_ARCHIVE_MAX_ENTRIES && value <= MAX_ARCHIVE_MAX_ENTRIES
-                    ? value : DEFAULT_ARCHIVE_MAX_ENTRIES;
-        } catch (NumberFormatException ignored) {
-            return DEFAULT_ARCHIVE_MAX_ENTRIES;
-        }
-    }
-
-    private static long parseArchiveSize(String raw, long defaultValue) {
-        if (raw == null) {
-            return defaultValue;
-        }
-        try {
-            long value = Long.parseLong(raw.trim());
-            return value >= MIN_ARCHIVE_SIZE_MIB && value <= MAX_ARCHIVE_SIZE_MIB
-                    ? value : defaultValue;
-        } catch (NumberFormatException ignored) {
-            return defaultValue;
-        }
     }
 
     private void update(Consumer<Properties> change) throws IOException {
@@ -983,5 +991,11 @@ public final class SettingsService {
         } finally {
             Files.deleteIfExists(temporary);
         }
+    }
+
+    /**
+     * 一条实例账号绑定：所属游戏目录 + 实例名 + 账号 id。
+     */
+    public record InstanceAccountBinding(Path gameDirectory, String instanceId, String accountId) {
     }
 }

@@ -58,7 +58,151 @@ public final class MicrosoftAuthService {
         this.endpoints = Objects.requireNonNull(endpoints, "endpoints");
     }
 
-    /** 使用设备码完成一次完整登录。 */
+    private static JsonObject parseObject(String body, String operation) throws BackendException {
+        if (body == null || body.isBlank()) {
+            throw error("auth.microsoft.responseInvalid", operation);
+        }
+        try {
+            JsonElement element = JsonParser.parseString(body);
+            if (!element.isJsonObject()) {
+                throw error("auth.microsoft.responseInvalid", operation);
+            }
+            return element.getAsJsonObject();
+        } catch (RuntimeException e) {
+            throw new BackendException(
+                    BackendError.of("auth.microsoft.responseInvalid", operation), e);
+        }
+    }
+
+    private static String requiredString(JsonObject object, String name, String operation)
+            throws BackendException {
+        String value = stringValue(object, name);
+        if (value == null || value.isBlank()) {
+            throw error("auth.microsoft.missingField", operation + "." + name);
+        }
+        return value;
+    }
+
+    private static String xuiValue(JsonObject object, String name) {
+        JsonElement claims = object.get("DisplayClaims");
+        if (claims == null || !claims.isJsonObject()) {
+            return "";
+        }
+        JsonElement xui = claims.getAsJsonObject().get("xui");
+        if (xui == null || !xui.isJsonArray() || xui.getAsJsonArray().isEmpty()) {
+            return "";
+        }
+        JsonElement first = xui.getAsJsonArray().get(0);
+        return first.isJsonObject() ? stringValue(first.getAsJsonObject(), name) : "";
+    }
+
+    private static BackendException xboxError(long xerr) {
+        if (xerr == 2148916227L) {
+            return error("auth.microsoft.xboxBanned");
+        }
+        if (xerr == 2148916233L) {
+            return error("auth.microsoft.xboxNoAccount");
+        }
+        if (xerr == 2148916235L) {
+            return error("auth.microsoft.xboxRegion");
+        }
+        if (xerr == 2148916238L) {
+            return error("auth.microsoft.xboxFamily");
+        }
+        return error("auth.microsoft.xboxUnknown", xerr);
+    }
+
+    private static String stringValue(JsonObject object, String name) {
+        JsonElement value = object.get(name);
+        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
+    }
+
+    private static int intValue(JsonObject object, String name, int fallback) {
+        JsonElement value = object.get(name);
+        try {
+            return value != null && value.isJsonPrimitive() ? value.getAsInt() : fallback;
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private static long longValue(JsonObject object, String name, long fallback) {
+        JsonElement value = object.get(name);
+        try {
+            return value != null && value.isJsonPrimitive() ? value.getAsLong() : fallback;
+        } catch (RuntimeException e) {
+            return fallback;
+        }
+    }
+
+    private static UUID parseUuid(String value) {
+        String raw = value.trim();
+        if (raw.length() == 32) {
+            raw = raw.substring(0, 8) + "-" + raw.substring(8, 12) + "-"
+                    + raw.substring(12, 16) + "-" + raw.substring(16, 20)
+                    + "-" + raw.substring(20);
+        }
+        return UUID.fromString(raw);
+    }
+
+    private static boolean isSuccess(int status) {
+        return status >= 200 && status < 300;
+    }
+
+    private static boolean containsIgnoreCase(String value, String expected) {
+        return value != null && value.toLowerCase(java.util.Locale.ROOT)
+                .contains(expected.toLowerCase(java.util.Locale.ROOT));
+    }
+
+    private static String firstNonBlank(String first, String second) {
+        return first != null && !first.isBlank() ? first : (second == null ? "" : second);
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8);
+    }
+
+    private static BackendException error(String code, Object... args) {
+        return new BackendException(BackendError.of(code, args));
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+    }
+
+    private static String configuredClientId() {
+        String property = System.getProperty(CLIENT_ID_PROPERTY);
+        if (property != null && !property.isBlank()) {
+            return property.trim();
+        }
+        String environment = System.getenv(CLIENT_ID_ENV);
+        if (environment != null && !environment.isBlank()) {
+            return environment.trim();
+        }
+        return bundledClientId();
+    }
+
+    private static String bundledClientId() {
+        InputStream input = MicrosoftAuthService.class.getResourceAsStream(CLIENT_ID_RESOURCE);
+        if (input == null) {
+            return "";
+        }
+        try (InputStream stream = input;
+             InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+            Properties properties = new Properties();
+            properties.load(reader);
+            return properties.getProperty(CLIENT_ID_PROPERTY, "").trim();
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    /**
+     * 使用设备码完成一次完整登录。
+     */
     public MicrosoftSession login(Consumer<MicrosoftDeviceCode> deviceCodeListener)
             throws IOException, InterruptedException {
         requireClientId();
@@ -133,7 +277,9 @@ public final class MicrosoftAuthService {
         }
     }
 
-    /** 使用已有 refresh token 重新获取 Minecraft 会话。 */
+    /**
+     * 使用已有 refresh token 重新获取 Minecraft 会话。
+     */
     public MicrosoftSession refresh(String refreshToken) throws IOException, InterruptedException {
         requireClientId();
         if (refreshToken == null || refreshToken.isBlank()) {
@@ -356,148 +502,6 @@ public final class MicrosoftAuthService {
     private void requireClientId() throws BackendException {
         if (clientId.isBlank()) {
             throw error("auth.microsoft.clientIdMissing");
-        }
-    }
-
-    private static JsonObject parseObject(String body, String operation) throws BackendException {
-        if (body == null || body.isBlank()) {
-            throw error("auth.microsoft.responseInvalid", operation);
-        }
-        try {
-            JsonElement element = JsonParser.parseString(body);
-            if (!element.isJsonObject()) {
-                throw error("auth.microsoft.responseInvalid", operation);
-            }
-            return element.getAsJsonObject();
-        } catch (RuntimeException e) {
-            throw new BackendException(
-                    BackendError.of("auth.microsoft.responseInvalid", operation), e);
-        }
-    }
-
-    private static String requiredString(JsonObject object, String name, String operation)
-            throws BackendException {
-        String value = stringValue(object, name);
-        if (value == null || value.isBlank()) {
-            throw error("auth.microsoft.missingField", operation + "." + name);
-        }
-        return value;
-    }
-
-    private static String xuiValue(JsonObject object, String name) {
-        JsonElement claims = object.get("DisplayClaims");
-        if (claims == null || !claims.isJsonObject()) {
-            return "";
-        }
-        JsonElement xui = claims.getAsJsonObject().get("xui");
-        if (xui == null || !xui.isJsonArray() || xui.getAsJsonArray().isEmpty()) {
-            return "";
-        }
-        JsonElement first = xui.getAsJsonArray().get(0);
-        return first.isJsonObject() ? stringValue(first.getAsJsonObject(), name) : "";
-    }
-
-    private static BackendException xboxError(long xerr) {
-        if (xerr == 2148916227L) {
-            return error("auth.microsoft.xboxBanned");
-        }
-        if (xerr == 2148916233L) {
-            return error("auth.microsoft.xboxNoAccount");
-        }
-        if (xerr == 2148916235L) {
-            return error("auth.microsoft.xboxRegion");
-        }
-        if (xerr == 2148916238L) {
-            return error("auth.microsoft.xboxFamily");
-        }
-        return error("auth.microsoft.xboxUnknown", xerr);
-    }
-
-    private static String stringValue(JsonObject object, String name) {
-        JsonElement value = object.get(name);
-        return value != null && value.isJsonPrimitive() ? value.getAsString() : "";
-    }
-
-    private static int intValue(JsonObject object, String name, int fallback) {
-        JsonElement value = object.get(name);
-        try {
-            return value != null && value.isJsonPrimitive() ? value.getAsInt() : fallback;
-        } catch (RuntimeException e) {
-            return fallback;
-        }
-    }
-
-    private static long longValue(JsonObject object, String name, long fallback) {
-        JsonElement value = object.get(name);
-        try {
-            return value != null && value.isJsonPrimitive() ? value.getAsLong() : fallback;
-        } catch (RuntimeException e) {
-            return fallback;
-        }
-    }
-
-    private static UUID parseUuid(String value) {
-        String raw = value.trim();
-        if (raw.length() == 32) {
-            raw = raw.substring(0, 8) + "-" + raw.substring(8, 12) + "-"
-                    + raw.substring(12, 16) + "-" + raw.substring(16, 20)
-                    + "-" + raw.substring(20);
-        }
-        return UUID.fromString(raw);
-    }
-
-    private static boolean isSuccess(int status) {
-        return status >= 200 && status < 300;
-    }
-
-    private static boolean containsIgnoreCase(String value, String expected) {
-        return value != null && value.toLowerCase(java.util.Locale.ROOT)
-                .contains(expected.toLowerCase(java.util.Locale.ROOT));
-    }
-
-    private static String firstNonBlank(String first, String second) {
-        return first != null && !first.isBlank() ? first : (second == null ? "" : second);
-    }
-
-    private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8);
-    }
-
-    private static BackendException error(String code, Object... args) {
-        return new BackendException(BackendError.of(code, args));
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-    }
-
-    private static String configuredClientId() {
-        String property = System.getProperty(CLIENT_ID_PROPERTY);
-        if (property != null && !property.isBlank()) {
-            return property.trim();
-        }
-        String environment = System.getenv(CLIENT_ID_ENV);
-        if (environment != null && !environment.isBlank()) {
-            return environment.trim();
-        }
-        return bundledClientId();
-    }
-
-    private static String bundledClientId() {
-        InputStream input = MicrosoftAuthService.class.getResourceAsStream(CLIENT_ID_RESOURCE);
-        if (input == null) {
-            return "";
-        }
-        try (InputStream stream = input;
-             InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
-            Properties properties = new Properties();
-            properties.load(reader);
-            return properties.getProperty(CLIENT_ID_PROPERTY, "").trim();
-        } catch (IOException e) {
-            return "";
         }
     }
 

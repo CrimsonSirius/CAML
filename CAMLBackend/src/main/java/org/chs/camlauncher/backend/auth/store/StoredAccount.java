@@ -69,7 +69,9 @@ public record StoredAccount(
         return !accessToken.isBlank();
     }
 
-    /** 全部角色；旧数据没有记录时退化为“当前角色”一个。 */
+    /**
+     * 全部角色；旧数据没有记录时退化为“当前角色”一个。
+     */
     public List<YggdrasilProfile> profilesOrDefault() {
         if (!profiles.isEmpty()) {
             return profiles;
@@ -80,7 +82,9 @@ public record StoredAccount(
         return List.of(new YggdrasilProfile(uuid, displayName));
     }
 
-    /** 当前选中的角色。 */
+    /**
+     * 当前选中的角色。
+     */
     public Optional<YggdrasilProfile> selectedProfile() {
         if (uuid.isBlank()) {
             return Optional.empty();
@@ -102,7 +106,9 @@ public record StoredAccount(
                 newAccessToken, clientToken, newRefreshToken, newExpiresAt, profiles);
     }
 
-    /** 切换角色：更新显示名、uuid 与角色列表，账号 id 保持不变。 */
+    /**
+     * 切换角色：更新显示名、uuid 与角色列表，账号 id 保持不变。
+     */
     public StoredAccount withProfile(YggdrasilProfile profile, List<YggdrasilProfile> newProfiles,
                                      String newAccessToken, String newClientToken) {
         return new StoredAccount(id, type, profile.name(), profile.id(), apiRoot, serverName,

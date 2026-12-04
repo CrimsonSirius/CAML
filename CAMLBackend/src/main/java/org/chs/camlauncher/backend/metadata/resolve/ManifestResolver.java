@@ -1,16 +1,29 @@
 package org.chs.camlauncher.backend.metadata.resolve;
 
-import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.model.Arguments;
+import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Set;
+import java.util.*;
 
 public final class ManifestResolver {
+    private static <K, V> Map<K, V> mergeMaps(Map<K, V> parent, Map<K, V> child) {
+        Map<K, V> result = new LinkedHashMap<>();
+        if (parent != null) {
+            result.putAll(parent);
+        }
+        if (child != null) {
+            result.putAll(child);
+        }
+        return Map.copyOf(result);
+    }
+
+    private static <T> List<T> concat(List<T> parent, List<T> child) {
+        List<T> result = new ArrayList<>(parent.size() + child.size());
+        result.addAll(parent);
+        result.addAll(child);
+        return List.copyOf(result);
+    }
+
     public VersionInfo resolve(VersionInfo manifest, Map<String, VersionInfo> versions) {
         return resolve(manifest, versions, new LinkedHashSet<>());
     }
@@ -54,26 +67,8 @@ public final class ManifestResolver {
                 child.jar() != null && !child.jar().isBlank()
                         ? child.jar()
                         : parent.jar() != null && !parent.jar().isBlank()
-                                ? parent.jar()
-                                : parent.id()
+                        ? parent.jar()
+                        : parent.id()
         );
-    }
-
-    private static <K, V> Map<K, V> mergeMaps(Map<K, V> parent, Map<K, V> child) {
-        Map<K, V> result = new LinkedHashMap<>();
-        if (parent != null) {
-            result.putAll(parent);
-        }
-        if (child != null) {
-            result.putAll(child);
-        }
-        return Map.copyOf(result);
-    }
-
-    private static <T> List<T> concat(List<T> parent, List<T> child) {
-        List<T> result = new ArrayList<>(parent.size() + child.size());
-        result.addAll(parent);
-        result.addAll(child);
-        return List.copyOf(result);
     }
 }

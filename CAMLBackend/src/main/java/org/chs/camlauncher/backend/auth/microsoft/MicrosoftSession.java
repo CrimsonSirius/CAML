@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.auth.microsoft;
 import java.util.Objects;
 import java.util.UUID;
 
-/** 一次微软登录得到的 Minecraft 会话。 */
+/**
+ * 一次微软登录得到的 Minecraft 会话。
+ */
 public record MicrosoftSession(
         String profileName,
         UUID profileId,

@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.AccessibleRole;
@@ -20,12 +17,16 @@ import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 下载页中的版本列表。 */
+/**
+ * 下载页中的版本列表。
+ */
 public final class DownloadVersionsView extends VBox implements PageLifecycle {
     private final VersionCategory category;
     private final Label statusLabel;
@@ -34,8 +35,8 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     public DownloadVersionsView(DownloadsController controller,
-                         VersionCategory category,
-                         Consumer<VersionManifest.Version> onVersionSelected) {
+                                VersionCategory category,
+                                Consumer<VersionManifest.Version> onVersionSelected) {
         this.category = category;
         statusLabel = new Label(UiText.tr("download.versions.loading",
                 controller.downloadSourceLabel(), category.label()));
@@ -57,6 +58,29 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
             case SNAPSHOT -> controller.fetchSnapshotVersions(onLoaded, this::showError);
             case OLD -> controller.fetchOldVersions(onLoaded, this::showError);
         };
+    }
+
+    public static ListView<VersionManifest.Version> createVersionList(
+            Consumer<VersionManifest.Version> onVersionSelected) {
+        ListView<VersionManifest.Version> list = new ListView<>();
+        list.setAccessibleRole(AccessibleRole.LIST_VIEW);
+        list.setCellFactory(view -> new VersionCell(onVersionSelected));
+        list.setOnKeyPressed(event -> {
+            if (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.SPACE) {
+                VersionManifest.Version selected = list.getSelectionModel().getSelectedItem();
+                if (selected != null) {
+                    onVersionSelected.accept(selected);
+                    event.consume();
+                }
+            }
+        });
+        list.focusedProperty().addListener((observable, oldValue, focused) -> {
+            if (focused && list.getSelectionModel().getSelectedIndex() < 0
+                    && !list.getItems().isEmpty()) {
+                list.getSelectionModel().selectFirst();
+            }
+        });
+        return list;
     }
 
     private void showVersions(List<VersionManifest.Version> versions) {
@@ -97,29 +121,6 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
             loadTask = null;
         }
         versionList.getItems().clear();
-    }
-
-    public static ListView<VersionManifest.Version> createVersionList(
-            Consumer<VersionManifest.Version> onVersionSelected) {
-        ListView<VersionManifest.Version> list = new ListView<>();
-        list.setAccessibleRole(AccessibleRole.LIST_VIEW);
-        list.setCellFactory(view -> new VersionCell(onVersionSelected));
-        list.setOnKeyPressed(event -> {
-            if (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.SPACE) {
-                VersionManifest.Version selected = list.getSelectionModel().getSelectedItem();
-                if (selected != null) {
-                    onVersionSelected.accept(selected);
-                    event.consume();
-                }
-            }
-        });
-        list.focusedProperty().addListener((observable, oldValue, focused) -> {
-            if (focused && list.getSelectionModel().getSelectedIndex() < 0
-                    && !list.getItems().isEmpty()) {
-                list.getSelectionModel().selectFirst();
-            }
-        });
-        return list;
     }
 
     private static final class VersionCell extends ListCell<VersionManifest.Version> {

@@ -11,10 +11,11 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.stream.Stream;
 
-/** CAML 托管的 Java 仓库：<data>/java/<platform>/<name>。 */
+/**
+ * CAML 托管的 Java 仓库：<data>/java/<platform>/<name>。
+ */
 public final class ManagedJavaRepository {
     private static final String MANIFEST_SUFFIX = ".json";
 
@@ -25,6 +26,90 @@ public final class ManagedJavaRepository {
     public ManagedJavaRepository(Path dataDirectory, JavaLocator javaLocator) {
         this.root = dataDirectory.toAbsolutePath().normalize().resolve("java");
         this.javaLocator = javaLocator;
+    }
+
+    private static String sanitize(String value) {
+        String sanitized = value == null ? "" : value.trim()
+                .replaceAll("[^a-zA-Z0-9._-]+", "-")
+                .replaceAll("^-+|-+$", "");
+        return sanitized.isBlank() ? "java" : sanitized;
+    }
+
+    private static Path findExecutable(Path javaHome) throws IOException {
+        boolean windows = System.getProperty("os.name", "")
+                .toLowerCase(Locale.ROOT).contains("win");
+        Path executable = javaHome.resolve("bin").resolve(windows ? "java.exe" : "java");
+        if (!Files.isRegularFile(executable)) {
+            Path macExecutable = javaHome.resolve("Contents/Home/bin/java");
+            if (Files.isRegularFile(macExecutable)) {
+                return macExecutable;
+            }
+            throw new IOException("Java 归档中缺少 bin/java: " + javaHome);
+        }
+        return executable;
+    }
+
+    private static void ensureExecutable(Path javaHome) throws IOException {
+        Path bin = javaHome.resolve("bin");
+        if (!Files.isDirectory(bin)) {
+            bin = javaHome.resolve("Contents/Home/bin");
+        }
+        if (!Files.isDirectory(bin)) {
+            return;
+        }
+        try (Stream<Path> files = Files.walk(bin)) {
+            files.filter(Files::isRegularFile).forEach(path -> {
+                try {
+                    path.toFile().setExecutable(true, false);
+                } catch (RuntimeException ignored) {
+                }
+            });
+        }
+    }
+
+    private static Path singleChildDirectory(Path directory) throws IOException {
+        try (Stream<Path> children = Files.list(directory)) {
+            List<Path> entries = children.toList();
+            if (entries.size() == 1 && Files.isDirectory(entries.get(0))) {
+                return entries.get(0);
+            }
+        }
+        return null;
+    }
+
+    private static void moveChildren(Path source, Path target) throws IOException {
+        try (Stream<Path> children = Files.list(source)) {
+            for (Path child : children.toList()) {
+                move(child, target.resolve(child.getFileName().toString()));
+            }
+        }
+    }
+
+    private static void move(Path source, Path target) throws IOException {
+        if (target.getParent() != null) {
+            Files.createDirectories(target.getParent());
+        }
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void deleteTree(Path path) {
+        if (path == null || !Files.exists(path)) {
+            return;
+        }
+        try (Stream<Path> walk = Files.walk(path)) {
+            walk.sorted(Comparator.reverseOrder()).forEach(item -> {
+                try {
+                    Files.deleteIfExists(item);
+                } catch (IOException ignored) {
+                }
+            });
+        } catch (IOException ignored) {
+        }
     }
 
     public Path root() {
@@ -114,89 +199,5 @@ public final class ManagedJavaRepository {
             candidate = base + "-" + index++;
         }
         return candidate;
-    }
-
-    private static String sanitize(String value) {
-        String sanitized = value == null ? "" : value.trim()
-                .replaceAll("[^a-zA-Z0-9._-]+", "-")
-                .replaceAll("^-+|-+$", "");
-        return sanitized.isBlank() ? "java" : sanitized;
-    }
-
-    private static Path findExecutable(Path javaHome) throws IOException {
-        boolean windows = System.getProperty("os.name", "")
-                .toLowerCase(Locale.ROOT).contains("win");
-        Path executable = javaHome.resolve("bin").resolve(windows ? "java.exe" : "java");
-        if (!Files.isRegularFile(executable)) {
-            Path macExecutable = javaHome.resolve("Contents/Home/bin/java");
-            if (Files.isRegularFile(macExecutable)) {
-                return macExecutable;
-            }
-            throw new IOException("Java 归档中缺少 bin/java: " + javaHome);
-        }
-        return executable;
-    }
-
-    private static void ensureExecutable(Path javaHome) throws IOException {
-        Path bin = javaHome.resolve("bin");
-        if (!Files.isDirectory(bin)) {
-            bin = javaHome.resolve("Contents/Home/bin");
-        }
-        if (!Files.isDirectory(bin)) {
-            return;
-        }
-        try (Stream<Path> files = Files.walk(bin)) {
-            files.filter(Files::isRegularFile).forEach(path -> {
-                try {
-                    path.toFile().setExecutable(true, false);
-                } catch (RuntimeException ignored) {
-                }
-            });
-        }
-    }
-
-    private static Path singleChildDirectory(Path directory) throws IOException {
-        try (Stream<Path> children = Files.list(directory)) {
-            List<Path> entries = children.toList();
-            if (entries.size() == 1 && Files.isDirectory(entries.get(0))) {
-                return entries.get(0);
-            }
-        }
-        return null;
-    }
-
-    private static void moveChildren(Path source, Path target) throws IOException {
-        try (Stream<Path> children = Files.list(source)) {
-            for (Path child : children.toList()) {
-                move(child, target.resolve(child.getFileName().toString()));
-            }
-        }
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        if (target.getParent() != null) {
-            Files.createDirectories(target.getParent());
-        }
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private static void deleteTree(Path path) {
-        if (path == null || !Files.exists(path)) {
-            return;
-        }
-        try (Stream<Path> walk = Files.walk(path)) {
-            walk.sorted(Comparator.reverseOrder()).forEach(item -> {
-                try {
-                    Files.deleteIfExists(item);
-                } catch (IOException ignored) {
-                }
-            });
-        } catch (IOException ignored) {
-        }
     }
 }

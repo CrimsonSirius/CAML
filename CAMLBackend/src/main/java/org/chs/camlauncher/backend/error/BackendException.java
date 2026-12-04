@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.error;
 import java.io.IOException;
 import java.util.Objects;
 
-/** 带稳定错误码和参数的 IOException，供前端本地化展示。 */
+/**
+ * 带稳定错误码和参数的 IOException，供前端本地化展示。
+ */
 public class BackendException extends IOException implements BackendErrorCarrier {
     private final BackendError error;
 

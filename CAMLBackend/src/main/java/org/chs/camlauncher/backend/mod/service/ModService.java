@@ -10,37 +10,29 @@ import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.GameDataLayout;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.io.SafePaths;
-import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModFile;
-import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
-import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
-import org.chs.camlauncher.backend.mod.model.ModSearchPage;
-import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
-import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 import org.chs.camlauncher.backend.mod.source.ModrinthClient;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.UUID;
+import java.util.*;
 
-/** 聚合 Modrinth 与 CurseForge 的搜索、详情和文件下载。 */
+/**
+ * 聚合 Modrinth 与 CurseForge 的搜索、详情和文件下载。
+ */
 public final class ModService {
     private static final Logger LOGGER = LogManager.getLogger(ModService.class);
-    /** 双来源合并时单个来源的最大请求条数；两个来源各取 pageSize*2 但不超过此上限。 */
+    /**
+     * 双来源合并时单个来源的最大请求条数；两个来源各取 pageSize*2 但不超过此上限。
+     */
     private static final int MAX_PER_SOURCE_REQUEST = 100;
     private final ModrinthClient modrinth;
     private final CurseForgeClient curseForge;
@@ -54,6 +46,34 @@ public final class ModService {
         this.modrinth = Objects.requireNonNull(modrinth, "modrinth");
         this.curseForge = Objects.requireNonNull(curseForge, "curseForge");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
+    }
+
+    private static DownloadValidator md5Validator(ModFile file) {
+        if (hasText(file.sha1()) || !hasText(file.md5())) {
+            return null;
+        }
+        return path -> {
+            if (!HashVerifier.matchesMd5(path, file.md5())) {
+                throw new IOException("MD5 mismatch for " + file.name());
+            }
+        };
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static ModSearchQuery normalize(ModSearchQuery query) {
+        Objects.requireNonNull(query, "query");
+        return new ModSearchQuery(
+                query.text() == null ? "" : query.text().trim(),
+                query.source(),
+                query.gameVersion() == null ? "" : query.gameVersion().trim(),
+                query.loader(),
+                Math.max(0, query.pageIndex()),
+                Math.max(1, Math.min(50, query.pageSize())),
+                query.type()
+        );
     }
 
     public boolean curseForgeConfigured() {
@@ -182,7 +202,9 @@ public final class ModService {
         }
     }
 
-    /** 把 Mod 文件下载到指定目标路径；调用方必须持有对应实例的写锁。 */
+    /**
+     * 把 Mod 文件下载到指定目标路径；调用方必须持有对应实例的写锁。
+     */
     public Path downloadTo(
             ModFile file,
             Path destination,
@@ -250,21 +272,6 @@ public final class ModService {
         }
     }
 
-    private static DownloadValidator md5Validator(ModFile file) {
-        if (hasText(file.sha1()) || !hasText(file.md5())) {
-            return null;
-        }
-        return path -> {
-            if (!HashVerifier.matchesMd5(path, file.md5())) {
-                throw new IOException("MD5 mismatch for " + file.name());
-            }
-        };
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
     public Path modsDirectory(Path gameDirectory, String instanceId,
                               VersionIsolationMode isolationMode) {
         return contentDirectory(gameDirectory, instanceId, isolationMode, ModContentType.MOD);
@@ -318,18 +325,5 @@ public final class ModService {
                 || (cursePage != null && cursePage.hasNext())
                 || items.size() > page.size();
         return new ModSearchPage(page, query.pageIndex(), query.pageSize(), total, hasNext);
-    }
-
-    private static ModSearchQuery normalize(ModSearchQuery query) {
-        Objects.requireNonNull(query, "query");
-        return new ModSearchQuery(
-                query.text() == null ? "" : query.text().trim(),
-                query.source(),
-                query.gameVersion() == null ? "" : query.gameVersion().trim(),
-                query.loader(),
-                Math.max(0, query.pageIndex()),
-                Math.max(1, Math.min(50, query.pageSize())),
-                query.type()
-        );
     }
 }

@@ -15,16 +15,13 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 获取 OptiFine 版本和 installer 地址，并按设置选择官方或镜像源。 */
+/**
+ * 获取 OptiFine 版本和 installer 地址，并按设置选择官方或镜像源。
+ */
 public final class OptiFineService {
     private static final Logger LOGGER = LogManager.getLogger(OptiFineService.class);
     private static final URI DEFAULT_BASE = URI.create("https://bmclapi2.bangbang93.com/optifine/");
@@ -52,6 +49,83 @@ public final class OptiFineService {
         String value = Objects.requireNonNull(base, "base").toString();
         this.mirrorBase = URI.create(value.endsWith("/") ? value : value + "/");
         this.officialDownloadsUri = Objects.requireNonNull(officialDownloadsUri, "officialDownloadsUri");
+    }
+
+    private static OptiFineVersion parseOfficialVersion(
+            String gameVersion, String lookupVersion, String filename, String forgeVersion) {
+        if (filename == null || !filename.endsWith(".jar")) {
+            return null;
+        }
+        String value = filename.substring(0, filename.length() - ".jar".length());
+        if (value.startsWith("preview_")) {
+            value = value.substring("preview_".length());
+        }
+        if (value.startsWith("OptiFine_")) {
+            value = value.substring("OptiFine_".length());
+        }
+        String prefix = lookupVersion + "_";
+        if (!value.startsWith(prefix)) {
+            return null;
+        }
+        String[] parts = value.substring(prefix.length()).split("_");
+        if (parts.length < 2) {
+            return null;
+        }
+        String patch = parts[parts.length - 1];
+        String type = String.join("_", Arrays.copyOf(parts, parts.length - 1));
+        if (blank(type) || blank(patch)) {
+            return null;
+        }
+        URI download = OFFICIAL_BASE.resolve(
+                "adloadx?f=" + encodeQuery(filename));
+        return new OptiFineVersion(
+                gameVersion,
+                type,
+                patch,
+                filename,
+                blank(forgeVersion) ? null : forgeVersion,
+                download
+        );
+    }
+
+    private static String forgeOf(String row) {
+        Matcher matcher = Pattern.compile(
+                "(?is)<td\\s+class=['\"]colForge['\"][^>]*>(.*?)</td>"
+        ).matcher(row);
+        if (!matcher.find()) {
+            return null;
+        }
+        return matcher.group(1).replaceAll("<[^>]+>", "").trim();
+    }
+
+    private static String encodePath(String value) {
+        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static String encodeQuery(String value) {
+        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static String toLookupVersion(String version) {
+        return switch (version) {
+            case "1.8" -> "1.8.0";
+            case "1.9" -> "1.9.0";
+            default -> version;
+        };
+    }
+
+    private static boolean blank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -212,89 +286,12 @@ public final class OptiFineService {
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 
-    private static OptiFineVersion parseOfficialVersion(
-            String gameVersion, String lookupVersion, String filename, String forgeVersion) {
-        if (filename == null || !filename.endsWith(".jar")) {
-            return null;
-        }
-        String value = filename.substring(0, filename.length() - ".jar".length());
-        if (value.startsWith("preview_")) {
-            value = value.substring("preview_".length());
-        }
-        if (value.startsWith("OptiFine_")) {
-            value = value.substring("OptiFine_".length());
-        }
-        String prefix = lookupVersion + "_";
-        if (!value.startsWith(prefix)) {
-            return null;
-        }
-        String[] parts = value.substring(prefix.length()).split("_");
-        if (parts.length < 2) {
-            return null;
-        }
-        String patch = parts[parts.length - 1];
-        String type = String.join("_", Arrays.copyOf(parts, parts.length - 1));
-        if (blank(type) || blank(patch)) {
-            return null;
-        }
-        URI download = OFFICIAL_BASE.resolve(
-                "adloadx?f=" + encodeQuery(filename));
-        return new OptiFineVersion(
-                gameVersion,
-                type,
-                patch,
-                filename,
-                blank(forgeVersion) ? null : forgeVersion,
-                download
-        );
-    }
-
-    private static String forgeOf(String row) {
-        Matcher matcher = Pattern.compile(
-                "(?is)<td\\s+class=['\"]colForge['\"][^>]*>(.*?)</td>"
-        ).matcher(row);
-        if (!matcher.find()) {
-            return null;
-        }
-        return matcher.group(1).replaceAll("<[^>]+>", "").trim();
-    }
-
     private DownloadSourceMode effectiveMode() {
         if (sourceMode == DownloadSourceMode.CUSTOM
                 && !DownloadSourceFactory.isValidCustomApi(customApi)) {
             return DownloadSourceMode.OFFICIAL;
         }
         return sourceMode;
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
-                .replace("+", "%20");
-    }
-
-    private static String encodeQuery(String value) {
-        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
-                .replace("+", "%20");
-    }
-
-    private static String toLookupVersion(String version) {
-        return switch (version) {
-            case "1.8" -> "1.8.0";
-            case "1.9" -> "1.9.0";
-            default -> version;
-        };
-    }
-
-    private static boolean blank(String value) {
-        return value == null || value.isBlank();
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 
     private record Entry(

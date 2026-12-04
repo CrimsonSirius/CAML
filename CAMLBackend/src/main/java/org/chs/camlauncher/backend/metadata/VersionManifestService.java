@@ -1,13 +1,13 @@
 package org.chs.camlauncher.backend.metadata;
 
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendException;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 
@@ -65,6 +65,54 @@ public final class VersionManifestService {
             throw new IllegalArgumentException("sourceAttempts must be positive");
         }
         this.sourceAttempts = sourceAttempts;
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303
+                || status == 307 || status == 308;
+    }
+
+    /**
+     * 直接对响应字节校验 SHA-1；绝不先解码再重编码。
+     */
+    private static void verifyVersionJsonSha1(VersionManifest.Version version, byte[] body)
+            throws IOException {
+        if (version.sha1() == null || version.sha1().isBlank()) {
+            return;
+        }
+        String actual = HashVerifier.sha1(body);
+        if (!actual.equalsIgnoreCase(version.sha1())) {
+            throw new BackendException(BackendError.of(
+                    "metadata.versionJsonHashMismatch", version.id()));
+        }
+    }
+
+    private static void writeCache(Path cacheFile, String text) throws IOException {
+        Path parent = cacheFile.toAbsolutePath().getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+
+        Path temporary = Files.createTempFile(parent, "caml-manifest-", ".part");
+        try {
+            Files.writeString(temporary, text, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, cacheFile,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, cacheFile, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .followRedirects(HttpClient.Redirect.NEVER)
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
     }
 
     public VersionManifest fetchManifest() throws IOException, InterruptedException {
@@ -213,7 +261,7 @@ public final class VersionManifestService {
                 throw cause instanceof IOException ioException
                         ? ioException
                         : new BackendException(
-                                BackendError.of("network.requestFailed", current, current), cause);
+                        BackendError.of("network.requestFailed", current, current), cause);
             } catch (InterruptedException e) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
@@ -237,11 +285,6 @@ public final class VersionManifestService {
                     BackendError.of("network.httpError", status, current));
         }
         throw new BackendException(BackendError.of("network.tooManyRedirects", uri));
-    }
-
-    private static boolean isRedirect(int status) {
-        return status == 301 || status == 302 || status == 303
-                || status == 307 || status == 308;
     }
 
     private <T> T fetchParsedFromSources(URI uri, TextParser<T> parser)
@@ -306,19 +349,6 @@ public final class VersionManifestService {
         return info;
     }
 
-    /** 直接对响应字节校验 SHA-1；绝不先解码再重编码。 */
-    private static void verifyVersionJsonSha1(VersionManifest.Version version, byte[] body)
-            throws IOException {
-        if (version.sha1() == null || version.sha1().isBlank()) {
-            return;
-        }
-        String actual = HashVerifier.sha1(body);
-        if (!actual.equalsIgnoreCase(version.sha1())) {
-            throw new BackendException(BackendError.of(
-                    "metadata.versionJsonHashMismatch", version.id()));
-        }
-    }
-
     @FunctionalInterface
     private interface TextParser<T> {
         T parse(String text) throws IOException;
@@ -327,33 +357,5 @@ public final class VersionManifestService {
     @FunctionalInterface
     private interface ByteParser<T> {
         T parse(byte[] body) throws IOException;
-    }
-
-    private static void writeCache(Path cacheFile, String text) throws IOException {
-        Path parent = cacheFile.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
-        Path temporary = Files.createTempFile(parent, "caml-manifest-", ".part");
-        try {
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, cacheFile,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, cacheFile, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .followRedirects(HttpClient.Redirect.NEVER)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 }

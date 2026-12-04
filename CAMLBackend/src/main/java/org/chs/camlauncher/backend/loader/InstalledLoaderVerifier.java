@@ -1,6 +1,6 @@
 package org.chs.camlauncher.backend.loader;
 
-import org.chs.camlauncher.backend.instance.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.model.Library;
@@ -16,7 +16,9 @@ import java.util.LinkedHashSet;
 import java.util.Locale;
 import java.util.Set;
 
-/** 校验外部 installer 产物与最终库文件。 */
+/**
+ * 校验外部 installer 产物与最终库文件。
+ */
 final class InstalledLoaderVerifier {
     private InstalledLoaderVerifier() {
     }

@@ -10,7 +10,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 
-/** 读取 CPU、GPU、NPU 和运行内存总量。 */
+/**
+ * 读取 CPU、GPU、NPU 和运行内存总量。
+ */
 public final class DeviceInfoService {
     private static final long COMMAND_TIMEOUT_SECONDS = 3;
 
@@ -22,21 +24,6 @@ public final class DeviceInfoService {
 
     DeviceInfoService(SystemMemoryService memoryService) {
         this.memoryService = memoryService;
-    }
-
-    public DeviceInfo read() {
-        long totalMemoryMb = memoryService.read().totalMb();
-        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (osName.contains("windows")) {
-            return readWindows(totalMemoryMb);
-        }
-        if (osName.contains("linux")) {
-            return readLinux(totalMemoryMb);
-        }
-        if (osName.contains("mac")) {
-            return readMac(totalMemoryMb);
-        }
-        return new DeviceInfo(cpuFallback(), List.of(), List.of(), totalMemoryMb);
     }
 
     private static DeviceInfo readLinux(long totalMemoryMb) {
@@ -254,5 +241,20 @@ public final class DeviceInfoService {
             }
             return "";
         }
+    }
+
+    public DeviceInfo read() {
+        long totalMemoryMb = memoryService.read().totalMb();
+        String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (osName.contains("windows")) {
+            return readWindows(totalMemoryMb);
+        }
+        if (osName.contains("linux")) {
+            return readLinux(totalMemoryMb);
+        }
+        if (osName.contains("mac")) {
+            return readMac(totalMemoryMb);
+        }
+        return new DeviceInfo(cpuFallback(), List.of(), List.of(), totalMemoryMb);
     }
 }

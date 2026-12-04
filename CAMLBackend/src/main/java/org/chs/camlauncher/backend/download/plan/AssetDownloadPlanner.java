@@ -1,13 +1,13 @@
 package org.chs.camlauncher.backend.download.plan;
 
-import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
-import org.chs.camlauncher.backend.metadata.model.AssetObject;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
 import org.chs.camlauncher.backend.io.SafePaths;
+import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
+import org.chs.camlauncher.backend.metadata.model.AssetObject;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -17,9 +17,8 @@ import java.util.Objects;
 
 public final class AssetDownloadPlanner {
     private static final String DEFAULT_BASE_URL = "https://resources.download.minecraft.net/";
-
-    private volatile List<DownloadSource> sources;
     private final String baseUrl;
+    private volatile List<DownloadSource> sources;
 
     public AssetDownloadPlanner() {
         this(List.of(OfficialDownloadSource.INSTANCE), DEFAULT_BASE_URL);

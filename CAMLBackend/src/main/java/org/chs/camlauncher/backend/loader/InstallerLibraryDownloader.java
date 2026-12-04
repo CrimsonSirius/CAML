@@ -25,10 +25,10 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
 
-/** 预下载 installer 依赖库；优先使用 installer 内嵌文件，失败后按固定轮次重试远程源。 */
+/**
+ * 预下载 installer 依赖库；优先使用 installer 内嵌文件，失败后按固定轮次重试远程源。
+ */
 final class InstallerLibraryDownloader {
-    private static final Logger LOGGER = LogManager.getLogger(InstallerLibraryDownloader.class);
-
     /**
      * 首轮失败后的重试轮次上限。
      *
@@ -38,7 +38,7 @@ final class InstallerLibraryDownloader {
      * 让界面显示是哪一批库下载不下来。</p>
      */
     static final int DEFAULT_MAX_RETRY_ROUNDS = 10;
-
+    private static final Logger LOGGER = LogManager.getLogger(InstallerLibraryDownloader.class);
     private final FileDownloader fileDownloader;
     private final Duration retryDelay;
     private final int concurrency;
@@ -74,6 +74,22 @@ final class InstallerLibraryDownloader {
             throw new IllegalArgumentException("maxRetryRounds must not be negative");
         }
         this.maxRetryRounds = maxRetryRounds;
+    }
+
+    private static String rootCauseMessage(Throwable failure) {
+        Throwable current = failure;
+        while (current.getCause() != null) {
+            current = current.getCause();
+        }
+        String message = current.getMessage();
+        return message == null || message.isBlank()
+                ? current.getClass().getSimpleName()
+                : message;
+    }
+
+    private static String failureMessage(Throwable failure) {
+        String message = failure.getMessage();
+        return message == null || message.isBlank() ? rootCauseMessage(failure) : message;
     }
 
     void download(
@@ -169,21 +185,5 @@ final class InstallerLibraryDownloader {
             remaining -= slice;
         }
         token.throwIfCancelled();
-    }
-
-    private static String rootCauseMessage(Throwable failure) {
-        Throwable current = failure;
-        while (current.getCause() != null) {
-            current = current.getCause();
-        }
-        String message = current.getMessage();
-        return message == null || message.isBlank()
-                ? current.getClass().getSimpleName()
-                : message;
-    }
-
-    private static String failureMessage(Throwable failure) {
-        String message = failure.getMessage();
-        return message == null || message.isBlank() ? rootCauseMessage(failure) : message;
     }
 }

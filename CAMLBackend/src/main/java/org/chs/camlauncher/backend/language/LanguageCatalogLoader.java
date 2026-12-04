@@ -8,7 +8,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
 
-/** 加载单个语言并按默认语言补齐缺失键。 */
+/**
+ * 加载单个语言并按默认语言补齐缺失键。
+ */
 final class LanguageCatalogLoader {
     private final Path languageDirectory;
     private final Consumer<InvalidFile> diagnostics;

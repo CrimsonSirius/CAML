@@ -4,14 +4,11 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.front.text.UiText;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
+import java.util.*;
 
-/** 把后端下载事件聚合为进度页需要的阶段、总进度和网速。 */
+/**
+ * 把后端下载事件聚合为进度页需要的阶段、总进度和网速。
+ */
 public final class DownloadTelemetry implements DownloadListener {
     private static final long SPEED_WINDOW_NANOS = 1_000_000_000L;
     private static final double MIN_SPEED_WINDOW_SECONDS = 0.25;

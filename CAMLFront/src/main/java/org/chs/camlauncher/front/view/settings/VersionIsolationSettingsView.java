@@ -1,19 +1,20 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
 import java.util.function.Consumer;
 
-/** 设置页中的“版本隔离”分组。 */
+/**
+ * 设置页中的“版本隔离”分组。
+ */
 public final class VersionIsolationSettingsView extends VBox {
     public VersionIsolationSettingsView(LaunchSettings launchSettings,
-                                 Consumer<Boolean> onVersionIsolationChanged) {
+                                        Consumer<Boolean> onVersionIsolationChanged) {
         Label heading = new Label(UiText.tr("settings.game.isolation.title"));
         heading.getStyleClass().add("app-settings-group-title");
 

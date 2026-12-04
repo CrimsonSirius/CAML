@@ -5,7 +5,9 @@ import org.chs.camlauncher.language.contract.LanguageConstants;
 import java.io.IOException;
 import java.io.InputStream;
 
-/** 读取 CAMLLanguage 打包的内置语言资源。 */
+/**
+ * 读取 CAMLLanguage 打包的内置语言资源。
+ */
 final class BundledLanguageResources {
     private static final String RESOURCE_ROOT = "/lang/";
 

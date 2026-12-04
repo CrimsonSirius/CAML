@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.mod.model;
 
-/** 下载页可搜索并安装到实例的内容类型。 */
+/**
+ * 下载页可搜索并安装到实例的内容类型。
+ */
 public enum ModContentType {
     MOD("mod", 6, "mods"),
     MODPACK("modpack", 4471, "modpacks"),
@@ -30,12 +32,16 @@ public enum ModContentType {
         return directoryName;
     }
 
-    /** Modrinth 没有 world 项目类型，地图只查询 CurseForge。 */
+    /**
+     * Modrinth 没有 world 项目类型，地图只查询 CurseForge。
+     */
     public boolean supportsModrinth() {
         return this != WORLD;
     }
 
-    /** 整合包同时支持 Modrinth .mrpack 与 CurseForge manifest.json ZIP。 */
+    /**
+     * 整合包同时支持 Modrinth .mrpack 与 CurseForge manifest.json ZIP。
+     */
     public boolean supportsCurseForge() {
         return true;
     }

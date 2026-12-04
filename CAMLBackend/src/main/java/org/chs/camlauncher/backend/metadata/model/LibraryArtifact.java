@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.metadata.model;
 
-/** 旧式 Forge library 的 Maven 路径、下载地址和去重键推导。 */
+/**
+ * 旧式 Forge library 的 Maven 路径、下载地址和去重键推导。
+ */
 public final class LibraryArtifact {
     public static final String DEFAULT_LIBRARY_URL = "https://libraries.minecraft.net/";
     public static final String FORGE_LIBRARY_URL = "https://maven.minecraftforge.net/";

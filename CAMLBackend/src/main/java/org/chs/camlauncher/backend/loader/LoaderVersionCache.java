@@ -9,25 +9,15 @@ import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 加载器版本列表的内存缓存；下载源变化时整体失效。 */
+/**
+ * 加载器版本列表的内存缓存；下载源变化时整体失效。
+ */
 public final class LoaderVersionCache {
     public static final Duration DEFAULT_TTL = Duration.ofMinutes(5);
-
-    public enum Kind {
-        FABRIC_LOADER,
-        FABRIC_API,
-        QUILT_LOADER,
-        QUILT_API,
-        FORGE,
-        NEOFORGE,
-        OPTIFINE
-    }
-
     private final Duration ttl;
     private final Clock clock;
     private final ConcurrentHashMap<Key, Entry<?>> entries = new ConcurrentHashMap<>();
     private final AtomicLong generation = new AtomicLong();
-
     public LoaderVersionCache() {
         this(DEFAULT_TTL, Clock.systemUTC());
     }
@@ -62,6 +52,16 @@ public final class LoaderVersionCache {
     public void invalidateAll() {
         generation.incrementAndGet();
         entries.clear();
+    }
+
+    public enum Kind {
+        FABRIC_LOADER,
+        FABRIC_API,
+        QUILT_LOADER,
+        QUILT_API,
+        FORGE,
+        NEOFORGE,
+        OPTIFINE
     }
 
     @FunctionalInterface

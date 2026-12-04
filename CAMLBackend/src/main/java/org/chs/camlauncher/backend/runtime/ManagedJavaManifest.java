@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.runtime;
 
 import java.time.Instant;
 
-/** 托管 Java 安装清单。 */
+/**
+ * 托管 Java 安装清单。
+ */
 record ManagedJavaManifest(
         String name,
         String distributionId,

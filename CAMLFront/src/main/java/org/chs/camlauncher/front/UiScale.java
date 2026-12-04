@@ -19,18 +19,26 @@ package org.chs.camlauncher.front;
  */
 public final class UiScale {
 
-    /** 设计基准窗口尺寸，缩放因子为 1 时对应这个窗口。 */
+    /**
+     * 设计基准窗口尺寸，缩放因子为 1 时对应这个窗口。
+     */
     public static final double DESIGN_WIDTH = 1440;
     public static final double DESIGN_HEIGHT = 900;
 
-    /** 设计基准下的根字号。CSS 中的 1em 等于该值乘以缩放因子。 */
+    /**
+     * 设计基准下的根字号。CSS 中的 1em 等于该值乘以缩放因子。
+     */
     public static final double BASE_FONT_PX = 16;
 
-    /** 缩放因子下限与上限，对应根字号 11px 与 22px。 */
+    /**
+     * 缩放因子下限与上限，对应根字号 11px 与 22px。
+     */
     public static final double MIN_FACTOR = 11.0 / BASE_FONT_PX;
     public static final double MAX_FACTOR = 22.0 / BASE_FONT_PX;
 
-    /** 首帧尚未拿到窗口尺寸时使用的因子（等于设计基准）。 */
+    /**
+     * 首帧尚未拿到窗口尺寸时使用的因子（等于设计基准）。
+     */
     public static final double DEFAULT_FACTOR = 1;
 
     private UiScale() {
@@ -63,7 +71,9 @@ public final class UiScale {
         return Math.round(ratio * BASE_FONT_PX) / BASE_FONT_PX;
     }
 
-    /** @return 该缩放因子对应的根字号（整数像素） */
+    /**
+     * @return 该缩放因子对应的根字号（整数像素）
+     */
     public static double baseFontPx(double factor) {
         return quantize(factor) * BASE_FONT_PX;
     }
@@ -77,12 +87,16 @@ public final class UiScale {
         return designPx * factor;
     }
 
-    /** @return 设计基准下的完整窗口宽度放大到最大因子时的像素宽度 */
+    /**
+     * @return 设计基准下的完整窗口宽度放大到最大因子时的像素宽度
+     */
     public static double maxWindowWidth() {
         return DESIGN_WIDTH * MAX_FACTOR;
     }
 
-    /** @return 设计基准下的完整窗口高度放大到最大因子时的像素高度 */
+    /**
+     * @return 设计基准下的完整窗口高度放大到最大因子时的像素高度
+     */
     public static double maxWindowHeight() {
         return DESIGN_HEIGHT * MAX_FACTOR;
     }

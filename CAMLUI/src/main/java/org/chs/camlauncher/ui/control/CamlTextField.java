@@ -2,7 +2,9 @@ package org.chs.camlauncher.ui.control;
 
 import javafx.scene.control.TextField;
 
-/** CAML 单行输入框。 */
+/**
+ * CAML 单行输入框。
+ */
 public final class CamlTextField extends TextField {
     public CamlTextField() {
         getStyleClass().add("caml-text-field");

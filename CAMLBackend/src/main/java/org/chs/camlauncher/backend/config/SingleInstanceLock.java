@@ -12,7 +12,9 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Semaphore;
 
-/** 启动器单实例锁；第二个实例会立即得到空结果。 */
+/**
+ * 启动器单实例锁；第二个实例会立即得到空结果。
+ */
 public final class SingleInstanceLock implements AutoCloseable {
     private static final String LOCK_FILE = ".instance.lock";
     private static final Map<Path, Semaphore> PROCESS_LOCKS = new ConcurrentHashMap<>();

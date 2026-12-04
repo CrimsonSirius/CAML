@@ -9,7 +9,9 @@ import javafx.scene.input.MouseEvent;
 import javafx.util.Duration;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
-/** CAML 顶部主导航项目。 */
+/**
+ * CAML 顶部主导航项目。
+ */
 public final class CamlTopNavItem extends ToggleButton {
     private static final Duration PRESS_DURATION = Duration.millis(70);
     private static final Duration RELEASE_DURATION = Duration.millis(160);

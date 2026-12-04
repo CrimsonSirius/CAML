@@ -8,13 +8,17 @@ import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** 语言标识规范化、系统语言检测和安全路径解析。 */
+/**
+ * 语言标识规范化、系统语言检测和安全路径解析。
+ */
 final class LanguageLocales {
     static final Pattern LOCALE_PATTERN = Pattern.compile("[a-z]{2,3}(?:_[a-z0-9]{2,8})*");
     private static final String CHINESE_LANGUAGE = "zh";
     private static final String TRADITIONAL_SCRIPT = "Hant";
     private static final Set<String> TRADITIONAL_REGIONS = Set.of("TW", "HK", "MO");
-    /** 参与系统语言检测的语言代码与内置 locale 的对应关系；拉丁文与藏文不参与检测。 */
+    /**
+     * 参与系统语言检测的语言代码与内置 locale 的对应关系；拉丁文与藏文不参与检测。
+     */
     private static final Map<String, String> DETECTED_LANGUAGE_LOCALES = Map.of(
             "ja", LanguageConstants.JAPANESE_LOCALE,
             "ko", LanguageConstants.KOREAN_LOCALE,

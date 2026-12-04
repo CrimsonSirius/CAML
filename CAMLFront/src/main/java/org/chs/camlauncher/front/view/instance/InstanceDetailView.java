@@ -1,26 +1,21 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.layout.FlowPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.auth.AccountSummary;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlCard;
 import org.chs.camlauncher.ui.control.CamlComboBox;
@@ -29,7 +24,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 单个实例的总览页：显示基本信息并进入现有内容管理页。 */
+/**
+ * 单个实例的总览页：显示基本信息并进入现有内容管理页。
+ */
 public final class InstanceDetailView extends ScrollPane implements PageLifecycle {
     private final HomeController homeController;
     private final AccountController accountController;
@@ -63,9 +60,9 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
     private boolean disposed;
 
     public InstanceDetailView(HomeController homeController, AccountController accountController,
-                       LaunchSettings launchSettings, Path gameDirectory, String instanceId,
-                       Runnable onManageMods, Runnable onManageResourcePacks,
-                       Runnable onManageSaves) {
+                              LaunchSettings launchSettings, Path gameDirectory, String instanceId,
+                              Runnable onManageMods, Runnable onManageResourcePacks,
+                              Runnable onManageSaves) {
         this.homeController = homeController;
         this.accountController = accountController;
         this.launchSettings = launchSettings;

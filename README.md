@@ -45,9 +45,10 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 ```text
 CAML/
 ├─ CAMLBackend/      纯 Java 核心（不依赖 JavaFX）
-│  ├─ src/main/java/    api config metadata instance download auth runtime
+│  ├─ src/main/java/    api config metadata download auth runtime
 │  │                    launch loader mod modpack language theme settings
 │  │                    log error io system json
+│  │                    instance/{name,layout,install,content}
 │  ├─ src/main/resources/themes/   内置主题
 │  ├─ src/optifineBridge/java/     Java 17 编译的 OptiFine 桥
 │  └─ src/test/java/               单元与集成测试

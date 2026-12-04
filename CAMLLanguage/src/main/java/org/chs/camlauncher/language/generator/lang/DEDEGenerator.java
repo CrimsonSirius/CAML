@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Deutsche Übersetzungen. */
+/**
+ * Deutsche Übersetzungen.
+ */
 public final class DEDEGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

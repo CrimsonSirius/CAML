@@ -5,12 +5,13 @@ import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.WeakChangeListener;
 import javafx.scene.AccessibleRole;
-import javafx.scene.input.KeyCode;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
-/** CAML 整数滑块：一条轨道、一个填充段和一个圆形滑球。 */
+/**
+ * CAML 整数滑块：一条轨道、一个填充段和一个圆形滑球。
+ */
 public final class CamlSlider extends Pane {
     private static final double TRACK_HEIGHT = 4;
     private static final double THUMB_SIZE = 20;

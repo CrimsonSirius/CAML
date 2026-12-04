@@ -8,11 +8,12 @@ import org.chs.camlauncher.language.contract.LanguageTextProvider;
 import java.util.List;
 import java.util.Objects;
 
-/** 前端显示适配器；所有语言逻辑由后端 LanguageTextProvider 实现。 */
+/**
+ * 前端显示适配器；所有语言逻辑由后端 LanguageTextProvider 实现。
+ */
 public final class UiText {
-    private static final Logger LOGGER = LogManager.getLogger(UiText.class);
     public static final String DEFAULT_LOCALE = LanguageConstants.DEFAULT_LOCALE;
-
+    private static final Logger LOGGER = LogManager.getLogger(UiText.class);
     private static volatile LanguageTextProvider provider;
 
     private UiText() {

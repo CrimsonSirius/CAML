@@ -14,7 +14,9 @@ import org.chs.camlauncher.ui.control.CamlTextArea;
 import java.util.ArrayDeque;
 import java.util.Deque;
 
-/** 主页右侧的活动面板：折叠时显示最近 5 条，展开时显示完整日志。 */
+/**
+ * 主页右侧的活动面板：折叠时显示最近 5 条，展开时显示完整日志。
+ */
 public final class LogPaneView extends VBox {
     private static final int RECENT_LINE_LIMIT = 5;
 

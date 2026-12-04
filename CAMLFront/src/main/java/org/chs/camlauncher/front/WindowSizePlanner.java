@@ -12,11 +12,17 @@ package org.chs.camlauncher.front;
  * 该类只做纯计算，不依赖 JavaFX，便于单元测试。</p>
  */
 final class WindowSizePlanner {
-    /** 初始窗口占屏幕可用宽度的比例。 */
+    /**
+     * 初始窗口占屏幕可用宽度的比例。
+     */
     static final double PREFERRED_WIDTH_RATIO = 0.68;
-    /** 初始窗口占屏幕可用高度的比例。 */
+    /**
+     * 初始窗口占屏幕可用高度的比例。
+     */
     static final double PREFERRED_HEIGHT_RATIO = 0.74;
-    /** 初始窗口最多占屏幕的比例，用于保留桌面边距。 */
+    /**
+     * 初始窗口最多占屏幕的比例，用于保留桌面边距。
+     */
     static final double MAX_WIDTH_RATIO = 0.92;
     static final double MAX_HEIGHT_RATIO = 0.90;
     /**
@@ -35,7 +41,9 @@ final class WindowSizePlanner {
      */
     static final double DESIGN_MIN_WIDTH = Math.floor(UiScale.size(UiScale.DESIGN_WIDTH, UiScale.MIN_FACTOR));
     static final double DESIGN_MIN_HEIGHT = Math.floor(UiScale.size(UiScale.DESIGN_HEIGHT, UiScale.MIN_FACTOR));
-    /** 小屏幕上最小尺寸最多占屏幕的比例，保证窗口仍能放进桌面。 */
+    /**
+     * 小屏幕上最小尺寸最多占屏幕的比例，保证窗口仍能放进桌面。
+     */
     static final double MIN_SCREEN_RATIO = 0.90;
 
     private WindowSizePlanner() {
@@ -70,11 +78,15 @@ final class WindowSizePlanner {
         return new WindowMetrics(new WindowGeometry(x, y, width, height), minWidth, minHeight);
     }
 
-    /** 窗口位置与尺寸。 */
+    /**
+     * 窗口位置与尺寸。
+     */
     record WindowGeometry(double x, double y, double width, double height) {
     }
 
-    /** 初始窗口几何信息与最小尺寸。 */
+    /**
+     * 初始窗口几何信息与最小尺寸。
+     */
     record WindowMetrics(WindowGeometry window, double minWidth, double minHeight) {
     }
 }

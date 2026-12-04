@@ -2,11 +2,7 @@ package org.chs.camlauncher.backend.api;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.auth.AccountService;
-import org.chs.camlauncher.backend.auth.AccountSummary;
-import org.chs.camlauncher.backend.auth.AuthSession;
-import org.chs.camlauncher.backend.auth.InstanceAccountMismatch;
-import org.chs.camlauncher.backend.auth.OfflineAccount;
+import org.chs.camlauncher.backend.auth.*;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjectorService;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerInfo;
@@ -20,7 +16,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Consumer;
 
-/** 账号、认证服务器和实例账号绑定入口。 */
+/**
+ * 账号、认证服务器和实例账号绑定入口。
+ */
 public final class BackendAccounts {
     private static final Logger LOGGER = LogManager.getLogger(BackendAccounts.class);
 
@@ -70,7 +68,7 @@ public final class BackendAccounts {
     }
 
     public AccountSummary loginYggdrasil(String apiRoot, String username, String password,
-                                          boolean remember)
+                                         boolean remember)
             throws IOException, InterruptedException {
         return accountService.loginYggdrasil(apiRoot, username, password, remember);
     }

@@ -21,14 +21,11 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
+import java.util.*;
 
-/** 基于 foojay Disco API 的 Java 下载、校验和安装。 */
+/**
+ * 基于 foojay Disco API 的 Java 下载、校验和安装。
+ */
 public final class JavaDownloadService {
     private static final String API_ROOT = "https://api.foojay.io/disco/v3.0";
     private static final Gson GSON = new Gson();
@@ -59,12 +56,48 @@ public final class JavaDownloadService {
                 .build();
     }
 
+    private static String query(String... keyValues) {
+        StringBuilder builder = new StringBuilder();
+        for (int i = 0; i + 1 < keyValues.length; i += 2) {
+            String value = keyValues[i + 1];
+            if (value == null || value.isBlank()) {
+                continue;
+            }
+            if (!builder.isEmpty()) {
+                builder.append('&');
+            }
+            builder.append(URLEncoder.encode(keyValues[i], StandardCharsets.UTF_8))
+                    .append('=')
+                    .append(URLEncoder.encode(value, StandardCharsets.UTF_8));
+        }
+        return builder.toString();
+    }
+
+    private static int compareVersions(String left, String right) {
+        if (left == null) {
+            return right == null ? 0 : -1;
+        }
+        if (right == null) {
+            return 1;
+        }
+        String[] a = left.split("[^0-9]+");
+        String[] b = right.split("[^0-9]+");
+        for (int i = 0; i < Math.max(a.length, b.length); i++) {
+            long x = i < a.length && !a[i].isBlank() ? Long.parseLong(a[i]) : 0;
+            long y = i < b.length && !b[i].isBlank() ? Long.parseLong(b[i]) : 0;
+            if (x != y) {
+                return Long.compare(x, y);
+            }
+        }
+        return left.compareTo(right);
+    }
+
     public List<JavaDistributionOption> distributions() {
         return DISTRIBUTIONS;
     }
 
     public List<JavaDownloadOption> listOptions(String distributionId,
-                                                 JavaPackageType packageType)
+                                                JavaPackageType packageType)
             throws IOException, InterruptedException {
         JavaDistributionOption distribution = DISTRIBUTIONS.stream()
                 .filter(option -> option.id().equals(distributionId))
@@ -187,42 +220,6 @@ public final class JavaDownloadService {
             throw new IOException("Java 下载源响应无效");
         }
         return parsed;
-    }
-
-    private static String query(String... keyValues) {
-        StringBuilder builder = new StringBuilder();
-        for (int i = 0; i + 1 < keyValues.length; i += 2) {
-            String value = keyValues[i + 1];
-            if (value == null || value.isBlank()) {
-                continue;
-            }
-            if (!builder.isEmpty()) {
-                builder.append('&');
-            }
-            builder.append(URLEncoder.encode(keyValues[i], StandardCharsets.UTF_8))
-                    .append('=')
-                    .append(URLEncoder.encode(value, StandardCharsets.UTF_8));
-        }
-        return builder.toString();
-    }
-
-    private static int compareVersions(String left, String right) {
-        if (left == null) {
-            return right == null ? 0 : -1;
-        }
-        if (right == null) {
-            return 1;
-        }
-        String[] a = left.split("[^0-9]+");
-        String[] b = right.split("[^0-9]+");
-        for (int i = 0; i < Math.max(a.length, b.length); i++) {
-            long x = i < a.length && !a[i].isBlank() ? Long.parseLong(a[i]) : 0;
-            long y = i < b.length && !b[i].isBlank() ? Long.parseLong(b[i]) : 0;
-            if (x != y) {
-                return Long.compare(x, y);
-            }
-        }
-        return left.compareTo(right);
     }
 
     private record DiscoResponse<T>(List<T> result) {

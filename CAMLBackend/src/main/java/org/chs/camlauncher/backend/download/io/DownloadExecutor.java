@@ -2,8 +2,8 @@ package org.chs.camlauncher.backend.download.io;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 
@@ -11,23 +11,14 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletionService;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorCompletionService;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 
-/** 使用有界线程池并发执行下载任务。 */
+/**
+ * 使用有界线程池并发执行下载任务。
+ */
 public final class DownloadExecutor {
     private static final Logger LOGGER = LogManager.getLogger(DownloadExecutor.class);
     private static final long WORKER_SHUTDOWN_SECONDS = 10;
-
-    @FunctionalInterface
-    public interface DownloadTask {
-        void run(DownloadItem item, DownloadListener listener) throws IOException, InterruptedException;
-    }
 
     private DownloadExecutor() {
     }
@@ -187,5 +178,10 @@ public final class DownloadExecutor {
             throw error;
         }
         throw new IOException("下载任务失败", cause);
+    }
+
+    @FunctionalInterface
+    public interface DownloadTask {
+        void run(DownloadItem item, DownloadListener listener) throws IOException, InterruptedException;
     }
 }

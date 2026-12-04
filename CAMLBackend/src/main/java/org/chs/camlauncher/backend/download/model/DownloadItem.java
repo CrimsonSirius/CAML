@@ -43,7 +43,9 @@ public record DownloadItem(
         return size <= 0 || Files.size(destination) == size;
     }
 
-    /** 是否提供了非空 SHA-1。 */
+    /**
+     * 是否提供了非空 SHA-1。
+     */
     public boolean hasSha1() {
         return sha1 != null && !sha1.isBlank();
     }

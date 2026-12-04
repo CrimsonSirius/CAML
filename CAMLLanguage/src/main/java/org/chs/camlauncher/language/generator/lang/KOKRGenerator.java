@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 한국어 번역. */
+/**
+ * 한국어 번역.
+ */
 public final class KOKRGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

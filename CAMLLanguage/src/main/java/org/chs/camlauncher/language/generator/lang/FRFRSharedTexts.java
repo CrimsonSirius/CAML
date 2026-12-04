@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Textes communs français : comptes, paramètres et tâches. */
+/**
+ * Textes communs français : comptes, paramètres et tâches.
+ */
 final class FRFRSharedTexts {
     private FRFRSharedTexts() {
     }

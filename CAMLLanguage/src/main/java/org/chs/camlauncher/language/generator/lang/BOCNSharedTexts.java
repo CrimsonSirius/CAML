@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** རྩིས་ཐོ་དང་། སྒྲིག་བཀོད། ལས་དོན་བཅས་ཀྱི་བོད་ཡིག་སྤྱི་ཡོངས་ཀྱི་ཚིག་སྦྱོར། */
+/**
+ * རྩིས་ཐོ་དང་། སྒྲིག་བཀོད། ལས་དོན་བཅས་ཀྱི་བོད་ཡིག་སྤྱི་ཡོངས་ཀྱི་ཚིག་སྦྱོར།
+ */
 final class BOCNSharedTexts {
     private BOCNSharedTexts() {
     }

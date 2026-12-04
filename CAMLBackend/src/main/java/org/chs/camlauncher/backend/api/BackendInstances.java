@@ -5,18 +5,12 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
-import org.chs.camlauncher.backend.instance.InstanceEnvironment;
-import org.chs.camlauncher.backend.instance.InstanceEnvironmentResolver;
-import org.chs.camlauncher.backend.instance.InstanceInspector;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.InstanceMod;
-import org.chs.camlauncher.backend.instance.InstanceModIconService;
-import org.chs.camlauncher.backend.instance.InstanceModUpdate;
-import org.chs.camlauncher.backend.instance.InstanceNameCheck;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.content.*;
+import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
@@ -33,17 +27,12 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.stream.Stream;
 
-/** 游戏目录探测、实例内容和 Mod/资源包管理入口。 */
+/**
+ * 游戏目录探测、实例内容和 Mod/资源包管理入口。
+ */
 public final class BackendInstances {
     private static final Logger LOGGER = LogManager.getLogger(BackendInstances.class);
 
@@ -55,6 +44,133 @@ public final class BackendInstances {
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
         this.metadata = Objects.requireNonNull(metadata, "metadata");
         this.modService = Objects.requireNonNull(modService, "modService");
+    }
+
+    private static boolean isStagingInstance(String name) {
+        return name.startsWith(".caml-version-install-")
+                || name.startsWith(".caml-modpack-stage-");
+    }
+
+    private static String displayVersion(String version) {
+        return version == null || version.isBlank() ? "?" : version;
+    }
+
+    private static boolean sameVersion(String current, String latest, String latestSha1, String hash) {
+        if (latestSha1 != null && !latestSha1.isBlank()
+                && latestSha1.equalsIgnoreCase(hash)) {
+            return true;
+        }
+        if (current == null || current.isBlank()) {
+            return false;
+        }
+        return latest != null && current.equalsIgnoreCase(latest);
+    }
+
+    private static String normalizeModFileName(String fileName) {
+        String value = Objects.requireNonNull(fileName, "fileName").trim();
+        if (value.endsWith(".disabled")) {
+            value = value.substring(0, value.length() - ".disabled".length());
+        }
+        if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+            throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
+        }
+        return value;
+    }
+
+    private static String normalizeResourcePackFileName(String fileName) {
+        String value = Objects.requireNonNull(fileName, "fileName").trim();
+        if (value.endsWith(".disabled")) {
+            value = value.substring(0, value.length() - ".disabled".length());
+        }
+        if (value.isBlank()) {
+            throw new IllegalArgumentException("资源包文件名不能为空");
+        }
+        return value;
+    }
+
+    private static void move(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target);
+        }
+    }
+
+    private static void moveReplacing(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static Map<Path, Path> backupCandidates(List<Path> candidates, Path backupDirectory)
+            throws IOException {
+        Files.createDirectories(backupDirectory);
+        Map<Path, Path> backups = new LinkedHashMap<>();
+        int index = 0;
+        for (Path candidate : candidates) {
+            if (!Files.isRegularFile(candidate)) {
+                continue;
+            }
+            Path backup = backupDirectory.resolve(index++ + "-" + candidate.getFileName());
+            Files.copy(candidate, backup, StandardCopyOption.REPLACE_EXISTING);
+            backups.put(candidate, backup);
+        }
+        return backups;
+    }
+
+    private static boolean rollbackCandidates(List<Path> candidates, Map<Path, Path> backups,
+                                              Throwable failure) {
+        boolean complete = true;
+        for (Path candidate : candidates) {
+            if (backups.containsKey(candidate)) {
+                continue;
+            }
+            try {
+                Files.deleteIfExists(candidate);
+            } catch (IOException | RuntimeException e) {
+                complete = false;
+                failure.addSuppressed(e);
+            }
+        }
+        for (Map.Entry<Path, Path> backup : backups.entrySet()) {
+            try {
+                moveReplacing(backup.getValue(), backup.getKey());
+            } catch (IOException | RuntimeException e) {
+                complete = false;
+                failure.addSuppressed(e);
+            }
+        }
+        return complete;
+    }
+
+    private static void deleteOtherCandidates(List<Path> candidates, Path target) throws IOException {
+        for (Path candidate : candidates) {
+            if (candidate.equals(target)) {
+                continue;
+            }
+            Files.deleteIfExists(candidate);
+        }
+    }
+
+    private static void deleteRecursivelyQuietly(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException | RuntimeException ignored) {
+                    // 不影响已经提交的更新结果。
+                }
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("无法清理 Mod 更新临时目录: {}", root, e);
+        }
     }
 
     public InstanceNameCheck checkInstanceName(Path gameDirectory, String instanceId) {
@@ -89,11 +205,6 @@ public final class BackendInstances {
             throw new UncheckedIOException("Failed to inspect game directory: " + normalized, e);
         }
         return new GameDirectoryInfo(normalized, true, versions);
-    }
-
-    private static boolean isStagingInstance(String name) {
-        return name.startsWith(".caml-version-install-")
-                || name.startsWith(".caml-modpack-stage-");
     }
 
     public InstanceDetails inspectInstance(Path gameDirectory, String instanceId) throws IOException {
@@ -149,7 +260,7 @@ public final class BackendInstances {
             VersionIsolationMode isolationMode = settingsService.versionIsolationMode();
             String baseName = normalizeModFileName(fileName);
             Path modsDirectory = InstanceInspector.dataDirectory(
-                    normalizedGameDirectory, instance, isolationMode)
+                            normalizedGameDirectory, instance, isolationMode)
                     .resolve("mods");
             Path enabledPath = SafePaths.resolveChild(modsDirectory, baseName, "mod file");
             Path disabledPath = SafePaths.resolveChild(modsDirectory, baseName + ".disabled",
@@ -370,127 +481,5 @@ public final class BackendInstances {
     public Path modsDirectory(Path gameDirectory, String instanceId,
                               VersionIsolationMode isolationMode) {
         return modService.modsDirectory(gameDirectory, instanceId, isolationMode);
-    }
-
-    private static String displayVersion(String version) {
-        return version == null || version.isBlank() ? "?" : version;
-    }
-
-    private static boolean sameVersion(String current, String latest, String latestSha1, String hash) {
-        if (latestSha1 != null && !latestSha1.isBlank()
-                && latestSha1.equalsIgnoreCase(hash)) {
-            return true;
-        }
-        if (current == null || current.isBlank()) {
-            return false;
-        }
-        return latest != null && current.equalsIgnoreCase(latest);
-    }
-
-    private static String normalizeModFileName(String fileName) {
-        String value = Objects.requireNonNull(fileName, "fileName").trim();
-        if (value.endsWith(".disabled")) {
-            value = value.substring(0, value.length() - ".disabled".length());
-        }
-        if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-            throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
-        }
-        return value;
-    }
-
-    private static String normalizeResourcePackFileName(String fileName) {
-        String value = Objects.requireNonNull(fileName, "fileName").trim();
-        if (value.endsWith(".disabled")) {
-            value = value.substring(0, value.length() - ".disabled".length());
-        }
-        if (value.isBlank()) {
-            throw new IllegalArgumentException("资源包文件名不能为空");
-        }
-        return value;
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
-        }
-    }
-
-    private static void moveReplacing(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private static Map<Path, Path> backupCandidates(List<Path> candidates, Path backupDirectory)
-            throws IOException {
-        Files.createDirectories(backupDirectory);
-        Map<Path, Path> backups = new LinkedHashMap<>();
-        int index = 0;
-        for (Path candidate : candidates) {
-            if (!Files.isRegularFile(candidate)) {
-                continue;
-            }
-            Path backup = backupDirectory.resolve(index++ + "-" + candidate.getFileName());
-            Files.copy(candidate, backup, StandardCopyOption.REPLACE_EXISTING);
-            backups.put(candidate, backup);
-        }
-        return backups;
-    }
-
-    private static boolean rollbackCandidates(List<Path> candidates, Map<Path, Path> backups,
-                                              Throwable failure) {
-        boolean complete = true;
-        for (Path candidate : candidates) {
-            if (backups.containsKey(candidate)) {
-                continue;
-            }
-            try {
-                Files.deleteIfExists(candidate);
-            } catch (IOException | RuntimeException e) {
-                complete = false;
-                failure.addSuppressed(e);
-            }
-        }
-        for (Map.Entry<Path, Path> backup : backups.entrySet()) {
-            try {
-                moveReplacing(backup.getValue(), backup.getKey());
-            } catch (IOException | RuntimeException e) {
-                complete = false;
-                failure.addSuppressed(e);
-            }
-        }
-        return complete;
-    }
-
-    private static void deleteOtherCandidates(List<Path> candidates, Path target) throws IOException {
-        for (Path candidate : candidates) {
-            if (candidate.equals(target)) {
-                continue;
-            }
-            Files.deleteIfExists(candidate);
-        }
-    }
-
-    private static void deleteRecursivelyQuietly(Path root) {
-        if (root == null || !Files.exists(root)) {
-            return;
-        }
-        try (Stream<Path> paths = Files.walk(root)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException | RuntimeException ignored) {
-                    // 不影响已经提交的更新结果。
-                }
-            }
-        } catch (IOException | RuntimeException e) {
-            LOGGER.warn("无法清理 Mod 更新临时目录: {}", root, e);
-        }
     }
 }

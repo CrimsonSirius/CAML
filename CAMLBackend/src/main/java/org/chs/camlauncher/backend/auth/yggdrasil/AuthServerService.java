@@ -18,7 +18,9 @@ import java.util.concurrent.ConcurrentHashMap;
  * 从而不影响启动与皮肤加载。</p>
  */
 public final class AuthServerService {
-    /** 内置预设：仅保留 LittleSkin，其他服务器通过自定义地址添加。 */
+    /**
+     * 内置预设：仅保留 LittleSkin，其他服务器通过自定义地址添加。
+     */
     public static final String LITTLESKIN_API_ROOT = "https://littleskin.cn/api/yggdrasil";
     private static final String LITTLESKIN_NAME = "LittleSkin";
 
@@ -35,7 +37,9 @@ public final class AuthServerService {
         this.client = Objects.requireNonNull(client, "client");
     }
 
-    /** 强制从网络拉取并写入内存与磁盘缓存。 */
+    /**
+     * 强制从网络拉取并写入内存与磁盘缓存。
+     */
     public AuthServerInfo fetch(String apiRoot) throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
         AuthServerInfo info = client.fetchServer(normalized);
@@ -68,7 +72,9 @@ public final class AuthServerService {
         }
     }
 
-    /** 只查缓存（内存 → 磁盘），不访问网络。 */
+    /**
+     * 只查缓存（内存 → 磁盘），不访问网络。
+     */
     public Optional<AuthServerInfo> cached(String apiRoot) {
         String normalized;
         try {
@@ -93,7 +99,9 @@ public final class AuthServerService {
         store.save(info);
     }
 
-    /** 预设服务器地址与名称表，供前端下拉框直接展示。 */
+    /**
+     * 预设服务器地址与名称表，供前端下拉框直接展示。
+     */
     public Map<String, String> presetNames() {
         Map<String, String> names = new LinkedHashMap<>();
         String name = cached(LITTLESKIN_API_ROOT)

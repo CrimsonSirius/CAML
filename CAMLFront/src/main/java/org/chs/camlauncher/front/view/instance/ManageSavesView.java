@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -10,17 +7,21 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
-import org.chs.camlauncher.backend.instance.InstanceSave;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceSave;
 import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.nio.file.Path;
 
-/** 实例存档管理页：只读展示 saves 目录中的全部存档。 */
+/**
+ * 实例存档管理页：只读展示 saves 目录中的全部存档。
+ */
 public final class ManageSavesView extends VBox implements PageLifecycle {
     private final HomeController controller;
     private final Path gameDirectory;

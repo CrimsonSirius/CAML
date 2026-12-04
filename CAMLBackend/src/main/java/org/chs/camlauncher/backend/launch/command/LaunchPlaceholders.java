@@ -4,10 +4,10 @@ import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.File;
+import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.nio.file.Path;
 
 public final class LaunchPlaceholders {
     public static final String LAUNCHER_NAME = "CAML";

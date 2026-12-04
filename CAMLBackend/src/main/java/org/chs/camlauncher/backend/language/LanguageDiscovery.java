@@ -14,7 +14,9 @@ import java.util.List;
 import java.util.Set;
 import java.util.stream.Stream;
 
-/** 扫描内置和用户新增的可用语言。 */
+/**
+ * 扫描内置和用户新增的可用语言。
+ */
 final class LanguageDiscovery {
     private static final Logger LOGGER = LogManager.getLogger(LanguageDiscovery.class);
     private final Path languageDirectory;

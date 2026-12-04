@@ -8,15 +8,10 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
-import org.chs.camlauncher.backend.launch.GameLaunch;
-import org.chs.camlauncher.backend.launch.GameLaunchService;
-import org.chs.camlauncher.backend.launch.LaunchCompatibilityService;
-import org.chs.camlauncher.backend.launch.LaunchOptions;
-import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.backend.launch.LaunchPlanner;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.launch.*;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
@@ -27,7 +22,9 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 
-/** 启动前检查、启动计划和游戏进程入口。 */
+/**
+ * 启动前检查、启动计划和游戏进程入口。
+ */
 public final class BackendLaunch {
     private static final Logger LOGGER = LogManager.getLogger(BackendLaunch.class);
 

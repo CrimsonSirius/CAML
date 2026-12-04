@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.download.source;
 
-/** 下载源模式。 */
+/**
+ * 下载源模式。
+ */
 public enum DownloadSourceMode {
     MIRROR,
     OFFICIAL,

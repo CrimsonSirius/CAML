@@ -28,6 +28,30 @@ public final class RuleEvaluator {
         this.features = features == null ? Map.of() : Map.copyOf(features);
     }
 
+    public static String currentOsName() {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        if (os.contains("win")) {
+            return "windows";
+        }
+        if (os.contains("mac")) {
+            return "osx";
+        }
+        if (os.contains("linux")) {
+            return "linux";
+        }
+        return os;
+    }
+
+    public static String currentOsArch() {
+        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
+        return switch (arch) {
+            case "amd64", "x86_64", "x64" -> "x86_64";
+            case "x86", "i386", "i686" -> "x86";
+            case "aarch64", "arm64" -> "arm64";
+            default -> arch;
+        };
+    }
+
     public boolean isAllowed(List<Rule> rules) {
         if (rules == null || rules.isEmpty()) {
             return true;
@@ -72,29 +96,5 @@ public final class RuleEvaluator {
             }
         }
         return true;
-    }
-
-    public static String currentOsName() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (os.contains("win")) {
-            return "windows";
-        }
-        if (os.contains("mac")) {
-            return "osx";
-        }
-        if (os.contains("linux")) {
-            return "linux";
-        }
-        return os;
-    }
-
-    public static String currentOsArch() {
-        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-        return switch (arch) {
-            case "amd64", "x86_64", "x64" -> "x86_64";
-            case "x86", "i386", "i686" -> "x86";
-            case "aarch64", "arm64" -> "arm64";
-            default -> arch;
-        };
     }
 }

@@ -14,7 +14,9 @@ import java.util.HashSet;
 import java.util.Set;
 import java.util.function.Predicate;
 
-/** Linux 启动环境预检：识别需要外部 xrandr 的 LWJGL 2 实例。 */
+/**
+ * Linux 启动环境预检：识别需要外部 xrandr 的 LWJGL 2 实例。
+ */
 public final class LaunchCompatibilityService {
     private static final String XRANDR = "xrandr";
 
@@ -38,34 +40,6 @@ public final class LaunchCompatibilityService {
         this.metadata = metadata;
         this.osName = osName;
         this.commandAvailable = commandAvailable;
-    }
-
-    /** 只在 Linux、实例使用 LWJGL 2 且找不到 xrandr 时返回 true。 */
-    public boolean needsXrandrWarning(Path gameDirectory, String instanceId) throws IOException {
-        if (!"linux".equals(osName) || commandAvailable.test(XRANDR)) {
-            return false;
-        }
-        return usesLwjgl2(gameDirectory, instanceId);
-    }
-
-    private boolean usesLwjgl2(Path gameDirectory, String instanceId) throws IOException {
-        Path versions = gameDirectory.toAbsolutePath().normalize().resolve("versions");
-        String currentId = instanceId;
-        Set<String> visited = new HashSet<>();
-        while (currentId != null && !currentId.isBlank() && visited.add(currentId)) {
-            Path versionDirectory = SafePaths.resolveChild(versions, currentId, "instance id");
-            Path versionJson = SafePaths.resolveChild(
-                    versionDirectory, currentId + ".json", "version json");
-            if (!Files.isRegularFile(versionJson)) {
-                return false;
-            }
-            VersionInfo version = metadata.readVersionInfo(versionJson);
-            if (version.libraries().stream().anyMatch(LaunchCompatibilityService::isLwjgl2)) {
-                return true;
-            }
-            currentId = version.inheritsFrom();
-        }
-        return false;
     }
 
     static boolean isLwjgl2(Library library) {
@@ -97,5 +71,35 @@ public final class LaunchCompatibilityService {
 
     private static boolean isExecutable(Path path) {
         return Files.isRegularFile(path) && Files.isExecutable(path);
+    }
+
+    /**
+     * 只在 Linux、实例使用 LWJGL 2 且找不到 xrandr 时返回 true。
+     */
+    public boolean needsXrandrWarning(Path gameDirectory, String instanceId) throws IOException {
+        if (!"linux".equals(osName) || commandAvailable.test(XRANDR)) {
+            return false;
+        }
+        return usesLwjgl2(gameDirectory, instanceId);
+    }
+
+    private boolean usesLwjgl2(Path gameDirectory, String instanceId) throws IOException {
+        Path versions = gameDirectory.toAbsolutePath().normalize().resolve("versions");
+        String currentId = instanceId;
+        Set<String> visited = new HashSet<>();
+        while (currentId != null && !currentId.isBlank() && visited.add(currentId)) {
+            Path versionDirectory = SafePaths.resolveChild(versions, currentId, "instance id");
+            Path versionJson = SafePaths.resolveChild(
+                    versionDirectory, currentId + ".json", "version json");
+            if (!Files.isRegularFile(versionJson)) {
+                return false;
+            }
+            VersionInfo version = metadata.readVersionInfo(versionJson);
+            if (version.libraries().stream().anyMatch(LaunchCompatibilityService::isLwjgl2)) {
+                return true;
+            }
+            currentId = version.inheritsFrom();
+        }
+        return false;
     }
 }

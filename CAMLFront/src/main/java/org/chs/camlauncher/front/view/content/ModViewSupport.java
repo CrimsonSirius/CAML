@@ -1,29 +1,24 @@
 package org.chs.camlauncher.front.view.content;
 
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import org.chs.camlauncher.backend.mod.model.ModDependencyType;
 import org.chs.camlauncher.backend.mod.model.ModLoader;
 import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.util.List;
 import java.util.Locale;
 import java.util.stream.Collectors;
 
-/** Mod 页面的展示辅助。 */
+/**
+ * Mod 页面的展示辅助。
+ */
 public final class ModViewSupport {
     private ModViewSupport() {
     }
@@ -85,7 +80,9 @@ public final class ModViewSupport {
         return field;
     }
 
-    /** 窄屏下的“标签在上、控件在下”字段。 */
+    /**
+     * 窄屏下的“标签在上、控件在下”字段。
+     */
     public static VBox stackedField(String labelKey, Region control) {
         VBox field = ViewSupport.buildField(UiText.tr(labelKey), control, null);
         field.getStyleClass().add("app-mod-field-stacked");
@@ -123,7 +120,7 @@ public final class ModViewSupport {
      * 行高由图标与内边距自然决定，按钮只负责交互。</p>
      */
     public static StackPane resultRow(ModDownloadLayout.Plan plan, Region icon, Node text,
-                               String accessibleText, Runnable onActivate) {
+                                      String accessibleText, Runnable onActivate) {
         HBox content = new HBox(icon, text);
         content.getStyleClass().add("app-mod-row-content");
         content.setAlignment(Pos.CENTER_LEFT);

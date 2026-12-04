@@ -18,19 +18,19 @@ import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.api.CAMLBackend;
-import org.chs.camlauncher.backend.settings.WindowState;
-import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.config.BackendConfig;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.controller.MainController;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.MainView;
+import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 
@@ -75,6 +75,44 @@ public final class CAMLApplication extends Application {
     private WindowState savedWindowState;
     private FadeTransition themeTransition;
     private volatile boolean stopping;
+
+    private static Paint backgroundFill(Region region) {
+        if (region.getBackground() == null || region.getBackground().getFills().isEmpty()) {
+            return null;
+        }
+        return region.getBackground().getFills().getFirst().getFill();
+    }
+
+    private static Screen screenFor(WindowState state) {
+        Screen best = null;
+        double bestArea = 0;
+        for (Screen candidate : Screen.getScreens()) {
+            Rectangle2D bounds = candidate.getVisualBounds();
+            double width = Math.max(0, Math.min(state.x() + state.width(), bounds.getMaxX())
+                    - Math.max(state.x(), bounds.getMinX()));
+            double height = Math.max(0, Math.min(state.y() + state.height(), bounds.getMaxY())
+                    - Math.max(state.y(), bounds.getMinY()));
+            double area = width * height;
+            if (area > bestArea) {
+                bestArea = area;
+                best = candidate;
+            }
+        }
+        return bestArea >= 64 * 64 ? best : null;
+    }
+
+    private static WindowSizePlanner.WindowGeometry clampToScreen(
+            WindowState state, Rectangle2D screen, WindowSizePlanner.WindowMetrics metrics) {
+        double width = Math.clamp(state.width(), metrics.minWidth(), screen.getWidth());
+        double height = Math.clamp(state.height(), metrics.minHeight(), screen.getHeight());
+        double x = Math.clamp(state.x(), screen.getMinX(), screen.getMaxX() - width);
+        double y = Math.clamp(state.y(), screen.getMinY(), screen.getMaxY() - height);
+        return new WindowSizePlanner.WindowGeometry(x, y, width, height);
+    }
+
+    public static void main(String[] args) {
+        launch(args);
+    }
 
     @Override
     public void init() throws Exception {
@@ -254,7 +292,9 @@ public final class CAMLApplication extends Application {
         }
     }
 
-    /** 应用主题，并把选择写入 ~/.caml/theme.txt；非减少动画模式下使用短暂的淡出/淡入。 */
+    /**
+     * 应用主题，并把选择写入 ~/.caml/theme.txt；非减少动画模式下使用短暂的淡出/淡入。
+     */
     private void switchTheme(Scene scene, ThemeInfo theme) {
         if (CamlMotion.reduceMotion() || scene.getRoot() == null) {
             if (themeTransition != null) {
@@ -317,40 +357,6 @@ public final class CAMLApplication extends Application {
 
         controller.settingsController().saveThemeAsync(theme.id());
         return true;
-    }
-
-    private static Paint backgroundFill(Region region) {
-        if (region.getBackground() == null || region.getBackground().getFills().isEmpty()) {
-            return null;
-        }
-        return region.getBackground().getFills().getFirst().getFill();
-    }
-
-    private static Screen screenFor(WindowState state) {
-        Screen best = null;
-        double bestArea = 0;
-        for (Screen candidate : Screen.getScreens()) {
-            Rectangle2D bounds = candidate.getVisualBounds();
-            double width = Math.max(0, Math.min(state.x() + state.width(), bounds.getMaxX())
-                    - Math.max(state.x(), bounds.getMinX()));
-            double height = Math.max(0, Math.min(state.y() + state.height(), bounds.getMaxY())
-                    - Math.max(state.y(), bounds.getMinY()));
-            double area = width * height;
-            if (area > bestArea) {
-                bestArea = area;
-                best = candidate;
-            }
-        }
-        return bestArea >= 64 * 64 ? best : null;
-    }
-
-    private static WindowSizePlanner.WindowGeometry clampToScreen(
-            WindowState state, Rectangle2D screen, WindowSizePlanner.WindowMetrics metrics) {
-        double width = Math.clamp(state.width(), metrics.minWidth(), screen.getWidth());
-        double height = Math.clamp(state.height(), metrics.minHeight(), screen.getHeight());
-        double x = Math.clamp(state.x(), screen.getMinX(), screen.getMaxX() - width);
-        double y = Math.clamp(state.y(), screen.getMinY(), screen.getMaxY() - height);
-        return new WindowSizePlanner.WindowGeometry(x, y, width, height);
     }
 
     private void applyStageIcon(Stage stage) {
@@ -501,9 +507,5 @@ public final class CAMLApplication extends Application {
         if (logger != null) {
             logger.info("CAML frontend stopped");
         }
-    }
-
-    public static void main(String[] args) {
-        launch(args);
     }
 }

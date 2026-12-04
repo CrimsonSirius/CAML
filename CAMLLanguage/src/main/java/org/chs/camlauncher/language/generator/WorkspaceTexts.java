@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.generator;
 
-/** 主页工作区相关文案的共享英文默认值。 */
+/**
+ * 主页工作区相关文案的共享英文默认值。
+ */
 final class WorkspaceTexts {
     private WorkspaceTexts() {
     }

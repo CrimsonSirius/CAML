@@ -1,35 +1,16 @@
 package org.chs.camlauncher.front.view;
 
-import org.chs.camlauncher.front.view.common.BackNavigable;
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.SidebarPage;
-import org.chs.camlauncher.front.view.common.FocusSupport;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-import org.chs.camlauncher.front.view.home.HomeView;
-import org.chs.camlauncher.front.view.download.DownloadsView;
-import org.chs.camlauncher.front.view.download.VersionCategory;
-import org.chs.camlauncher.front.view.instance.InstancesView;
-import org.chs.camlauncher.front.view.settings.SettingsView;
-import org.chs.camlauncher.front.view.tasks.TasksView;
-
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.effect.GaussianBlur;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
-import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.HeaderBar;
-import javafx.scene.layout.HeaderDragType;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
+import javafx.scene.effect.GaussianBlur;
+import javafx.scene.layout.*;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.UiScale;
@@ -39,13 +20,16 @@ import org.chs.camlauncher.front.controller.MainController;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlIcon;
-import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.control.CamlPageHost;
-import org.chs.camlauncher.ui.control.CamlTopBar;
-import org.chs.camlauncher.ui.control.CamlTopNav;
-import org.chs.camlauncher.ui.control.CamlTopNavItem;
-import org.chs.camlauncher.ui.control.CamlWindowControls;
+import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.download.DownloadsView;
+import org.chs.camlauncher.front.view.download.VersionCategory;
+import org.chs.camlauncher.front.view.home.HomeView;
+import org.chs.camlauncher.front.view.instance.InstancesView;
+import org.chs.camlauncher.front.view.settings.SettingsView;
+import org.chs.camlauncher.front.view.tasks.TasksView;
+import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.ui.control.*;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
 import java.nio.file.Path;
@@ -66,7 +50,6 @@ public final class MainView extends StackPane {
     private final Region overlayScrim = new Region();
     private final StackPane overlayContent = new StackPane();
     private final GaussianBlur overlayBlur = new GaussianBlur(12);
-    private Node overlayFocusOwner;
     private final Stage stage;
     private final MainController controller;
     private final LaunchSettings launchSettings;
@@ -81,6 +64,7 @@ public final class MainView extends StackPane {
     private final CamlPageHost pageHost;
     private final boolean extendedWindow;
     private final List<GameLocation> gameLocations;
+    private Node overlayFocusOwner;
     private CamlTopNav navigation;
     private CamlTopNavItem homeNavItem;
     private CamlTopNavItem downloadsNavItem;
@@ -97,29 +81,6 @@ public final class MainView extends StackPane {
     private String languageFallbackLocale;
     private double appliedFontPx = -1;
 
-    private enum Page {
-        HOME,
-        DOWNLOADS,
-        TASKS,
-        INSTANCES,
-        SETTINGS
-    }
-
-    public static final class State {
-        private final Page page;
-        private final SettingsView.Section settingsSection;
-        private final VersionCategory downloadCategory;
-        private final DownloadTask task;
-
-        private State(Page page, SettingsView.Section settingsSection,
-                      VersionCategory downloadCategory, DownloadTask task) {
-            this.page = page;
-            this.settingsSection = settingsSection;
-            this.downloadCategory = downloadCategory;
-            this.task = task;
-        }
-    }
-
     public MainView(Stage stage, MainController controller, int initialMaxMemoryMb,
                     SystemMemoryInfo systemMemory, Path initialGameDirectory,
                     List<GameLocation> initialGameLocations,
@@ -133,15 +94,15 @@ public final class MainView extends StackPane {
                     BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
                     boolean extendedWindow) {
         this(stage, controller, new LaunchSettings(
-                initialMaxMemoryMb,
-                initialGameDirectory,
-                fullVersionIsolation,
-                initialSelectedInstance,
-                initialJavaSelectionMode,
-                initialJavaPath,
-                initialAutoGameLanguage,
-                initialJvmArguments
-        ), systemMemory, initialGameLocations, initialLanguageMode, initialLanguage,
+                        initialMaxMemoryMb,
+                        initialGameDirectory,
+                        fullVersionIsolation,
+                        initialSelectedInstance,
+                        initialJavaSelectionMode,
+                        initialJavaPath,
+                        initialAutoGameLanguage,
+                        initialJvmArguments
+                ), systemMemory, initialGameLocations, initialLanguageMode, initialLanguage,
                 initialLanguageFallbackMode, initialLanguageFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
     }
@@ -247,7 +208,13 @@ public final class MainView extends StackPane {
         ViewSupport.onLayoutMetricsChanged(this, this::updateUiScale);
     }
 
-    /** 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。 */
+    static boolean blocksOverlayDismissal(Node node) {
+        return node.getStyleClass().contains("app-overlay-blocking");
+    }
+
+    /**
+     * 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。
+     */
     public MainView recreate(List<GameLocation> currentGameLocations) {
         return new MainView(stage, controller, launchSettings.copy(), systemMemory,
                 currentGameLocations,
@@ -374,12 +341,16 @@ public final class MainView extends StackPane {
         return footer;
     }
 
-    /** 填充设置页的主题选择器；应用入口负责实际加载 CSS 并持久化。 */
+    /**
+     * 填充设置页的主题选择器；应用入口负责实际加载 CSS 并持久化。
+     */
     public void configureThemes(List<ThemeInfo> themes, ThemeInfo active, Consumer<ThemeInfo> onSelected) {
         settingsView.configureThemes(themes, active, onSelected);
     }
 
-    /** 提交所有仍处于防抖窗口内的设置修改。 */
+    /**
+     * 提交所有仍处于防抖窗口内的设置修改。
+     */
     public void flushPendingSettings() {
         settingsView.flushPendingSettings();
     }
@@ -415,12 +386,16 @@ public final class MainView extends StackPane {
         }
     }
 
-    /** 扩展窗口模式下返回承载系统按钮和 CAML 顶栏的 HeaderBar。 */
+    /**
+     * 扩展窗口模式下返回承载系统按钮和 CAML 顶栏的 HeaderBar。
+     */
     public Region windowHeader() {
         return windowHeader;
     }
 
-    /** 语言重建后把焦点交回设置页，避免焦点落回顶栏第一个导航胶囊。 */
+    /**
+     * 语言重建后把焦点交回设置页，避免焦点落回顶栏第一个导航胶囊。
+     */
     public void focusAfterRebuild(boolean fallbackChange) {
         if (activePage == settingsView) {
             settingsView.focusLanguageSetting(fallbackChange);
@@ -471,10 +446,6 @@ public final class MainView extends StackPane {
                 .anyMatch(MainView::blocksOverlayDismissal);
     }
 
-    static boolean blocksOverlayDismissal(Node node) {
-        return node.getStyleClass().contains("app-overlay-blocking");
-    }
-
     /**
      * 按窗口尺寸更新根字号。
      *
@@ -493,6 +464,29 @@ public final class MainView extends StackPane {
         appliedFontPx = fontPx;
         CamlMetrics.setScale(fontPx / UiScale.BASE_FONT_PX);
         setStyle("-fx-font-size: " + (int) fontPx + "px;");
+    }
+
+    private enum Page {
+        HOME,
+        DOWNLOADS,
+        TASKS,
+        INSTANCES,
+        SETTINGS
+    }
+
+    public static final class State {
+        private final Page page;
+        private final SettingsView.Section settingsSection;
+        private final VersionCategory downloadCategory;
+        private final DownloadTask task;
+
+        private State(Page page, SettingsView.Section settingsSection,
+                      VersionCategory downloadCategory, DownloadTask task) {
+            this.page = page;
+            this.settingsSection = settingsSection;
+            this.downloadCategory = downloadCategory;
+            this.task = task;
+        }
     }
 
 }

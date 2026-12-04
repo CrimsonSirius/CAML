@@ -12,7 +12,9 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** 解压 Java 发行版归档；避免引入额外的压缩库。 */
+/**
+ * 解压 Java 发行版归档；避免引入额外的压缩库。
+ */
 final class JavaArchiveExtractor {
     private JavaArchiveExtractor() {
     }

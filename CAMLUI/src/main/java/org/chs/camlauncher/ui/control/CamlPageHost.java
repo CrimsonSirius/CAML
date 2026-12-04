@@ -46,7 +46,83 @@ public final class CamlPageHost extends StackPane {
         setPageImmediately(Objects.requireNonNull(initialPage, "initialPage"), null);
     }
 
-    /** 切换到目标页面，不播放侧边栏动画。 */
+    private static Node createContainer(Node page, Node sidebar) {
+        if (sidebar == null) {
+            return page;
+        }
+        HBox container = new HBox(sidebar, page);
+        container.setFillHeight(true);
+        container.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        HBox.setHgrow(page, Priority.ALWAYS);
+        return container;
+    }
+
+    private static boolean containsFocus(Node container, Scene scene) {
+        if (container == null || scene == null) {
+            return false;
+        }
+        for (Node node = scene.getFocusOwner(); node != null; node = node.getParent()) {
+            if (node == container) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static void focusFirstControl(Node page) {
+        Node target = firstFocusable(page);
+        if (target != null) {
+            target.requestFocus();
+        }
+    }
+
+    private static Node firstFocusable(Node node) {
+        if (node == null || !node.isVisible() || node.isDisabled()) {
+            return null;
+        }
+        if (node instanceof ScrollPane scrollPane) {
+            return firstFocusable(scrollPane.getContent());
+        }
+        if (node instanceof SplitPane splitPane) {
+            for (Node item : splitPane.getItems()) {
+                Node focusable = firstFocusable(item);
+                if (focusable != null) {
+                    return focusable;
+                }
+            }
+            return null;
+        }
+        if (node.isFocusTraversable()) {
+            return node;
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                Node focusable = firstFocusable(child);
+                if (focusable != null) {
+                    return focusable;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static void reset(Node page) {
+        page.setOpacity(1);
+        page.setTranslateY(0);
+        page.setMouseTransparent(false);
+    }
+
+    private static void resetSidebar(Node sidebar) {
+        if (sidebar != null) {
+            sidebar.setOpacity(1);
+            sidebar.setTranslateX(0);
+            sidebar.setTranslateY(0);
+        }
+    }
+
+    /**
+     * 切换到目标页面，不播放侧边栏动画。
+     */
     public void setPage(Node page) {
         setPage(page, null);
     }
@@ -186,80 +262,6 @@ public final class CamlPageHost extends StackPane {
                 || containsFocus(previous, scene)
                 || containsFocus(previousSidebar, scene))) {
             focusFirstControl(page);
-        }
-    }
-
-    private static Node createContainer(Node page, Node sidebar) {
-        if (sidebar == null) {
-            return page;
-        }
-        HBox container = new HBox(sidebar, page);
-        container.setFillHeight(true);
-        container.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-        HBox.setHgrow(page, Priority.ALWAYS);
-        return container;
-    }
-
-    private static boolean containsFocus(Node container, Scene scene) {
-        if (container == null || scene == null) {
-            return false;
-        }
-        for (Node node = scene.getFocusOwner(); node != null; node = node.getParent()) {
-            if (node == container) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void focusFirstControl(Node page) {
-        Node target = firstFocusable(page);
-        if (target != null) {
-            target.requestFocus();
-        }
-    }
-
-    private static Node firstFocusable(Node node) {
-        if (node == null || !node.isVisible() || node.isDisabled()) {
-            return null;
-        }
-        if (node instanceof ScrollPane scrollPane) {
-            return firstFocusable(scrollPane.getContent());
-        }
-        if (node instanceof SplitPane splitPane) {
-            for (Node item : splitPane.getItems()) {
-                Node focusable = firstFocusable(item);
-                if (focusable != null) {
-                    return focusable;
-                }
-            }
-            return null;
-        }
-        if (node.isFocusTraversable()) {
-            return node;
-        }
-        if (node instanceof Parent parent) {
-            for (Node child : parent.getChildrenUnmodifiable()) {
-                Node focusable = firstFocusable(child);
-                if (focusable != null) {
-                    return focusable;
-                }
-            }
-        }
-        return null;
-    }
-
-    private static void reset(Node page) {
-        page.setOpacity(1);
-        page.setTranslateY(0);
-        page.setMouseTransparent(false);
-    }
-
-    private static void resetSidebar(Node sidebar) {
-        if (sidebar != null) {
-            sidebar.setOpacity(1);
-            sidebar.setTranslateX(0);
-            sidebar.setTranslateY(0);
         }
     }
 }

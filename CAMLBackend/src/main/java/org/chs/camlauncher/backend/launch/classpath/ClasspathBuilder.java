@@ -1,10 +1,10 @@
 package org.chs.camlauncher.backend.launch.classpath;
 
+import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
-import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.File;
 import java.nio.file.Path;
@@ -22,6 +22,27 @@ public final class ClasspathBuilder {
 
     public ClasspathBuilder(RuleEvaluator ruleEvaluator) {
         this.ruleEvaluator = Objects.requireNonNull(ruleEvaluator, "ruleEvaluator");
+    }
+
+    private static boolean isNativeOnly(Library library) {
+        String[] parts = library.name().split(":");
+        if (parts.length < 4) {
+            return false;
+        }
+        String classifier = parts[3].toLowerCase(java.util.Locale.ROOT);
+        return classifier.startsWith("natives-") || classifier.contains("-natives-");
+    }
+
+    private static boolean usesBootstrapLauncher(String mainClass) {
+        return mainClass != null
+                && mainClass.startsWith("cpw.mods.bootstraplauncher.BootstrapLauncher");
+    }
+
+    private static boolean isOptiFinePatch(Library library) {
+        String[] parts = library.name().split(":");
+        return parts.length >= 2
+                && "optifine".equals(parts[0])
+                && "OptiFine".equals(parts[1]);
     }
 
     public List<Path> build(LaunchPlan plan) {
@@ -76,26 +97,5 @@ public final class ClasspathBuilder {
         return classpath.stream()
                 .map(Path::toString)
                 .collect(java.util.stream.Collectors.joining(File.pathSeparator));
-    }
-
-    private static boolean isNativeOnly(Library library) {
-        String[] parts = library.name().split(":");
-        if (parts.length < 4) {
-            return false;
-        }
-        String classifier = parts[3].toLowerCase(java.util.Locale.ROOT);
-        return classifier.startsWith("natives-") || classifier.contains("-natives-");
-    }
-
-    private static boolean usesBootstrapLauncher(String mainClass) {
-        return mainClass != null
-                && mainClass.startsWith("cpw.mods.bootstraplauncher.BootstrapLauncher");
-    }
-
-    private static boolean isOptiFinePatch(Library library) {
-        String[] parts = library.name().split(":");
-        return parts.length >= 2
-                && "optifine".equals(parts[0])
-                && "OptiFine".equals(parts[1]);
     }
 }

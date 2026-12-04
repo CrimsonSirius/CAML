@@ -20,7 +20,9 @@ public final class FocusSupport {
     private FocusSupport() {
     }
 
-    /** @return {@code scene} 的当前焦点是否位于 {@code container} 内 */
+    /**
+     * @return {@code scene} 的当前焦点是否位于 {@code container} 内
+     */
     public static boolean containsFocus(Node container, Scene scene) {
         if (container == null || scene == null) {
             return false;
@@ -46,7 +48,9 @@ public final class FocusSupport {
         }
     }
 
-    /** 聚焦容器内第一个可用控件；找不到时退回 {@code fallback}。 */
+    /**
+     * 聚焦容器内第一个可用控件；找不到时退回 {@code fallback}。
+     */
     public static void focusFirst(Node container, Node fallback) {
         Node target = resolveFirstTarget(container, fallback);
         if (isUsable(target)) {
@@ -54,7 +58,9 @@ public final class FocusSupport {
         }
     }
 
-    /** 计算恢复焦点时的目标节点；导航项和不可用节点会被替换为 {@code fallback}。 */
+    /**
+     * 计算恢复焦点时的目标节点；导航项和不可用节点会被替换为 {@code fallback}。
+     */
     public static Node resolveRestoreTarget(Node preferred, Node fallback) {
         if (isUsable(preferred) && !isNavigationItem(preferred)) {
             return preferred;
@@ -62,7 +68,9 @@ public final class FocusSupport {
         return isUsable(fallback) ? fallback : null;
     }
 
-    /** 计算内容区第一个焦点目标；没有可用控件时退回 {@code fallback}。 */
+    /**
+     * 计算内容区第一个焦点目标；没有可用控件时退回 {@code fallback}。
+     */
     public static Node resolveFirstTarget(Node container, Node fallback) {
         Node first = firstFocusable(container);
         if (isUsable(first)) {

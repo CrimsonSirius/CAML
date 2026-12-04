@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Translationes Latinae. */
+/**
+ * Translationes Latinae.
+ */
 public final class LALAGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

@@ -7,7 +7,6 @@ import javafx.beans.property.SimpleIntegerProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.WeakChangeListener;
 import javafx.scene.AccessibleRole;
-import javafx.scene.input.KeyCode;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.util.Duration;
@@ -29,7 +28,6 @@ public final class CamlMemorySlider extends Pane {
     private final int min;
     private final int max;
     private final int step;
-    private int usedMemoryMb;
     private final IntegerProperty value = new SimpleIntegerProperty(this, "value");
     private final Region freeTrack = new Region();
     private final Region usedGameBar = new Region();
@@ -37,6 +35,7 @@ public final class CamlMemorySlider extends Pane {
     private final Region thumb = new Region();
     private final ChangeListener<Number> metricsListener;
     private final WeakChangeListener<Number> weakMetricsListener;
+    private int usedMemoryMb;
     private ScaleTransition thumbScale;
     private double thickBarHeight = THICK_BAR_HEIGHT;
     private double thinBarHeight = THIN_BAR_HEIGHT;

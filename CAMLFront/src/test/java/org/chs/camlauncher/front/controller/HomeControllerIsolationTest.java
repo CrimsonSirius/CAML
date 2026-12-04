@@ -1,6 +1,6 @@
-package org.chs.camlauncher.front.controller;
+package org.chs.camlauncher.front.controller;import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;

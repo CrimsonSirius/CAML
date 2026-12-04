@@ -1,7 +1,7 @@
-package org.chs.camlauncher.backend.launch.process;
+package org.chs.camlauncher.backend.launch.process;import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+
 
 import org.chs.camlauncher.backend.auth.AuthSession;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.backend.metadata.model.JavaVersion;

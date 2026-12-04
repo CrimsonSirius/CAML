@@ -11,7 +11,9 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 
-/** 通过 watchdog 关闭长时间没有数据的响应流，避免 read 永久阻塞。 */
+/**
+ * 通过 watchdog 关闭长时间没有数据的响应流，避免 read 永久阻塞。
+ */
 final class ReadTimeoutInputStream extends FilterInputStream {
     private static final ScheduledExecutorService WATCHDOG =
             Executors.newSingleThreadScheduledExecutor(runnable -> {

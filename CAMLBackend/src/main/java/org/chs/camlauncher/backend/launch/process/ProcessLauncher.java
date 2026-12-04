@@ -12,11 +12,7 @@ import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
+import java.util.*;
 import java.util.regex.Pattern;
 
 public final class ProcessLauncher {
@@ -28,6 +24,71 @@ public final class ProcessLauncher {
 
     public ProcessLauncher(LaunchCommandBuilder commandBuilder) {
         this.commandBuilder = Objects.requireNonNull(commandBuilder, "commandBuilder");
+    }
+
+    private static GameProcess start(
+            List<String> commandLine,
+            Path workingDirectory,
+            Map<String, String> environment,
+            ProcessListener listener,
+            Path cleanupFile
+    ) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(commandLine);
+        builder.directory(workingDirectory.toFile());
+        builder.environment().putAll(environment);
+        addUserLocalBin(builder.environment());
+        return new GameProcess(builder.start(), commandLine, listener, cleanupFile);
+    }
+
+    private static void addUserLocalBin(Map<String, String> environment) {
+        if (!"linux".equals(RuleEvaluator.currentOsName())) {
+            return;
+        }
+        Path localBin = Path.of(System.getProperty("user.home"), ".local", "bin");
+        if (Files.isDirectory(localBin)) {
+            prependPathEntry(environment, localBin);
+        }
+    }
+
+    static void prependPathEntry(Map<String, String> environment, Path entry) {
+        String value = environment.getOrDefault("PATH", System.getenv("PATH"));
+        String entryString = entry.toAbsolutePath().normalize().toString();
+        if (value == null || value.isBlank()) {
+            environment.put("PATH", entryString);
+            return;
+        }
+        boolean present = Arrays.stream(value.split(Pattern.quote(File.pathSeparator)))
+                .anyMatch(part -> part.equals(entryString));
+        if (!present) {
+            environment.put("PATH", entryString + File.pathSeparator + value);
+        }
+    }
+
+    private static boolean isClasspathOption(String argument) {
+        return "-cp".equals(argument) || "-classpath".equals(argument);
+    }
+
+    private static boolean isInlineClasspathOption(String argument) {
+        return argument.startsWith("-cp=") || argument.startsWith("--class-path=");
+    }
+
+    static List<String> withoutClasspathOptions(List<String> jvmArguments) {
+        List<String> result = new ArrayList<>();
+        for (int i = 0; i < jvmArguments.size(); i++) {
+            String argument = jvmArguments.get(i);
+            if (isClasspathOption(argument)) {
+                // 分离写法：-cp value / -classpath value
+                i++;
+                continue;
+            }
+            if (isInlineClasspathOption(argument)) {
+                // 合并写法：-cp=value / --class-path=value，同样必须移除，
+                // 否则原 classpath 会和 manifest jar 同时生效。
+                continue;
+            }
+            result.add(argument);
+        }
+        return result;
     }
 
     public GameProcess launch(LaunchPlan plan, List<Path> classpath, ProcessListener listener)
@@ -114,70 +175,5 @@ public final class ProcessLauncher {
             Files.deleteIfExists(manifestJar);
             throw e;
         }
-    }
-
-    private static GameProcess start(
-            List<String> commandLine,
-            Path workingDirectory,
-            Map<String, String> environment,
-            ProcessListener listener,
-            Path cleanupFile
-    ) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder(commandLine);
-        builder.directory(workingDirectory.toFile());
-        builder.environment().putAll(environment);
-        addUserLocalBin(builder.environment());
-        return new GameProcess(builder.start(), commandLine, listener, cleanupFile);
-    }
-
-    private static void addUserLocalBin(Map<String, String> environment) {
-        if (!"linux".equals(RuleEvaluator.currentOsName())) {
-            return;
-        }
-        Path localBin = Path.of(System.getProperty("user.home"), ".local", "bin");
-        if (Files.isDirectory(localBin)) {
-            prependPathEntry(environment, localBin);
-        }
-    }
-
-    static void prependPathEntry(Map<String, String> environment, Path entry) {
-        String value = environment.getOrDefault("PATH", System.getenv("PATH"));
-        String entryString = entry.toAbsolutePath().normalize().toString();
-        if (value == null || value.isBlank()) {
-            environment.put("PATH", entryString);
-            return;
-        }
-        boolean present = Arrays.stream(value.split(Pattern.quote(File.pathSeparator)))
-                .anyMatch(part -> part.equals(entryString));
-        if (!present) {
-            environment.put("PATH", entryString + File.pathSeparator + value);
-        }
-    }
-
-    private static boolean isClasspathOption(String argument) {
-        return "-cp".equals(argument) || "-classpath".equals(argument);
-    }
-
-    private static boolean isInlineClasspathOption(String argument) {
-        return argument.startsWith("-cp=") || argument.startsWith("--class-path=");
-    }
-
-    static List<String> withoutClasspathOptions(List<String> jvmArguments) {
-        List<String> result = new ArrayList<>();
-        for (int i = 0; i < jvmArguments.size(); i++) {
-            String argument = jvmArguments.get(i);
-            if (isClasspathOption(argument)) {
-                // 分离写法：-cp value / -classpath value
-                i++;
-                continue;
-            }
-            if (isInlineClasspathOption(argument)) {
-                // 合并写法：-cp=value / --class-path=value，同样必须移除，
-                // 否则原 classpath 会和 manifest jar 同时生效。
-                continue;
-            }
-            result.add(argument);
-        }
-        return result;
     }
 }

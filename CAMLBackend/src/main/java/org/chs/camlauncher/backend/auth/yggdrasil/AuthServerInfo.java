@@ -28,26 +28,6 @@ public record AuthServerInfo(
     }
 
     /**
-     * authlib-injector 的 {@code -Dauthlibinjector.yggdrasil.prefetched} 参数值。
-     *
-     * <p>没有任何真实 metadata 时返回空串，调用方据此跳过该参数：把占位的 {@code {}}
-     * 注入进去会得到一个“空 metadata”，皮肤域名与签名公钥全部缺失，
-     * 而且很难从日志里看出根因。</p>
-     */
-    public String prefetchedBase64() {
-        String raw = rawMetadata == null ? "" : rawMetadata.trim();
-        if (raw.isEmpty() || raw.equals("{}")) {
-            return "";
-        }
-        return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
-    }
-
-    /** 是否拿到了真实 metadata（而不是占位值）。 */
-    public boolean hasMetadata() {
-        return !prefetchedBase64().isEmpty();
-    }
-
-    /**
      * 规范化认证服务器地址：保留 scheme 与路径，去掉多余空白和结尾斜杠。
      *
      * @throws IllegalArgumentException 地址为空、缺少 scheme 或不可解析
@@ -87,5 +67,27 @@ public record AuthServerInfo(
     private static String hostOf(String apiRoot) {
         String host = URI.create(apiRoot).getHost();
         return host == null ? apiRoot : host;
+    }
+
+    /**
+     * authlib-injector 的 {@code -Dauthlibinjector.yggdrasil.prefetched} 参数值。
+     *
+     * <p>没有任何真实 metadata 时返回空串，调用方据此跳过该参数：把占位的 {@code {}}
+     * 注入进去会得到一个“空 metadata”，皮肤域名与签名公钥全部缺失，
+     * 而且很难从日志里看出根因。</p>
+     */
+    public String prefetchedBase64() {
+        String raw = rawMetadata == null ? "" : rawMetadata.trim();
+        if (raw.isEmpty() || raw.equals("{}")) {
+            return "";
+        }
+        return Base64.getEncoder().encodeToString(raw.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /**
+     * 是否拿到了真实 metadata（而不是占位值）。
+     */
+    public boolean hasMetadata() {
+        return !prefetchedBase64().isEmpty();
     }
 }

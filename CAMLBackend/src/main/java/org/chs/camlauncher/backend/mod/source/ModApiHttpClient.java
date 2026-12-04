@@ -15,7 +15,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.Objects;
 
-/** Mod API 的同步 JSON 客户端；不使用启动器镜像源。 */
+/**
+ * Mod API 的同步 JSON 客户端；不使用启动器镜像源。
+ */
 final class ModApiHttpClient {
     private static final int MAX_ATTEMPTS = 3;
     private static final long RETRY_DELAY_MILLIS = 250L;

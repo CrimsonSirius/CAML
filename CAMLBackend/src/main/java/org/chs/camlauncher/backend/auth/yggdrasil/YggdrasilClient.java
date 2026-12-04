@@ -17,11 +17,7 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
 /**
  * 标准 Yggdrasil 认证协议的 HTTP 客户端。
@@ -53,7 +49,125 @@ public final class YggdrasilClient {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
     }
 
-    /** 拉取认证服务器 metadata；地址会先规范化。 */
+    private static List<YggdrasilProfile> parseProfiles(JsonElement element) {
+        JsonArray array = asArray(element);
+        if (array == null) {
+            return List.of();
+        }
+        List<YggdrasilProfile> profiles = new ArrayList<>(array.size());
+        for (JsonElement item : array) {
+            YggdrasilProfile profile = parseProfile(item);
+            if (profile != null) {
+                profiles.add(profile);
+            }
+        }
+        return List.copyOf(profiles);
+    }
+
+    private static YggdrasilProfile parseProfile(JsonElement element) {
+        JsonObject object = asObject(element);
+        if (object == null) {
+            return null;
+        }
+        String id = canonicalProfileId(stringValue(object.get("id")));
+        if (id == null) {
+            return null;
+        }
+        String name = stringValue(object.get("name"));
+        return new YggdrasilProfile(id, name == null ? "" : name);
+    }
+
+    /**
+     * 把角色 id 规范化为 32 位小写十六进制。
+     *
+     * <p>Yggdrasil 规范里 {@code id} 是 32 位无横线字符串，但个别实现会返回带横线的
+     * UUID 或大写十六进制。统一规范化后，账号存储里的 {@code uuid}、角色列表和
+     * {@code selectedProfile} 比较才能始终一致；格式不合法时返回 {@code null}，
+     * 由调用方按“响应里没有这个角色”处理，而不是在启动时才抛 UUID 解析异常。</p>
+     */
+    private static String canonicalProfileId(String value) {
+        if (value == null) {
+            return null;
+        }
+        String raw = value.trim().replace("-", "");
+        if (raw.length() != 32 || !raw.matches("[0-9a-fA-F]{32}")) {
+            return null;
+        }
+        return raw.toLowerCase(Locale.ROOT);
+    }
+
+    private static boolean isServerSideFailure(int status) {
+        return status >= 500;
+    }
+
+    private static boolean isSuccess(int status) {
+        return status >= 200 && status < 300;
+    }
+
+    private static JsonObject parseObject(String body, String apiRoot) throws BackendException {
+        try {
+            JsonElement parsed = JsonParser.parseString(body);
+            if (parsed != null && parsed.isJsonObject()) {
+                return parsed.getAsJsonObject();
+            }
+        } catch (RuntimeException ignored) {
+            // 统一转换成结构化错误，避免把原始响应写进界面文案。
+        }
+        throw new BackendException(BackendError.of("auth.error.responseInvalid", apiRoot));
+    }
+
+    /**
+     * 服务器返回的错误描述只用于日志，不进入界面文案。
+     */
+    private static String errorMessage(String body) {
+        if (body == null || body.isBlank()) {
+            return "";
+        }
+        try {
+            JsonElement parsed = JsonParser.parseString(body);
+            if (parsed != null && parsed.isJsonObject()) {
+                String message = stringValue(parsed.getAsJsonObject().get("errorMessage"));
+                if (message != null) {
+                    return message;
+                }
+                String error = stringValue(parsed.getAsJsonObject().get("error"));
+                if (error != null) {
+                    return error;
+                }
+            }
+        } catch (RuntimeException ignored) {
+            // 错误体不是 JSON 时只保留 HTTP 状态码。
+        }
+        return "";
+    }
+
+    private static JsonObject nested(JsonObject root, String parent, String child) {
+        JsonObject container = asObject(root.get(parent));
+        return container == null ? null : asObject(container.get(child));
+    }
+
+    private static JsonObject asObject(JsonElement element) {
+        return element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
+    }
+
+    private static JsonArray asArray(JsonElement element) {
+        return element != null && element.isJsonArray() ? element.getAsJsonArray() : null;
+    }
+
+    private static String stringValue(JsonElement element) {
+        return element == null || !element.isJsonPrimitive() ? null : element.getAsString();
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .connectTimeout(CONNECT_TIMEOUT)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build();
+    }
+
+    /**
+     * 拉取认证服务器 metadata；地址会先规范化。
+     */
     public AuthServerInfo fetchServer(String apiRoot) throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
         HttpRequest request = HttpRequest.newBuilder(URI.create(normalized))
@@ -87,7 +201,7 @@ public final class YggdrasilClient {
     /**
      * 用户名 + 密码登录。
      *
-     * @throws BackendException 凭据错误（{@code auth.error.invalidCredentials}）或限流
+     * @throws BackendException              凭据错误（{@code auth.error.invalidCredentials}）或限流
      * @throws YggdrasilUnavailableException 服务器暂时不可用
      */
     public YggdrasilSession authenticate(String apiRoot, String username, String password,
@@ -199,7 +313,9 @@ public final class YggdrasilClient {
                 clientToken, false, profileId, profileName));
     }
 
-    /** 校验 accessToken 是否仍然有效；网络错误按调用失败抛出，由调用方决定是否降级。 */
+    /**
+     * 校验 accessToken 是否仍然有效；网络错误按调用失败抛出，由调用方决定是否降级。
+     */
     public boolean validate(String apiRoot, String accessToken, String clientToken)
             throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
@@ -265,53 +381,6 @@ public final class YggdrasilClient {
                 profiles);
     }
 
-    private static List<YggdrasilProfile> parseProfiles(JsonElement element) {
-        JsonArray array = asArray(element);
-        if (array == null) {
-            return List.of();
-        }
-        List<YggdrasilProfile> profiles = new ArrayList<>(array.size());
-        for (JsonElement item : array) {
-            YggdrasilProfile profile = parseProfile(item);
-            if (profile != null) {
-                profiles.add(profile);
-            }
-        }
-        return List.copyOf(profiles);
-    }
-
-    private static YggdrasilProfile parseProfile(JsonElement element) {
-        JsonObject object = asObject(element);
-        if (object == null) {
-            return null;
-        }
-        String id = canonicalProfileId(stringValue(object.get("id")));
-        if (id == null) {
-            return null;
-        }
-        String name = stringValue(object.get("name"));
-        return new YggdrasilProfile(id, name == null ? "" : name);
-    }
-
-    /**
-     * 把角色 id 规范化为 32 位小写十六进制。
-     *
-     * <p>Yggdrasil 规范里 {@code id} 是 32 位无横线字符串，但个别实现会返回带横线的
-     * UUID 或大写十六进制。统一规范化后，账号存储里的 {@code uuid}、角色列表和
-     * {@code selectedProfile} 比较才能始终一致；格式不合法时返回 {@code null}，
-     * 由调用方按“响应里没有这个角色”处理，而不是在启动时才抛 UUID 解析异常。</p>
-     */
-    private static String canonicalProfileId(String value) {
-        if (value == null) {
-            return null;
-        }
-        String raw = value.trim().replace("-", "");
-        if (raw.length() != 32 || !raw.matches("[0-9a-fA-F]{32}")) {
-            return null;
-        }
-        return raw.toLowerCase(Locale.ROOT);
-    }
-
     private HttpResponse<String> post(String url, JsonObject body, String apiRoot)
             throws IOException, InterruptedException {
         HttpRequest request = HttpRequest.newBuilder(URI.create(url))
@@ -332,72 +401,5 @@ public final class YggdrasilClient {
             throw new YggdrasilUnavailableException(BackendError.of(
                     "network.requestFailed", apiRoot, request.uri().toString()), e);
         }
-    }
-
-    private static boolean isServerSideFailure(int status) {
-        return status >= 500;
-    }
-
-    private static boolean isSuccess(int status) {
-        return status >= 200 && status < 300;
-    }
-
-    private static JsonObject parseObject(String body, String apiRoot) throws BackendException {
-        try {
-            JsonElement parsed = JsonParser.parseString(body);
-            if (parsed != null && parsed.isJsonObject()) {
-                return parsed.getAsJsonObject();
-            }
-        } catch (RuntimeException ignored) {
-            // 统一转换成结构化错误，避免把原始响应写进界面文案。
-        }
-        throw new BackendException(BackendError.of("auth.error.responseInvalid", apiRoot));
-    }
-
-    /** 服务器返回的错误描述只用于日志，不进入界面文案。 */
-    private static String errorMessage(String body) {
-        if (body == null || body.isBlank()) {
-            return "";
-        }
-        try {
-            JsonElement parsed = JsonParser.parseString(body);
-            if (parsed != null && parsed.isJsonObject()) {
-                String message = stringValue(parsed.getAsJsonObject().get("errorMessage"));
-                if (message != null) {
-                    return message;
-                }
-                String error = stringValue(parsed.getAsJsonObject().get("error"));
-                if (error != null) {
-                    return error;
-                }
-            }
-        } catch (RuntimeException ignored) {
-            // 错误体不是 JSON 时只保留 HTTP 状态码。
-        }
-        return "";
-    }
-
-    private static JsonObject nested(JsonObject root, String parent, String child) {
-        JsonObject container = asObject(root.get(parent));
-        return container == null ? null : asObject(container.get(child));
-    }
-
-    private static JsonObject asObject(JsonElement element) {
-        return element != null && element.isJsonObject() ? element.getAsJsonObject() : null;
-    }
-
-    private static JsonArray asArray(JsonElement element) {
-        return element != null && element.isJsonArray() ? element.getAsJsonArray() : null;
-    }
-
-    private static String stringValue(JsonElement element) {
-        return element == null || !element.isJsonPrimitive() ? null : element.getAsString();
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
     }
 }

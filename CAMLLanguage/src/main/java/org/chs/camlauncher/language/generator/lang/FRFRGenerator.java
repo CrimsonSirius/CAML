@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Traductions françaises. */
+/**
+ * Traductions françaises.
+ */
 public final class FRFRGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

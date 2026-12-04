@@ -9,9 +9,10 @@ import javafx.scene.layout.HBox;
 
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
-/** CAML 顶部主导航容器，始终保留一个选中项。 */
+/**
+ * CAML 顶部主导航容器，始终保留一个选中项。
+ */
 public final class CamlTopNav extends HBox {
     private final List<CamlTopNavItem> items = new ArrayList<>();
     private final ReadOnlyObjectWrapper<CamlTopNavItem> selectedItem =

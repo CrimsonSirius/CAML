@@ -1,16 +1,6 @@
 package org.chs.camlauncher.language.generator;
 
-import org.chs.camlauncher.language.generator.lang.BOCNGenerator;
-import org.chs.camlauncher.language.generator.lang.DEDEGenerator;
-import org.chs.camlauncher.language.generator.lang.ENUSGenerator;
-import org.chs.camlauncher.language.generator.lang.FNCNGenerator;
-import org.chs.camlauncher.language.generator.lang.FRFRGenerator;
-import org.chs.camlauncher.language.generator.lang.JAJPGenerator;
-import org.chs.camlauncher.language.generator.lang.KOKRGenerator;
-import org.chs.camlauncher.language.generator.lang.LALAGenerator;
-import org.chs.camlauncher.language.generator.lang.RURUGenerator;
-import org.chs.camlauncher.language.generator.lang.ZHCNGenerator;
-import org.chs.camlauncher.language.generator.lang.ZHTWGenerator;
+import org.chs.camlauncher.language.generator.lang.*;
 
 import java.io.IOException;
 import java.nio.file.Files;

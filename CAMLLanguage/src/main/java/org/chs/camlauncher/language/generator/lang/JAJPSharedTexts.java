@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 日本語の共通文言（アカウント・設定・タスクなど）。 */
+/**
+ * 日本語の共通文言（アカウント・設定・タスクなど）。
+ */
 final class JAJPSharedTexts {
     private JAJPSharedTexts() {
     }

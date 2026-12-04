@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-
 import javafx.beans.binding.Bindings;
 import javafx.geometry.Pos;
 import javafx.scene.AccessibleRole;
@@ -15,16 +13,19 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.nio.file.Path;
 import java.util.function.Consumer;
 
-/** 实例页右侧：列出当前游戏位置中的全部实例。 */
+/**
+ * 实例页右侧：列出当前游戏位置中的全部实例。
+ */
 public final class InstanceListView extends VBox implements PageLifecycle {
     private final SettingsController controller;
     private final Path gameDirectory;
@@ -34,7 +35,7 @@ public final class InstanceListView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     public InstanceListView(SettingsController controller, Path gameDirectory,
-                      Consumer<String> onInstanceSelected) {
+                            Consumer<String> onInstanceSelected) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         getStyleClass().addAll("app-download-content", "app-download-list-page");
@@ -49,6 +50,28 @@ public final class InstanceListView extends VBox implements PageLifecycle {
 
         getChildren().addAll(statusLabel, instanceList);
         reload();
+    }
+
+    private static ListView<String> createInstanceList(Consumer<String> onInstanceSelected) {
+        ListView<String> list = new ListView<>();
+        list.setAccessibleRole(AccessibleRole.LIST_VIEW);
+        list.setCellFactory(view -> new InstanceCell(onInstanceSelected));
+        list.setOnKeyPressed(event -> {
+            if (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.SPACE) {
+                String selected = list.getSelectionModel().getSelectedItem();
+                if (selected != null) {
+                    onInstanceSelected.accept(selected);
+                    event.consume();
+                }
+            }
+        });
+        list.focusedProperty().addListener((observable, oldValue, focused) -> {
+            if (focused && list.getSelectionModel().getSelectedIndex() < 0
+                    && !list.getItems().isEmpty()) {
+                list.getSelectionModel().selectFirst();
+            }
+        });
+        return list;
     }
 
     public void reload() {
@@ -106,28 +129,6 @@ public final class InstanceListView extends VBox implements PageLifecycle {
         statusLabel.setText(UiText.tr("instances.picker.scanFailed", message));
         statusLabel.getStyleClass().removeAll("field-hint", "app-empty-state");
         statusLabel.getStyleClass().add("field-hint-error");
-    }
-
-    private static ListView<String> createInstanceList(Consumer<String> onInstanceSelected) {
-        ListView<String> list = new ListView<>();
-        list.setAccessibleRole(AccessibleRole.LIST_VIEW);
-        list.setCellFactory(view -> new InstanceCell(onInstanceSelected));
-        list.setOnKeyPressed(event -> {
-            if (event.getCode() == KeyCode.ENTER || event.getCode() == KeyCode.SPACE) {
-                String selected = list.getSelectionModel().getSelectedItem();
-                if (selected != null) {
-                    onInstanceSelected.accept(selected);
-                    event.consume();
-                }
-            }
-        });
-        list.focusedProperty().addListener((observable, oldValue, focused) -> {
-            if (focused && list.getSelectionModel().getSelectedIndex() < 0
-                    && !list.getItems().isEmpty()) {
-                list.getSelectionModel().selectFirst();
-            }
-        });
-        return list;
     }
 
     @Override

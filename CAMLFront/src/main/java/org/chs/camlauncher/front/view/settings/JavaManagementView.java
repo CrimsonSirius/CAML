@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.animation.Interpolator;
 import javafx.animation.ScaleTransition;
 import javafx.application.Platform;
@@ -11,23 +8,16 @@ import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
 import javafx.scene.input.MouseEvent;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.runtime.JavaCandidate;
-import org.chs.camlauncher.backend.runtime.JavaDownloadOption;
-import org.chs.camlauncher.backend.runtime.JavaDistributionOption;
-import org.chs.camlauncher.backend.runtime.JavaPackageType;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.runtime.*;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlIcon;
@@ -40,7 +30,9 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 设置页中的 Java 管理：扫描并添加启动器可用的 Java。 */
+/**
+ * 设置页中的 Java 管理：扫描并添加启动器可用的 Java。
+ */
 public final class JavaManagementView extends VBox implements PageLifecycle {
     private final SettingsController controller;
     private final LaunchSettings launchSettings;
@@ -64,8 +56,8 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     public JavaManagementView(SettingsController controller, LaunchSettings launchSettings,
-                       Consumer<List<JavaCandidate>> onCandidatesChanged,
-                       boolean linux, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                              Consumer<List<JavaCandidate>> onCandidatesChanged,
+                              boolean linux, Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.launchSettings = launchSettings;
         this.onCandidatesChanged = onCandidatesChanged;
@@ -103,6 +95,77 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             getChildren().add(linuxHint);
         }
         getChildren().addAll(statusLabel, list);
+    }
+
+    private static Label formLabel(String key) {
+        Label label = new Label(UiText.tr(key));
+        label.getStyleClass().add("caml-label-medium");
+        return label;
+    }
+
+    private static String nameFor(JavaDownloadOption option) {
+        if (option == null) {
+            return "java";
+        }
+        return option.distributionId() + "-" + option.majorVersion()
+                + "-" + option.packageType().apiValue();
+    }
+
+    private static void ensureHintStyle(Label label) {
+        if (!label.getStyleClass().contains("field-hint")) {
+            label.getStyleClass().add("field-hint");
+        }
+    }
+
+    private static Label badge(String textKey) {
+        Label badge = new Label(UiText.tr(textKey));
+        badge.getStyleClass().add("app-java-management-badge");
+        return badge;
+    }
+
+    private static String nameText(JavaCandidate candidate) {
+        String vendor = candidate.vendor().isBlank() ? "Java" : candidate.vendor();
+        return candidate.version().isBlank() ? vendor : vendor + " " + candidate.version();
+    }
+
+    private static void installPressAnimation(CamlButton button) {
+        ScaleTransition[] animation = new ScaleTransition[1];
+        button.addEventHandler(MouseEvent.MOUSE_PRESSED,
+                event -> animateScale(button, animation, 0.94, 70));
+        button.addEventHandler(MouseEvent.MOUSE_RELEASED,
+                event -> animateScale(button, animation, 1, 160));
+        button.addEventHandler(MouseEvent.MOUSE_EXITED,
+                event -> animateScale(button, animation, 1, 160));
+    }
+
+    private static void animateScale(CamlButton button, ScaleTransition[] animation,
+                                     double target, long millis) {
+        if (animation[0] != null) {
+            animation[0].stop();
+        }
+        if (CamlMotion.reduceMotion()) {
+            button.setScaleX(1);
+            button.setScaleY(1);
+            return;
+        }
+        ScaleTransition transition = new ScaleTransition(Duration.millis(millis), button);
+        transition.setToX(target);
+        transition.setToY(target);
+        transition.setInterpolator(Interpolator.EASE_OUT);
+        transition.play();
+        animation[0] = transition;
+    }
+
+    private static boolean samePath(Path left, Path right) {
+        return left != null && right != null
+                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
+    }
+
+    private static void sortCandidates(List<JavaCandidate> candidates) {
+        candidates.sort(Comparator
+                .comparing(JavaCandidate::available).reversed()
+                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
+                .thenComparing(candidate -> candidate.executable().toString()));
     }
 
     private void showJavaDownloadDialog() {
@@ -321,26 +384,6 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         });
     }
 
-    private static Label formLabel(String key) {
-        Label label = new Label(UiText.tr(key));
-        label.getStyleClass().add("caml-label-medium");
-        return label;
-    }
-
-    private static String nameFor(JavaDownloadOption option) {
-        if (option == null) {
-            return "java";
-        }
-        return option.distributionId() + "-" + option.majorVersion()
-                + "-" + option.packageType().apiValue();
-    }
-
-    private static void ensureHintStyle(Label label) {
-        if (!label.getStyleClass().contains("field-hint")) {
-            label.getStyleClass().add("field-hint");
-        }
-    }
-
     @Override
     public void onShow() {
         if (!loaded && !scanning && !adding) {
@@ -542,17 +585,6 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         });
     }
 
-    private static Label badge(String textKey) {
-        Label badge = new Label(UiText.tr(textKey));
-        badge.getStyleClass().add("app-java-management-badge");
-        return badge;
-    }
-
-    private static String nameText(JavaCandidate candidate) {
-        String vendor = candidate.vendor().isBlank() ? "Java" : candidate.vendor();
-        return candidate.version().isBlank() ? vendor : vendor + " " + candidate.version();
-    }
-
     private void chooseJavaFile() {
         if (getScene() == null || disposed || adding || scanning) {
             return;
@@ -611,46 +643,6 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             statusLabel.getStyleClass().remove("field-hint");
             statusLabel.getStyleClass().add("field-hint-error");
         });
-    }
-
-    private static void installPressAnimation(CamlButton button) {
-        ScaleTransition[] animation = new ScaleTransition[1];
-        button.addEventHandler(MouseEvent.MOUSE_PRESSED,
-                event -> animateScale(button, animation, 0.94, 70));
-        button.addEventHandler(MouseEvent.MOUSE_RELEASED,
-                event -> animateScale(button, animation, 1, 160));
-        button.addEventHandler(MouseEvent.MOUSE_EXITED,
-                event -> animateScale(button, animation, 1, 160));
-    }
-
-    private static void animateScale(CamlButton button, ScaleTransition[] animation,
-                                     double target, long millis) {
-        if (animation[0] != null) {
-            animation[0].stop();
-        }
-        if (CamlMotion.reduceMotion()) {
-            button.setScaleX(1);
-            button.setScaleY(1);
-            return;
-        }
-        ScaleTransition transition = new ScaleTransition(Duration.millis(millis), button);
-        transition.setToX(target);
-        transition.setToY(target);
-        transition.setInterpolator(Interpolator.EASE_OUT);
-        transition.play();
-        animation[0] = transition;
-    }
-
-    private static boolean samePath(Path left, Path right) {
-        return left != null && right != null
-                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
-    }
-
-    private static void sortCandidates(List<JavaCandidate> candidates) {
-        candidates.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
     }
 
     private void ensureHintStyle() {

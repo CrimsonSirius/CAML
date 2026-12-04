@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Русские переводы. */
+/**
+ * Русские переводы.
+ */
 public final class RURUGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

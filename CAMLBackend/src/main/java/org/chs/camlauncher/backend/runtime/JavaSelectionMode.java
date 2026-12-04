@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.runtime;
 
-/** 游戏 Java 的选择方式。 */
+/**
+ * 游戏 Java 的选择方式。
+ */
 public enum JavaSelectionMode {
     AUTO,
     MANUAL;

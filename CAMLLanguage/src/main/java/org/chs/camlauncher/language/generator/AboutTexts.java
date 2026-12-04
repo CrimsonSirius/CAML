@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.generator;
 
-/** “关于”设置页的共享英文默认值。 */
+/**
+ * “关于”设置页的共享英文默认值。
+ */
 final class AboutTexts {
     private AboutTexts() {
     }

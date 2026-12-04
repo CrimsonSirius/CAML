@@ -21,10 +21,14 @@ public abstract class LanguageTranslationGenerator {
             .disableHtmlEscaping()
             .create();
 
-    /** 语言标识，同时作为输出文件名，例如 {@code zh_cn}。 */
+    /**
+     * 语言标识，同时作为输出文件名，例如 {@code zh_cn}。
+     */
     protected abstract String locale();
 
-    /** 登记当前语言的全部翻译键；重复键会抛出异常。 */
+    /**
+     * 登记当前语言的全部翻译键；重复键会抛出异常。
+     */
     protected abstract void populate(TranslationTable translations);
 
     /**
@@ -162,7 +166,9 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("tasks.status.cancelled", "Cancelled");
     }
 
-    /** 生成翻译文件，返回写入路径。 */
+    /**
+     * 生成翻译文件，返回写入路径。
+     */
     public final Path generate(Path outputDirectory) throws IOException {
         TranslationTable translations = new TranslationTable();
         populate(translations);

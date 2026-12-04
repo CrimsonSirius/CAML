@@ -9,12 +9,7 @@ import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftSession;
 import org.chs.camlauncher.backend.auth.store.AccountStore;
 import org.chs.camlauncher.backend.auth.store.StoredAccount;
-import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerInfo;
-import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerService;
-import org.chs.camlauncher.backend.auth.yggdrasil.YggdrasilClient;
-import org.chs.camlauncher.backend.auth.yggdrasil.YggdrasilProfile;
-import org.chs.camlauncher.backend.auth.yggdrasil.YggdrasilSession;
-import org.chs.camlauncher.backend.auth.yggdrasil.YggdrasilUnavailableException;
+import org.chs.camlauncher.backend.auth.yggdrasil.*;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.settings.SettingsService;
@@ -22,13 +17,7 @@ import org.chs.camlauncher.backend.settings.SettingsService;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Locale;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Consumer;
 
@@ -50,7 +39,9 @@ public final class AccountService {
     private final SettingsService settings;
     private final YggdrasilClient client;
     private final MicrosoftAuthService microsoft;
-    /** 未持久化凭据的会话：账号 id → 带 token 的账号。 */
+    /**
+     * 未持久化凭据的会话：账号 id → 带 token 的账号。
+     */
     private final Map<String, StoredAccount> transientSessions = new ConcurrentHashMap<>();
 
     public AccountService(AccountStore store,
@@ -84,6 +75,26 @@ public final class AccountService {
     }
 
     // ------------------------------------------------------------------ 查询
+
+    private static String yggdrasilAccountId(String profileId) {
+        return "yggdrasil:" + normalizeUuid(profileId);
+    }
+
+    private static String normalizeUuid(String value) {
+        if (value == null) {
+            return "";
+        }
+        return value.replace("-", "").toLowerCase(Locale.ROOT);
+    }
+
+    private static String blankToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
+    private static String hostOf(String apiRoot) {
+        String host = URI.create(apiRoot).getHost();
+        return host == null ? apiRoot : host;
+    }
 
     public List<AccountSummary> list() throws IOException {
         List<AccountSummary> result = new ArrayList<>();
@@ -121,8 +132,8 @@ public final class AccountService {
      * 这里只报告<b>当前目录里也存在</b>的实例，避免把已经不需要的旧条目都算进来；
      * 返回空表示没有需要提示的情况。</p>
      *
-     * @param gameDirectory     当前游戏目录
-     * @param currentInstances  当前游戏目录里已安装的实例
+     * @param gameDirectory    当前游戏目录
+     * @param currentInstances 当前游戏目录里已安装的实例
      */
     public Optional<InstanceAccountMismatch> detectInstanceAccountMismatch(
             Path gameDirectory, List<String> currentInstances) throws IOException {
@@ -190,11 +201,15 @@ public final class AccountService {
         return servers.fetch(apiRoot);
     }
 
+    // ------------------------------------------------------------------ 登录
+
     public List<String> presetApiRoots() {
         return List.copyOf(servers.presetNames().keySet());
     }
 
-    /** 预设服务器地址 → 展示名，供下拉框显示服务器名称而不是裸地址。 */
+    /**
+     * 预设服务器地址 → 展示名，供下拉框显示服务器名称而不是裸地址。
+     */
     public Map<String, String> presetServerNames() {
         return servers.presetNames();
     }
@@ -206,8 +221,6 @@ public final class AccountService {
     public Optional<Path> injectorOverride() {
         return Optional.ofNullable(injectors.override());
     }
-
-    // ------------------------------------------------------------------ 登录
 
     /**
      * 使用用户名 + 密码登录第三方认证服务器。
@@ -254,7 +267,11 @@ public final class AccountService {
         return summary(account);
     }
 
-    /** 使用微软设备码登录，并把 refresh token 加密保存到账号索引。 */
+    // ------------------------------------------------------------------ 启动解析
+
+    /**
+     * 使用微软设备码登录，并把 refresh token 加密保存到账号索引。
+     */
     public AccountSummary loginMicrosoft(Consumer<MicrosoftDeviceCode> deviceCodeListener)
             throws IOException, InterruptedException {
         MicrosoftSession session = microsoft.login(deviceCodeListener);
@@ -276,7 +293,9 @@ public final class AccountService {
         return summary(account);
     }
 
-    /** 新增离线账号（仅名称，不访问网络）。 */
+    /**
+     * 新增离线账号（仅名称，不访问网络）。
+     */
     public AccountSummary addOfflineAccount(String username) throws IOException {
         if (username == null || username.isBlank()) {
             throw new BackendException(BackendError.of("auth.error.usernameRequired"));
@@ -289,7 +308,9 @@ public final class AccountService {
         return summary(account);
     }
 
-    /** 退出登录并删除账号；如果它是全局默认账号，同时清空默认设置。 */
+    /**
+     * 退出登录并删除账号；如果它是全局默认账号，同时清空默认设置。
+     */
     public void remove(String accountId) throws IOException {
         if (accountId == null || accountId.isBlank()) {
             return;
@@ -338,8 +359,6 @@ public final class AccountService {
         return summary(updated);
     }
 
-    // ------------------------------------------------------------------ 启动解析
-
     /**
      * 解析本次启动使用的账号：实例账号优先，其次全局默认账号。
      *
@@ -365,7 +384,9 @@ public final class AccountService {
         return resolveById(accountId);
     }
 
-    /** 按账号 id 直接解析；找不到账号时报结构化错误。 */
+    /**
+     * 按账号 id 直接解析；找不到账号时报结构化错误。
+     */
     public ResolvedAccount resolveById(String accountId) throws IOException, InterruptedException {
         if (accountId == null || accountId.isBlank()) {
             throw new BackendException(BackendError.of("auth.error.accountRequired"));
@@ -375,6 +396,8 @@ public final class AccountService {
         // 未记住登录的账号只在内存里有 token，这里取出完整会话。
         return resolveStored(transientSessions.getOrDefault(account.id(), account));
     }
+
+    // ------------------------------------------------------------------ 工具
 
     private ResolvedAccount resolveStored(StoredAccount account)
             throws IOException, InterruptedException {
@@ -501,8 +524,6 @@ public final class AccountService {
         return new ResolvedAccount(session, Optional.empty(), summary(account));
     }
 
-    // ------------------------------------------------------------------ 工具
-
     private AccountSummary summary(StoredAccount account) {
         boolean hasToken = account.hasToken() || transientSessions.containsKey(account.id());
         return new AccountSummary(
@@ -516,27 +537,9 @@ public final class AccountService {
                 account.type() == AccountType.YGGDRASIL && !hasToken);
     }
 
-    private static String yggdrasilAccountId(String profileId) {
-        return "yggdrasil:" + normalizeUuid(profileId);
-    }
-
-    private static String normalizeUuid(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("-", "").toLowerCase(Locale.ROOT);
-    }
-
-    private static String blankToEmpty(String value) {
-        return value == null ? "" : value;
-    }
-
-    private static String hostOf(String apiRoot) {
-        String host = URI.create(apiRoot).getHost();
-        return host == null ? apiRoot : host;
-    }
-
-    /** 一次启动解析出的账号：会话、需要注入的 agent（如果有）以及展示信息。 */
+    /**
+     * 一次启动解析出的账号：会话、需要注入的 agent（如果有）以及展示信息。
+     */
     public record ResolvedAccount(
             AuthSession session,
             Optional<AuthlibInjector> injector,

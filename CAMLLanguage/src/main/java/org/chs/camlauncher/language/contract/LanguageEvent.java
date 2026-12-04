@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.contract;
 
 import java.util.List;
 
-/** 后端语言子系统发布的结构化事件。 */
+/**
+ * 后端语言子系统发布的结构化事件。
+ */
 public sealed interface LanguageEvent permits
         LanguageEvent.StateChanged,
         LanguageEvent.Fallback,

@@ -3,31 +3,18 @@ package org.chs.camlauncher.backend.mod.source;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import org.chs.camlauncher.backend.mod.model.ModDependency;
-import org.chs.camlauncher.backend.mod.model.ModDependencyType;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModFile;
-import org.chs.camlauncher.backend.mod.model.ModLoader;
-import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
-import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
-import org.chs.camlauncher.backend.mod.model.ModSearchPage;
-import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
-import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.mod.model.*;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 
-/** Modrinth v2 官方 API。 */
+/**
+ * Modrinth v2 官方 API。
+ */
 public final class ModrinthClient {
     private static final URI DEFAULT_BASE = URI.create("https://api.modrinth.com/v2/");
     private final URI base;
@@ -40,6 +27,105 @@ public final class ModrinthClient {
     public ModrinthClient(HttpClient httpClient, URI base) {
         this.base = base.toString().endsWith("/") ? base : URI.create(base + "/");
         this.http = new ModApiHttpClient(httpClient);
+    }
+
+    private static String facets(ModSearchQuery query) {
+        JsonArray groups = new JsonArray();
+        groups.add(array("project_type:" + query.type().modrinthProjectType()));
+        if (query.gameVersion() != null && !query.gameVersion().isBlank()) {
+            groups.add(array("versions:" + query.gameVersion().trim()));
+        }
+        if (query.type() == ModContentType.MOD && query.loader() != null) {
+            groups.add(array("categories:" + query.loader().apiName()));
+        }
+        return groups.toString();
+    }
+
+    private static JsonArray array(String value) {
+        JsonArray array = new JsonArray();
+        array.add(value);
+        return array;
+    }
+
+    private static JsonObject primaryFile(JsonArray files) {
+        for (JsonElement element : files) {
+            if (element.isJsonObject() && element.getAsJsonObject().has("primary")
+                    && element.getAsJsonObject().get("primary").getAsBoolean()) {
+                return element.getAsJsonObject();
+            }
+        }
+        return files.get(0).getAsJsonObject();
+    }
+
+    private static List<String> loaders(List<String> values) {
+        Set<String> result = new LinkedHashSet<>();
+        for (String value : values) {
+            ModLoader loader = ModLoader.fromApiName(value);
+            if (loader != null) {
+                result.add(loader.apiName());
+            }
+        }
+        return List.copyOf(result);
+    }
+
+    private static ModDependencyType dependencyType(String value) {
+        if (value == null) {
+            return ModDependencyType.UNKNOWN;
+        }
+        return switch (value) {
+            case "required" -> ModDependencyType.REQUIRED;
+            case "optional" -> ModDependencyType.OPTIONAL;
+            case "incompatible" -> ModDependencyType.INCOMPATIBLE;
+            case "embedded" -> ModDependencyType.EMBEDDED;
+            default -> ModDependencyType.UNKNOWN;
+        };
+    }
+
+    private static String string(JsonObject object, String... keys) {
+        for (String key : keys) {
+            JsonElement value = object.get(key);
+            if (value != null && value.isJsonPrimitive()) {
+                return value.getAsString();
+            }
+        }
+        return null;
+    }
+
+    private static long longValue(JsonObject object, String key) {
+        JsonElement value = object.get(key);
+        return value == null || !value.isJsonPrimitive() ? 0 : value.getAsLong();
+    }
+
+    private static List<String> strings(JsonObject object, String... keys) {
+        for (String key : keys) {
+            JsonElement value = object.get(key);
+            if (value != null && value.isJsonArray()) {
+                List<String> result = new ArrayList<>();
+                for (JsonElement element : value.getAsJsonArray()) {
+                    if (element.isJsonPrimitive()) {
+                        result.add(element.getAsString());
+                    }
+                }
+                return List.copyOf(result);
+            }
+        }
+        return List.of();
+    }
+
+    private static String encode(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String encodePath(String value) {
+        return encode(Objects.requireNonNull(value, "value"));
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(java.time.Duration.ofSeconds(15))
+                .build();
     }
 
     public ModSearchPage search(ModSearchQuery query) throws IOException, InterruptedException {
@@ -71,7 +157,7 @@ public final class ModrinthClient {
                 .getAsJsonObject();
         ModProjectSummary summary = parseSummary(root);
         JsonArray versions = http.get(
-                base.resolve("project/" + encodePath(idOrSlug) + "/version"), Map.of())
+                        base.resolve("project/" + encodePath(idOrSlug) + "/version"), Map.of())
                 .getAsJsonArray();
         Map<String, String> names = loadDependencyNames(versions);
         List<ModFile> files = new ArrayList<>();
@@ -111,7 +197,7 @@ public final class ModrinthClient {
         projectIds.forEach(ids::add);
         try {
             JsonArray projects = http.get(
-                    base.resolve("projects?ids=" + encode(ids.toString())), Map.of())
+                            base.resolve("projects?ids=" + encode(ids.toString())), Map.of())
                     .getAsJsonArray();
             for (JsonElement element : projects) {
                 if (!element.isJsonObject()) {
@@ -133,7 +219,7 @@ public final class ModrinthClient {
     /**
      * 批量查询本地文件对应的最新兼容版本。
      *
-     * @param hashes     本地 jar 的 SHA-1
+     * @param hashes      本地 jar 的 SHA-1
      * @param gameVersion 当前实例 MC 版本
      * @param loader      当前实例加载器
      * @return SHA-1 -> 最新兼容版本；不在 Modrinth 的文件不会出现在结果中
@@ -292,104 +378,5 @@ public final class ModrinthClient {
             names.put(projectId, projectId);
             return projectId;
         }
-    }
-
-    private static String facets(ModSearchQuery query) {
-        JsonArray groups = new JsonArray();
-        groups.add(array("project_type:" + query.type().modrinthProjectType()));
-        if (query.gameVersion() != null && !query.gameVersion().isBlank()) {
-            groups.add(array("versions:" + query.gameVersion().trim()));
-        }
-        if (query.type() == ModContentType.MOD && query.loader() != null) {
-            groups.add(array("categories:" + query.loader().apiName()));
-        }
-        return groups.toString();
-    }
-
-    private static JsonArray array(String value) {
-        JsonArray array = new JsonArray();
-        array.add(value);
-        return array;
-    }
-
-    private static JsonObject primaryFile(JsonArray files) {
-        for (JsonElement element : files) {
-            if (element.isJsonObject() && element.getAsJsonObject().has("primary")
-                    && element.getAsJsonObject().get("primary").getAsBoolean()) {
-                return element.getAsJsonObject();
-            }
-        }
-        return files.get(0).getAsJsonObject();
-    }
-
-    private static List<String> loaders(List<String> values) {
-        Set<String> result = new LinkedHashSet<>();
-        for (String value : values) {
-            ModLoader loader = ModLoader.fromApiName(value);
-            if (loader != null) {
-                result.add(loader.apiName());
-            }
-        }
-        return List.copyOf(result);
-    }
-
-    private static ModDependencyType dependencyType(String value) {
-        if (value == null) {
-            return ModDependencyType.UNKNOWN;
-        }
-        return switch (value) {
-            case "required" -> ModDependencyType.REQUIRED;
-            case "optional" -> ModDependencyType.OPTIONAL;
-            case "incompatible" -> ModDependencyType.INCOMPATIBLE;
-            case "embedded" -> ModDependencyType.EMBEDDED;
-            default -> ModDependencyType.UNKNOWN;
-        };
-    }
-
-    private static String string(JsonObject object, String... keys) {
-        for (String key : keys) {
-            JsonElement value = object.get(key);
-            if (value != null && value.isJsonPrimitive()) {
-                return value.getAsString();
-            }
-        }
-        return null;
-    }
-
-    private static long longValue(JsonObject object, String key) {
-        JsonElement value = object.get(key);
-        return value == null || !value.isJsonPrimitive() ? 0 : value.getAsLong();
-    }
-
-    private static List<String> strings(JsonObject object, String... keys) {
-        for (String key : keys) {
-            JsonElement value = object.get(key);
-            if (value != null && value.isJsonArray()) {
-                List<String> result = new ArrayList<>();
-                for (JsonElement element : value.getAsJsonArray()) {
-                    if (element.isJsonPrimitive()) {
-                        result.add(element.getAsString());
-                    }
-                }
-                return List.copyOf(result);
-            }
-        }
-        return List.of();
-    }
-
-    private static String encode(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
-    }
-
-    private static String encodePath(String value) {
-        return encode(Objects.requireNonNull(value, "value"));
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(java.time.Duration.ofSeconds(15))
-                .build();
     }
 }

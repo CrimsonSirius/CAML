@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.smoke;
+package org.chs.camlauncher.backend.smoke;import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+
 
 import org.chs.camlauncher.backend.api.BackendDownloads;
 import org.chs.camlauncher.backend.api.BackendJava;
@@ -6,8 +8,6 @@ import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.GameLaunch;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.process.GameProcess;

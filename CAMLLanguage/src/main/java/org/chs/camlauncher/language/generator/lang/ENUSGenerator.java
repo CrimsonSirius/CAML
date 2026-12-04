@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** English translations. */
+/**
+ * English translations.
+ */
 public final class ENUSGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

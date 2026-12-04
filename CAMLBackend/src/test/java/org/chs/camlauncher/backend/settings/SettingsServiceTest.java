@@ -1,6 +1,6 @@
-package org.chs.camlauncher.backend.settings;
+package org.chs.camlauncher.backend.settings;import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;

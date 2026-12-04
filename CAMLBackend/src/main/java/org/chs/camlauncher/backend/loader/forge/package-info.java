@@ -1,2 +1,4 @@
-/** Forge 加载器的版本查询和安装。 */
+/**
+ * Forge 加载器的版本查询和安装。
+ */
 package org.chs.camlauncher.backend.loader.forge;

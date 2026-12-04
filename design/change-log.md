@@ -12,9 +12,22 @@
 
 ---
 
+## 2026-12-04 后端 instance 分包
+
+基线：`31d2f72`。为降低 `backend/instance` 单包类数量，按后端领域拆分：
+
+- `instance/name`：实例名规则、校验结果和异常。
+- `instance/layout`：FULL/NONE 隔离、游戏目录布局和目录扫描 DTO。
+- `instance/install`：版本安装器、版本 staging、实例锁、共享库事务和已安装版本。
+- `instance/content`：实例检查、环境解析、Mod/资源包/存档模型与元数据服务。
+
+前后端引用和测试同步迁移到新包；未改变安装、扫描或内容管理行为。
+
+---
+
 ## 2026-12-04 前端 view 分包
 
-基线：`05efb1a`。为降低 `front/view` 单包类数量，按功能域拆分：
+基线：`31d2f72`。为降低 `front/view` 单包类数量，按功能域拆分：
 
 - `view/common`：页面生命周期、侧栏契约、`LaunchSettings`、布局/焦点/版本比较工具。
 - `view/home`：主页、启动表单、日志面板、启动状态和错误对话框。

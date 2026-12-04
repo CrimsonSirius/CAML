@@ -14,7 +14,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 
-/** 不支持分片时的普通单流下载。 */
+/**
+ * 不支持分片时的普通单流下载。
+ */
 final class SingleStreamDownload {
     private final HttpClient httpClient;
     private final Duration readTimeout;
