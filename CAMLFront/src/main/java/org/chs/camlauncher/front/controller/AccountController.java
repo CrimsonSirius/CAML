@@ -1,12 +1,11 @@
 package org.chs.camlauncher.front.controller;
 
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
-
 import javafx.application.Platform;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.auth.InstanceAccountMismatch;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerInfo;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.nio.file.Path;
@@ -28,7 +27,15 @@ public final class AccountController {
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    /** 最近一次成功加载的账号列表，供下拉框同步渲染。 */
+    private static void run(Runnable action) {
+        if (action != null) {
+            action.run();
+        }
+    }
+
+    /**
+     * 最近一次成功加载的账号列表，供下拉框同步渲染。
+     */
     public List<AccountSummary> cachedAccounts() {
         return cachedAccounts;
     }
@@ -41,7 +48,9 @@ public final class AccountController {
         }
     }
 
-    /** 预设服务器地址 → 展示名；失败时退化为空表（下拉框仍显示地址）。 */
+    /**
+     * 预设服务器地址 → 展示名；失败时退化为空表（下拉框仍显示地址）。
+     */
     public Map<String, String> presetServerNames() {
         try {
             return context.accounts().authServerPresetNames();
@@ -69,7 +78,9 @@ public final class AccountController {
                 onLoaded, onError);
     }
 
-    /** 启动微软设备码登录；设备码事件会切回 JavaFX 线程。 */
+    /**
+     * 启动微软设备码登录；设备码事件会切回 JavaFX 线程。
+     */
     public AsyncTaskHandle<AccountSummary> loginMicrosoft(
             Consumer<MicrosoftDeviceCode> onDeviceCode,
             Consumer<AccountSummary> onLoaded, Consumer<String> onError) {
@@ -116,7 +127,9 @@ public final class AccountController {
         }, ignored -> run(onRemoved), onError);
     }
 
-    /** 切换账号使用的角色；成功后回调新的账号摘要。 */
+    /**
+     * 切换账号使用的角色；成功后回调新的账号摘要。
+     */
     public AsyncTaskHandle<AccountSummary> switchProfile(
             String accountId, String profileId,
             Consumer<AccountSummary> onSwitched, Consumer<String> onError) {
@@ -148,7 +161,9 @@ public final class AccountController {
         }, ignored -> run(onSaved), onError);
     }
 
-    /** 检测“实例账号绑定留在旧游戏位置”的情况；没有问题时回调 null。 */
+    /**
+     * 检测“实例账号绑定留在旧游戏位置”的情况；没有问题时回调 null。
+     */
     public AsyncTaskHandle<InstanceAccountMismatch> detectInstanceAccountMismatch(
             Path gameDirectory, List<String> instances,
             Consumer<InstanceAccountMismatch> onLoaded, Consumer<String> onError) {
@@ -160,7 +175,9 @@ public final class AccountController {
                 onLoaded, onError);
     }
 
-    /** 把旧游戏位置下的实例账号绑定套用到当前目录。 */
+    /**
+     * 把旧游戏位置下的实例账号绑定套用到当前目录。
+     */
     public AsyncTaskHandle<Integer> reapplyInstanceAccounts(
             Path gameDirectory, List<String> instances,
             Consumer<Integer> onApplied, Consumer<String> onError) {
@@ -185,11 +202,5 @@ public final class AccountController {
             context.accounts().setAuthlibInjectorPath(jar);
             return null;
         }, ignored -> run(onSaved), onError);
-    }
-
-    private static void run(Runnable action) {
-        if (action != null) {
-            action.run();
-        }
     }
 }

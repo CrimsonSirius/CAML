@@ -2,17 +2,13 @@ package org.chs.camlauncher.backend.api;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.language.LanguageSnapshot;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.settings.WindowState;
-import org.chs.camlauncher.backend.system.DeviceInfo;
-import org.chs.camlauncher.backend.system.ProjectDependency;
-import org.chs.camlauncher.backend.system.SystemInfo;
-import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.backend.system.SystemMemoryService;
+import org.chs.camlauncher.backend.system.*;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.backend.theme.ThemeService;
 import org.chs.camlauncher.language.contract.LanguageEventListener;
@@ -26,7 +22,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 
-/** 主题、语言、内存、游戏位置和常规持久化设置入口。 */
+/**
+ * 主题、语言、内存、游戏位置和常规持久化设置入口。
+ */
 public final class BackendSettings {
     private static final Logger LOGGER = LogManager.getLogger(BackendSettings.class);
 

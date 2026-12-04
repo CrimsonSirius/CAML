@@ -20,16 +20,22 @@ import org.chs.camlauncher.front.UiScale;
  */
 public final class ModDownloadLayout {
 
-    /** 搜索表单方向切换点，单位为缩放后的页面内容宽度（已扣除左侧导航）。 */
+    /**
+     * 搜索表单方向切换点，单位为缩放后的页面内容宽度（已扣除左侧导航）。
+     */
     public static final double INLINE_FORM_MIN_WIDTH = 660;
     public static final double STACKED_FORM_MIN_WIDTH = 520;
 
-    /** 下载页侧边栏占窗口宽度的比例，取自图示约 1/6。 */
+    /**
+     * 下载页侧边栏占窗口宽度的比例，取自图示约 1/6。
+     */
     public static final double SIDEBAR_RATIO = 1.0 / 6.0;
     public static final double SIDEBAR_MIN_WIDTH = 180;
     public static final double SIDEBAR_MAX_WIDTH = 260;
 
-    /** 内容区留白。 */
+    /**
+     * 内容区留白。
+     */
     public static final double CONTENT_PADDING_HORIZONTAL = 40;
     public static final double CONTENT_PADDING_VERTICAL = 32;
     /**
@@ -40,16 +46,26 @@ public final class ModDownloadLayout {
      */
     public static final double CARD_PADDING = 24;
     public static final double CARD_SPACING = 18;
-    /** 卡片、状态文字、列表和分页之间的间距。 */
+    /**
+     * 卡片、状态文字、列表和分页之间的间距。
+     */
     public static final double SECTION_SPACING = 18;
-    /** 搜索表单行列间距。 */
+    /**
+     * 搜索表单行列间距。
+     */
     public static final double FORM_GAP = 16;
-    /** 标签列宽度，保证两行字段左边缘对齐。 */
+    /**
+     * 标签列宽度，保证两行字段左边缘对齐。
+     */
     public static final double FIELD_LABEL_WIDTH = 64;
-    /** 字段列与下拉列的宽度权重，对应图示约 2:1。 */
+    /**
+     * 字段列与下拉列的宽度权重，对应图示约 2:1。
+     */
     public static final double PRIMARY_FIELD_WEIGHT = 2;
     public static final double SECONDARY_FIELD_WEIGHT = 1;
-    /** 结果行：图标、行高和行内边距。 */
+    /**
+     * 结果行：图标、行高和行内边距。
+     */
     public static final double ICON_SIZE = 88;
     public static final double ROW_MIN_HEIGHT = 112;
     /**
@@ -64,20 +80,11 @@ public final class ModDownloadLayout {
     public static final double ROW_PADDING_RIGHT = 20;
     public static final double ACCENT_WIDTH = 4;
     public static final double LIST_SPACING = 12;
-    /** 分页按钮。 */
+    /**
+     * 分页按钮。
+     */
     public static final double PAGINATION_SPACING = 16;
     public static final double PAGINATION_BUTTON_WIDTH = 104;
-
-    /** 搜索表单的方向。 */
-    public enum FormMode {
-        /** 标签在左、控件在右，两行两列，字段列与下拉列按 2:1 分配。 */
-        INLINE,
-        /** 标签在上、控件在下，两行两列等宽。 */
-        GRID,
-        /** 标签在上、控件在下，单列纵向堆叠。 */
-        STACKED
-    }
-
     /**
      * 首帧宽度和缩放因子尚未确定时使用的方向。
      *
@@ -165,6 +172,24 @@ public final class ModDownloadLayout {
                 UiScale.size(LIST_SPACING, factor),
                 UiScale.size(PAGINATION_SPACING, factor),
                 UiScale.size(PAGINATION_BUTTON_WIDTH, factor));
+    }
+
+    /**
+     * 搜索表单的方向。
+     */
+    public enum FormMode {
+        /**
+         * 标签在左、控件在右，两行两列，字段列与下拉列按 2:1 分配。
+         */
+        INLINE,
+        /**
+         * 标签在上、控件在下，两行两列等宽。
+         */
+        GRID,
+        /**
+         * 标签在上、控件在下，单列纵向堆叠。
+         */
+        STACKED
     }
 
     /**

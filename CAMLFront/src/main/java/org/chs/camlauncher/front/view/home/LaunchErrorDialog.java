@@ -7,7 +7,9 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
 
-/** 启动失败对话框；返回 RETRY 表示立即重试。 */
+/**
+ * 启动失败对话框；返回 RETRY 表示立即重试。
+ */
 public final class LaunchErrorDialog {
     private LaunchErrorDialog() {
     }

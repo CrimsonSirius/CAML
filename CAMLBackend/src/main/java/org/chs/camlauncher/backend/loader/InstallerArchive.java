@@ -19,7 +19,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.zip.ZipFile;
 
-/** Forge/NeoForge installer JAR 的归档读取与内嵌库提取。 */
+/**
+ * Forge/NeoForge installer JAR 的归档读取与内嵌库提取。
+ */
 final class InstallerArchive implements AutoCloseable {
     private static final Gson GSON = new Gson();
 
@@ -39,6 +41,16 @@ final class InstallerArchive implements AutoCloseable {
                     && zip.getEntry("install_profile.json") == null) {
                 throw new IOException("installer 不是有效的 Forge/NeoForge 归档: " + installer);
             }
+        }
+    }
+
+    private static String readEntry(ZipFile zip, String name) throws IOException {
+        var entry = zip.getEntry(name);
+        if (entry == null) {
+            return null;
+        }
+        try (InputStream input = zip.getInputStream(entry)) {
+            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
@@ -76,7 +88,8 @@ final class InstallerArchive implements AutoCloseable {
                 if (profile.has("libraries") && profile.get("libraries").isJsonArray()) {
                     List<Library> profileLibraries = GSON.fromJson(
                             profile.get("libraries"),
-                            new TypeToken<List<Library>>() { }.getType()
+                            new TypeToken<List<Library>>() {
+                            }.getType()
                     );
                     if (profileLibraries != null) {
                         libraries.addAll(profileLibraries);
@@ -124,15 +137,5 @@ final class InstallerArchive implements AutoCloseable {
     @Override
     public void close() throws IOException {
         zip.close();
-    }
-
-    private static String readEntry(ZipFile zip, String name) throws IOException {
-        var entry = zip.getEntry(name);
-        if (entry == null) {
-            return null;
-        }
-        try (InputStream input = zip.getInputStream(entry)) {
-            return new String(input.readAllBytes(), StandardCharsets.UTF_8);
-        }
     }
 }

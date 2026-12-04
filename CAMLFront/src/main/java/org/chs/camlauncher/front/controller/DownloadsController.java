@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.controller;
 
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
-
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import org.apache.logging.log4j.LogManager;
@@ -10,9 +8,9 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.InstanceNameCheck;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
@@ -21,16 +19,11 @@ import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
-import org.chs.camlauncher.backend.mod.model.ModFile;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
-import org.chs.camlauncher.backend.mod.model.ModSearchPage;
-import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
-import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
-import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -39,7 +32,9 @@ import java.util.Objects;
 import java.util.function.Consumer;
 import java.util.function.Function;
 
-/** 下载页控制器：版本列表和原版/加载器实例安装。 */
+/**
+ * 下载页控制器：版本列表和原版/加载器实例安装。
+ */
 public final class DownloadsController {
     private static final Logger LOGGER = LogManager.getLogger(DownloadsController.class);
 
@@ -48,6 +43,19 @@ public final class DownloadsController {
 
     DownloadsController(ControllerContext context) {
         this.context = Objects.requireNonNull(context, "context");
+    }
+
+    private static String contentOperation(ModContentType type,
+                                           String modKey, String shaderKey,
+                                           String resourcePackKey, String mapKey,
+                                           String modpackKey) {
+        return switch (type) {
+            case MOD -> modKey;
+            case MODPACK -> modpackKey;
+            case SHADER -> shaderKey;
+            case RESOURCE_PACK -> resourcePackKey;
+            case WORLD -> mapKey;
+        };
     }
 
     public ObservableList<DownloadTask> downloadTasks() {
@@ -201,28 +209,17 @@ public final class DownloadsController {
                 onError);
     }
 
-    private static String contentOperation(ModContentType type,
-                                           String modKey, String shaderKey,
-                                           String resourcePackKey, String mapKey,
-                                           String modpackKey) {
-        return switch (type) {
-            case MOD -> modKey;
-            case MODPACK -> modpackKey;
-            case SHADER -> shaderKey;
-            case RESOURCE_PACK -> resourcePackKey;
-            case WORLD -> mapKey;
-        };
-    }
-
     public AsyncTaskHandle<InstanceNameCheck> checkInstanceName(Path gameDirectory, String instanceId,
-                                                          Consumer<InstanceNameCheck> onChecked,
-                                                          Consumer<String> onError) {
+                                                                Consumer<InstanceNameCheck> onChecked,
+                                                                Consumer<String> onError) {
         return context.runCheck(UiText.tr("operation.checkInstanceName"),
                 () -> context.instances().checkInstanceName(gameDirectory, instanceId),
                 onChecked, onError);
     }
 
-    /** 异步获取官方版本清单中的正式版。 */
+    /**
+     * 异步获取官方版本清单中的正式版。
+     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchReleaseVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -230,7 +227,9 @@ public final class DownloadsController {
                 VersionManifest::releasesNewestFirst, onLoaded, onError);
     }
 
-    /** 异步获取官方版本清单中的快照版。 */
+    /**
+     * 异步获取官方版本清单中的快照版。
+     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchSnapshotVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -238,7 +237,9 @@ public final class DownloadsController {
                 VersionManifest::snapshotsNewestFirst, onLoaded, onError);
     }
 
-    /** 异步获取官方版本清单中的远古版（Alpha/Beta）。 */
+    /**
+     * 异步获取官方版本清单中的远古版（Alpha/Beta）。
+     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchOldVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -257,7 +258,9 @@ public final class DownloadsController {
                 onError);
     }
 
-    /** 异步下载官方原版实例。 */
+    /**
+     * 异步下载官方原版实例。
+     */
     public AsyncTaskHandle<InstalledVersion> downloadVersion(
             String versionId,
             String instanceId,

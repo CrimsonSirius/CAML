@@ -6,7 +6,9 @@ import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import java.util.List;
 import java.util.Map;
 
-/** 一次语言切换后的不可变状态快照。 */
+/**
+ * 一次语言切换后的不可变状态快照。
+ */
 public record LanguageSnapshot(
         int version,
         String requestedLocale,

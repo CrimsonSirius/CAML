@@ -6,51 +6,14 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.Locale;
 
-/** 读取操作系统与运行时信息。 */
+/**
+ * 读取操作系统与运行时信息。
+ */
 public final class SystemInfoService {
     private static final List<Path> OS_RELEASE_FILES = List.of(
             Path.of("/etc/os-release"),
             Path.of("/usr/lib/os-release")
     );
-
-    public SystemInfo read() {
-        String osName = property("os.name");
-        String osVersion = property("os.version");
-        String architecture = property("os.arch");
-        String javaVersion = property("java.version");
-        String javaVendor = property("java.vendor");
-        String normalizedName = osName.toLowerCase(Locale.ROOT);
-
-        if (normalizedName.contains("linux")) {
-            String distribution = readLinuxDistribution();
-            return new SystemInfo(
-                    distribution.isBlank() ? fallback(osName, "Linux") : distribution,
-                    osVersion,
-                    SystemInfo.VersionKind.KERNEL,
-                    architecture,
-                    javaVersion,
-                    javaVendor
-            );
-        }
-        if (normalizedName.contains("mac")) {
-            return new SystemInfo(
-                    fallback(osName, "macOS"),
-                    osVersion,
-                    SystemInfo.VersionKind.SYSTEM,
-                    architecture,
-                    javaVersion,
-                    javaVendor
-            );
-        }
-        return new SystemInfo(
-                fallback(osName, "Unknown"),
-                osVersion,
-                SystemInfo.VersionKind.SYSTEM,
-                architecture,
-                javaVersion,
-                javaVendor
-        );
-    }
 
     private static String readLinuxDistribution() {
         for (Path file : OS_RELEASE_FILES) {
@@ -113,5 +76,44 @@ public final class SystemInfoService {
 
     private static String fallback(String value, String defaultValue) {
         return value.isBlank() ? defaultValue : value;
+    }
+
+    public SystemInfo read() {
+        String osName = property("os.name");
+        String osVersion = property("os.version");
+        String architecture = property("os.arch");
+        String javaVersion = property("java.version");
+        String javaVendor = property("java.vendor");
+        String normalizedName = osName.toLowerCase(Locale.ROOT);
+
+        if (normalizedName.contains("linux")) {
+            String distribution = readLinuxDistribution();
+            return new SystemInfo(
+                    distribution.isBlank() ? fallback(osName, "Linux") : distribution,
+                    osVersion,
+                    SystemInfo.VersionKind.KERNEL,
+                    architecture,
+                    javaVersion,
+                    javaVendor
+            );
+        }
+        if (normalizedName.contains("mac")) {
+            return new SystemInfo(
+                    fallback(osName, "macOS"),
+                    osVersion,
+                    SystemInfo.VersionKind.SYSTEM,
+                    architecture,
+                    javaVersion,
+                    javaVendor
+            );
+        }
+        return new SystemInfo(
+                fallback(osName, "Unknown"),
+                osVersion,
+                SystemInfo.VersionKind.SYSTEM,
+                architecture,
+                javaVersion,
+                javaVendor
+        );
     }
 }

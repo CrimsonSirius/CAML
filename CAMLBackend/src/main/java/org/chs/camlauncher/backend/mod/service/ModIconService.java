@@ -41,6 +41,28 @@ public final class ModIconService {
                 .build();
     }
 
+    private static boolean isWebp(byte[] bytes) {
+        return bytes != null
+                && bytes.length >= 12
+                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
+                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
+    }
+
+    /**
+     * Modrinth 图标常为 WebP；JavaFX Image 不支持，统一转成带 alpha 的 PNG。
+     */
+    private static byte[] toPng(byte[] webp) throws IOException {
+        BufferedImage image = ImageIO.read(new ByteArrayInputStream(webp));
+        if (image == null) {
+            throw new IOException("无法解码 WebP 图标");
+        }
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        if (!ImageIO.write(image, "png", output)) {
+            throw new IOException("没有可用的 PNG 编码器");
+        }
+        return output.toByteArray();
+    }
+
     public byte[] load(String iconUrl) throws IOException, InterruptedException {
         if (iconUrl == null || iconUrl.isBlank()) {
             return new byte[0];
@@ -97,26 +119,6 @@ public final class ModIconService {
         byte[] normalized = isWebp(bytes) ? toPng(bytes) : bytes;
         writeCache(cached, normalized);
         return normalized;
-    }
-
-    private static boolean isWebp(byte[] bytes) {
-        return bytes != null
-                && bytes.length >= 12
-                && bytes[0] == 'R' && bytes[1] == 'I' && bytes[2] == 'F' && bytes[3] == 'F'
-                && bytes[8] == 'W' && bytes[9] == 'E' && bytes[10] == 'B' && bytes[11] == 'P';
-    }
-
-    /** Modrinth 图标常为 WebP；JavaFX Image 不支持，统一转成带 alpha 的 PNG。 */
-    private static byte[] toPng(byte[] webp) throws IOException {
-        BufferedImage image = ImageIO.read(new ByteArrayInputStream(webp));
-        if (image == null) {
-            throw new IOException("无法解码 WebP 图标");
-        }
-        ByteArrayOutputStream output = new ByteArrayOutputStream();
-        if (!ImageIO.write(image, "png", output)) {
-            throw new IOException("没有可用的 PNG 编码器");
-        }
-        return output.toByteArray();
     }
 
     private void writeCache(Path cached, byte[] bytes) throws IOException {

@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.mod.model;
 
 import java.util.Locale;
 
-/** Mod 搜索与版本匹配使用的加载器。 */
+/**
+ * Mod 搜索与版本匹配使用的加载器。
+ */
 public enum ModLoader {
     FABRIC("fabric", 4),
     FORGE("forge", 1),
@@ -17,14 +19,6 @@ public enum ModLoader {
         this.curseForgeType = curseForgeType;
     }
 
-    public String apiName() {
-        return apiName;
-    }
-
-    public int curseForgeType() {
-        return curseForgeType;
-    }
-
     public static ModLoader fromApiName(String value) {
         if (value == null) {
             return null;
@@ -36,5 +30,13 @@ public enum ModLoader {
             }
         }
         return null;
+    }
+
+    public String apiName() {
+        return apiName;
+    }
+
+    public int curseForgeType() {
+        return curseForgeType;
     }
 }

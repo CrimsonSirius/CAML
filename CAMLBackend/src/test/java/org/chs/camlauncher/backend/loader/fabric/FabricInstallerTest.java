@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.loader.fabric;
+package org.chs.camlauncher.backend.loader.fabric;import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+
 
 import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpServer;
@@ -7,8 +9,6 @@ import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.FileDownloader;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.LaunchPlan;

@@ -1,31 +1,26 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.SidebarPage;
-import org.chs.camlauncher.front.view.common.FocusSupport;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-import org.chs.camlauncher.front.view.content.ModDownloadLayout;
-
 import javafx.animation.FadeTransition;
 import javafx.application.Platform;
 import javafx.geometry.Pos;
-import javafx.scene.Scene;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
-import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.control.CamlIcon;
 import org.chs.camlauncher.ui.control.CamlSideNav;
 import org.chs.camlauncher.ui.control.CamlSideNavItem;
@@ -36,17 +31,10 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
-/** 设置页：左侧子导航，右侧游戏/下载/账号/外观/关于内容。 */
+/**
+ * 设置页：左侧子导航，右侧游戏/下载/账号/外观/关于内容。
+ */
 public final class SettingsView extends VBox implements SidebarPage, PageLifecycle {
-    public enum Section {
-        GAME,
-        JAVA,
-        DOWNLOAD,
-        ACCOUNT,
-        APPEARANCE,
-        ABOUT
-    }
-
     private final GameSettingsView gameSettings;
     private final JavaManagementView javaManagement;
     private final DownloadSettingsView downloadSettings;
@@ -70,16 +58,15 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private FadeTransition contentTransition;
     private boolean focusLanguageWhenContentReady;
     private boolean focusFallbackLanguageWhenContentReady;
-
     public SettingsView(LaunchSettings launchSettings, IntConsumer onMemoryChanged,
-                 Consumer<Boolean> onVersionIsolationChanged,
-                 SystemMemoryInfo systemMemory, SettingsController controller,
-                 AccountController accountController,
-                 LanguageSelectionMode initialLanguageMode, String initialLanguage,
-                 LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
-                 BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
-                 BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
-                 Consumer<Node> showOverlay, Runnable hideOverlay) {
+                        Consumer<Boolean> onVersionIsolationChanged,
+                        SystemMemoryInfo systemMemory, SettingsController controller,
+                        AccountController accountController,
+                        LanguageSelectionMode initialLanguageMode, String initialLanguage,
+                        LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
+                        BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
+                        BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
+                        Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.hideOverlay = hideOverlay;
         gameSettings = new GameSettingsView(
@@ -343,5 +330,14 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private void clearSaveError() {
         saveErrorLabel.setVisible(false);
         saveErrorLabel.setManaged(false);
+    }
+
+    public enum Section {
+        GAME,
+        JAVA,
+        DOWNLOAD,
+        ACCOUNT,
+        APPEARANCE,
+        ABOUT
     }
 }

@@ -1,9 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.animation.PauseTransition;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -20,14 +16,17 @@ import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
-import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineCompatibility;
+import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -37,7 +36,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
-/** 选择版本后的下载设置页：实例名、版本信息和加载器选择。 */
+/**
+ * 选择版本后的下载设置页：实例名、版本信息和加载器选择。
+ */
 public final class DownloadVersionSetupView extends VBox implements PageLifecycle {
     private final Label statusLabel = new Label(UiText.tr("download.setup.status.idle"));
     private final CamlTextField instanceNameField;
@@ -56,17 +57,17 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private final DownloadsController controller;
     private final LaunchSettings launchSettings;
     private final Consumer<DownloadRequest> onStartDownload;
+    private final List<AsyncTaskHandle<?>> loaderTasks = new ArrayList<>();
     private boolean updatingLoaders;
     private String lastAutoName;
     private String availableInstanceName = "";
     private int instanceNameCheckGeneration;
-    private final List<AsyncTaskHandle<?>> loaderTasks = new ArrayList<>();
     private AsyncTaskHandle<?> instanceNameTask;
     private boolean disposed;
 
     public DownloadVersionSetupView(VersionManifest.Version version, DownloadsController controller,
-                             LaunchSettings launchSettings,
-                             Consumer<DownloadRequest> onStartDownload) {
+                                    LaunchSettings launchSettings,
+                                    Consumer<DownloadRequest> onStartDownload) {
         this.version = version;
         this.controller = controller;
         this.launchSettings = launchSettings;
@@ -98,9 +99,9 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         String date = ViewSupport.releaseDate(version.releaseTime());
         String versionInfo = date.isBlank()
                 ? UiText.tr("download.setup.versionInfo",
-                        version.id(), VersionCategory.labelOfType(version.type()))
+                version.id(), VersionCategory.labelOfType(version.type()))
                 : UiText.tr("download.setup.versionInfoWithDate",
-                        version.id(), VersionCategory.labelOfType(version.type()), date);
+                version.id(), VersionCategory.labelOfType(version.type()), date);
 
         VBox options = new VBox(
                 optionBar(UiText.tr("download.setup.option.versionInfo"), valueLabel(versionInfo)),
@@ -132,6 +133,77 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         launchSettings.gameDirectoryProperty().addListener((observable, oldValue, newValue) ->
                 scheduleInstanceNameCheck());
         scheduleInstanceNameCheck();
+    }
+
+    private static void clearSelection(CamlComboBox<?> selector, String prompt) {
+        selector.getSelectionModel().clearSelection();
+        selector.setValue(null);
+
+        String targetPrompt = prompt;
+        String currentPrompt = selector.getPromptText();
+        if (selector.getItems().isEmpty() && currentPrompt != null && !currentPrompt.isBlank()) {
+            targetPrompt = currentPrompt;
+        }
+        // JavaFX 在 promptText 未变化时不会刷新按钮单元格；先清空再设置可强制恢复占位文字。
+        selector.setPromptText(null);
+        selector.setPromptText(targetPrompt);
+        selector.refreshDisplay();
+    }
+
+    private static <T> T findByLabel(List<T> items, String value,
+                                     java.util.function.Function<T, String> label) {
+        return items.stream()
+                .filter(item -> label.apply(item).equals(value))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static void resetSelector(CamlComboBox<?> selector, String prompt) {
+        selector.getSelectionModel().clearSelection();
+        selector.setValue(null);
+        selector.getItems().clear();
+        selector.setPromptText(prompt);
+        selector.refreshDisplay();
+    }
+
+    private static String translate(BackendError error) {
+        return error == null
+                ? UiText.tr("error.unknown")
+                : UiText.tr(error.code(), error.args().toArray());
+    }
+
+    private static HBox optionBar(String title, Node control) {
+        Label titleLabel = new Label(title);
+        titleLabel.getStyleClass().add("app-download-option-title");
+
+        Region spacer = new Region();
+        HBox.setHgrow(spacer, Priority.ALWAYS);
+
+        HBox bar = new HBox(titleLabel, spacer, control);
+
+        bar.setAlignment(Pos.CENTER_LEFT);
+        bar.setMaxWidth(Double.MAX_VALUE);
+        bar.getStyleClass().add("app-download-option-bar");
+        return bar;
+    }
+
+    public static ScrollPane createOptionsScroll(VBox options) {
+        ScrollPane scroll = new ScrollPane(options);
+        scroll.getStyleClass().add("app-download-setup-options-scroll");
+        scroll.setFitToWidth(true);
+        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
+        scroll.setMinHeight(0);
+        scroll.setMaxHeight(Double.MAX_VALUE);
+        VBox.setVgrow(scroll, Priority.ALWAYS);
+        return scroll;
+    }
+
+    private static Label valueLabel(String text) {
+        Label label = new Label(text);
+        label.getStyleClass().add("app-download-option-value");
+        label.setWrapText(true);
+        return label;
     }
 
     private void configureSelectors(VersionManifest.Version version) {
@@ -451,29 +523,6 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         updateQuiltApiState();
     }
 
-    private static void clearSelection(CamlComboBox<?> selector, String prompt) {
-        selector.getSelectionModel().clearSelection();
-        selector.setValue(null);
-
-        String targetPrompt = prompt;
-        String currentPrompt = selector.getPromptText();
-        if (selector.getItems().isEmpty() && currentPrompt != null && !currentPrompt.isBlank()) {
-            targetPrompt = currentPrompt;
-        }
-        // JavaFX 在 promptText 未变化时不会刷新按钮单元格；先清空再设置可强制恢复占位文字。
-        selector.setPromptText(null);
-        selector.setPromptText(targetPrompt);
-        selector.refreshDisplay();
-    }
-
-    private static <T> T findByLabel(List<T> items, String value,
-                                     java.util.function.Function<T, String> label) {
-        return items.stream()
-                .filter(item -> label.apply(item).equals(value))
-                .findFirst()
-                .orElse(null);
-    }
-
     private void loadLoaderVersions(String gameVersion, DownloadsController controller) {
         loaderTasks.add(controller.fetchFabricLoaderVersions(gameVersion, this::showFabricLoaders,
                 message -> fabricLoaderSelector.setPromptText(UiText.tr("download.prompt.error.fabric"))));
@@ -519,14 +568,6 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             task.cancel();
         }
         loaderTasks.clear();
-    }
-
-    private static void resetSelector(CamlComboBox<?> selector, String prompt) {
-        selector.getSelectionModel().clearSelection();
-        selector.setValue(null);
-        selector.getItems().clear();
-        selector.setPromptText(prompt);
-        selector.refreshDisplay();
     }
 
     private void showFabricLoaders(List<FabricLoaderVersion> loaders) {
@@ -699,45 +740,5 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         statusLabel.setText(text);
         statusLabel.getStyleClass().removeAll("field-hint", "field-hint-error");
         statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
-    }
-
-    private static String translate(BackendError error) {
-        return error == null
-                ? UiText.tr("error.unknown")
-                : UiText.tr(error.code(), error.args().toArray());
-    }
-
-    private static HBox optionBar(String title, Node control) {
-        Label titleLabel = new Label(title);
-        titleLabel.getStyleClass().add("app-download-option-title");
-
-        Region spacer = new Region();
-        HBox.setHgrow(spacer, Priority.ALWAYS);
-
-        HBox bar = new HBox(titleLabel, spacer, control);
-
-        bar.setAlignment(Pos.CENTER_LEFT);
-        bar.setMaxWidth(Double.MAX_VALUE);
-        bar.getStyleClass().add("app-download-option-bar");
-        return bar;
-    }
-
-    public static ScrollPane createOptionsScroll(VBox options) {
-        ScrollPane scroll = new ScrollPane(options);
-        scroll.getStyleClass().add("app-download-setup-options-scroll");
-        scroll.setFitToWidth(true);
-        scroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        scroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
-        scroll.setMinHeight(0);
-        scroll.setMaxHeight(Double.MAX_VALUE);
-        VBox.setVgrow(scroll, Priority.ALWAYS);
-        return scroll;
-    }
-
-    private static Label valueLabel(String text) {
-        Label label = new Label(text);
-        label.getStyleClass().add("app-download-option-value");
-        label.setWrapText(true);
-        return label;
     }
 }

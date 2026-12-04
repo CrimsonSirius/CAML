@@ -5,7 +5,9 @@ import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 
 import java.util.Objects;
 
-/** OptiFine 与 Forge 版本组合的已知兼容性规则。 */
+/**
+ * OptiFine 与 Forge 版本组合的已知兼容性规则。
+ */
 public final class OptiFineCompatibility {
     private OptiFineCompatibility() {
     }

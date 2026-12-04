@@ -1,7 +1,6 @@
 package org.chs.camlauncher.front.view.settings;
 
 import javafx.animation.PauseTransition;
-import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
@@ -13,15 +12,17 @@ import javafx.util.Duration;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlRadioButton;
 import org.chs.camlauncher.ui.control.CamlButton;
+import org.chs.camlauncher.ui.control.CamlRadioButton;
 import org.chs.camlauncher.ui.control.CamlSlider;
 import org.chs.camlauncher.ui.control.CamlTextField;
 
 import java.util.function.BiConsumer;
 import java.util.function.IntConsumer;
 
-/** 设置页中的“下载设置”。 */
+/**
+ * 设置页中的“下载设置”。
+ */
 public final class DownloadSettingsView extends VBox {
     private final CamlSlider concurrencySlider;
     private final Label concurrencyValue;
@@ -36,10 +37,10 @@ public final class DownloadSettingsView extends VBox {
     private final IntConsumer onConcurrencyChanged;
     private final BiConsumer<DownloadSourceMode, String> onSourceChanged;
     private final ArchiveLimitsConsumer onArchiveLimitsChanged;
-    private boolean concurrencySavePending;
-    private boolean apiSavePending;
     private final PauseTransition saveDebounce = new PauseTransition(Duration.millis(300));
     private final PauseTransition apiDebounce = new PauseTransition(Duration.millis(500));
+    private boolean concurrencySavePending;
+    private boolean apiSavePending;
 
     public DownloadSettingsView(
             int initialConcurrency,
@@ -137,13 +138,21 @@ public final class DownloadSettingsView extends VBox {
         buildLayout();
     }
 
+    private static CamlTextField numericField(String value) {
+        CamlTextField field = new CamlTextField(value, "");
+        field.getStyleClass().add("app-number-field");
+        return field;
+    }
+
     private void saveSource(DownloadSourceMode mode) {
         apiSavePending = false;
         apiDebounce.stop();
         onSourceChanged.accept(mode, customApiField.getText().trim());
     }
 
-    /** 关闭前立即提交仍在防抖窗口内的并发数和自定义 API 修改。 */
+    /**
+     * 关闭前立即提交仍在防抖窗口内的并发数和自定义 API 修改。
+     */
     public void flushPendingSaves() {
         if (concurrencySavePending) {
             concurrencySavePending = false;
@@ -281,18 +290,12 @@ public final class DownloadSettingsView extends VBox {
         archiveStatus.getStyleClass().add(error ? "field-hint-error" : "field-hint");
     }
 
-    private static CamlTextField numericField(String value) {
-        CamlTextField field = new CamlTextField(value, "");
-        field.getStyleClass().add("app-number-field");
-        return field;
+    private void updateValue(int value) {
+        concurrencyValue.setText(UiText.tr("download.settings.concurrency.value", value));
     }
 
     @FunctionalInterface
     public interface ArchiveLimitsConsumer {
         void accept(int maxEntries, long maxEntryMiB, long maxTotalMiB);
-    }
-
-    private void updateValue(int value) {
-        concurrencyValue.setText(UiText.tr("download.settings.concurrency.value", value));
     }
 }

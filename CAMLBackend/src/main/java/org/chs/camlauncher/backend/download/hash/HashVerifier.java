@@ -49,14 +49,18 @@ public final class HashVerifier {
         return HexFormat.of().formatHex(newDigest("MD5").digest(content));
     }
 
-    /** 校验文件 SHA-1；没有期望哈希时返回 {@code false}，调用方必须显式处理无哈希下载项。 */
+    /**
+     * 校验文件 SHA-1；没有期望哈希时返回 {@code false}，调用方必须显式处理无哈希下载项。
+     */
     public static boolean matches(Path file, String expectedSha1) throws IOException {
         return expectedSha1 != null
                 && !expectedSha1.isBlank()
                 && sha1(file).equalsIgnoreCase(expectedSha1);
     }
 
-    /** 校验文件 MD5；没有期望哈希时返回 {@code false}。 */
+    /**
+     * 校验文件 MD5；没有期望哈希时返回 {@code false}。
+     */
     public static boolean matchesMd5(Path file, String expectedMd5) throws IOException {
         return expectedMd5 != null
                 && !expectedMd5.isBlank()

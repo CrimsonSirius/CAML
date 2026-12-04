@@ -4,12 +4,16 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Objects;
 
-/** 将元数据中的相对路径限制在指定目录内。 */
+/**
+ * 将元数据中的相对路径限制在指定目录内。
+ */
 public final class SafePaths {
     private SafePaths() {
     }
 
-    /** 解析允许嵌套的相对路径，并拒绝越界路径。 */
+    /**
+     * 解析允许嵌套的相对路径，并拒绝越界路径。
+     */
     public static Path resolveUnder(Path root, String relative, String label) {
         Objects.requireNonNull(root, "root");
         if (relative == null || relative.isBlank()) {
@@ -33,7 +37,9 @@ public final class SafePaths {
         return target;
     }
 
-    /** 解析单个文件名/ID，不允许目录分隔符。 */
+    /**
+     * 解析单个文件名/ID，不允许目录分隔符。
+     */
     public static Path resolveChild(Path root, String name, String label) {
         if (name == null || name.isBlank()) {
             throw new IllegalArgumentException(label + " 不能为空");

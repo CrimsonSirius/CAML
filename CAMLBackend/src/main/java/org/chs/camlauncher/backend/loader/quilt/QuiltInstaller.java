@@ -1,35 +1,29 @@
 package org.chs.camlauncher.backend.loader.quilt;
 
-import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
+import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.SharedLibraryTransaction;
-import org.chs.camlauncher.backend.instance.VersionDirectoryStage;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.*;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
+import java.nio.file.*;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
 
-/** 原版 + Quilt Loader + 可选 Quilted Fabric API 的安装编排。 */
+/**
+ * 原版 + Quilt Loader + 可选 Quilted Fabric API 的安装编排。
+ */
 public final class QuiltInstaller {
     private final VersionInstaller versionInstaller;
     private final QuiltService quiltService;
@@ -50,6 +44,44 @@ public final class QuiltInstaller {
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
+    }
+
+    private static void copyIfDifferent(Path source, Path target) throws IOException {
+        if (Files.isRegularFile(target)
+                && Files.size(source) == Files.size(target)
+                && Files.mismatch(source, target) == -1) {
+            return;
+        }
+        Files.createDirectories(target.getParent());
+        Path temporary = Files.createTempFile(target.getParent(), ".caml-quilt-mod-", ".part");
+        try {
+            Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void deleteRecursively(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : paths.sorted((left, right) -> right.compareTo(left)).toList()) {
+                try {
+                    Files.deleteIfExists(path);
+                } catch (IOException ignored) {
+                    // 保留原始安装异常。
+                }
+            }
+        } catch (IOException ignored) {
+            // 保留原始安装异常。
+        }
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -86,7 +118,9 @@ public final class QuiltInstaller {
         }
     }
 
-    /** 把 loader 库变更纳入调用方事务；调用方负责最终 commit/rollback。 */
+    /**
+     * 把 loader 库变更纳入调用方事务；调用方负责最终 commit/rollback。
+     */
     public InstalledVersion install(
             String gameVersion,
             String instanceId,
@@ -199,44 +233,6 @@ public final class QuiltInstaller {
                 (item, itemListener) -> fileDownloader.download(item, itemListener, null, token),
                 token);
         return destination;
-    }
-
-    private static void copyIfDifferent(Path source, Path target) throws IOException {
-        if (Files.isRegularFile(target)
-                && Files.size(source) == Files.size(target)
-                && Files.mismatch(source, target) == -1) {
-            return;
-        }
-        Files.createDirectories(target.getParent());
-        Path temporary = Files.createTempFile(target.getParent(), ".caml-quilt-mod-", ".part");
-        try {
-            Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void deleteRecursively(Path root) {
-        if (root == null || !Files.exists(root)) {
-            return;
-        }
-        try (Stream<Path> paths = Files.walk(root)) {
-            for (Path path : paths.sorted((left, right) -> right.compareTo(left)).toList()) {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException ignored) {
-                    // 保留原始安装异常。
-                }
-            }
-        } catch (IOException ignored) {
-            // 保留原始安装异常。
-        }
     }
 }
 

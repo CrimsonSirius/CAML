@@ -1,9 +1,9 @@
 package org.chs.camlauncher.backend.loader;
 
-import org.w3c.dom.Document;
-import org.w3c.dom.NodeList;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
+import org.w3c.dom.Document;
+import org.w3c.dom.NodeList;
 
 import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -18,7 +18,9 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Predicate;
 
-/** 读取 Maven maven-metadata.xml 中的版本列表。 */
+/**
+ * 读取 Maven maven-metadata.xml 中的版本列表。
+ */
 public final class MavenMetadataClient {
     private final SourceAwareHttpClient httpClient;
 
@@ -28,29 +30,6 @@ public final class MavenMetadataClient {
 
     public MavenMetadataClient(HttpClient httpClient) {
         this.httpClient = new SourceAwareHttpClient(Objects.requireNonNull(httpClient, "httpClient"));
-    }
-
-    public void setSources(List<DownloadSource> sources) {
-        httpClient.setSources(sources);
-    }
-
-    public List<String> fetchVersions(URI uri) throws IOException, InterruptedException {
-        return fetchVersions(uri, versions -> !versions.isEmpty());
-    }
-
-    /** 只有满足 usable 的版本列表才会被采用，否则继续尝试下一个候选源。 */
-    public List<String> fetchVersions(URI uri, Predicate<List<String>> usable)
-            throws IOException, InterruptedException {
-        Objects.requireNonNull(usable, "usable");
-        return httpClient.getParsedBytes(
-                uri,
-                Duration.ofSeconds(30),
-                "application/xml,text/xml,*/*",
-                body -> {
-                    List<String> versions = parseVersions(uri, body);
-                    return usable.test(versions) ? Optional.of(versions) : Optional.empty();
-                }
-        ).orElse(List.of());
     }
 
     private static List<String> parseVersions(URI uri, byte[] body) throws IOException {
@@ -87,5 +66,30 @@ public final class MavenMetadataClient {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    public void setSources(List<DownloadSource> sources) {
+        httpClient.setSources(sources);
+    }
+
+    public List<String> fetchVersions(URI uri) throws IOException, InterruptedException {
+        return fetchVersions(uri, versions -> !versions.isEmpty());
+    }
+
+    /**
+     * 只有满足 usable 的版本列表才会被采用，否则继续尝试下一个候选源。
+     */
+    public List<String> fetchVersions(URI uri, Predicate<List<String>> usable)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(usable, "usable");
+        return httpClient.getParsedBytes(
+                uri,
+                Duration.ofSeconds(30),
+                "application/xml,text/xml,*/*",
+                body -> {
+                    List<String> versions = parseVersions(uri, body);
+                    return usable.test(versions) ? Optional.of(versions) : Optional.empty();
+                }
+        ).orElse(List.of());
     }
 }

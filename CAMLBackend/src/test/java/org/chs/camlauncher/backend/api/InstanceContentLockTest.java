@@ -1,7 +1,7 @@
-package org.chs.camlauncher.backend.api;
+package org.chs.camlauncher.backend.api;import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+
 
 import org.chs.camlauncher.backend.config.BackendConfig;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

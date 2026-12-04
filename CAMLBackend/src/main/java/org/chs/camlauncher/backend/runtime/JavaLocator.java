@@ -9,15 +9,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.Comparator;
-import java.util.LinkedHashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Optional;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.TimeUnit;
 import java.util.stream.Stream;
 
@@ -43,7 +35,9 @@ public final class JavaLocator {
     private final long cacheTtlMillis;
     private volatile CachedDiscovery cache;
     private volatile Set<String> disabledExecutables = Set.of();
-    /** 实际执行扫描的次数；仅用于测试断言缓存是否生效。 */
+    /**
+     * 实际执行扫描的次数；仅用于测试断言缓存是否生效。
+     */
     private int scans;
 
     public JavaLocator() {
@@ -57,12 +51,129 @@ public final class JavaLocator {
         this.cacheTtlMillis = cacheTtlMillis;
     }
 
-    /** 丢弃已缓存的扫描结果；设置页“重新扫描”和安装/添加 Java 后调用。 */
+    /**
+     * 取第 n 层父目录；不足 n 层时返回 null。
+     */
+    private static Path parentOf(Path path, int levels) {
+        Path current = path.toAbsolutePath().normalize();
+        for (int i = 0; i < levels; i++) {
+            current = current.getParent();
+            if (current == null) {
+                return null;
+            }
+        }
+        return current;
+    }
+
+    private static List<Path> candidates() {
+        List<Path> candidates = new ArrayList<>();
+        addJavaHome(candidates, System.getProperty("java.home"));
+        addJavaHome(candidates, System.getenv("JAVA_HOME"));
+        addPathCandidates(candidates);
+
+        for (Path root : commonRoots()) {
+            addChildren(candidates, root);
+        }
+        candidates.addAll(managedJavaExecutables(
+                Path.of(System.getProperty("user.home"), ".caml", "java")));
+        return candidates;
+    }
+
+    private static void addJavaHome(List<Path> candidates, String home) {
+        if (home == null || home.isBlank()) {
+            return;
+        }
+        candidates.add(Path.of(home, "bin", JAVA_EXECUTABLE));
+    }
+
+    private static void addPathCandidates(List<Path> candidates) {
+        String path = System.getenv("PATH");
+        if (path == null || path.isBlank()) {
+            return;
+        }
+        for (String entry : path.split(File.pathSeparator)) {
+            if (!entry.isBlank()) {
+                candidates.add(Path.of(entry, JAVA_EXECUTABLE));
+            }
+        }
+    }
+
+    private static void addChildren(List<Path> candidates, Path root) {
+        if (!Files.isDirectory(root)) {
+            return;
+        }
+        try (Stream<Path> children = Files.list(root)) {
+            children.forEach(child -> candidates.add(child.resolve("bin").resolve(JAVA_EXECUTABLE)));
+        } catch (IOException ignored) {
+        }
+    }
+
+    static List<Path> managedJavaExecutables(Path repositoryRoot) {
+        if (!Files.isDirectory(repositoryRoot)) {
+            return List.of();
+        }
+        try (Stream<Path> paths = Files.walk(repositoryRoot, 6)) {
+            return paths
+                    .filter(Files::isRegularFile)
+                    .filter(path -> path.getFileName().toString().equals(JAVA_EXECUTABLE))
+                    .filter(path -> path.getParent() != null
+                            && path.getParent().getFileName().toString().equals("bin"))
+                    .toList();
+        } catch (IOException e) {
+            return List.of();
+        }
+    }
+
+    private static List<Path> commonRoots() {
+        String userHome = System.getProperty("user.home");
+        List<Path> roots = new ArrayList<>(List.of(
+                Path.of(userHome, ".jdks"),
+                Path.of(userHome, ".gradle", "jdks"),
+                Path.of(userHome, ".sdkman", "candidates", "java")
+        ));
+
+        if (isWindows()) {
+            String programFiles = System.getenv("ProgramFiles");
+            String localAppData = System.getenv("LOCALAPPDATA");
+            if (programFiles != null) {
+                roots.add(Path.of(programFiles, "Java"));
+                roots.add(Path.of(programFiles, "Eclipse Adoptium"));
+                roots.add(Path.of(programFiles, "Zulu"));
+                roots.add(Path.of(programFiles, "Microsoft"));
+            }
+            if (localAppData != null) {
+                roots.add(Path.of(localAppData, "Programs"));
+            }
+        } else {
+            roots.add(Path.of("/usr/lib/jvm"));
+            roots.add(Path.of("/usr/java"));
+            roots.add(Path.of("/opt"));
+        }
+        return roots;
+    }
+
+    private static boolean isWindows() {
+        return "windows".equals(RuleEvaluator.currentOsName());
+    }
+
+    private static String canonicalKey(Path path) {
+        try {
+            return path.toRealPath().toString();
+        } catch (IOException e) {
+            return path.toAbsolutePath().normalize().toString();
+        }
+    }
+
+    /**
+     * 丢弃已缓存的扫描结果；设置页“重新扫描”和安装/添加 Java 后调用。
+     */
     public void invalidate() {
         cache = null;
     }
 
-    /** 禁用路径不参与自动选择，但仍由设置页单独展示。 */
+    /**
+     * 禁用路径不参与自动选择，但仍由设置页单独展示。
+     */
     public void setDisabledPaths(Collection<Path> paths) {
         Set<String> keys = new LinkedHashSet<>();
         if (paths != null) {
@@ -76,7 +187,9 @@ public final class JavaLocator {
         invalidate();
     }
 
-    /** 实际执行的扫描次数（测试用，用于断言缓存命中）。 */
+    /**
+     * 实际执行的扫描次数（测试用，用于断言缓存命中）。
+     */
     synchronized int scanCount() {
         return scans;
     }
@@ -136,7 +249,7 @@ public final class JavaLocator {
     /**
      * 扫描 Java，并合并持久化的手动 Java；同一真实路径只保留一项。
      *
-     * @param manualPaths 用户手动添加的 Java
+     * @param manualPaths  用户手动添加的 Java
      * @param selectedPath 当前选中的 Java，即使已经不可用也保留在结果中
      */
     public List<JavaCandidate> discoverCandidates(List<Path> manualPaths, Path selectedPath) {
@@ -217,7 +330,9 @@ public final class JavaLocator {
                         .thenComparing(runtime -> runtime.executable().toString()));
     }
 
-    /** 找到架构/位数匹配且主版本最接近的 Java，允许版本不满足要求。 */
+    /**
+     * 找到架构/位数匹配且主版本最接近的 Java，允许版本不满足要求。
+     */
     public Optional<JavaRuntime> findClosest(JavaRequirement requirement) {
         return discover().stream()
                 .filter(runtime -> runtime.architecture().equals(requirement.architecture()))
@@ -377,18 +492,6 @@ public final class JavaLocator {
         ));
     }
 
-    /** 取第 n 层父目录；不足 n 层时返回 null。 */
-    private static Path parentOf(Path path, int levels) {
-        Path current = path.toAbsolutePath().normalize();
-        for (int i = 0; i < levels; i++) {
-            current = current.getParent();
-            if (current == null) {
-                return null;
-            }
-        }
-        return current;
-    }
-
     public Path launchExecutable(JavaRuntime runtime) {
         Path executable = runtime.executable();
         if (isWindows() && executable.getFileName().toString().equalsIgnoreCase("java.exe")) {
@@ -398,105 +501,6 @@ public final class JavaLocator {
             }
         }
         return executable;
-    }
-
-    private static List<Path> candidates() {
-        List<Path> candidates = new ArrayList<>();
-        addJavaHome(candidates, System.getProperty("java.home"));
-        addJavaHome(candidates, System.getenv("JAVA_HOME"));
-        addPathCandidates(candidates);
-
-        for (Path root : commonRoots()) {
-            addChildren(candidates, root);
-        }
-        candidates.addAll(managedJavaExecutables(
-                Path.of(System.getProperty("user.home"), ".caml", "java")));
-        return candidates;
-    }
-
-    private static void addJavaHome(List<Path> candidates, String home) {
-        if (home == null || home.isBlank()) {
-            return;
-        }
-        candidates.add(Path.of(home, "bin", JAVA_EXECUTABLE));
-    }
-
-    private static void addPathCandidates(List<Path> candidates) {
-        String path = System.getenv("PATH");
-        if (path == null || path.isBlank()) {
-            return;
-        }
-        for (String entry : path.split(File.pathSeparator)) {
-            if (!entry.isBlank()) {
-                candidates.add(Path.of(entry, JAVA_EXECUTABLE));
-            }
-        }
-    }
-
-    private static void addChildren(List<Path> candidates, Path root) {
-        if (!Files.isDirectory(root)) {
-            return;
-        }
-        try (Stream<Path> children = Files.list(root)) {
-            children.forEach(child -> candidates.add(child.resolve("bin").resolve(JAVA_EXECUTABLE)));
-        } catch (IOException ignored) {
-        }
-    }
-
-    static List<Path> managedJavaExecutables(Path repositoryRoot) {
-        if (!Files.isDirectory(repositoryRoot)) {
-            return List.of();
-        }
-        try (Stream<Path> paths = Files.walk(repositoryRoot, 6)) {
-            return paths
-                    .filter(Files::isRegularFile)
-                    .filter(path -> path.getFileName().toString().equals(JAVA_EXECUTABLE))
-                    .filter(path -> path.getParent() != null
-                            && path.getParent().getFileName().toString().equals("bin"))
-                    .toList();
-        } catch (IOException e) {
-            return List.of();
-        }
-    }
-
-    private static List<Path> commonRoots() {
-        String userHome = System.getProperty("user.home");
-        List<Path> roots = new ArrayList<>(List.of(
-                Path.of(userHome, ".jdks"),
-                Path.of(userHome, ".gradle", "jdks"),
-                Path.of(userHome, ".sdkman", "candidates", "java")
-        ));
-
-        if (isWindows()) {
-            String programFiles = System.getenv("ProgramFiles");
-            String localAppData = System.getenv("LOCALAPPDATA");
-            if (programFiles != null) {
-                roots.add(Path.of(programFiles, "Java"));
-                roots.add(Path.of(programFiles, "Eclipse Adoptium"));
-                roots.add(Path.of(programFiles, "Zulu"));
-                roots.add(Path.of(programFiles, "Microsoft"));
-            }
-            if (localAppData != null) {
-                roots.add(Path.of(localAppData, "Programs"));
-            }
-        } else {
-            roots.add(Path.of("/usr/lib/jvm"));
-            roots.add(Path.of("/usr/java"));
-            roots.add(Path.of("/opt"));
-        }
-        return roots;
-    }
-
-    private static boolean isWindows() {
-        return "windows".equals(RuleEvaluator.currentOsName());
-    }
-
-    private static String canonicalKey(Path path) {
-        try {
-            return path.toRealPath().toString();
-        } catch (IOException e) {
-            return path.toAbsolutePath().normalize().toString();
-        }
     }
 
     private record CachedDiscovery(List<JavaRuntime> runtimes, long scannedAtNanos) {

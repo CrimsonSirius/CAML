@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.system;
 
 import java.util.List;
 
-/** 设备信息；列表保留多个条目，例如独显与核显。 */
+/**
+ * 设备信息；列表保留多个条目，例如独显与核显。
+ */
 public record DeviceInfo(
         String cpu,
         List<String> gpus,

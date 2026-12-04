@@ -10,10 +10,10 @@ import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.LoaderVersionCache;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
@@ -33,15 +33,9 @@ import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.backend.mod.model.ModContentType;
-import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
-import org.chs.camlauncher.backend.mod.model.ModFile;
-import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
-import org.chs.camlauncher.backend.mod.model.ModSearchPage;
-import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
-import org.chs.camlauncher.backend.mod.model.ModSource;
-import org.chs.camlauncher.backend.mod.service.ModService;
+import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.backend.mod.service.ModIconService;
+import org.chs.camlauncher.backend.mod.service.ModService;
 import org.chs.camlauncher.backend.modpack.ModpackInstaller;
 import org.chs.camlauncher.backend.settings.SettingsService;
 
@@ -54,7 +48,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
 
-/** 版本、加载器、Mod 和整合包下载入口。 */
+/**
+ * 版本、加载器、Mod 和整合包下载入口。
+ */
 public final class BackendDownloads {
     private static final Logger LOGGER = LogManager.getLogger(BackendDownloads.class);
     private static final Duration VERSION_MANIFEST_CACHE_TTL = Duration.ofMinutes(5);

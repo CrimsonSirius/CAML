@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
-/** CurseForge 使用的 MurmurHash2 文件指纹（忽略空白字节）。 */
+/**
+ * CurseForge 使用的 MurmurHash2 文件指纹（忽略空白字节）。
+ */
 public final class CurseForgeFingerprint {
     private static final int M = 0x5bd1e995;
 

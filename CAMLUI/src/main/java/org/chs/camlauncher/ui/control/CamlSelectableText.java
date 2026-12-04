@@ -5,19 +5,16 @@ import javafx.geometry.Pos;
 import javafx.scene.AccessibleRole;
 import javafx.scene.Cursor;
 import javafx.scene.Group;
-import javafx.scene.input.Clipboard;
-import javafx.scene.input.ClipboardContent;
-import javafx.scene.input.KeyCode;
-import javafx.scene.input.KeyEvent;
-import javafx.scene.input.MouseButton;
-import javafx.scene.input.MouseEvent;
+import javafx.scene.input.*;
 import javafx.scene.layout.StackPane;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Path;
 import javafx.scene.text.HitInfo;
 import javafx.scene.text.Text;
 
-/** 原生不可滚动的多行可选文本块，支持鼠标选择与 Ctrl/Cmd+C 复制。 */
+/**
+ * 原生不可滚动的多行可选文本块，支持鼠标选择与 Ctrl/Cmd+C 复制。
+ */
 public final class CamlSelectableText extends StackPane {
     private final Text textNode = new Text();
     private final Text selectedTextNode = new Text();
@@ -73,12 +70,21 @@ public final class CamlSelectableText extends StackPane {
         setText(text);
     }
 
-    public void setText(String text) {
-        textNode.setText(text == null ? "" : text);
+    private static boolean isWordCharacter(char value) {
+        return Character.isLetterOrDigit(value)
+                || value == '_'
+                || value == '-'
+                || value == '.'
+                || value == '/'
+                || value == ':';
     }
 
     public String getText() {
         return textNode.getText();
+    }
+
+    public void setText(String text) {
+        textNode.setText(text == null ? "" : text);
     }
 
     public void selectAll() {
@@ -220,14 +226,5 @@ public final class CamlSelectableText extends StackPane {
         var shape = textNode.rangeShape(selectionStart, selectionEnd);
         selectionBackground.getElements().setAll(shape);
         selectionClip.getElements().setAll(shape);
-    }
-
-    private static boolean isWordCharacter(char value) {
-        return Character.isLetterOrDigit(value)
-                || value == '_'
-                || value == '-'
-                || value == '.'
-                || value == '/'
-                || value == ':';
     }
 }

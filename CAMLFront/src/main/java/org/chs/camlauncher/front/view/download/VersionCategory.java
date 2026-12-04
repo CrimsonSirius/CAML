@@ -4,7 +4,9 @@ import org.chs.camlauncher.front.text.UiText;
 
 import java.util.Locale;
 
-/** 下载页中的版本类别。 */
+/**
+ * 下载页中的版本类别。
+ */
 public enum VersionCategory {
     RELEASE("download.category.release"),
     SNAPSHOT("download.category.snapshot"),
@@ -14,10 +16,6 @@ public enum VersionCategory {
 
     VersionCategory(String labelKey) {
         this.labelKey = labelKey;
-    }
-
-    public String label() {
-        return UiText.tr(labelKey);
     }
 
     public static String labelOfType(String type) {
@@ -30,5 +28,9 @@ public enum VersionCategory {
             case "old_alpha", "old_beta" -> OLD.label();
             default -> type;
         };
+    }
+
+    public String label() {
+        return UiText.tr(labelKey);
     }
 }

@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Textus Latini communes: rationes, optiones, munera. */
+/**
+ * Textus Latini communes: rationes, optiones, munera.
+ */
 final class LALASharedTexts {
     private LALASharedTexts() {
     }

@@ -1,6 +1,8 @@
 package org.chs.camlauncher.front.view.home;
 
-/** 启动按钮的三种稳定状态。 */
+/**
+ * 启动按钮的三种稳定状态。
+ */
 public enum LaunchUiState {
     IDLE("home.launch"),
     PREPARING("home.launching"),

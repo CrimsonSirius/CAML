@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.contract;
 
 import java.util.List;
 
-/** 前端显示层使用的只读语言能力；实现必须由后端提供。 */
+/**
+ * 前端显示层使用的只读语言能力；实现必须由后端提供。
+ */
 public interface LanguageTextProvider {
     String text(String key, Object... args);
 

@@ -38,11 +38,11 @@ import java.util.Objects;
  * 下载与校验。</p>
  */
 public final class AuthlibInjectorService {
-    private static final Logger LOGGER = LogManager.getLogger(AuthlibInjectorService.class);
-
-    /** 固定版本：升级启动器时同步提升，旧版本目录保留，互不覆盖。 */
+    /**
+     * 固定版本：升级启动器时同步提升，旧版本目录保留，互不覆盖。
+     */
     public static final String VERSION = "1.2.5";
-
+    private static final Logger LOGGER = LogManager.getLogger(AuthlibInjectorService.class);
     private static final String ARTIFACT_BASE =
             "https://authlib-injector.yushi.moe/artifact/" + VERSION;
     private static final String FILE_NAME = "authlib-injector-" + VERSION + ".jar";
@@ -61,6 +61,52 @@ public final class AuthlibInjectorService {
         Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.cacheDirectory = dataDirectory.resolve("authlib-injector").resolve(VERSION);
         this.downloader = Objects.requireNonNull(downloader, "downloader");
+    }
+
+    private static void verify(Path file, String expected) throws IOException {
+        if (expected == null || expected.isBlank()) {
+            return;
+        }
+        if (!expected.equalsIgnoreCase(sha256(file))) {
+            throw new IOException("authlib-injector SHA-256 mismatch");
+        }
+    }
+
+    private static String readChecksum(Path file) {
+        try {
+            return normalizeChecksum(Files.readString(file, StandardCharsets.UTF_8));
+        } catch (IOException e) {
+            return "";
+        }
+    }
+
+    private static String normalizeChecksum(String raw) {
+        if (raw == null) {
+            return "";
+        }
+        String value = raw.trim();
+        if (value.isEmpty()) {
+            return "";
+        }
+        // 校验文件可能是 "<hex>" 或 "<hex>  filename" 两种形式。
+        String first = value.split("\\s+")[0];
+        return first.matches("[0-9a-fA-F]{64}") ? first : "";
+    }
+
+    static String sha256(Path file) throws IOException {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            try (InputStream input = Files.newInputStream(file)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    digest.update(buffer, 0, read);
+                }
+            }
+            return HexFormat.of().formatHex(digest.digest());
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
     }
 
     /**
@@ -138,16 +184,9 @@ public final class AuthlibInjectorService {
         LOGGER.info("已下载 authlib-injector {}: {}", VERSION, jar);
     }
 
-    private static void verify(Path file, String expected) throws IOException {
-        if (expected == null || expected.isBlank()) {
-            return;
-        }
-        if (!expected.equalsIgnoreCase(sha256(file))) {
-            throw new IOException("authlib-injector SHA-256 mismatch");
-        }
-    }
-
-    /** 上游随包发布的校验值；不可用时返回空串，退化为下载后自行计算。 */
+    /**
+     * 上游随包发布的校验值；不可用时返回空串，退化为下载后自行计算。
+     */
     private String fetchPublishedChecksum() {
         try {
             HttpRequest request = HttpRequest.newBuilder(
@@ -167,42 +206,5 @@ public final class AuthlibInjectorService {
             Thread.currentThread().interrupt();
         }
         return "";
-    }
-
-    private static String readChecksum(Path file) {
-        try {
-            return normalizeChecksum(Files.readString(file, StandardCharsets.UTF_8));
-        } catch (IOException e) {
-            return "";
-        }
-    }
-
-    private static String normalizeChecksum(String raw) {
-        if (raw == null) {
-            return "";
-        }
-        String value = raw.trim();
-        if (value.isEmpty()) {
-            return "";
-        }
-        // 校验文件可能是 "<hex>" 或 "<hex>  filename" 两种形式。
-        String first = value.split("\\s+")[0];
-        return first.matches("[0-9a-fA-F]{64}") ? first : "";
-    }
-
-    static String sha256(Path file) throws IOException {
-        try {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            try (InputStream input = Files.newInputStream(file)) {
-                byte[] buffer = new byte[8192];
-                int read;
-                while ((read = input.read(buffer)) != -1) {
-                    digest.update(buffer, 0, read);
-                }
-            }
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (java.security.NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-256 is not available", e);
-        }
     }
 }

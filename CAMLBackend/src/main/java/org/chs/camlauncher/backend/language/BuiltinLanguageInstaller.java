@@ -11,7 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
-/** 将内置语言资源同步到数据目录。 */
+/**
+ * 将内置语言资源同步到数据目录。
+ */
 final class BuiltinLanguageInstaller {
     private final Path languageDirectory;
 

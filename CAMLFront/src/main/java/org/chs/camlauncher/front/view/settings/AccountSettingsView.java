@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
@@ -15,16 +13,12 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import org.chs.camlauncher.backend.auth.AccountSummary;
-import org.chs.camlauncher.backend.auth.AccountType;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.control.CamlComboBox;
-import org.chs.camlauncher.ui.control.CamlPasswordField;
-import org.chs.camlauncher.ui.control.CamlRadioButton;
-import org.chs.camlauncher.ui.control.CamlTextField;
+import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -80,6 +74,34 @@ public final class AccountSettingsView extends VBox {
     }
 
     // ------------------------------------------------------------------ 账号列表
+
+    private static String profileLabel(AccountSummary account, String profileId) {
+        if (profileId == null) {
+            return "";
+        }
+        return account.profiles().stream()
+                .filter(profile -> profile.sameId(profileId))
+                .map(profile -> profile.name().isBlank() ? profile.id() : profile.name())
+                .findFirst()
+                .orElse(profileId);
+    }
+
+    private static String accountMeta(AccountSummary account) {
+        String kind = switch (account.type()) {
+            case OFFLINE -> UiText.tr("account.choice.offline");
+            case YGGDRASIL -> account.serverName().isBlank()
+                    ? UiText.tr("settings.account.login.title")
+                    : account.serverName();
+            case MICROSOFT -> UiText.tr("settings.account.microsoft.title");
+        };
+        return account.needsLogin()
+                ? kind + " · " + UiText.tr("account.list.needsLogin")
+                : kind;
+    }
+
+    private static String customServerRoot() {
+        return "@custom";
+    }
 
     private VBox buildAccountsGroup() {
         Label heading = new Label(UiText.tr("settings.account.title"));
@@ -259,30 +281,6 @@ public final class AccountSettingsView extends VBox {
         }, message -> showStatus(message, true));
     }
 
-    private static String profileLabel(AccountSummary account, String profileId) {
-        if (profileId == null) {
-            return "";
-        }
-        return account.profiles().stream()
-                .filter(profile -> profile.sameId(profileId))
-                .map(profile -> profile.name().isBlank() ? profile.id() : profile.name())
-                .findFirst()
-                .orElse(profileId);
-    }
-
-    private static String accountMeta(AccountSummary account) {
-        String kind = switch (account.type()) {
-            case OFFLINE -> UiText.tr("account.choice.offline");
-            case YGGDRASIL -> account.serverName().isBlank()
-                    ? UiText.tr("settings.account.login.title")
-                    : account.serverName();
-            case MICROSOFT -> UiText.tr("settings.account.microsoft.title");
-        };
-        return account.needsLogin()
-                ? kind + " · " + UiText.tr("account.list.needsLogin")
-                : kind;
-    }
-
     /**
      * 重新登录：把认证服务器与用户名填回登录表单，只留密码给用户输入。
      *
@@ -305,6 +303,8 @@ public final class AccountSettingsView extends VBox {
         showStatus(UiText.tr("account.login.reloginHint", account.displayName()), false);
     }
 
+    // ------------------------------------------------------------------ 微软登录
+
     private void selectDefault(String accountId) {
         suppressDefaultEvents = true;
         defaultGroup.getToggles().stream()
@@ -313,8 +313,6 @@ public final class AccountSettingsView extends VBox {
                 .ifPresent(toggle -> toggle.setSelected(true));
         suppressDefaultEvents = false;
     }
-
-    // ------------------------------------------------------------------ 微软登录
 
     private VBox buildMicrosoftGroup() {
         Label heading = new Label(UiText.tr("settings.account.microsoft.title"));
@@ -417,13 +415,13 @@ public final class AccountSettingsView extends VBox {
         Clipboard.getSystemClipboard().setContent(content);
     }
 
+    // ------------------------------------------------------------------ 登录
+
     private void setMicrosoftStatus(String message, boolean error) {
         microsoftStatus.setText(message == null ? "" : message);
         microsoftStatus.getStyleClass().removeAll("field-hint", "field-hint-error");
         microsoftStatus.getStyleClass().add(error ? "field-hint-error" : "field-hint");
     }
-
-    // ------------------------------------------------------------------ 登录
 
     private VBox buildLoginGroup() {
         Label heading = new Label(UiText.tr("settings.account.login.title"));
@@ -524,10 +522,6 @@ public final class AccountSettingsView extends VBox {
         return selected;
     }
 
-    private static String customServerRoot() {
-        return "@custom";
-    }
-
     private void rebuildServerChoices() {
         presetNames = controller.presetServerNames();
         List<String> items = new ArrayList<>(controller.presetApiRoots());
@@ -541,7 +535,9 @@ public final class AccountSettingsView extends VBox {
         }
     }
 
-    /** 预设服务器显示名称，取不到时退回地址。 */
+    /**
+     * 预设服务器显示名称，取不到时退回地址。
+     */
     private String serverDisplayName(String apiRoot) {
         if (customServerRoot().equals(apiRoot)) {
             return UiText.tr("account.login.customServerOption");
@@ -579,8 +575,8 @@ public final class AccountSettingsView extends VBox {
         group.setMaxWidth(Double.MAX_VALUE);
 
         controller.loadInjectorPath(path -> injectorLabel.setText(path == null
-                ? UiText.tr("account.injector.builtin")
-                : UiText.tr("account.injector.custom", path)),
+                        ? UiText.tr("account.injector.builtin")
+                        : UiText.tr("account.injector.custom", path)),
                 message -> showStatus(message, true));
         return group;
     }
@@ -610,7 +606,9 @@ public final class AccountSettingsView extends VBox {
         statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
     }
 
-    /** 重新加载账号列表，供设置页重新显示该子页时调用。 */
+    /**
+     * 重新加载账号列表，供设置页重新显示该子页时调用。
+     */
     public void reload() {
         refresh();
     }

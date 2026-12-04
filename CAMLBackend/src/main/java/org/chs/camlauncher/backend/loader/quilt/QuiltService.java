@@ -15,17 +15,17 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.List;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
-/** Quilt Meta 与 Modrinth Quilted Fabric API 元数据客户端。 */
+/**
+ * Quilt Meta 与 Modrinth Quilted Fabric API 元数据客户端。
+ */
 public final class QuiltService {
     private static final URI DEFAULT_META_BASE = URI.create("https://meta.quiltmc.org/");
     private static final URI DEFAULT_MODRINTH_BASE = URI.create("https://api.modrinth.com/");
-    /** Modrinth 上 Quilted Fabric API 与 QSL 共用同一项目，slug 为 `qsl`。 */
+    /**
+     * Modrinth 上 Quilted Fabric API 与 QSL 共用同一项目，slug 为 `qsl`。
+     */
     private static final String API_PROJECT = "qsl";
 
     private final SourceAwareHttpClient httpClient;
@@ -44,29 +44,6 @@ public final class QuiltService {
         this.modrinthBase = ensureTrailingSlash(modrinthBase);
     }
 
-    public void setSources(List<DownloadSource> sources) {
-        httpClient.setSources(sources);
-    }
-
-    public List<QuiltLoaderVersion> fetchLoaderVersions(String gameVersion)
-            throws IOException, InterruptedException {
-        String game = encodePath(gameVersion);
-        try {
-            return httpClient.getParsedText(
-                    metaBase.resolve("v3/versions/loader/" + game),
-                    Duration.ofSeconds(30),
-                    "application/json",
-                    this::parseLoaderVersions
-            ).orElse(List.of());
-        } catch (BackendException e) {
-            if (isNotFound(e)) {
-                // Quilt Meta 对尚未收录的游戏版本返回 404（例如刚发布的正式版），按“无可用版本”处理。
-                return List.of();
-            }
-            throw e;
-        }
-    }
-
     private static boolean isNotFound(Throwable failure) {
         for (Throwable current = failure; current != null; current = current.getCause()) {
             if (current instanceof BackendErrorCarrier carrier
@@ -78,35 +55,9 @@ public final class QuiltService {
         return false;
     }
 
-    private Optional<List<QuiltLoaderVersion>> parseLoaderVersions(String text) {
-        // 官方结构为 [{"loader":{"maven":..,"version":..,"build":..},"hashed":{..},"intermediary":{..}}]
-        LoaderEntry[] entries = gson.fromJson(text, LoaderEntry[].class);
-        if (entries == null) {
-            return Optional.empty();
-        }
-
-        List<QuiltLoaderVersion> result = new ArrayList<>();
-        for (LoaderEntry entry : entries) {
-            if (entry == null || entry.loader() == null) {
-                continue;
-            }
-            String version = entry.loader().version();
-            if (version == null || version.isBlank()) {
-                continue;
-            }
-            Integer build = entry.loader().build();
-            result.add(new QuiltLoaderVersion(version, build == null ? 0 : Math.max(0, build)));
-        }
-        // Quilt Meta 的 build 是各版本自身的构建号（0.24.0 为 0、0.20.0-beta.9 为 9），
-        // 不能用来比较版本新旧，界面统一按语义化版本从新到旧排列。
-        result.sort((left, right) -> {
-            int byVersion = compareVersions(right.version(), left.version());
-            return byVersion != 0 ? byVersion : Integer.compare(right.build(), left.build());
-        });
-        return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
-    }
-
-    /** 比较 Quilt Loader 版本号：核心数字按数值比较，正式版高于同号预发布版。 */
+    /**
+     * 比较 Quilt Loader 版本号：核心数字按数值比较，正式版高于同号预发布版。
+     */
     static int compareVersions(String left, String right) {
         ParsedVersion leftVersion = parseVersion(left);
         ParsedVersion rightVersion = parseVersion(right);
@@ -179,6 +130,75 @@ public final class QuiltService {
         } catch (NumberFormatException ignored) {
             return null;
         }
+    }
+
+    private static URI ensureTrailingSlash(URI uri) {
+        String value = Objects.requireNonNull(uri, "uri").toString();
+        return URI.create(value.endsWith("/") ? value : value + "/");
+    }
+
+    private static String encodePath(String value) {
+        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
+                .replace("+", "%20");
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
+    }
+
+    public void setSources(List<DownloadSource> sources) {
+        httpClient.setSources(sources);
+    }
+
+    public List<QuiltLoaderVersion> fetchLoaderVersions(String gameVersion)
+            throws IOException, InterruptedException {
+        String game = encodePath(gameVersion);
+        try {
+            return httpClient.getParsedText(
+                    metaBase.resolve("v3/versions/loader/" + game),
+                    Duration.ofSeconds(30),
+                    "application/json",
+                    this::parseLoaderVersions
+            ).orElse(List.of());
+        } catch (BackendException e) {
+            if (isNotFound(e)) {
+                // Quilt Meta 对尚未收录的游戏版本返回 404（例如刚发布的正式版），按“无可用版本”处理。
+                return List.of();
+            }
+            throw e;
+        }
+    }
+
+    private Optional<List<QuiltLoaderVersion>> parseLoaderVersions(String text) {
+        // 官方结构为 [{"loader":{"maven":..,"version":..,"build":..},"hashed":{..},"intermediary":{..}}]
+        LoaderEntry[] entries = gson.fromJson(text, LoaderEntry[].class);
+        if (entries == null) {
+            return Optional.empty();
+        }
+
+        List<QuiltLoaderVersion> result = new ArrayList<>();
+        for (LoaderEntry entry : entries) {
+            if (entry == null || entry.loader() == null) {
+                continue;
+            }
+            String version = entry.loader().version();
+            if (version == null || version.isBlank()) {
+                continue;
+            }
+            Integer build = entry.loader().build();
+            result.add(new QuiltLoaderVersion(version, build == null ? 0 : Math.max(0, build)));
+        }
+        // Quilt Meta 的 build 是各版本自身的构建号（0.24.0 为 0、0.20.0-beta.9 为 9），
+        // 不能用来比较版本新旧，界面统一按语义化版本从新到旧排列。
+        result.sort((left, right) -> {
+            int byVersion = compareVersions(right.version(), left.version());
+            return byVersion != 0 ? byVersion : Integer.compare(right.build(), left.build());
+        });
+        return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 
     public String fetchLoaderProfile(String gameVersion, String loaderVersion)
@@ -264,24 +284,6 @@ public final class QuiltService {
                 Comparator.nullsLast(Comparator.reverseOrder())
         ));
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
-    }
-
-    private static URI ensureTrailingSlash(URI uri) {
-        String value = Objects.requireNonNull(uri, "uri").toString();
-        return URI.create(value.endsWith("/") ? value : value + "/");
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
-                .replace("+", "%20");
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 
     private record ParsedVersion(String[] core, String prerelease) {

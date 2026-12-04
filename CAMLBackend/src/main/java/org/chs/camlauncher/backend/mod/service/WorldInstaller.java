@@ -7,7 +7,6 @@ import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,7 +18,9 @@ import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
-/** 将地图 ZIP 解压为 Minecraft 世界目录，并安装到实例的 saves 目录。 */
+/**
+ * 将地图 ZIP 解压为 Minecraft 世界目录，并安装到实例的 saves 目录。
+ */
 final class WorldInstaller {
     private final ArchiveExtractionGuard extractionGuard;
 
@@ -29,67 +30,6 @@ final class WorldInstaller {
 
     WorldInstaller(ArchiveExtractionGuard extractionGuard) {
         this.extractionGuard = extractionGuard;
-    }
-
-    Path install(Path archive, Path savesDirectory, String fallbackName,
-                 DownloadCancellationToken token) throws IOException, InterruptedException {
-        Objects.requireNonNull(token, "token");
-        token.throwIfCancelled();
-        Files.createDirectories(savesDirectory);
-        Path temporary = Files.createTempDirectory(savesDirectory, ".caml-world-");
-        String displayName = fallbackName == null || fallbackName.isBlank() ? "world" : fallbackName;
-        try {
-            try {
-                extract(archive, temporary, displayName, token);
-            } catch (BackendException e) {
-                throw e;
-            } catch (IOException | RuntimeException e) {
-                throw invalidArchive(displayName, e);
-            }
-            token.throwIfCancelled();
-            Path worldRoot = findWorldRoot(temporary);
-            if (worldRoot == null) {
-                throw invalidArchive(displayName);
-            }
-            String name = worldRoot.equals(temporary)
-                    ? sanitize(baseName(fallbackName))
-                    : sanitize(worldRoot.getFileName().toString());
-            Path target = uniqueTarget(savesDirectory, name);
-            token.throwIfCancelled();
-            Files.move(worldRoot, target);
-            return target;
-        } finally {
-            deleteRecursively(temporary);
-        }
-    }
-
-    private void extract(Path archive, Path output, String displayName,
-                         DownloadCancellationToken token)
-            throws IOException, InterruptedException {
-        try (ZipInputStream input = new ZipInputStream(Files.newInputStream(archive))) {
-            ZipEntry entry;
-            while ((entry = input.getNextEntry()) != null) {
-                token.throwIfCancelled();
-                extractionGuard.beginEntry();
-                String name = entry.getName();
-                if (name == null || name.isBlank()) {
-                    continue;
-                }
-                Path target = safeTarget(output, name, displayName);
-                if (entry.isDirectory()) {
-                    Files.createDirectories(target);
-                } else {
-                    Files.createDirectories(target.getParent());
-                    try (OutputStream stream = Files.newOutputStream(target,
-                            StandardOpenOption.CREATE,
-                            StandardOpenOption.TRUNCATE_EXISTING,
-                            StandardOpenOption.WRITE)) {
-                        extractionGuard.copy(input, stream, token);
-                    }
-                }
-                input.closeEntry();
-            }
-        }
     }
 
     private static Path findWorldRoot(Path temporary) throws IOException {
@@ -173,6 +113,67 @@ final class WorldInstaller {
             });
         } catch (IOException ignored) {
             // 临时目录清理失败不覆盖安装结果。
+        }
+    }
+
+    Path install(Path archive, Path savesDirectory, String fallbackName,
+                 DownloadCancellationToken token) throws IOException, InterruptedException {
+        Objects.requireNonNull(token, "token");
+        token.throwIfCancelled();
+        Files.createDirectories(savesDirectory);
+        Path temporary = Files.createTempDirectory(savesDirectory, ".caml-world-");
+        String displayName = fallbackName == null || fallbackName.isBlank() ? "world" : fallbackName;
+        try {
+            try {
+                extract(archive, temporary, displayName, token);
+            } catch (BackendException e) {
+                throw e;
+            } catch (IOException | RuntimeException e) {
+                throw invalidArchive(displayName, e);
+            }
+            token.throwIfCancelled();
+            Path worldRoot = findWorldRoot(temporary);
+            if (worldRoot == null) {
+                throw invalidArchive(displayName);
+            }
+            String name = worldRoot.equals(temporary)
+                    ? sanitize(baseName(fallbackName))
+                    : sanitize(worldRoot.getFileName().toString());
+            Path target = uniqueTarget(savesDirectory, name);
+            token.throwIfCancelled();
+            Files.move(worldRoot, target);
+            return target;
+        } finally {
+            deleteRecursively(temporary);
+        }
+    }
+
+    private void extract(Path archive, Path output, String displayName,
+                         DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        try (ZipInputStream input = new ZipInputStream(Files.newInputStream(archive))) {
+            ZipEntry entry;
+            while ((entry = input.getNextEntry()) != null) {
+                token.throwIfCancelled();
+                extractionGuard.beginEntry();
+                String name = entry.getName();
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                Path target = safeTarget(output, name, displayName);
+                if (entry.isDirectory()) {
+                    Files.createDirectories(target);
+                } else {
+                    Files.createDirectories(target.getParent());
+                    try (OutputStream stream = Files.newOutputStream(target,
+                            StandardOpenOption.CREATE,
+                            StandardOpenOption.TRUNCATE_EXISTING,
+                            StandardOpenOption.WRITE)) {
+                        extractionGuard.copy(input, stream, token);
+                    }
+                }
+                input.closeEntry();
+            }
         }
     }
 }

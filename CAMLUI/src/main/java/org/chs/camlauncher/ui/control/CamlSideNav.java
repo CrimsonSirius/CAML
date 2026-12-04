@@ -11,7 +11,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
-/** CAML 侧边导航栏。 */
+/**
+ * CAML 侧边导航栏。
+ */
 public final class CamlSideNav extends VBox {
     private final List<CamlSideNavItem> items = new ArrayList<>();
     private final ReadOnlyObjectWrapper<CamlSideNavItem> selectedItem =
@@ -32,7 +34,9 @@ public final class CamlSideNav extends VBox {
         }
     }
 
-    /** 在侧栏当前位置插入分组标题和分隔线；标题不参与选中和焦点遍历。 */
+    /**
+     * 在侧栏当前位置插入分组标题和分隔线；标题不参与选中和焦点遍历。
+     */
     public void addSection(String title) {
         Label label = new Label(title);
         label.getStyleClass().add("caml-side-nav-section-title");

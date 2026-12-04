@@ -5,29 +5,17 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.launch.GameLaunchService;
-import org.chs.camlauncher.backend.runtime.JavaCandidate;
-import org.chs.camlauncher.backend.runtime.JavaDistributionOption;
-import org.chs.camlauncher.backend.runtime.JavaDownloadOption;
-import org.chs.camlauncher.backend.runtime.JavaDownloadService;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
-import org.chs.camlauncher.backend.runtime.JavaPackageType;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
-import org.chs.camlauncher.backend.runtime.ManagedJavaRepository;
+import org.chs.camlauncher.backend.runtime.*;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DirectoryOpener;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Optional;
+import java.util.*;
 
-/** Java 运行时发现、安装和选择入口。 */
+/**
+ * Java 运行时发现、安装和选择入口。
+ */
 public final class BackendJava {
     private static final Logger LOGGER = LogManager.getLogger(BackendJava.class);
 
@@ -51,6 +39,13 @@ public final class BackendJava {
                 javaDownloadService, "javaDownloadService");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
         this.gameLaunchService = Objects.requireNonNull(gameLaunchService, "gameLaunchService");
+    }
+
+    private static boolean isDisabled(JavaCandidate candidate, List<Path> disabledPaths) {
+        Path executable = candidate.executable().toAbsolutePath().normalize();
+        return disabledPaths.stream()
+                .map(path -> path.toAbsolutePath().normalize())
+                .anyMatch(executable::equals);
     }
 
     void initialize() {
@@ -175,12 +170,5 @@ public final class BackendJava {
             throw new IOException("无法确定 Java 所在目录: " + normalized);
         }
         DirectoryOpener.open(folder);
-    }
-
-    private static boolean isDisabled(JavaCandidate candidate, List<Path> disabledPaths) {
-        Path executable = candidate.executable().toAbsolutePath().normalize();
-        return disabledPaths.stream()
-                .map(path -> path.toAbsolutePath().normalize())
-                .anyMatch(executable::equals);
     }
 }

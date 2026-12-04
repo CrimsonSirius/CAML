@@ -1,4 +1,5 @@
-package org.chs.camlauncher.backend.modpack;
+package org.chs.camlauncher.backend.modpack;import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+
 
 import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
@@ -10,7 +11,6 @@ import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.loader.FakeForgeInstallerMain;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;

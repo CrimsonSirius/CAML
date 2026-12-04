@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 日本語訳。 */
+/**
+ * 日本語訳。
+ */
 public final class JAJPGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

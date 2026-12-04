@@ -12,7 +12,9 @@ import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 分片下载的检查点、分段进度和续传元数据。 */
+/**
+ * 分片下载的检查点、分段进度和续传元数据。
+ */
 final class SegmentResumeState {
     static final long MIN_SEGMENT_SIZE = 4L * 1024 * 1024;
     static final int MAX_SEGMENTS = 4;
@@ -69,6 +71,33 @@ final class SegmentResumeState {
         } catch (RuntimeException e) {
             return null;
         }
+    }
+
+    private static boolean validatorsMatch(
+            SegmentResumeState meta,
+            DownloadAttempt.RangeProbe probe
+    ) {
+        if (probe.etag() != null) {
+            return probe.etag().equals(meta.etag());
+        }
+        return probe.lastModified() != null
+                && probe.lastModified().equals(meta.lastModified());
+    }
+
+    private static List<Segment> createSegments(long total) {
+        int count = (int) Math.min(MAX_SEGMENTS,
+                Math.max(2, (total + MIN_SEGMENT_SIZE - 1) / MIN_SEGMENT_SIZE));
+        long length = (total + count - 1) / count;
+        List<Segment> result = new ArrayList<>(count);
+        for (int index = 0; index < count; index++) {
+            long start = index * length;
+            if (start >= total) {
+                break;
+            }
+            long end = Math.min(total - 1, start + length - 1);
+            result.add(new Segment(start, end));
+        }
+        return result;
     }
 
     long total() {
@@ -161,33 +190,6 @@ final class SegmentResumeState {
         for (Segment segment : segments) {
             segment.markPersisted(now);
         }
-    }
-
-    private static boolean validatorsMatch(
-            SegmentResumeState meta,
-            DownloadAttempt.RangeProbe probe
-    ) {
-        if (probe.etag() != null) {
-            return probe.etag().equals(meta.etag());
-        }
-        return probe.lastModified() != null
-                && probe.lastModified().equals(meta.lastModified());
-    }
-
-    private static List<Segment> createSegments(long total) {
-        int count = (int) Math.min(MAX_SEGMENTS,
-                Math.max(2, (total + MIN_SEGMENT_SIZE - 1) / MIN_SEGMENT_SIZE));
-        long length = (total + count - 1) / count;
-        List<Segment> result = new ArrayList<>(count);
-        for (int index = 0; index < count; index++) {
-            long start = index * length;
-            if (start >= total) {
-                break;
-            }
-            long end = Math.min(total - 1, start + length - 1);
-            result.add(new Segment(start, end));
-        }
-        return result;
     }
 
     static final class Segment {

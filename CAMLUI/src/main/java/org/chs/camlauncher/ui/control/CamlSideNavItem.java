@@ -11,7 +11,9 @@ import javafx.scene.input.MouseEvent;
 import javafx.util.Duration;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
-/** CAML 侧边导航项目。 */
+/**
+ * CAML 侧边导航项目。
+ */
 public final class CamlSideNavItem extends Button {
     private static final PseudoClass SELECTED = PseudoClass.getPseudoClass("selected");
     private static final Duration PRESS_DURATION = Duration.millis(70);

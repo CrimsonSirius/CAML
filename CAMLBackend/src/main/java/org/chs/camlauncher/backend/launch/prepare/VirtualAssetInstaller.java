@@ -1,10 +1,10 @@
 package org.chs.camlauncher.backend.launch.prepare;
 
+import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
+import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
 import org.chs.camlauncher.backend.metadata.model.AssetObject;
-import org.chs.camlauncher.backend.metadata.MetadataService;
-import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -22,6 +22,14 @@ public final class VirtualAssetInstaller {
 
     public VirtualAssetInstaller(MetadataService metadata) {
         this.metadata = Objects.requireNonNull(metadata, "metadata");
+    }
+
+    private static void copy(Path source, Path target) throws IOException {
+        Path parent = target.getParent();
+        if (parent != null) {
+            Files.createDirectories(parent);
+        }
+        Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
 
     public LaunchPlan prepare(LaunchPlan plan) throws IOException {
@@ -61,13 +69,5 @@ public final class VirtualAssetInstaller {
             }
         }
         return plan.withAssetsDirectory(virtualRoot);
-    }
-
-    private static void copy(Path source, Path target) throws IOException {
-        Path parent = target.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-        Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
     }
 }

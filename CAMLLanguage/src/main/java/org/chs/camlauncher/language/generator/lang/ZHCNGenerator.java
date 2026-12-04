@@ -3,7 +3,9 @@ package org.chs.camlauncher.language.generator.lang;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 简体中文翻译。 */
+/**
+ * 简体中文翻译。
+ */
 public final class ZHCNGenerator extends LanguageTranslationGenerator {
     @Override
     protected String locale() {

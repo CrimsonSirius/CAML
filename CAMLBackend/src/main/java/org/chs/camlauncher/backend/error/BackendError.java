@@ -4,7 +4,9 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
-/** 后端返回给界面的稳定错误码和格式化参数。 */
+/**
+ * 后端返回给界面的稳定错误码和格式化参数。
+ */
 public record BackendError(String code, List<String> args) {
     public BackendError {
         code = Objects.requireNonNull(code, "code");

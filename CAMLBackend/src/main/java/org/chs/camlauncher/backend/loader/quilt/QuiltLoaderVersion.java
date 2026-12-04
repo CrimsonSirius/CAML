@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.loader.quilt;
 
 import java.util.Objects;
 
-/** Quilt Loader 的一个可安装版本。 */
+/**
+ * Quilt Loader 的一个可安装版本。
+ */
 public record QuiltLoaderVersion(String version, int build) {
     /**
      * @param version Quilt Loader 版本号，用于拼装 profile 请求

@@ -10,7 +10,9 @@ import javafx.scene.layout.VBox;
 
 import java.util.Objects;
 
-/** CAML 顶部栏。 */
+/**
+ * CAML 顶部栏。
+ */
 public final class CamlTopBar extends HBox {
     private final HBox actions = new HBox();
     private final HBox navigation = new HBox();

@@ -40,6 +40,16 @@ final class SecretCipher {
         this.keyFile = keyFile;
     }
 
+    private static void restrictPermissions(Path file) {
+        try {
+            Files.setPosixFilePermissions(file, Set.of(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE));
+        } catch (UnsupportedOperationException | IOException ignored) {
+            // Windows 或非 POSIX 文件系统：由用户目录的 ACL 保护。
+        }
+    }
+
     String encrypt(String plain) throws IOException {
         if (plain == null || plain.isBlank()) {
             return "";
@@ -138,7 +148,9 @@ final class SecretCipher {
         return raw;
     }
 
-    /** 把不可用的密钥文件改名保留，避免静默覆盖掉用户目录里唯一的一份旧密钥。 */
+    /**
+     * 把不可用的密钥文件改名保留，避免静默覆盖掉用户目录里唯一的一份旧密钥。
+     */
     private void quarantineKeyFile() {
         Path backup = keyFile.resolveSibling(
                 "secret.key.corrupt-" + System.currentTimeMillis());
@@ -147,16 +159,6 @@ final class SecretCipher {
         } catch (IOException e) {
             // 改名失败也不能阻止重建密钥：账号体系必须保持可写。
             LOGGER.warn("无法隔离损坏的账号密钥 {}，将直接覆盖", keyFile, e);
-        }
-    }
-
-    private static void restrictPermissions(Path file) {
-        try {
-            Files.setPosixFilePermissions(file, Set.of(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE));
-        } catch (UnsupportedOperationException | IOException ignored) {
-            // Windows 或非 POSIX 文件系统：由用户目录的 ACL 保护。
         }
     }
 }

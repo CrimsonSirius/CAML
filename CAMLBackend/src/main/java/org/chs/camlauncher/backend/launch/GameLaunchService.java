@@ -1,15 +1,14 @@
 package org.chs.camlauncher.backend.launch;
 
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.auth.OfflineAccount;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.instance.GameDataLayout;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.patch.NeoForge262VulkanFix;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
@@ -18,12 +17,7 @@ import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
-import org.chs.camlauncher.backend.runtime.JavaRequirement;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
-import org.chs.camlauncher.backend.runtime.JavaVersionAdvice;
-import org.chs.camlauncher.backend.runtime.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.*;
 import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
@@ -68,6 +62,14 @@ public final class GameLaunchService {
         this.nativeExtractor = Objects.requireNonNull(nativeExtractor, "nativeExtractor");
         this.virtualAssetInstaller = Objects.requireNonNull(virtualAssetInstaller, "virtualAssetInstaller");
         this.processLauncher = Objects.requireNonNull(processLauncher, "processLauncher");
+    }
+
+    private static LaunchException javaRequirementNotFound(JavaRequirement requirement) {
+        return new LaunchException(
+                LaunchFailure.EXECUTABLE_NOT_FOUND,
+                BackendError.of("launch.javaRequirementNotFound", requirement.majorVersion()),
+                null
+        );
     }
 
     public void setJavaSelection(JavaSelectionMode mode, Path selectedJavaPath) {
@@ -271,13 +273,5 @@ public final class GameLaunchService {
                         javaLocator.discover(), requirement, assessment)
                 .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> javaRequirementNotFound(requirement));
-    }
-
-    private static LaunchException javaRequirementNotFound(JavaRequirement requirement) {
-        return new LaunchException(
-                LaunchFailure.EXECUTABLE_NOT_FOUND,
-                BackendError.of("launch.javaRequirementNotFound", requirement.majorVersion()),
-                null
-        );
     }
 }

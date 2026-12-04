@@ -2,11 +2,7 @@ package org.chs.camlauncher.backend.loader;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.download.DownloadConcurrency;
-import org.chs.camlauncher.backend.download.DownloadCancellationToken;
-import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.DownloadStage;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.*;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
@@ -15,11 +11,11 @@ import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.SharedLibraryTransaction;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.JavaRequirement;
@@ -39,7 +35,9 @@ import java.util.Optional;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
-/** 调用 Forge/NeoForge 官方 installer 的 headless client 安装。 */
+/**
+ * 调用 Forge/NeoForge 官方 installer 的 headless client 安装。
+ */
 public final class ExternalLoaderInstaller {
     private static final Logger LOGGER = LogManager.getLogger(ExternalLoaderInstaller.class);
     private static final int INSTALL_ATTEMPTS = 2;
@@ -91,6 +89,22 @@ public final class ExternalLoaderInstaller {
         }
     }
 
+    /**
+     * 校验最终安装结果中的库文件是否存在。
+     */
+    public static void verifyInstalledLibraries(String loaderName, InstalledVersion installed)
+            throws IOException {
+        InstalledLoaderVerifier.verifyInstalledLibraries(loaderName, installed);
+    }
+
+    private static HttpClient defaultClient() {
+        return HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_2)
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .connectTimeout(Duration.ofSeconds(15))
+                .build();
+    }
+
     public void setSources(List<DownloadSource> sources) {
         this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
         shaClient.setSources(sources);
@@ -132,7 +146,9 @@ public final class ExternalLoaderInstaller {
         }
     }
 
-    /** 把共享库变更纳入调用方事务；调用方负责最终 commit/rollback。 */
+    /**
+     * 把共享库变更纳入调用方事务；调用方负责最终 commit/rollback。
+     */
     public InstalledVersion install(
             String loaderName,
             String gameVersion,
@@ -236,12 +252,6 @@ public final class ExternalLoaderInstaller {
                 LoaderInstallFiles.deleteRecursively(preparedStaging);
             }
         }
-    }
-
-    /** 校验最终安装结果中的库文件是否存在。 */
-    public static void verifyInstalledLibraries(String loaderName, InstalledVersion installed)
-            throws IOException {
-        InstalledLoaderVerifier.verifyInstalledLibraries(loaderName, installed);
     }
 
     private JavaRuntime findInstallerJava(InstalledVersion base) throws IOException {
@@ -348,13 +358,5 @@ public final class ExternalLoaderInstaller {
             LOGGER.warn("无法获取 {} 的 .sha1，改由 ZIP 结构校验", installerUri, e);
         }
         return null;
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
     }
 }

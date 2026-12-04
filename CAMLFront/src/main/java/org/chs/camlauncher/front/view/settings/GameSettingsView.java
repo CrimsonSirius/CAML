@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.animation.PauseTransition;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -12,13 +10,16 @@ import javafx.util.Duration;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlMemorySlider;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
-import java.util.function.IntConsumer;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 
-/** 设置页中的“游戏设置”。 */
+/**
+ * 设置页中的“游戏设置”。
+ */
 public final class GameSettingsView extends VBox {
     private final LaunchSettings launchSettings;
     private final SettingsController controller;
@@ -27,15 +28,15 @@ public final class GameSettingsView extends VBox {
     private final JavaSettingsView javaSettings;
     private final CamlMemorySlider memorySlider;
     private final Label memorySummary;
+    private final PauseTransition saveDebounce = new PauseTransition(Duration.millis(300));
     private long totalMemoryMb;
     private long availableMemoryMb;
     private int usedMemoryMb;
     private boolean savePending;
-    private final PauseTransition saveDebounce = new PauseTransition(Duration.millis(300));
 
     public GameSettingsView(LaunchSettings launchSettings, IntConsumer onMemoryChanged,
-                     Consumer<Boolean> onVersionIsolationChanged,
-                     SystemMemoryInfo systemMemory, SettingsController controller) {
+                            Consumer<Boolean> onVersionIsolationChanged,
+                            SystemMemoryInfo systemMemory, SettingsController controller) {
         this.launchSettings = launchSettings;
         this.controller = controller;
         this.onMemoryChanged = onMemoryChanged;
@@ -75,7 +76,9 @@ public final class GameSettingsView extends VBox {
         buildLayout();
     }
 
-    /** 由 500ms 内存监视器在 JavaFX 线程调用。 */
+    /**
+     * 由 500ms 内存监视器在 JavaFX 线程调用。
+     */
     public void updateSystemMemory(SystemMemoryInfo systemMemory) {
         totalMemoryMb = systemMemory.totalMb();
         availableMemoryMb = Math.min(totalMemoryMb, systemMemory.availableMb());
@@ -85,7 +88,9 @@ public final class GameSettingsView extends VBox {
         updateMemorySummary(memorySlider.getValue());
     }
 
-    /** 关闭前立即提交仍在防抖窗口内的内存修改。 */
+    /**
+     * 关闭前立即提交仍在防抖窗口内的内存修改。
+     */
     public void flushPendingSave() {
         if (savePending) {
             savePending = false;

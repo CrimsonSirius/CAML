@@ -8,7 +8,9 @@ import java.util.Objects;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.function.BooleanSupplier;
 
-/** 跨页面重建保留的下载任务句柄。 */
+/**
+ * 跨页面重建保留的下载任务句柄。
+ */
 public final class DownloadTask {
     private final String titleKey;
     private final Object[] titleArgs;

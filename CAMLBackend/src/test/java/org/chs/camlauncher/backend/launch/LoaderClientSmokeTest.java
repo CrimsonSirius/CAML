@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.launch;
+package org.chs.camlauncher.backend.launch;import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+
 
 import cpw.mods.bootstraplauncher.BootstrapLauncher;
 import net.fabricmc.loader.impl.launch.knot.KnotClient;
@@ -8,8 +10,6 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.FileDownloader;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;

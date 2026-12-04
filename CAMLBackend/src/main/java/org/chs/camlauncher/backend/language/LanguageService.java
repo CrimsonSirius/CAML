@@ -3,27 +3,17 @@ package org.chs.camlauncher.backend.language;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.language.contract.LanguageConstants;
-import org.chs.camlauncher.language.contract.LanguageDescriptor;
-import org.chs.camlauncher.language.contract.LanguageErrorCode;
-import org.chs.camlauncher.language.contract.LanguageEvent;
-import org.chs.camlauncher.language.contract.LanguageEventListener;
-import org.chs.camlauncher.language.contract.LanguageException;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageTextProvider;
+import org.chs.camlauncher.language.contract.*;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.List;
-import java.util.Locale;
-import java.util.LinkedHashSet;
-import java.util.Objects;
-import java.util.Set;
+import java.util.*;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** 语言运行时编排器；具体文件、目录、发现、事件和渲染逻辑由协作类负责。 */
+/**
+ * 语言运行时编排器；具体文件、目录、发现、事件和渲染逻辑由协作类负责。
+ */
 public final class LanguageService implements LanguageTextProvider {
     private static final Logger LOGGER = LogManager.getLogger(LanguageService.class);
 
@@ -50,6 +40,10 @@ public final class LanguageService implements LanguageTextProvider {
         this.installer = new BuiltinLanguageInstaller(languageDirectory);
         this.catalogLoader = new LanguageCatalogLoader(languageDirectory, this::reportInvalidFile);
         this.discovery = new LanguageDiscovery(languageDirectory);
+    }
+
+    static String detectSystemLocale(Locale systemLocale) {
+        return LanguageLocales.detectSystemLocale(systemLocale);
     }
 
     public synchronized LanguageSnapshot initialize() throws IOException {
@@ -218,10 +212,6 @@ public final class LanguageService implements LanguageTextProvider {
 
     public String detectLocale() {
         return LanguageLocales.detectLocale();
-    }
-
-    static String detectSystemLocale(Locale systemLocale) {
-        return LanguageLocales.detectSystemLocale(systemLocale);
     }
 
     private LanguageSnapshot createSnapshot(String requestedLocale,

@@ -1,19 +1,14 @@
 package org.chs.camlauncher.backend.download.plan;
 
-import org.chs.camlauncher.backend.metadata.model.AssetIndex;
-import org.chs.camlauncher.backend.metadata.model.DownloadInfo;
-import org.chs.camlauncher.backend.metadata.model.Library;
-import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
-import org.chs.camlauncher.backend.metadata.model.LoggingInfo;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
-import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
-import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
 import org.chs.camlauncher.backend.io.SafePaths;
+import org.chs.camlauncher.backend.metadata.model.*;
+import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
+import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
@@ -22,10 +17,10 @@ import java.util.Map;
 import java.util.Objects;
 
 public final class DownloadPlanner {
-    private volatile List<DownloadSource> sources;
     private final RuleEvaluator ruleEvaluator;
     private final String osKey;
     private final int bits;
+    private volatile List<DownloadSource> sources;
 
     public DownloadPlanner() {
         this(
@@ -47,6 +42,18 @@ public final class DownloadPlanner {
             throw new IllegalArgumentException("bits must be positive");
         }
         this.bits = bits;
+    }
+
+    private static Path libraryPath(Path gameDirectory, DownloadInfo info) {
+        if (info.path() == null || info.path().isBlank()) {
+            return null;
+        }
+        return SafePaths.resolveUnder(gameDirectory.resolve("libraries"), info.path(), "library");
+    }
+
+    private static String fileNameFromUrl(String url) {
+        int slash = url.lastIndexOf('/');
+        return slash >= 0 && slash + 1 < url.length() ? url.substring(slash + 1) : null;
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -149,17 +156,5 @@ public final class DownloadPlanner {
                 info.sha1(),
                 info.size() == null ? -1 : info.size()
         ));
-    }
-
-    private static Path libraryPath(Path gameDirectory, DownloadInfo info) {
-        if (info.path() == null || info.path().isBlank()) {
-            return null;
-        }
-        return SafePaths.resolveUnder(gameDirectory.resolve("libraries"), info.path(), "library");
-    }
-
-    private static String fileNameFromUrl(String url) {
-        int slash = url.lastIndexOf('/');
-        return slash >= 0 && slash + 1 < url.length() ? url.substring(slash + 1) : null;
     }
 }

@@ -1,22 +1,23 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.nio.file.Path;
 
-/** 管理当前实例入口页：进入 Mod 或资源包管理，或打开实例目录。 */
+/**
+ * 管理当前实例入口页：进入 Mod 或资源包管理，或打开实例目录。
+ */
 public final class InstanceManagementView extends VBox implements PageLifecycle {
     private final HomeController controller;
     private final Path gameDirectory;
@@ -35,7 +36,7 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
     private boolean disposed;
 
     public InstanceManagementView(HomeController controller, Path gameDirectory, String instanceId,
-                            Runnable onManageMods, Runnable onManageResourcePacks) {
+                                  Runnable onManageMods, Runnable onManageResourcePacks) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;

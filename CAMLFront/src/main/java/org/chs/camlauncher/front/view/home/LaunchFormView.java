@@ -1,39 +1,23 @@
 package org.chs.camlauncher.front.view.home;
 
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
-import javafx.scene.control.ButtonBar;
-import javafx.scene.control.ButtonType;
-import javafx.scene.control.Dialog;
-import javafx.scene.control.Label;
-import javafx.scene.control.ScrollPane;
+import javafx.scene.control.*;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
-import javafx.scene.layout.BorderPane;
-import javafx.scene.layout.ColumnConstraints;
-import javafx.scene.layout.GridPane;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
+import javafx.scene.layout.*;
 import org.chs.camlauncher.backend.auth.AccountSummary;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.control.CamlComboBox;
-import org.chs.camlauncher.ui.control.CamlIcon;
-import org.chs.camlauncher.ui.control.CamlSelectableText;
-import org.chs.camlauncher.ui.control.CamlTextField;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -41,7 +25,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-/** 主页左侧的启动表单与启动交互。 */
+/**
+ * 主页左侧的启动表单与启动交互。
+ */
 public final class LaunchFormView extends BorderPane {
     private final HomeController controller;
     private final AccountController accountController;
@@ -66,9 +52,9 @@ public final class LaunchFormView extends BorderPane {
     private AsyncTaskHandle<?> launchTask;
 
     public LaunchFormView(HomeController controller, AccountController accountController,
-                   LaunchSettings launchSettings, Runnable onLaunchStarted,
-                   Runnable onChooseInstance, Runnable onManageInstances,
-                   Runnable onManageAccounts, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                          LaunchSettings launchSettings, Runnable onLaunchStarted,
+                          Runnable onChooseInstance, Runnable onManageInstances,
+                          Runnable onManageAccounts, Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.accountController = Objects.requireNonNull(accountController, "accountController");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
@@ -611,15 +597,20 @@ public final class LaunchFormView extends BorderPane {
         applyAccountMode();
     }
 
-    /** 读取全局默认账号，用于在“跟随默认账号”时显示具体账号名。 */
+    /**
+     * 读取全局默认账号，用于在“跟随默认账号”时显示具体账号名。
+     */
     private void loadDefaultAccount() {
         accountController.loadDefaultAccountId(id -> {
             defaultAccountId = id;
             applyAccountMode();
-        }, error -> { });
+        }, error -> {
+        });
     }
 
-    /** 账号或实例变化后重新加载账号列表（设置页新增账号后回到主页即可见）。 */
+    /**
+     * 账号或实例变化后重新加载账号列表（设置页新增账号后回到主页即可见）。
+     */
     public void reloadAccounts() {
         refreshAccounts();
     }

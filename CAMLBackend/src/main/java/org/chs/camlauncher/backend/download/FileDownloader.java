@@ -12,7 +12,9 @@ import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Objects;
 
-/** 按候选地址执行下载重试，并把单次下载委托给 {@link DownloadAttempt}。 */
+/**
+ * 按候选地址执行下载重试，并把单次下载委托给 {@link DownloadAttempt}。
+ */
 public final class FileDownloader {
     private static final int DEFAULT_MAX_ATTEMPTS = 6;
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(30);
@@ -58,7 +60,9 @@ public final class FileDownloader {
         download(item, listener, validator, token, maxAttempts);
     }
 
-    /** 按当前候选顺序让每个地址各尝试一次；供调用方实现自己的长期重试策略。 */
+    /**
+     * 按当前候选顺序让每个地址各尝试一次；供调用方实现自己的长期重试策略。
+     */
     public void downloadOneRound(DownloadItem item, DownloadListener listener,
                                  DownloadValidator validator, DownloadCancellationToken token)
             throws IOException, InterruptedException {

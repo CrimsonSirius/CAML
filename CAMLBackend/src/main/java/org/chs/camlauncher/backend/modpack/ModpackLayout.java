@@ -9,14 +9,18 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 
-/** 整合包实例标记与目录约定。 */
+/**
+ * 整合包实例标记与目录约定。
+ */
 public final class ModpackLayout {
     public static final String MARKER_FILE = ".caml-modpack.json";
 
     private ModpackLayout() {
     }
 
-    /** 版本目录中存在整合包标记时，启动必须使用完全隔离的游戏目录。 */
+    /**
+     * 版本目录中存在整合包标记时，启动必须使用完全隔离的游戏目录。
+     */
     public static boolean isModpack(Path versionDirectory) {
         return versionDirectory != null
                 && Files.isRegularFile(versionDirectory.resolve(MARKER_FILE));

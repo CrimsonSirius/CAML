@@ -10,20 +10,6 @@ import javafx.scene.control.ContentDisplay;
  * <p>通过样式类区分 filled、tonal、outlined、text 和 elevated 五种变体。</p>
  */
 public final class CamlButton extends Button {
-    public enum Variant {
-        FILLED("filled"),
-        TONAL("tonal"),
-        OUTLINED("outlined"),
-        TEXT("text"),
-        ELEVATED("elevated");
-
-        private final String styleName;
-
-        Variant(String styleName) {
-            this.styleName = styleName;
-        }
-    }
-
     public CamlButton(String text) {
         this(text, Variant.FILLED);
     }
@@ -31,13 +17,6 @@ public final class CamlButton extends Button {
     public CamlButton(String text, Variant variant) {
         super(text);
         getStyleClass().addAll("caml-button", "caml-button-" + variant.styleName);
-    }
-
-    /** 在按钮文字前添加图标，并保持图标为装饰元素。 */
-    public CamlButton withGraphic(Node graphic) {
-        setGraphic(graphic);
-        setContentDisplay(ContentDisplay.LEFT);
-        return this;
     }
 
     public static CamlButton filled(String text) {
@@ -58,5 +37,28 @@ public final class CamlButton extends Button {
 
     public static CamlButton elevated(String text) {
         return new CamlButton(text, Variant.ELEVATED);
+    }
+
+    /**
+     * 在按钮文字前添加图标，并保持图标为装饰元素。
+     */
+    public CamlButton withGraphic(Node graphic) {
+        setGraphic(graphic);
+        setContentDisplay(ContentDisplay.LEFT);
+        return this;
+    }
+
+    public enum Variant {
+        FILLED("filled"),
+        TONAL("tonal"),
+        OUTLINED("outlined"),
+        TEXT("text"),
+        ELEVATED("elevated");
+
+        private final String styleName;
+
+        Variant(String styleName) {
+            this.styleName = styleName;
+        }
     }
 }

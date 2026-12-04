@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -12,10 +9,12 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.auth.InstanceAccountMismatch;
 import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 
@@ -43,7 +42,7 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     public InstanceAccountView(AccountController accountController, HomeController homeController,
-                        Path gameDirectory) {
+                               Path gameDirectory) {
         this.accountController = accountController;
         this.gameDirectory = gameDirectory;
 
@@ -188,7 +187,9 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
         refreshMismatch();
     }
 
-    /** 查询是否存在“绑定留在旧游戏位置”的实例，并据此显示或隐藏提示行。 */
+    /**
+     * 查询是否存在“绑定留在旧游戏位置”的实例，并据此显示或隐藏提示行。
+     */
     private void refreshMismatch() {
         if (disposed || gameDirectory == null || instances.isEmpty()) {
             hideMismatch();
@@ -220,7 +221,9 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
         mismatchRow.setManaged(false);
     }
 
-    /** 一键把旧位置的绑定套用到当前游戏位置，成功后重新读取每一行的绑定。 */
+    /**
+     * 一键把旧位置的绑定套用到当前游戏位置，成功后重新读取每一行的绑定。
+     */
     private void applyMismatch() {
         if (disposed || gameDirectory == null || instances.isEmpty()) {
             return;

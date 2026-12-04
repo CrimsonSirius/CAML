@@ -14,14 +14,18 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
 
-/** 首次启动实例时把游戏语言设置为启动器当前语言。 */
+/**
+ * 首次启动实例时把游戏语言设置为启动器当前语言。
+ */
 final class GameLanguageInitializer {
     private static final Logger LOGGER = LogManager.getLogger(GameLanguageInitializer.class);
     private static final Pattern LOCALE_PATTERN =
             Pattern.compile("[a-z]{2,3}(?:_[a-z0-9]{2,8})*");
     private static final String OPTIONS_FILE = "options.txt";
     private static final String LANGUAGE_PREFIX = "lang:";
-    /** Minecraft 没有对应语言文件的启动器专有 locale，游戏语言回退到默认语言。 */
+    /**
+     * Minecraft 没有对应语言文件的启动器专有 locale，游戏语言回退到默认语言。
+     */
     private static final Set<String> NON_GAME_LOCALES = Set.of(
             LanguageConstants.LATIN_LOCALE,
             LanguageConstants.TIBETAN_LOCALE

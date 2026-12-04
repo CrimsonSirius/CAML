@@ -69,7 +69,9 @@ public record VersionInfo(
         );
     }
 
-    /** @return 客户端 jar 对应的版本 ID；未指定 {@code jar} 时使用当前实例 ID */
+    /**
+     * @return 客户端 jar 对应的版本 ID；未指定 {@code jar} 时使用当前实例 ID
+     */
     public String clientJarId() {
         return jar == null || jar.isBlank() ? id : jar;
     }

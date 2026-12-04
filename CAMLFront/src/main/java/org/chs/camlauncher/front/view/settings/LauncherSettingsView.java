@@ -1,17 +1,16 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
@@ -19,7 +18,9 @@ import java.util.List;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
-/** 设置页中的“外观”和“语言”。 */
+/**
+ * 设置页中的“外观”和“语言”。
+ */
 public final class LauncherSettingsView extends VBox {
     private final CamlComboBox<ThemeInfo> themeBox;
     private final CamlRadioButton automaticLanguage;
@@ -36,9 +37,9 @@ public final class LauncherSettingsView extends VBox {
     private boolean updatingFallback;
 
     public LauncherSettingsView(LanguageSelectionMode initialMode, String initialLocale,
-                         LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
-                         BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
-                         BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged) {
+                                LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
+                                BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
+                                BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged) {
         themeBox = new CamlComboBox<>();
         themeBox.setMaxWidth(Double.MAX_VALUE);
         themeBox.setAccessibleText(UiText.tr("settings.appearance.theme.accessible"));

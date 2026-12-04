@@ -5,14 +5,16 @@ import javafx.scene.AccessibleRole;
 import javafx.scene.control.Button;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Tooltip;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.HeaderBar;
 import javafx.scene.layout.HeaderButtonType;
-import javafx.scene.layout.HBox;
 import javafx.stage.Stage;
 
 import java.util.Objects;
 
-/** CAML 自绘窗口按钮：最小化、最大化/还原和关闭。 */
+/**
+ * CAML 自绘窗口按钮：最小化、最大化/还原和关闭。
+ */
 @SuppressWarnings("deprecation")
 public final class CamlWindowControls extends HBox {
     private final CamlWindowButton maximizeButton;

@@ -42,6 +42,34 @@ public final class AccountStore {
         this.json = Objects.requireNonNull(json, "json");
     }
 
+    private static List<YggdrasilProfile> readProfiles(List<ProfileEntry> entries) {
+        if (entries == null || entries.isEmpty()) {
+            return List.of();
+        }
+        List<YggdrasilProfile> profiles = new ArrayList<>(entries.size());
+        for (ProfileEntry entry : entries) {
+            if (entry == null || entry.id == null || entry.id.isBlank()) {
+                continue;
+            }
+            profiles.add(new YggdrasilProfile(entry.id, entry.name));
+        }
+        return List.copyOf(profiles);
+    }
+
+    private static List<ProfileEntry> writeProfiles(List<YggdrasilProfile> profiles) {
+        if (profiles == null || profiles.isEmpty()) {
+            return List.of();
+        }
+        List<ProfileEntry> entries = new ArrayList<>(profiles.size());
+        for (YggdrasilProfile profile : profiles) {
+            ProfileEntry entry = new ProfileEntry();
+            entry.id = profile.id();
+            entry.name = profile.name();
+            entries.add(entry);
+        }
+        return entries;
+    }
+
     public Path accountsFile() {
         return accountsFile;
     }
@@ -59,7 +87,9 @@ public final class AccountStore {
         return load().stream().filter(account -> account.id().equals(id)).findFirst();
     }
 
-    /** 新增或按 id 覆盖已有账号。 */
+    /**
+     * 新增或按 id 覆盖已有账号。
+     */
     public void upsert(StoredAccount account) throws IOException {
         Objects.requireNonNull(account, "account");
         synchronized (writeLock) {
@@ -179,34 +209,6 @@ public final class AccountStore {
             throw e;
         }
         return backup;
-    }
-
-    private static List<YggdrasilProfile> readProfiles(List<ProfileEntry> entries) {
-        if (entries == null || entries.isEmpty()) {
-            return List.of();
-        }
-        List<YggdrasilProfile> profiles = new ArrayList<>(entries.size());
-        for (ProfileEntry entry : entries) {
-            if (entry == null || entry.id == null || entry.id.isBlank()) {
-                continue;
-            }
-            profiles.add(new YggdrasilProfile(entry.id, entry.name));
-        }
-        return List.copyOf(profiles);
-    }
-
-    private static List<ProfileEntry> writeProfiles(List<YggdrasilProfile> profiles) {
-        if (profiles == null || profiles.isEmpty()) {
-            return List.of();
-        }
-        List<ProfileEntry> entries = new ArrayList<>(profiles.size());
-        for (YggdrasilProfile profile : profiles) {
-            ProfileEntry entry = new ProfileEntry();
-            entry.id = profile.id();
-            entry.name = profile.name();
-            entries.add(entry);
-        }
-        return entries;
     }
 
     private static final class AccountsFile {

@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** Общие русские тексты: учётные записи, настройки и задачи. */
+/**
+ * Общие русские тексты: учётные записи, настройки и задачи.
+ */
 final class RURUSharedTexts {
     private RURUSharedTexts() {
     }

@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.mod.model;
 
 import java.util.List;
 
-/** 搜索结果中的 Mod 项目摘要。 */
+/**
+ * 搜索结果中的 Mod 项目摘要。
+ */
 public record ModProjectSummary(
         ModSource source,
         String projectId,

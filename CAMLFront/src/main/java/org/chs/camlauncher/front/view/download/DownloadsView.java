@@ -1,14 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.front.view.common.BackNavigable;
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.SidebarPage;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-import org.chs.camlauncher.front.view.content.ModSearchView;
-import org.chs.camlauncher.front.view.content.ModDetailView;
-import org.chs.camlauncher.front.view.content.ModDownloadLayout;
-
 import javafx.application.Platform;
 import javafx.event.ActionEvent;
 import javafx.geometry.Pos;
@@ -27,21 +18,23 @@ import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
-import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.ui.control.CamlPageHost;
-import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.control.CamlSelectableText;
-import org.chs.camlauncher.ui.control.CamlSideNav;
-import org.chs.camlauncher.ui.control.CamlSideNavItem;
+import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.content.ModDetailView;
+import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.front.view.content.ModSearchView;
+import org.chs.camlauncher.ui.control.*;
 
 import java.util.EnumMap;
 import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
-/** 下载页：左侧版本类别导航和右侧版本列表/下载设置页。 */
+/**
+ * 下载页：左侧版本类别导航和右侧版本列表/下载设置页。
+ */
 public final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
     private final DownloadsController controller;
     private final LaunchSettings launchSettings;
@@ -69,7 +62,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private boolean disposed;
 
     public DownloadsView(DownloadsController controller, LaunchSettings launchSettings,
-                  Consumer<Node> showOverlay, Runnable hideOverlay) {
+                         Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.launchSettings = launchSettings;
         this.showOverlay = showOverlay;
@@ -124,6 +117,12 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         getChildren().add(contentHost);
         getStyleClass().add("app-download-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+    }
+
+    private static boolean needsJavaAdvice(DownloadRequest request) {
+        return request.optiFine() != null
+                || request.forge() != null
+                || request.neoForge() != null;
     }
 
     @Override
@@ -316,12 +315,6 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                     javaCheckTask = null;
                     showInstallJavaFailure(message, () -> startDownloadNow(request));
                 });
-    }
-
-    private static boolean needsJavaAdvice(DownloadRequest request) {
-        return request.optiFine() != null
-                || request.forge() != null
-                || request.neoForge() != null;
     }
 
     private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {

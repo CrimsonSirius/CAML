@@ -26,6 +26,12 @@ public final class MetadataService {
         this.json = new JsonService(gson);
     }
 
+    private static Gson defaultGson() {
+        return new GsonBuilder()
+                .registerTypeAdapter(Argument.class, new ArgumentAdapter())
+                .create();
+    }
+
     public VersionManifest readVersionManifest(Path file) throws IOException {
         return json.read(file, VersionManifest.class);
     }
@@ -48,11 +54,5 @@ public final class MetadataService {
 
     public AssetIndexFile parseAssetIndex(String text) {
         return gson.fromJson(text, AssetIndexFile.class);
-    }
-
-    private static Gson defaultGson() {
-        return new GsonBuilder()
-                .registerTypeAdapter(Argument.class, new ArgumentAdapter())
-                .create();
     }
 }

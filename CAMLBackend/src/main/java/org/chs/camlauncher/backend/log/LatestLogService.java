@@ -15,7 +15,9 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.zip.GZIPOutputStream;
 
-/** UI 日志的 latest.log：每次关闭保留，发生错误时额外保存压缩历史。 */
+/**
+ * UI 日志的 latest.log：每次关闭保留，发生错误时额外保存压缩历史。
+ */
 public final class LatestLogService implements AutoCloseable {
     private static final DateTimeFormatter ARCHIVE_TIME =
             DateTimeFormatter.ofPattern("yyyy-MM-dd-HH-mm-ss");
@@ -34,6 +36,18 @@ public final class LatestLogService implements AutoCloseable {
 
     public LatestLogService(Path logFile) {
         this.logFile = Objects.requireNonNull(logFile, "logFile");
+    }
+
+    private static boolean containsFailure(String line) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        return line.contains("[FATAL]")
+                || line.contains("[ERR]")
+                || line.contains("启动失败")
+                || line.contains("下载失败")
+                || line.contains("安装失败")
+                || line.contains("游戏崩溃")
+                || line.contains("异常退出")
+                || lower.contains("exception");
     }
 
     public void start() throws IOException {
@@ -83,18 +97,6 @@ public final class LatestLogService implements AutoCloseable {
                 // 日志写盘失败不能影响启动器主流程。
             }
         }
-    }
-
-    private static boolean containsFailure(String line) {
-        String lower = line.toLowerCase(Locale.ROOT);
-        return line.contains("[FATAL]")
-                || line.contains("[ERR]")
-                || line.contains("启动失败")
-                || line.contains("下载失败")
-                || line.contains("安装失败")
-                || line.contains("游戏崩溃")
-                || line.contains("异常退出")
-                || lower.contains("exception");
     }
 
     @Override

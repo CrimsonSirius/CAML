@@ -4,8 +4,8 @@ import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 
 import java.io.IOException;
-import java.util.Objects;
 import java.util.Locale;
+import java.util.Objects;
 
 public final class LaunchException extends IOException implements BackendErrorCarrier {
     private final LaunchFailure failure;
@@ -15,19 +15,6 @@ public final class LaunchException extends IOException implements BackendErrorCa
         super(Objects.requireNonNull(error, "error").code(), cause);
         this.failure = Objects.requireNonNull(failure, "failure");
         this.error = error;
-    }
-
-    public LaunchFailure failure() {
-        return failure;
-    }
-
-    public String userMessage() {
-        return getMessage();
-    }
-
-    @Override
-    public BackendError error() {
-        return error;
     }
 
     public static LaunchException from(IOException exception) {
@@ -81,5 +68,18 @@ public final class LaunchException extends IOException implements BackendErrorCa
                 || lower.contains("e2big")
                 || lower.contains("参数列表过长")
                 || lower.contains("error=206");
+    }
+
+    public LaunchFailure failure() {
+        return failure;
+    }
+
+    public String userMessage() {
+        return getMessage();
+    }
+
+    @Override
+    public BackendError error() {
+        return error;
     }
 }

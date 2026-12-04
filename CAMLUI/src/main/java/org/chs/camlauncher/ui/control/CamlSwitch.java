@@ -16,7 +16,9 @@ import javafx.util.Duration;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
-/** CAML 开关。JavaFX 没有原生 Switch，这里用轨道和滑块组合实现。 */
+/**
+ * CAML 开关。JavaFX 没有原生 Switch，这里用轨道和滑块组合实现。
+ */
 public final class CamlSwitch extends StackPane {
     private static final PseudoClass SELECTED = PseudoClass.getPseudoClass("selected");
     private static final double TRACK_WIDTH = 52;

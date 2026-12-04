@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-
 import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
@@ -14,9 +12,10 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
-import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
 
@@ -24,7 +23,9 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** 独立下载进度页：左侧网速，右侧阶段、总进度和当前文件。 */
+/**
+ * 独立下载进度页：左侧网速，右侧阶段、总进度和当前文件。
+ */
 public final class DownloadProgressView extends VBox implements PageLifecycle {
     private static final Duration REFRESH_INTERVAL = Duration.millis(200);
     private static final String[] STAGE_STATE_CLASSES = {
@@ -148,6 +149,25 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
         refreshNow();
     }
 
+    private static String formatSpeed(long bytesPerSecond) {
+        return formatBytes(bytesPerSecond) + "/s";
+    }
+
+    private static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double value = bytes;
+        String[] units = {"KB", "MB", "GB", "TB"};
+        int unit = -1;
+        do {
+            value /= 1024.0;
+            unit++;
+        } while (value >= 1024 && unit < units.length - 1);
+        return String.format(Locale.ROOT, value >= 100 ? "%.0f %s" : "%.1f %s",
+                value, units[unit]);
+    }
+
     public void refreshNow() {
         if (disposed) {
             return;
@@ -161,10 +181,10 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
                 ? UiText.tr("download.progress.completedTotal")
                 : snapshot.totalBytes() > 0
                 ? UiText.tr("download.progress.totalWithMax",
-                        formatBytes(snapshot.downloadedBytes()),
-                        formatBytes(snapshot.totalBytes()))
+                formatBytes(snapshot.downloadedBytes()),
+                formatBytes(snapshot.totalBytes()))
                 : UiText.tr("download.progress.total",
-                        formatBytes(snapshot.downloadedBytes())));
+                formatBytes(snapshot.downloadedBytes())));
 
         updateStatus(snapshot);
         updateProgress(snapshot);
@@ -302,24 +322,5 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
                 marker.setText("○");
             }
         }
-    }
-
-    private static String formatSpeed(long bytesPerSecond) {
-        return formatBytes(bytesPerSecond) + "/s";
-    }
-
-    private static String formatBytes(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " B";
-        }
-        double value = bytes;
-        String[] units = {"KB", "MB", "GB", "TB"};
-        int unit = -1;
-        do {
-            value /= 1024.0;
-            unit++;
-        } while (value >= 1024 && unit < units.length - 1);
-        return String.format(Locale.ROOT, value >= 100 ? "%.0f %s" : "%.1f %s",
-                value, units[unit]);
     }
 }

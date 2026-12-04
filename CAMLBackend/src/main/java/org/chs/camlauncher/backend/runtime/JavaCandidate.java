@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.runtime;
 import java.nio.file.Path;
 import java.util.Objects;
 
-/** 设置页展示的一个 Java 运行时候选。 */
+/**
+ * 设置页展示的一个 Java 运行时候选。
+ */
 public record JavaCandidate(
         Path executable,
         String version,

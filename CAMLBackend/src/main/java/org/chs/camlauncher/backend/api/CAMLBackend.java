@@ -13,7 +13,7 @@ import org.chs.camlauncher.backend.config.SingleInstanceLock;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.json.JsonService;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.launch.GameLaunchService;
@@ -44,13 +44,7 @@ import org.chs.camlauncher.backend.runtime.JavaDownloadService;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.chs.camlauncher.backend.runtime.ManagedJavaRepository;
 import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.backend.system.DeviceInfo;
-import org.chs.camlauncher.backend.system.DeviceInfoService;
-import org.chs.camlauncher.backend.system.ProjectDependency;
-import org.chs.camlauncher.backend.system.ProjectDependencyService;
-import org.chs.camlauncher.backend.system.SystemInfo;
-import org.chs.camlauncher.backend.system.SystemInfoService;
-import org.chs.camlauncher.backend.system.SystemMemoryService;
+import org.chs.camlauncher.backend.system.*;
 import org.chs.camlauncher.backend.theme.ThemeService;
 import org.chs.camlauncher.version.VersionInfo;
 
@@ -59,7 +53,9 @@ import java.io.UncheckedIOException;
 import java.util.List;
 import java.util.Objects;
 
-/** 后端组合根：创建领域服务，暴露稳定 facade，并管理生命周期。 */
+/**
+ * 后端组合根：创建领域服务，暴露稳定 facade，并管理生命周期。
+ */
 public final class CAMLBackend implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger(CAMLBackend.class);
 
@@ -113,66 +109,6 @@ public final class CAMLBackend implements AutoCloseable {
                 downloadCore.versionInstaller(), launchStack.launchCompatibilityService(),
                 launchStack.launchPlanner(), core.settingsService(), settings,
                 config.dataDirectory());
-    }
-
-    /** 共享基础设施单例：由域工厂按需取用，避免重复构造（如 FileDownloader 双实例会带来双份线程池）。 */
-    private record Core(
-            JsonService json,
-            MetadataService metadata,
-            JavaLocator javaLocator,
-            FileDownloader fileDownloader,
-            SettingsService settingsService,
-            LanguageService languageService,
-            ThemeService themeService,
-            SystemMemoryService systemMemoryService,
-            SystemInfo systemInfo,
-            DeviceInfo deviceInfo,
-            List<ProjectDependency> projectDependencies
-    ) {
-    }
-
-    /** 下载与内容基础栈：版本安装、下载计划、Mod/图标与 Java 托管仓库。 */
-    private record DownloadCore(
-            VersionManifestService versionManifestService,
-            DownloadPlanner downloadPlanner,
-            AssetDownloadPlanner assetDownloadPlanner,
-            ManagedJavaRepository managedJavaRepository,
-            JavaDownloadService javaDownloadService,
-            CurseForgeClient curseForgeClient,
-            ModService modService,
-            ModIconService modIconService,
-            VersionInstaller versionInstaller
-    ) {
-    }
-
-    /** 加载器安装栈：Fabric/Quilt/Forge/NeoForge/OptiFine 与整合包。 */
-    private record LoaderStack(
-            FabricService fabricService,
-            FabricInstaller fabricInstaller,
-            ForgeService forgeService,
-            NeoForgeService neoForgeService,
-            QuiltService quiltService,
-            QuiltInstaller quiltInstaller,
-            OptiFineService optiFineService,
-            ExternalLoaderInstaller externalLoaderInstaller,
-            ModpackInstaller modpackInstaller,
-            OptiFineInstaller optiFineInstaller
-    ) {
-    }
-
-    /** 启动栈：启动计划、兼容修复与游戏启动服务。 */
-    private record LaunchStack(
-            LaunchCompatibilityService launchCompatibilityService,
-            LaunchPlanner launchPlanner,
-            GameLaunchService gameLaunchService
-    ) {
-    }
-
-    /** 账号栈：账号服务与 authlib-injector。 */
-    private record AccountStack(
-            AccountService accountService,
-            AuthlibInjectorService authlibInjectorService
-    ) {
     }
 
     private static Core createCore(BackendConfig config) {
@@ -271,6 +207,10 @@ public final class CAMLBackend implements AutoCloseable {
         return new AccountStack(accountService, authlibInjectorService);
     }
 
+    private static java.nio.file.Path manifestCache(BackendConfig config) {
+        return config.dataDirectory().resolve("cache").resolve("version_manifest_v2.json");
+    }
+
     public void start() {
         if (started) {
             return;
@@ -348,10 +288,6 @@ public final class CAMLBackend implements AutoCloseable {
         closeInstanceLock();
     }
 
-    private static java.nio.file.Path manifestCache(BackendConfig config) {
-        return config.dataDirectory().resolve("cache").resolve("version_manifest_v2.json");
-    }
-
     private void closeInstanceLock() {
         if (instanceLock == null) {
             return;
@@ -363,5 +299,75 @@ public final class CAMLBackend implements AutoCloseable {
         } finally {
             instanceLock = null;
         }
+    }
+
+    /**
+     * 共享基础设施单例：由域工厂按需取用，避免重复构造（如 FileDownloader 双实例会带来双份线程池）。
+     */
+    private record Core(
+            JsonService json,
+            MetadataService metadata,
+            JavaLocator javaLocator,
+            FileDownloader fileDownloader,
+            SettingsService settingsService,
+            LanguageService languageService,
+            ThemeService themeService,
+            SystemMemoryService systemMemoryService,
+            SystemInfo systemInfo,
+            DeviceInfo deviceInfo,
+            List<ProjectDependency> projectDependencies
+    ) {
+    }
+
+    /**
+     * 下载与内容基础栈：版本安装、下载计划、Mod/图标与 Java 托管仓库。
+     */
+    private record DownloadCore(
+            VersionManifestService versionManifestService,
+            DownloadPlanner downloadPlanner,
+            AssetDownloadPlanner assetDownloadPlanner,
+            ManagedJavaRepository managedJavaRepository,
+            JavaDownloadService javaDownloadService,
+            CurseForgeClient curseForgeClient,
+            ModService modService,
+            ModIconService modIconService,
+            VersionInstaller versionInstaller
+    ) {
+    }
+
+    /**
+     * 加载器安装栈：Fabric/Quilt/Forge/NeoForge/OptiFine 与整合包。
+     */
+    private record LoaderStack(
+            FabricService fabricService,
+            FabricInstaller fabricInstaller,
+            ForgeService forgeService,
+            NeoForgeService neoForgeService,
+            QuiltService quiltService,
+            QuiltInstaller quiltInstaller,
+            OptiFineService optiFineService,
+            ExternalLoaderInstaller externalLoaderInstaller,
+            ModpackInstaller modpackInstaller,
+            OptiFineInstaller optiFineInstaller
+    ) {
+    }
+
+    /**
+     * 启动栈：启动计划、兼容修复与游戏启动服务。
+     */
+    private record LaunchStack(
+            LaunchCompatibilityService launchCompatibilityService,
+            LaunchPlanner launchPlanner,
+            GameLaunchService gameLaunchService
+    ) {
+    }
+
+    /**
+     * 账号栈：账号服务与 authlib-injector。
+     */
+    private record AccountStack(
+            AccountService accountService,
+            AuthlibInjectorService authlibInjectorService
+    ) {
     }
 }

@@ -17,34 +17,6 @@ import java.util.Locale;
 public final class SystemMemoryService {
     private static final long KB_PER_MB = 1024;
 
-    public SystemMemoryInfo read() {
-        if (isLinux()) {
-            try {
-                SystemMemoryInfo linux = parseLinuxMeminfo(Files.readAllLines(Path.of("/proc/meminfo")));
-                if (linux != null) {
-                    return linux;
-                }
-            } catch (IOException | RuntimeException ignored) {
-            }
-        }
-
-        try {
-            java.lang.management.OperatingSystemMXBean bean = ManagementFactory.getOperatingSystemMXBean();
-            if (bean instanceof com.sun.management.OperatingSystemMXBean os) {
-                long total = os.getTotalMemorySize() / (1024 * 1024);
-                long available = os.getFreeMemorySize() / (1024 * 1024);
-                if (total > 0) {
-                    return new SystemMemoryInfo(total, Math.min(total, Math.max(0, available)));
-                }
-            }
-        } catch (RuntimeException ignored) {
-        }
-
-        long total = Math.max(1024, Runtime.getRuntime().maxMemory() / (1024 * 1024));
-        long available = Math.max(0, Runtime.getRuntime().freeMemory() / (1024 * 1024));
-        return new SystemMemoryInfo(total, Math.min(total, available));
-    }
-
     static SystemMemoryInfo parseLinuxMeminfo(List<String> lines) {
         Long totalKb = null;
         Long availableKb = null;
@@ -80,5 +52,33 @@ public final class SystemMemoryService {
 
     private static boolean isLinux() {
         return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("linux");
+    }
+
+    public SystemMemoryInfo read() {
+        if (isLinux()) {
+            try {
+                SystemMemoryInfo linux = parseLinuxMeminfo(Files.readAllLines(Path.of("/proc/meminfo")));
+                if (linux != null) {
+                    return linux;
+                }
+            } catch (IOException | RuntimeException ignored) {
+            }
+        }
+
+        try {
+            java.lang.management.OperatingSystemMXBean bean = ManagementFactory.getOperatingSystemMXBean();
+            if (bean instanceof com.sun.management.OperatingSystemMXBean os) {
+                long total = os.getTotalMemorySize() / (1024 * 1024);
+                long available = os.getFreeMemorySize() / (1024 * 1024);
+                if (total > 0) {
+                    return new SystemMemoryInfo(total, Math.min(total, Math.max(0, available)));
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+
+        long total = Math.max(1024, Runtime.getRuntime().maxMemory() / (1024 * 1024));
+        long available = Math.max(0, Runtime.getRuntime().freeMemory() / (1024 * 1024));
+        return new SystemMemoryInfo(total, Math.min(total, available));
     }
 }

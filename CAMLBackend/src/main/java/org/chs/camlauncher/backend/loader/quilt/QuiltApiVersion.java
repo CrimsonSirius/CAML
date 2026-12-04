@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.loader.quilt;
 import java.net.URI;
 import java.util.Objects;
 
-/** 与指定 Minecraft 版本兼容的 Quilted Fabric API 版本。 */
+/**
+ * 与指定 Minecraft 版本兼容的 Quilted Fabric API 版本。
+ */
 public record QuiltApiVersion(
         String versionNumber,
         String name,

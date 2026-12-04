@@ -10,7 +10,9 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
-/** CurseForge 整合包 ZIP 根目录中的 manifest.json。 */
+/**
+ * CurseForge 整合包 ZIP 根目录中的 manifest.json。
+ */
 public record CurseForgeModpackManifest(
         String name,
         String version,
@@ -18,9 +20,6 @@ public record CurseForgeModpackManifest(
         List<File> files,
         String overrides
 ) {
-    public record File(long projectId, long fileId, boolean required) {
-    }
-
     public static CurseForgeModpackManifest parse(String json) {
         JsonObject root = JsonParser.parseString(json).getAsJsonObject();
         String manifestType = string(root, "manifestType");
@@ -144,5 +143,8 @@ public record CurseForgeModpackManifest(
     private static long longValue(JsonObject object, String key) {
         JsonElement value = object.get(key);
         return value == null || !value.isJsonPrimitive() ? 0 : value.getAsLong();
+    }
+
+    public record File(long projectId, long fileId, boolean required) {
     }
 }

@@ -32,6 +32,42 @@ final class MinecraftLogFormatter {
         this.zoneId = Objects.requireNonNull(zoneId, "zoneId");
     }
 
+    private static String attribute(String xml, String name) {
+        Matcher matcher = ATTRIBUTE.matcher(xml);
+        while (matcher.find()) {
+            if (name.equals(matcher.group(1))) {
+                return matcher.group(2);
+            }
+        }
+        return "";
+    }
+
+    private static String element(String xml, String name) {
+        String open = "<log4j:" + name + ">";
+        String close = "</log4j:" + name + ">";
+        int start = xml.indexOf(open);
+        int end = xml.indexOf(close, start + open.length());
+        if (start < 0 || end < 0) {
+            return "";
+        }
+
+        String content = xml.substring(start + open.length(), end).strip();
+        if (content.startsWith("<![CDATA[")) {
+            content = content.substring("<![CDATA[".length());
+        }
+        if (content.endsWith("]]>")) {
+            content = content.substring(0, content.length() - "]]>".length());
+        }
+        return content.strip();
+    }
+
+    private static List<String> lines(String value) {
+        if (value == null || value.isBlank()) {
+            return List.of();
+        }
+        return value.lines().map(String::stripTrailing).toList();
+    }
+
     List<String> accept(String line) {
         if (!insideEvent) {
             if (line.contains("<log4j:Event")) {
@@ -101,41 +137,5 @@ final class MinecraftLogFormatter {
         } catch (NumberFormatException e) {
             return Instant.now().atZone(zoneId).format(TIME_FORMAT);
         }
-    }
-
-    private static String attribute(String xml, String name) {
-        Matcher matcher = ATTRIBUTE.matcher(xml);
-        while (matcher.find()) {
-            if (name.equals(matcher.group(1))) {
-                return matcher.group(2);
-            }
-        }
-        return "";
-    }
-
-    private static String element(String xml, String name) {
-        String open = "<log4j:" + name + ">";
-        String close = "</log4j:" + name + ">";
-        int start = xml.indexOf(open);
-        int end = xml.indexOf(close, start + open.length());
-        if (start < 0 || end < 0) {
-            return "";
-        }
-
-        String content = xml.substring(start + open.length(), end).strip();
-        if (content.startsWith("<![CDATA[")) {
-            content = content.substring("<![CDATA[".length());
-        }
-        if (content.endsWith("]]>")) {
-            content = content.substring(0, content.length() - "]]>".length());
-        }
-        return content.strip();
-    }
-
-    private static List<String> lines(String value) {
-        if (value == null || value.isBlank()) {
-            return List.of();
-        }
-        return value.lines().map(String::stripTrailing).toList();
     }
 }

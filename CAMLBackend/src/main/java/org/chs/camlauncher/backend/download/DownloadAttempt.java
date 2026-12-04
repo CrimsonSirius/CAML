@@ -11,7 +11,9 @@ import java.net.http.HttpResponse;
 import java.time.Duration;
 import java.util.regex.Matcher;
 
-/** 针对单个候选地址的一次下载尝试，决定使用分片还是单流。 */
+/**
+ * 针对单个候选地址的一次下载尝试，决定使用分片还是单流。
+ */
 final class DownloadAttempt {
     private final HttpClient httpClient;
     private final Duration readTimeout;

@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.mod.model;
 import java.net.URI;
 import java.util.List;
 
-/** 一个可下载的 Mod 文件版本。 */
+/**
+ * 一个可下载的 Mod 文件版本。
+ */
 public record ModFile(
         ModSource source,
         String projectId,
@@ -29,7 +31,9 @@ public record ModFile(
         return !downloadUris.isEmpty();
     }
 
-    /** 首个候选地址；仅为兼容现有调用方，下载时优先使用完整候选列表。 */
+    /**
+     * 首个候选地址；仅为兼容现有调用方，下载时优先使用完整候选列表。
+     */
     public URI downloadUri() {
         return downloadUris.isEmpty() ? null : downloadUris.getFirst();
     }

@@ -26,7 +26,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-/** 从 Forge Maven 获取与 Minecraft 版本匹配的 Forge 版本。 */
+/**
+ * 从 Forge Maven 获取与 Minecraft 版本匹配的 Forge 版本。
+ */
 public final class ForgeService {
     private static final Logger LOGGER = LogManager.getLogger(ForgeService.class);
     private static final URI METADATA_URI = URI.create(
@@ -53,6 +55,39 @@ public final class ForgeService {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    private static boolean isForgeVersion(String prefix, String fullVersion) {
+        return fullVersion.startsWith(prefix)
+                && fullVersion.length() > prefix.length()
+                && !fullVersion.contains("-installer");
+    }
+
+    private static boolean hasInstaller(JsonElement files) {
+        if (files == null || !files.isJsonArray()) {
+            return false;
+        }
+        for (JsonElement file : files.getAsJsonArray()) {
+            if (!file.isJsonObject()) {
+                continue;
+            }
+            JsonObject object = file.getAsJsonObject();
+            if (object.has("category") && object.has("format")
+                    && "installer".equals(object.get("category").getAsString())
+                    && "jar".equals(object.get("format").getAsString())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static String encodePath(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String trimTrailingSlash(String value) {
+        String result = value.trim();
+        return result.endsWith("/") ? result.substring(0, result.length() - 1) : result;
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -142,38 +177,5 @@ public final class ForgeService {
             throw new IOException("Forge 版本列表为空: " + uri);
         }
         return List.copyOf(result);
-    }
-
-    private static boolean isForgeVersion(String prefix, String fullVersion) {
-        return fullVersion.startsWith(prefix)
-                && fullVersion.length() > prefix.length()
-                && !fullVersion.contains("-installer");
-    }
-
-    private static boolean hasInstaller(JsonElement files) {
-        if (files == null || !files.isJsonArray()) {
-            return false;
-        }
-        for (JsonElement file : files.getAsJsonArray()) {
-            if (!file.isJsonObject()) {
-                continue;
-            }
-            JsonObject object = file.getAsJsonObject();
-            if (object.has("category") && object.has("format")
-                    && "installer".equals(object.get("category").getAsString())
-                    && "jar".equals(object.get("format").getAsString())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
-    }
-
-    private static String trimTrailingSlash(String value) {
-        String result = value.trim();
-        return result.endsWith("/") ? result.substring(0, result.length() - 1) : result;
     }
 }

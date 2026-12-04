@@ -2,8 +2,8 @@ package org.chs.camlauncher.backend.launch.patch;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
+import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -41,7 +41,7 @@ public final class NeoForge262VulkanFix {
     /**
      * 当实例是 NeoForge 26.2 且选择 Vulkan 时，关闭早期加载窗口。
      *
-     * @param manifest         合并后的版本信息
+     * @param manifest          合并后的版本信息
      * @param gameDataDirectory 当前实例实际使用的游戏数据目录
      */
     public static void apply(VersionInfo manifest, Path gameDataDirectory) {

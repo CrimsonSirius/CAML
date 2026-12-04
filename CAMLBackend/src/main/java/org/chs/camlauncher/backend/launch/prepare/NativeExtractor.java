@@ -1,28 +1,17 @@
 package org.chs.camlauncher.backend.launch.prepare;
 
-import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.backend.metadata.model.DownloadInfo;
-import org.chs.camlauncher.backend.metadata.model.Argument;
-import org.chs.camlauncher.backend.metadata.model.Library;
-import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
-import org.chs.camlauncher.backend.metadata.model.VersionInfo;
-import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
 import org.chs.camlauncher.backend.io.SafePaths;
+import org.chs.camlauncher.backend.launch.LaunchPlan;
+import org.chs.camlauncher.backend.metadata.model.*;
+import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
+import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
-import java.util.Comparator;
-import java.util.Enumeration;
-import java.util.List;
-import java.util.Locale;
-import java.util.Objects;
-import java.util.Set;
-import java.util.LinkedHashSet;
+import java.util.*;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -50,33 +39,6 @@ public final class NativeExtractor {
             throw new IllegalArgumentException("bits must be positive");
         }
         this.bits = bits;
-    }
-
-    public void extract(LaunchPlan plan) throws IOException {
-        Path nativesDirectory = plan.nativesDirectory().toAbsolutePath().normalize();
-        Path extractionDirectory = resolveExtractionDirectory(
-                nativesDirectory,
-                plan.manifest(),
-                ruleEvaluator
-        );
-        // 不再每次启动都清空重建：整合包的 natives 常达几十 MB，全删再全写会让每次启动
-        // 都做一遍无谓的磁盘写入。这里改为“解压后清理陈旧文件”，见 pruneStaleFiles。
-        Files.createDirectories(extractionDirectory);
-
-        Set<NativeJar> nativeJars = new LinkedHashSet<>();
-        for (Library library : plan.manifest().libraries()) {
-            if (ruleEvaluator.isAllowed(library.rules())) {
-                nativeJars.addAll(nativeJars(plan.instance().librariesDirectory(), library));
-            }
-        }
-
-        Set<Path> expected = new LinkedHashSet<>();
-        for (NativeJar jar : nativeJars) {
-            if (Files.isRegularFile(jar.path())) {
-                extractJar(jar.path(), extractionDirectory, jar.extract(), expected);
-            }
-        }
-        pruneStaleFiles(nativesDirectory, expected);
     }
 
     /**
@@ -108,37 +70,6 @@ public final class NativeExtractor {
             }
         }
         return base;
-    }
-
-    private List<NativeJar> nativeJars(Path librariesDirectory, Library library) {
-        if (!library.isClientRequired()) {
-            return List.of();
-        }
-        Library.Downloads downloads = library.downloads();
-        if (downloads == null) {
-            if (!isNativeOnly(library)) {
-                return List.of();
-            }
-            String path = LibraryArtifact.relativePath(library);
-            if (path == null || path.isBlank()) {
-                return List.of();
-            }
-            return List.of(new NativeJar(
-                    SafePaths.resolveUnder(librariesDirectory, path, "native library"),
-                    library.extract()
-            ));
-        }
-
-        List<NativeJar> result = new ArrayList<>(1);
-        String classifier = library.natives().get(osKey);
-        if (classifier != null) {
-            classifier = classifier.replace("${arch}", Integer.toString(bits));
-            DownloadInfo nativeArtifact = downloads.classifiers().get(classifier);
-            addArtifact(result, librariesDirectory, nativeArtifact, library.extract());
-        } else if (isNativeOnly(library)) {
-            addArtifact(result, librariesDirectory, downloads.artifact(), library.extract());
-        }
-        return List.copyOf(result);
     }
 
     private static void addArtifact(
@@ -246,6 +177,64 @@ public final class NativeExtractor {
                 }
             }
         }
+    }
+
+    public void extract(LaunchPlan plan) throws IOException {
+        Path nativesDirectory = plan.nativesDirectory().toAbsolutePath().normalize();
+        Path extractionDirectory = resolveExtractionDirectory(
+                nativesDirectory,
+                plan.manifest(),
+                ruleEvaluator
+        );
+        // 不再每次启动都清空重建：整合包的 natives 常达几十 MB，全删再全写会让每次启动
+        // 都做一遍无谓的磁盘写入。这里改为“解压后清理陈旧文件”，见 pruneStaleFiles。
+        Files.createDirectories(extractionDirectory);
+
+        Set<NativeJar> nativeJars = new LinkedHashSet<>();
+        for (Library library : plan.manifest().libraries()) {
+            if (ruleEvaluator.isAllowed(library.rules())) {
+                nativeJars.addAll(nativeJars(plan.instance().librariesDirectory(), library));
+            }
+        }
+
+        Set<Path> expected = new LinkedHashSet<>();
+        for (NativeJar jar : nativeJars) {
+            if (Files.isRegularFile(jar.path())) {
+                extractJar(jar.path(), extractionDirectory, jar.extract(), expected);
+            }
+        }
+        pruneStaleFiles(nativesDirectory, expected);
+    }
+
+    private List<NativeJar> nativeJars(Path librariesDirectory, Library library) {
+        if (!library.isClientRequired()) {
+            return List.of();
+        }
+        Library.Downloads downloads = library.downloads();
+        if (downloads == null) {
+            if (!isNativeOnly(library)) {
+                return List.of();
+            }
+            String path = LibraryArtifact.relativePath(library);
+            if (path == null || path.isBlank()) {
+                return List.of();
+            }
+            return List.of(new NativeJar(
+                    SafePaths.resolveUnder(librariesDirectory, path, "native library"),
+                    library.extract()
+            ));
+        }
+
+        List<NativeJar> result = new ArrayList<>(1);
+        String classifier = library.natives().get(osKey);
+        if (classifier != null) {
+            classifier = classifier.replace("${arch}", Integer.toString(bits));
+            DownloadInfo nativeArtifact = downloads.classifiers().get(classifier);
+            addArtifact(result, librariesDirectory, nativeArtifact, library.extract());
+        } else if (isNativeOnly(library)) {
+            addArtifact(result, librariesDirectory, downloads.artifact(), library.extract());
+        }
+        return List.copyOf(result);
     }
 
     private record NativeJar(Path path, Library.Extract extract) {

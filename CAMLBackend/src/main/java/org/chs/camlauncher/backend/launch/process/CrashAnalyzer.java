@@ -5,7 +5,9 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
-/** 根据游戏最近输出识别常见崩溃原因。 */
+/**
+ * 根据游戏最近输出识别常见崩溃原因。
+ */
 public final class CrashAnalyzer {
     private static final List<String> OUT_OF_MEMORY_MARKERS = List.of(
             "java.lang.outofmemoryerror",

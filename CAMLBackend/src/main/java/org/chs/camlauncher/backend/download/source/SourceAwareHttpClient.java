@@ -47,14 +47,18 @@ public final class SourceAwareHttpClient {
         return get(uri, timeout, accept, HttpResponse.BodyHandlers.ofByteArray());
     }
 
-    /** 解析文本响应；解析结果为空时继续尝试下一个候选源。 */
+    /**
+     * 解析文本响应；解析结果为空时继续尝试下一个候选源。
+     */
     public <T> Optional<T> getParsedText(URI uri, Duration timeout, String accept,
                                          ResponseParser<String, T> parser)
             throws IOException, InterruptedException {
         return getParsed(uri, timeout, accept, HttpResponse.BodyHandlers.ofString(), parser);
     }
 
-    /** 解析二进制响应；解析结果为空时继续尝试下一个候选源。 */
+    /**
+     * 解析二进制响应；解析结果为空时继续尝试下一个候选源。
+     */
     public <T> Optional<T> getParsedBytes(URI uri, Duration timeout, String accept,
                                           ResponseParser<byte[], T> parser)
             throws IOException, InterruptedException {

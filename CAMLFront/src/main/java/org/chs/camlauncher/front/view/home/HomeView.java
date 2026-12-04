@@ -1,16 +1,5 @@
 package org.chs.camlauncher.front.view.home;
 
-import org.chs.camlauncher.front.view.common.BackNavigable;
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.WorkspaceLayout;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-import org.chs.camlauncher.front.view.instance.InstanceAccountView;
-import org.chs.camlauncher.front.view.instance.InstanceManagementView;
-import org.chs.camlauncher.front.view.instance.InstancePickerView;
-import org.chs.camlauncher.front.view.instance.ManageInstancesView;
-import org.chs.camlauncher.front.view.instance.InstanceResourcePackManagementView;
-
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.SplitPane;
@@ -18,6 +7,8 @@ import javafx.scene.layout.StackPane;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.controller.AccountController;
 import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.instance.*;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 
 import java.util.function.Consumer;
@@ -41,7 +32,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     private boolean disposed;
 
     public HomeView(HomeController controller, AccountController accountController,
-             LaunchSettings launchSettings, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                    LaunchSettings launchSettings, Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.accountController = accountController;
         this.launchSettings = launchSettings;
@@ -92,17 +83,19 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
 
     private void showInstanceMods() {
         setSubPage(new ManageInstancesView(controller, launchSettings.gameDirectory(),
-                launchSettings.selectedVersion()),
+                        launchSettings.selectedVersion()),
                 this::showManageInstances);
     }
 
     private void showInstanceResourcePacks() {
         setSubPage(new InstanceResourcePackManagementView(controller,
-                launchSettings.gameDirectory(), launchSettings.selectedVersion()),
+                        launchSettings.gameDirectory(), launchSettings.selectedVersion()),
                 this::showManageInstances);
     }
 
-    /** 主页二级页：为每个实例指定账号（未指定时回退到全局默认账号）。 */
+    /**
+     * 主页二级页：为每个实例指定账号（未指定时回退到全局默认账号）。
+     */
     private void showInstanceAccounts() {
         setSubPage(new InstanceAccountView(accountController, controller,
                 launchSettings.gameDirectory()), this::showWorkspace);

@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
@@ -11,13 +9,16 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.controller.HomeController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.nio.file.Path;
 import java.util.function.Consumer;
 
-/** 主页的二级菜单：列出当前游戏位置扫描出的所有实例。 */
+/**
+ * 主页的二级菜单：列出当前游戏位置扫描出的所有实例。
+ */
 public final class InstancePickerView extends VBox implements PageLifecycle {
     private final Label statusLabel = new Label(UiText.tr("instances.picker.scanning"));
     private final ScrollPane scroll = new ScrollPane();
@@ -25,7 +26,7 @@ public final class InstancePickerView extends VBox implements PageLifecycle {
     private boolean disposed;
 
     public InstancePickerView(HomeController controller, Path gameDirectory,
-                       Consumer<String> onSelected) {
+                              Consumer<String> onSelected) {
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 

@@ -1,16 +1,9 @@
 package org.chs.camlauncher.front.view.tasks;
 
-import org.chs.camlauncher.front.view.common.BackNavigable;
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.download.DownloadProgressView;
-import org.chs.camlauncher.front.view.content.ModDownloadLayout;
-import org.chs.camlauncher.front.view.content.ModViewSupport;
-
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
-import javafx.collections.ObservableList;
 import javafx.collections.ListChangeListener;
+import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -25,13 +18,21 @@ import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.BackNavigable;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.front.view.content.ModViewSupport;
+import org.chs.camlauncher.front.view.download.DownloadProgressView;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
 
 import java.util.LinkedHashMap;
 import java.util.Map;
 
-/** 任务中心：列出下载与安装任务，并复用下载进度页展示单个任务。 */
+/**
+ * 任务中心：列出下载与安装任务，并复用下载进度页展示单个任务。
+ */
 public final class TasksView extends VBox implements PageLifecycle, BackNavigable {
     private static final Duration REFRESH_INTERVAL = Duration.millis(250);
     private static final String[] STATUS_CLASSES = {
@@ -100,6 +101,71 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
         rebuildRows();
+    }
+
+    private static String statusText(DownloadTelemetry.Snapshot snapshot) {
+        if (snapshot.finished()) {
+            return UiText.tr("tasks.status.completed");
+        }
+        if (snapshot.failed()) {
+            return UiText.tr("tasks.status.failed");
+        }
+        if (snapshot.cancelled()) {
+            return UiText.tr("tasks.status.cancelled");
+        }
+        return UiText.tr("tasks.status.running");
+    }
+
+    private static void applyStatusClass(Label status, DownloadTelemetry.Snapshot snapshot) {
+        status.getStyleClass().removeAll(STATUS_CLASSES);
+        if (snapshot.finished()) {
+            status.getStyleClass().add("app-task-status-completed");
+        } else if (snapshot.failed()) {
+            status.getStyleClass().add("app-task-status-failed");
+        } else if (snapshot.cancelled()) {
+            status.getStyleClass().add("app-task-status-cancelled");
+        } else {
+            status.getStyleClass().add("app-task-status-running");
+        }
+    }
+
+    private static String iconText(DownloadTelemetry.Snapshot snapshot) {
+        if (snapshot.finished()) {
+            return "✓";
+        }
+        if (snapshot.failed()) {
+            return "!";
+        }
+        if (snapshot.cancelled()) {
+            return "×";
+        }
+        return "▶";
+    }
+
+    private static String detailText(DownloadTelemetry.Snapshot snapshot) {
+        if (snapshot.finished()) {
+            return UiText.tr("download.progress.finishedHint");
+        }
+        if (snapshot.failed()) {
+            return snapshot.failureMessage();
+        }
+        if (snapshot.cancelled()) {
+            return UiText.tr("download.progress.failedHint");
+        }
+        return snapshot.currentFile().isBlank()
+                ? snapshot.currentStage()
+                : snapshot.currentFile();
+    }
+
+    private static double progress(DownloadTelemetry.Snapshot snapshot, boolean running) {
+        if (snapshot.finished()) {
+            return 1;
+        }
+        if (snapshot.totalBytes() > 0) {
+            return Math.max(0, Math.min(1,
+                    snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
+        }
+        return running ? ProgressBar.INDETERMINATE_PROGRESS : 0;
     }
 
     public DownloadTask currentTask() {
@@ -276,71 +342,6 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         } else {
             refreshTimeline.stop();
         }
-    }
-
-    private static String statusText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return UiText.tr("tasks.status.completed");
-        }
-        if (snapshot.failed()) {
-            return UiText.tr("tasks.status.failed");
-        }
-        if (snapshot.cancelled()) {
-            return UiText.tr("tasks.status.cancelled");
-        }
-        return UiText.tr("tasks.status.running");
-    }
-
-    private static void applyStatusClass(Label status, DownloadTelemetry.Snapshot snapshot) {
-        status.getStyleClass().removeAll(STATUS_CLASSES);
-        if (snapshot.finished()) {
-            status.getStyleClass().add("app-task-status-completed");
-        } else if (snapshot.failed()) {
-            status.getStyleClass().add("app-task-status-failed");
-        } else if (snapshot.cancelled()) {
-            status.getStyleClass().add("app-task-status-cancelled");
-        } else {
-            status.getStyleClass().add("app-task-status-running");
-        }
-    }
-
-    private static String iconText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return "✓";
-        }
-        if (snapshot.failed()) {
-            return "!";
-        }
-        if (snapshot.cancelled()) {
-            return "×";
-        }
-        return "▶";
-    }
-
-    private static String detailText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return UiText.tr("download.progress.finishedHint");
-        }
-        if (snapshot.failed()) {
-            return snapshot.failureMessage();
-        }
-        if (snapshot.cancelled()) {
-            return UiText.tr("download.progress.failedHint");
-        }
-        return snapshot.currentFile().isBlank()
-                ? snapshot.currentStage()
-                : snapshot.currentFile();
-    }
-
-    private static double progress(DownloadTelemetry.Snapshot snapshot, boolean running) {
-        if (snapshot.finished()) {
-            return 1;
-        }
-        if (snapshot.totalBytes() > 0) {
-            return Math.max(0, Math.min(1,
-                    snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
-        }
-        return running ? ProgressBar.INDETERMINATE_PROGRESS : 0;
     }
 
     private ModDownloadLayout.Plan plan() {

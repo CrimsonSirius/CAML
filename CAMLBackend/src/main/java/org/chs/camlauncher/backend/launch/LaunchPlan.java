@@ -2,7 +2,7 @@ package org.chs.camlauncher.backend.launch;
 
 import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
-import org.chs.camlauncher.backend.instance.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.runtime.JavaRuntime;
 
@@ -33,7 +33,9 @@ public record LaunchPlan(
         injector = injector == null ? Optional.empty() : injector;
     }
 
-    /** 不注入 authlib-injector 的启动计划（离线账号或未启用第三方认证）。 */
+    /**
+     * 不注入 authlib-injector 的启动计划（离线账号或未启用第三方认证）。
+     */
     public LaunchPlan(
             InstalledVersion instance,
             VersionInfo manifest,

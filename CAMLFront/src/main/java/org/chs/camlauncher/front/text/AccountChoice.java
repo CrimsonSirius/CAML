@@ -9,9 +9,13 @@ import org.chs.camlauncher.backend.auth.AccountSummary;
  * 避免让 JavaFX 下拉框承载 {@code null} 值。</p>
  */
 public final class AccountChoice {
-    /** 使用实例账号 → 全局账号的解析结果。 */
+    /**
+     * 使用实例账号 → 全局账号的解析结果。
+     */
     public static final String DEFAULT = "@default";
-    /** 使用主页输入的离线用户名。 */
+    /**
+     * 使用主页输入的离线用户名。
+     */
     public static final String OFFLINE = "@offline";
 
     private AccountChoice() {
@@ -22,7 +26,9 @@ public final class AccountChoice {
                 && !value.equals(DEFAULT) && !value.equals(OFFLINE);
     }
 
-    /** 账号在列表中的显示文本：用户名 · 服务器名（离线账号只显示用户名）。 */
+    /**
+     * 账号在列表中的显示文本：用户名 · 服务器名（离线账号只显示用户名）。
+     */
     public static String label(AccountSummary account) {
         if (account == null) {
             return "";

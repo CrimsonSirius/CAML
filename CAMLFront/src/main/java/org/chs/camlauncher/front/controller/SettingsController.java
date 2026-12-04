@@ -1,28 +1,23 @@
 package org.chs.camlauncher.front.controller;
 
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
-
 import javafx.application.Platform;
 import org.chs.camlauncher.backend.api.BackendStatus;
-import org.chs.camlauncher.backend.instance.GameDirectoryInfo;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.language.LanguageSnapshot;
+import org.chs.camlauncher.backend.runtime.*;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.WindowState;
-import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.instance.VersionIsolationMode;
-import org.chs.camlauncher.backend.language.LanguageSnapshot;
-import org.chs.camlauncher.backend.runtime.JavaCandidate;
-import org.chs.camlauncher.backend.runtime.JavaDownloadOption;
-import org.chs.camlauncher.backend.runtime.JavaDistributionOption;
-import org.chs.camlauncher.backend.runtime.JavaPackageType;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
-import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -33,7 +28,9 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/** 设置页控制器：持久化设置、游戏位置检查和系统内存监视。 */
+/**
+ * 设置页控制器：持久化设置、游戏位置检查和系统内存监视。
+ */
 public final class SettingsController {
     private final ControllerContext context;
     private final ScheduledExecutorService memoryExecutor =
@@ -170,7 +167,9 @@ public final class SettingsController {
         return context.checkDirectory(directory, callback, onError);
     }
 
-    /** 异步保存最大内存，避免在 JavaFX Application Thread 上写文件。 */
+    /**
+     * 异步保存最大内存，避免在 JavaFX Application Thread 上写文件。
+     */
     public void saveMaxMemoryMbAsync(int maxMemoryMb) {
         save(UiText.tr("operation.saveMaxMemory"),
                 () -> context.settings().setMaxMemoryMb(maxMemoryMb));
@@ -185,7 +184,9 @@ public final class SettingsController {
         }, onSaved, onError);
     }
 
-    /** 异步保存游戏位置，避免在 JavaFX Application Thread 上写文件。 */
+    /**
+     * 异步保存游戏位置，避免在 JavaFX Application Thread 上写文件。
+     */
     public void saveGameDirectoryAsync(Path gameDirectory) {
         saveGameDirectoryAsync(gameDirectory, null);
     }
@@ -195,7 +196,9 @@ public final class SettingsController {
                 () -> context.settings().setGameDirectory(gameDirectory), onSaved);
     }
 
-    /** 持久化当前选择的实例，不要求用户先启动游戏。 */
+    /**
+     * 持久化当前选择的实例，不要求用户先启动游戏。
+     */
     public void saveLastInstanceAsync(String instanceId) {
         if (instanceId == null || instanceId.isBlank()) {
             return;
@@ -204,7 +207,9 @@ public final class SettingsController {
                 () -> context.settings().setLastLaunchedInstanceId(instanceId));
     }
 
-    /** 添加游戏位置并切换当前目录，文件写入留在设置线程。 */
+    /**
+     * 添加游戏位置并切换当前目录，文件写入留在设置线程。
+     */
     public AsyncTaskHandle<GameLocation> addGameLocationAsync(
             Path gameDirectory, String displayName,
             Consumer<GameLocation> onSaved, Consumer<String> onError) {
@@ -227,7 +232,9 @@ public final class SettingsController {
                 () -> context.settings().saveWindowState(state));
     }
 
-    /** 异步保存版本隔离选择，避免在 JavaFX Application Thread 上写文件。 */
+    /**
+     * 异步保存版本隔离选择，避免在 JavaFX Application Thread 上写文件。
+     */
     public void saveVersionIsolationAsync(boolean fullVersionIsolation) {
         save(UiText.tr("operation.saveVersionIsolation"),
                 () -> context.settings().setVersionIsolationMode(fullVersionIsolation
@@ -240,7 +247,9 @@ public final class SettingsController {
                 () -> context.settings().setAutoGameLanguage(enabled));
     }
 
-    /** 异步保存下载并发数，并立即更新后端下载器。 */
+    /**
+     * 异步保存下载并发数，并立即更新后端下载器。
+     */
     public void saveDownloadConcurrencyAsync(int downloadConcurrency) {
         save(UiText.tr("operation.saveDownloadConcurrency"),
                 () -> context.downloads().setDownloadConcurrency(downloadConcurrency));
@@ -258,20 +267,24 @@ public final class SettingsController {
     }
 
     public void saveArchiveExtractionLimitsAsync(int maxEntries, long maxEntryMiB,
-                                                  long maxTotalMiB) {
+                                                 long maxTotalMiB) {
         save(UiText.tr("operation.saveArchiveExtractionLimits"),
                 () -> context.downloads().setArchiveExtractionLimits(
                         maxEntries, maxEntryMiB, maxTotalMiB));
     }
 
-    /** 异步保存主题选择，确保关闭启动器时也能等待写入完成。 */
+    /**
+     * 异步保存主题选择，确保关闭启动器时也能等待写入完成。
+     */
     public void saveThemeAsync(String themeId) {
         Objects.requireNonNull(themeId, "themeId");
         save(UiText.tr("operation.saveTheme"),
                 () -> context.settings().selectTheme(themeId));
     }
 
-    /** 在设置线程完成语言持久化与重载，成功后把快照切回 JavaFX 线程。 */
+    /**
+     * 在设置线程完成语言持久化与重载，成功后把快照切回 JavaFX 线程。
+     */
     public AsyncTaskHandle<LanguageSnapshot> switchLanguageAsync(
             LanguageSelectionMode mode, String locale,
             Consumer<LanguageSnapshot> onLoaded, Consumer<String> onError) {
@@ -358,7 +371,9 @@ public final class SettingsController {
         }
     }
 
-    /** 每 500ms 读取一次系统内存，并立即在 JavaFX 线程刷新监听者。 */
+    /**
+     * 每 500ms 读取一次系统内存，并立即在 JavaFX 线程刷新监听者。
+     */
     public void setOnSystemMemoryUpdated(Consumer<SystemMemoryInfo> listener) {
         onSystemMemoryUpdated = listener;
     }

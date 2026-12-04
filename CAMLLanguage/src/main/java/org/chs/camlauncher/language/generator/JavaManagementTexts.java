@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.generator;
 
-/** Java 管理页的共享英文默认值。 */
+/**
+ * Java 管理页的共享英文默认值。
+ */
 final class JavaManagementTexts {
     private JavaManagementTexts() {
     }

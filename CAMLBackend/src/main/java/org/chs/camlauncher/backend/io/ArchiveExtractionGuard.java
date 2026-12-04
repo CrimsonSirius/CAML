@@ -7,7 +7,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 
-/** 限制压缩包条目数量、单条目大小和累计解压大小。 */
+/**
+ * 限制压缩包条目数量、单条目大小和累计解压大小。
+ */
 public final class ArchiveExtractionGuard {
     public static final int DEFAULT_MAX_ENTRIES = 10_000;
     public static final long DEFAULT_MAX_ENTRY_BYTES = 512L * 1024 * 1024;
@@ -32,7 +34,9 @@ public final class ArchiveExtractionGuard {
         this.maxTotalBytes = maxTotalBytes;
     }
 
-    /** 每个 ZIP 条目（包括目录）开始时调用。 */
+    /**
+     * 每个 ZIP 条目（包括目录）开始时调用。
+     */
     public void beginEntry() throws IOException {
         entries++;
         if (entries > maxEntries) {

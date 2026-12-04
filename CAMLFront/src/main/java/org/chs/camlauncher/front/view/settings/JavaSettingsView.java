@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
@@ -12,6 +10,7 @@ import org.chs.camlauncher.backend.runtime.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
@@ -20,7 +19,9 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 
-/** 设置页中的“Java”分组：自动选择或手动选择 Java。 */
+/**
+ * 设置页中的“Java”分组：自动选择或手动选择 Java。
+ */
 public final class JavaSettingsView extends VBox {
     private final LaunchSettings launchSettings;
     private final SettingsController controller;
@@ -102,6 +103,28 @@ public final class JavaSettingsView extends VBox {
 
         applyMode(launchSettings.javaSelectionMode() == JavaSelectionMode.MANUAL, false);
         scanJava();
+    }
+
+    private static JavaCandidate findByPath(List<JavaCandidate> candidates, Path path) {
+        if (path == null) {
+            return null;
+        }
+        return candidates.stream()
+                .filter(candidate -> samePath(candidate.executable(), path))
+                .findFirst()
+                .orElse(null);
+    }
+
+    private static boolean samePath(Path left, Path right) {
+        return left != null && right != null
+                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
+    }
+
+    private static void sortCandidates(List<JavaCandidate> candidates) {
+        candidates.sort(Comparator
+                .comparing(JavaCandidate::available).reversed()
+                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
+                .thenComparing(candidate -> candidate.executable().toString()));
     }
 
     private void scanJava() {
@@ -225,27 +248,5 @@ public final class JavaSettingsView extends VBox {
                 UiText.tr(selected.jdk() ? "settings.game.java.jdk" : "settings.game.java.jre")
         ));
         detailLabel.getStyleClass().add("field-hint");
-    }
-
-    private static JavaCandidate findByPath(List<JavaCandidate> candidates, Path path) {
-        if (path == null) {
-            return null;
-        }
-        return candidates.stream()
-                .filter(candidate -> samePath(candidate.executable(), path))
-                .findFirst()
-                .orElse(null);
-    }
-
-    private static boolean samePath(Path left, Path right) {
-        return left != null && right != null
-                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
-    }
-
-    private static void sortCandidates(List<JavaCandidate> candidates) {
-        candidates.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
     }
 }

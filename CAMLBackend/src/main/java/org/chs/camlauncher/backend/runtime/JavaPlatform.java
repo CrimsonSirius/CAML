@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.runtime;
 
 import java.util.Locale;
 
-/** 当前 Java 平台及 Foojay 参数。 */
+/**
+ * 当前 Java 平台及 Foojay 参数。
+ */
 public record JavaPlatform(String operatingSystem, String architecture,
                            String foojayArchitecture, String archiveType) {
 

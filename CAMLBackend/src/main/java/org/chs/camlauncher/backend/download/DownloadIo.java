@@ -16,7 +16,9 @@ import java.time.Duration;
 import java.util.Map;
 import java.util.regex.Pattern;
 
-/** 下载器共享的文件、HTTP 和校验工具。 */
+/**
+ * 下载器共享的文件、HTTP 和校验工具。
+ */
 final class DownloadIo {
     static final Pattern CONTENT_RANGE = Pattern.compile("bytes\\s+(\\d+)-(\\d+)/(\\d+)");
     private static final String HTTP_VERSION_PROPERTY = "caml.download.httpVersion";

@@ -1,17 +1,18 @@
 package org.chs.camlauncher.front.view.settings;
 
-import org.chs.camlauncher.front.view.common.LaunchSettings;
-
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlTextArea;
 
-/** 设置页中的“额外 JVM 参数”分组。 */
+/**
+ * 设置页中的“额外 JVM 参数”分组。
+ */
 public final class JvmArgumentsSettingsView extends VBox {
     private final LaunchSettings launchSettings;
     private final SettingsController controller;

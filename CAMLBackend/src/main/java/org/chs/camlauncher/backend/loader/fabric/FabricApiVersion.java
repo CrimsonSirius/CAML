@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.loader.fabric;
 import java.net.URI;
 import java.util.Objects;
 
-/** 与指定 Minecraft 版本兼容的 Fabric API 版本。 */
+/**
+ * 与指定 Minecraft 版本兼容的 Fabric API 版本。
+ */
 public record FabricApiVersion(
         String versionNumber,
         String name,

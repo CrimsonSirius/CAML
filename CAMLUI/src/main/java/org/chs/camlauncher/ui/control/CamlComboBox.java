@@ -5,7 +5,9 @@ import javafx.scene.control.ComboBox;
 import javafx.scene.control.ListCell;
 import javafx.util.StringConverter;
 
-/** CAML 下拉框。 */
+/**
+ * CAML 下拉框。
+ */
 public final class CamlComboBox<T> extends ComboBox<T> {
     public CamlComboBox() {
         getStyleClass().add("caml-combo-box");

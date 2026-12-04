@@ -1,6 +1,6 @@
 package org.chs.camlauncher.backend.loader;
 
-import org.chs.camlauncher.backend.instance.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -10,7 +10,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.stream.Stream;
 
-/** loader 安装使用的 staging、目录复制和原子移动工具。 */
+/**
+ * loader 安装使用的 staging、目录复制和原子移动工具。
+ */
 final class LoaderInstallFiles {
     private LoaderInstallFiles() {
     }

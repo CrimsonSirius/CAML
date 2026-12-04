@@ -2,7 +2,9 @@ package org.chs.camlauncher.backend.system;
 
 import java.util.List;
 
-/** 与打包许可证清单保持一致的运行时依赖列表。 */
+/**
+ * 与打包许可证清单保持一致的运行时依赖列表。
+ */
 public final class ProjectDependencyService {
 
     public List<ProjectDependency> dependencies() {

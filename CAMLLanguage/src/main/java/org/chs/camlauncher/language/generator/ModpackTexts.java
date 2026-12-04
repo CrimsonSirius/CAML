@@ -1,6 +1,8 @@
 package org.chs.camlauncher.language.generator;
 
-/** Modrinth 整合包相关文案的共享英文默认值；各语言可覆盖。 */
+/**
+ * Modrinth 整合包相关文案的共享英文默认值；各语言可覆盖。
+ */
 final class ModpackTexts {
     private ModpackTexts() {
     }

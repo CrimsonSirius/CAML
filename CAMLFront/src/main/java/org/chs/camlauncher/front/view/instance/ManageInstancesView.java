@@ -1,8 +1,5 @@
 package org.chs.camlauncher.front.view.instance;
 
-import org.chs.camlauncher.front.view.common.PageLifecycle;
-import org.chs.camlauncher.front.view.common.ViewSupport;
-
 import javafx.beans.binding.DoubleBinding;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
@@ -10,30 +7,26 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleButton;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
-import javafx.scene.layout.HBox;
-import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
-import javafx.scene.layout.StackPane;
-import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.instance.InstanceDetails;
-import org.chs.camlauncher.backend.instance.InstanceMod;
-import org.chs.camlauncher.backend.instance.InstanceModUpdate;
+import javafx.scene.layout.*;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceMod;
+import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
 import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.LinkedHashMap;
-import java.util.List;
-import java.util.Map;
-import java.util.Locale;
+import java.util.*;
 
-/** 实例 Mod 管理页：显示实例 mods 列表并打开实例数据目录。 */
+/**
+ * 实例 Mod 管理页：显示实例 mods 列表并打开实例数据目录。
+ */
 public final class ManageInstancesView extends VBox implements PageLifecycle {
     private final HomeController controller;
     private final Path gameDirectory;
@@ -92,6 +85,69 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
 
         getChildren().addAll(header, statusLabel, toolbar, modsHeading, modsScroll);
         loadInstance();
+    }
+
+    private static void updateModToggleText(ToggleButton button, boolean enabled) {
+        button.setText(UiText.tr(enabled
+                ? "instances.manage.mods.enabled"
+                : "instances.manage.mods.disabled"));
+    }
+
+    private static String formatSize(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        if (bytes < 1024L * 1024L) {
+            return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
+        }
+        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
+    }
+
+    private static String displayVersion(String version) {
+        return version == null || version.isBlank() ? "?" : version;
+    }
+
+    private static String versionText(InstanceModUpdate update) {
+        String current = displayVersion(update.currentVersion());
+        String latest = displayVersion(update.latestVersion());
+        return update.updateAvailable() && !current.equals(latest)
+                ? current + " → " + latest
+                : current;
+    }
+
+    private static String initialOf(String fileName) {
+        if (fileName == null || fileName.isBlank()) {
+            return "?";
+        }
+        return fileName.substring(0, 1).toUpperCase(Locale.ROOT);
+    }
+
+    private static void applyModIcon(StackPane frame, byte[] bytes) {
+        if (bytes == null || bytes.length == 0) {
+            return;
+        }
+        double decodeSize = CamlMetrics.size(36);
+        Image image = new Image(new ByteArrayInputStream(bytes), decodeSize, decodeSize, true, true);
+        if (image.isError() || image.getWidth() <= 0) {
+            return;
+        }
+        ImageView view = new ImageView(image);
+        DoubleBinding size = CamlMetrics.scaleProperty().multiply(36);
+        view.fitWidthProperty().bind(size);
+        view.fitHeightProperty().bind(size);
+        view.setPreserveRatio(true);
+        view.setSmooth(true);
+        frame.getChildren().setAll(view);
+    }
+
+    private static void bindSquare(Region region, double designPx) {
+        DoubleBinding size = CamlMetrics.scaleProperty().multiply(designPx);
+        region.minWidthProperty().bind(size);
+        region.minHeightProperty().bind(size);
+        region.prefWidthProperty().bind(size);
+        region.prefHeightProperty().bind(size);
+        region.maxWidthProperty().bind(size);
+        region.maxHeightProperty().bind(size);
     }
 
     private void loadInstance() {
@@ -308,12 +364,6 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                 });
     }
 
-    private static void updateModToggleText(ToggleButton button, boolean enabled) {
-        button.setText(UiText.tr(enabled
-                ? "instances.manage.mods.enabled"
-                : "instances.manage.mods.disabled"));
-    }
-
     private void setStatus(String text, boolean error) {
         statusLabel.setText(text);
         statusLabel.setVisible(true);
@@ -333,71 +383,11 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         statusLabel.setManaged(visible);
     }
 
-    private static String formatSize(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " B";
-        }
-        if (bytes < 1024L * 1024L) {
-            return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
-        }
-        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
-    }
-
-    private static String displayVersion(String version) {
-        return version == null || version.isBlank() ? "?" : version;
-    }
-
-    private static String versionText(InstanceModUpdate update) {
-        String current = displayVersion(update.currentVersion());
-        String latest = displayVersion(update.latestVersion());
-        return update.updateAvailable() && !current.equals(latest)
-                ? current + " → " + latest
-                : current;
-    }
-
-    private static String initialOf(String fileName) {
-        if (fileName == null || fileName.isBlank()) {
-            return "?";
-        }
-        return fileName.substring(0, 1).toUpperCase(Locale.ROOT);
-    }
-
-    private static void applyModIcon(StackPane frame, byte[] bytes) {
-        if (bytes == null || bytes.length == 0) {
-            return;
-        }
-        double decodeSize = CamlMetrics.size(36);
-        Image image = new Image(new ByteArrayInputStream(bytes), decodeSize, decodeSize, true, true);
-        if (image.isError() || image.getWidth() <= 0) {
-            return;
-        }
-        ImageView view = new ImageView(image);
-        DoubleBinding size = CamlMetrics.scaleProperty().multiply(36);
-        view.fitWidthProperty().bind(size);
-        view.fitHeightProperty().bind(size);
-        view.setPreserveRatio(true);
-        view.setSmooth(true);
-        frame.getChildren().setAll(view);
-    }
-
-    private static void bindSquare(Region region, double designPx) {
-        DoubleBinding size = CamlMetrics.scaleProperty().multiply(designPx);
-        region.minWidthProperty().bind(size);
-        region.minHeightProperty().bind(size);
-        region.prefWidthProperty().bind(size);
-        region.prefHeightProperty().bind(size);
-        region.maxWidthProperty().bind(size);
-        region.maxHeightProperty().bind(size);
-    }
-
     private void cancelIconTasks() {
         for (AsyncTaskHandle<byte[]> task : iconTasks) {
             task.cancel();
         }
         iconTasks.clear();
-    }
-
-    private record ModRow(InstanceMod mod, Label versionLabel, CamlButton updateButton) {
     }
 
     @Override
@@ -413,5 +403,8 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             inspectTask = null;
         }
         modRows.clear();
+    }
+
+    private record ModRow(InstanceMod mod, Label versionLabel, CamlButton updateButton) {
     }
 }

@@ -23,7 +23,9 @@ public final class CamlTheme {
     private CamlTheme() {
     }
 
-    /** @return 组件结构样式表的外部 URL */
+    /**
+     * @return 组件结构样式表的外部 URL
+     */
     public static String baseStylesheet() {
         URL resource = CamlTheme.class.getResource(BASE_STYLESHEET);
         if (resource == null) {
@@ -32,7 +34,9 @@ public final class CamlTheme {
         return resource.toExternalForm();
     }
 
-    /** 安装结构样式并标记主题根节点。 */
+    /**
+     * 安装结构样式并标记主题根节点。
+     */
     public static void install(Scene scene) {
         Objects.requireNonNull(scene, "scene");
         String base = baseStylesheet();
@@ -42,7 +46,9 @@ public final class CamlTheme {
         markRoot(scene.getRoot());
     }
 
-    /** 给即将挂到场景上的主题根节点添加 {@code caml-root} 标记。 */
+    /**
+     * 给即将挂到场景上的主题根节点添加 {@code caml-root} 标记。
+     */
     public static void markRoot(Parent root) {
         if (root != null && !root.getStyleClass().contains(ROOT_CLASS)) {
             root.getStyleClass().add(ROOT_CLASS);
@@ -52,8 +58,8 @@ public final class CamlTheme {
     /**
      * 从外部 CSS 文件加载主题，替换当前主题但保留结构样式。
      *
-     * @param scene      JavaFX 场景
-     * @param themeFile  {@code <data>/themes/*.css}
+     * @param scene     JavaFX 场景
+     * @param themeFile {@code <data>/themes/*.css}
      */
     public static void applyTheme(Scene scene, Path themeFile) {
         Objects.requireNonNull(scene, "scene");

@@ -17,17 +17,13 @@ import java.nio.file.StandardOpenOption;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.concurrent.Callable;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.Semaphore;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.regex.Matcher;
 
-/** 支持 Range 的大文件分片下载与断点续传。 */
+/**
+ * 支持 Range 的大文件分片下载与断点续传。
+ */
 final class SegmentedDownload {
     private static final int SEGMENT_CONCURRENCY = 8;
     private static final Semaphore SEGMENT_SLOTS = new Semaphore(SEGMENT_CONCURRENCY, true);
@@ -38,6 +34,59 @@ final class SegmentedDownload {
     SegmentedDownload(HttpClient httpClient, Duration readTimeout) {
         this.httpClient = httpClient;
         this.readTimeout = readTimeout;
+    }
+
+    private static void verifySegmentValidators(
+            HttpResponse<?> response,
+            SegmentResumeState meta
+    ) throws DownloadAttempt.RangeUnsupportedException {
+        if (meta.etag() != null) {
+            if (!meta.etag().equals(DownloadIo.strongEtag(response))) {
+                throw new DownloadAttempt.RangeUnsupportedException(
+                        "ETag changed during resume");
+            }
+            return;
+        }
+        if (meta.lastModified() != null
+                && !meta.lastModified().equals(DownloadIo.lastModified(response))) {
+            throw new DownloadAttempt.RangeUnsupportedException(
+                    "Last-Modified changed during resume");
+        }
+    }
+
+    private static void cancel(List<Future<Void>> futures) {
+        for (Future<Void> future : futures) {
+            future.cancel(true);
+        }
+    }
+
+    private static void awaitExecutor(ExecutorService executor) {
+        boolean interrupted = false;
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (true) {
+            try {
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0 || executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
+                    break;
+                }
+            } catch (InterruptedException e) {
+                interrupted = true;
+            }
+        }
+        if (interrupted) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private static IOException unwrap(ExecutionException exception) {
+        Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+        if (cause instanceof IOException ioException) {
+            return ioException;
+        }
+        if (cause instanceof RuntimeException runtimeException) {
+            return new IOException(runtimeException.getMessage(), runtimeException);
+        }
+        return new IOException("分片下载失败", cause);
     }
 
     void download(
@@ -222,59 +271,6 @@ final class SegmentedDownload {
             }
             throw e;
         }
-    }
-
-    private static void verifySegmentValidators(
-            HttpResponse<?> response,
-            SegmentResumeState meta
-    ) throws DownloadAttempt.RangeUnsupportedException {
-        if (meta.etag() != null) {
-            if (!meta.etag().equals(DownloadIo.strongEtag(response))) {
-                throw new DownloadAttempt.RangeUnsupportedException(
-                        "ETag changed during resume");
-            }
-            return;
-        }
-        if (meta.lastModified() != null
-                && !meta.lastModified().equals(DownloadIo.lastModified(response))) {
-            throw new DownloadAttempt.RangeUnsupportedException(
-                    "Last-Modified changed during resume");
-        }
-    }
-
-    private static void cancel(List<Future<Void>> futures) {
-        for (Future<Void> future : futures) {
-            future.cancel(true);
-        }
-    }
-
-    private static void awaitExecutor(ExecutorService executor) {
-        boolean interrupted = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (true) {
-            try {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0 || executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
-                    break;
-                }
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    private static IOException unwrap(ExecutionException exception) {
-        Throwable cause = exception.getCause() == null ? exception : exception.getCause();
-        if (cause instanceof IOException ioException) {
-            return ioException;
-        }
-        if (cause instanceof RuntimeException runtimeException) {
-            return new IOException(runtimeException.getMessage(), runtimeException);
-        }
-        return new IOException("分片下载失败", cause);
     }
 
     private static final class ProgressReporter {

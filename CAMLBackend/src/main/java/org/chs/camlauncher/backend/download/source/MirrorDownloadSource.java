@@ -4,7 +4,9 @@ import java.net.URI;
 import java.util.List;
 import java.util.Objects;
 
-/** 将 Mojang/加载器地址重写到镜像根地址。 */
+/**
+ * 将 Mojang/加载器地址重写到镜像根地址。
+ */
 public final class MirrorDownloadSource implements DownloadSource {
     public static final String BMCLAPI_ROOT = "https://bmclapi2.bangbang93.com";
 

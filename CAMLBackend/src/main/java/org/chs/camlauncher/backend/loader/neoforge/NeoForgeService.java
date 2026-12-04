@@ -26,7 +26,9 @@ import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
-/** 从 NeoForge Maven/API 获取与 Minecraft 版本匹配的 NeoForge 版本。 */
+/**
+ * 从 NeoForge Maven/API 获取与 Minecraft 版本匹配的 NeoForge 版本。
+ */
 public final class NeoForgeService {
     private static final Logger LOGGER = LogManager.getLogger(NeoForgeService.class);
     private static final String LEGACY_GAME_VERSION = "1.20.1";
@@ -60,6 +62,82 @@ public final class NeoForgeService {
                 .followRedirects(HttpClient.Redirect.NORMAL)
                 .connectTimeout(Duration.ofSeconds(15))
                 .build();
+    }
+
+    private static boolean isLegacy(String gameVersion) {
+        return LEGACY_GAME_VERSION.equals(gameVersion);
+    }
+
+    private static boolean isUsableLegacyVersion(String version) {
+        return !version.contains("-installer");
+    }
+
+    private static String normalizeLegacyVersion(String gameVersion, String version) {
+        String prefix = gameVersion + "-";
+        String normalized = version.startsWith(prefix) ? version.substring(prefix.length()) : version;
+        return normalized.startsWith("forge-")
+                ? normalized.substring("forge-".length())
+                : normalized;
+    }
+
+    private static String legacyInstallerVersion(String gameVersion, String version) {
+        String forgePrefix = gameVersion + "-forge-";
+        if (version.startsWith(forgePrefix)) {
+            return gameVersion + "-" + version.substring(forgePrefix.length());
+        }
+        if (version.startsWith(gameVersion + "-")) {
+            return version;
+        }
+        return gameVersion + "-" + version;
+    }
+
+    private static boolean isNeoForgeVersion(String gameVersion, String version) {
+        return !version.contains("-installer")
+                && gameVersion.equals(minecraftVersionOf(version));
+    }
+
+    private static String minecraftVersionOf(String version) {
+        try {
+            int si1 = version.indexOf('.');
+            int si2 = version.indexOf('.', si1 + 1);
+            if (si1 < 0 || si2 < 0) {
+                return null;
+            }
+
+            int major = Integer.parseInt(version.substring(0, si1));
+            if (major == 0) {
+                return version.substring(si1 + 1, si2);
+            }
+            if (major >= 26) {
+                int si3 = version.indexOf('.', si2 + 1);
+                if (si3 < 0) {
+                    return null;
+                }
+                String minecraft = Integer.parseInt(version.substring(si2 + 1, si3)) == 0
+                        ? version.substring(0, si2)
+                        : version.substring(0, si3);
+                int snapshot = version.indexOf('+');
+                return snapshot < 0
+                        ? minecraft
+                        : minecraft + "-" + version.substring(snapshot + 1);
+            }
+
+            String minecraft = Integer.parseInt(version.substring(si1 + 1, si2)) == 0
+                    ? version.substring(0, si1)
+                    : version.substring(0, si2);
+            return "1." + minecraft;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static String encodePath(String value) {
+        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    private static String trimTrailingSlash(String value) {
+        String result = value.trim();
+        return result.endsWith("/") ? result.substring(0, result.length() - 1) : result;
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -173,81 +251,5 @@ public final class NeoForgeService {
                 URI.create(LEGACY_MAVEN_BASE + installerVersion + "/forge-"
                         + installerVersion + "-installer.jar")
         );
-    }
-
-    private static boolean isLegacy(String gameVersion) {
-        return LEGACY_GAME_VERSION.equals(gameVersion);
-    }
-
-    private static boolean isUsableLegacyVersion(String version) {
-        return !version.contains("-installer");
-    }
-
-    private static String normalizeLegacyVersion(String gameVersion, String version) {
-        String prefix = gameVersion + "-";
-        String normalized = version.startsWith(prefix) ? version.substring(prefix.length()) : version;
-        return normalized.startsWith("forge-")
-                ? normalized.substring("forge-".length())
-                : normalized;
-    }
-
-    private static String legacyInstallerVersion(String gameVersion, String version) {
-        String forgePrefix = gameVersion + "-forge-";
-        if (version.startsWith(forgePrefix)) {
-            return gameVersion + "-" + version.substring(forgePrefix.length());
-        }
-        if (version.startsWith(gameVersion + "-")) {
-            return version;
-        }
-        return gameVersion + "-" + version;
-    }
-
-    private static boolean isNeoForgeVersion(String gameVersion, String version) {
-        return !version.contains("-installer")
-                && gameVersion.equals(minecraftVersionOf(version));
-    }
-
-    private static String minecraftVersionOf(String version) {
-        try {
-            int si1 = version.indexOf('.');
-            int si2 = version.indexOf('.', si1 + 1);
-            if (si1 < 0 || si2 < 0) {
-                return null;
-            }
-
-            int major = Integer.parseInt(version.substring(0, si1));
-            if (major == 0) {
-                return version.substring(si1 + 1, si2);
-            }
-            if (major >= 26) {
-                int si3 = version.indexOf('.', si2 + 1);
-                if (si3 < 0) {
-                    return null;
-                }
-                String minecraft = Integer.parseInt(version.substring(si2 + 1, si3)) == 0
-                        ? version.substring(0, si2)
-                        : version.substring(0, si3);
-                int snapshot = version.indexOf('+');
-                return snapshot < 0
-                        ? minecraft
-                        : minecraft + "-" + version.substring(snapshot + 1);
-            }
-
-            String minecraft = Integer.parseInt(version.substring(si1 + 1, si2)) == 0
-                    ? version.substring(0, si1)
-                    : version.substring(0, si2);
-            return "1." + minecraft;
-        } catch (RuntimeException e) {
-            return null;
-        }
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
-    }
-
-    private static String trimTrailingSlash(String value) {
-        String result = value.trim();
-        return result.endsWith("/") ? result.substring(0, result.length() - 1) : result;
     }
 }

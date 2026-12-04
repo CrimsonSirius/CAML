@@ -2,7 +2,9 @@ package org.chs.camlauncher.language.generator.lang;
 
 import org.chs.camlauncher.language.generator.TranslationTable;
 
-/** 계정, 설정, 작업 등 한국어 공통 문구. */
+/**
+ * 계정, 설정, 작업 등 한국어 공통 문구.
+ */
 final class KOKRSharedTexts {
     private KOKRSharedTexts() {
     }

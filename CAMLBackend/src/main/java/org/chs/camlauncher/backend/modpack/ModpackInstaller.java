@@ -3,21 +3,17 @@ package org.chs.camlauncher.backend.modpack;
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import org.chs.camlauncher.backend.download.DownloadCancellationToken;
-import org.chs.camlauncher.backend.download.DownloadConcurrency;
-import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.DownloadValidator;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.*;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.InstanceNameRules;
-import org.chs.camlauncher.backend.instance.SharedLibraryTransaction;
-import org.chs.camlauncher.backend.instance.VersionDirectoryStage;
-import org.chs.camlauncher.backend.instance.VersionInstaller;
+import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
+import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
+import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
@@ -34,25 +30,14 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
-import java.util.ArrayList;
-import java.util.Enumeration;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
-import java.util.Objects;
-import java.util.Set;
-import java.util.UUID;
+import java.nio.file.*;
+import java.util.*;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/** 将 Modrinth .mrpack 或 CurseForge ZIP 安装为新的完全隔离实例。 */
+/**
+ * 将 Modrinth .mrpack 或 CurseForge ZIP 安装为新的完全隔离实例。
+ */
 public final class ModpackInstaller {
     private final VersionInstaller versionInstaller;
     private final FabricInstaller fabricInstaller;
@@ -99,6 +84,135 @@ public final class ModpackInstaller {
         this.curseForge = Objects.requireNonNull(curseForge, "curseForge");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
+    }
+
+    static void finalizeStagedVersion(
+            Path versionDirectory, String stagedId, String finalId) throws IOException {
+        Path stagedJson = SafePaths.resolveChild(
+                versionDirectory, stagedId + ".json", "staged version json");
+        if (!Files.isRegularFile(stagedJson)) {
+            throw new IOException("整合包 staging 缺少版本 JSON: " + stagedJson);
+        }
+
+        JsonObject manifest;
+        try {
+            var parsed = JsonParser.parseString(Files.readString(stagedJson, StandardCharsets.UTF_8));
+            if (!parsed.isJsonObject()) {
+                throw new IOException("整合包版本 JSON 不是对象: " + stagedJson);
+            }
+            manifest = parsed.getAsJsonObject();
+        } catch (RuntimeException e) {
+            throw new IOException("整合包版本 JSON 无法解析: " + stagedJson, e);
+        }
+        manifest.addProperty("id", finalId);
+        var jar = manifest.get("jar");
+        if (jar != null && jar.isJsonPrimitive() && stagedId.equals(jar.getAsString())) {
+            manifest.addProperty("jar", finalId);
+        }
+
+        writeAtomically(stagedJson, new Gson().toJson(manifest));
+        Path finalJson = SafePaths.resolveChild(
+                versionDirectory, finalId + ".json", "final version json");
+        move(stagedJson, finalJson);
+
+        Path stagedJar = SafePaths.resolveChild(
+                versionDirectory, stagedId + ".jar", "staged client jar");
+        if (Files.isRegularFile(stagedJar)) {
+            move(stagedJar, SafePaths.resolveChild(
+                    versionDirectory, finalId + ".jar", "final client jar"));
+        }
+    }
+
+    private static void writeAtomically(Path target, String text) throws IOException {
+        Path parent = target.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        Path temporary = Files.createTempFile(parent, "caml-modpack-json-", ".tmp");
+        try {
+            Files.writeString(temporary, text, StandardCharsets.UTF_8);
+            try {
+                Files.move(temporary, target,
+                        StandardCopyOption.ATOMIC_MOVE,
+                        StandardCopyOption.REPLACE_EXISTING);
+            } catch (AtomicMoveNotSupportedException e) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static void move(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target);
+        }
+    }
+
+    private static String readEntry(ZipFile zip, ZipEntry entry,
+                                    ArchiveExtractionGuard extractionGuard,
+                                    DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        try (InputStream input = zip.getInputStream(entry)) {
+            extractionGuard.beginEntry();
+            return new String(extractionGuard.readAll(input, token), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static URI forgeInstaller(String minecraft, String loader) {
+        String full = loader.startsWith(minecraft + "-") ? loader : minecraft + "-" + loader;
+        return URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                + full + "/forge-" + full + "-installer.jar");
+    }
+
+    private static URI neoforgeInstaller(String loader) {
+        return URI.create("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+                + loader + "/neoforge-" + loader + "-installer.jar");
+    }
+
+    private static String curseForgeDirectory(int classId) {
+        for (ModContentType type : List.of(
+                ModContentType.MOD, ModContentType.SHADER, ModContentType.RESOURCE_PACK)) {
+            if (type.curseForgeClassId() == classId) {
+                return type.directoryName();
+            }
+        }
+        return null;
+    }
+
+    private static long parseLong(String value, long fallback) {
+        try {
+            return Long.parseLong(value);
+        } catch (NumberFormatException e) {
+            return fallback;
+        }
+    }
+
+    private static DownloadValidator md5Validator(String md5) {
+        if (!hasText(md5)) {
+            return null;
+        }
+        return path -> {
+            if (!HashVerifier.matchesMd5(path, md5)) {
+                throw new IOException("MD5 mismatch");
+            }
+        };
+    }
+
+    private static BackendException invalidFile(String name) {
+        return new BackendException(BackendError.of("modpack.error.invalidFile", name));
+    }
+
+    private static boolean hasText(String value) {
+        return value != null && !value.isBlank();
+    }
+
+    private static BackendException invalidArchive(String displayName) {
+        return new BackendException(BackendError.of("modpack.error.invalidArchive", displayName));
+    }
+
+    private static BackendException invalidArchive(String displayName, Throwable cause) {
+        return new BackendException(BackendError.of("modpack.error.invalidArchive", displayName), cause);
     }
 
     public void setDownloadConcurrency(int downloadConcurrency) {
@@ -191,69 +305,6 @@ public final class ModpackInstaller {
         token.throwIfCancelled();
     }
 
-    static void finalizeStagedVersion(
-            Path versionDirectory, String stagedId, String finalId) throws IOException {
-        Path stagedJson = SafePaths.resolveChild(
-                versionDirectory, stagedId + ".json", "staged version json");
-        if (!Files.isRegularFile(stagedJson)) {
-            throw new IOException("整合包 staging 缺少版本 JSON: " + stagedJson);
-        }
-
-        JsonObject manifest;
-        try {
-            var parsed = JsonParser.parseString(Files.readString(stagedJson, StandardCharsets.UTF_8));
-            if (!parsed.isJsonObject()) {
-                throw new IOException("整合包版本 JSON 不是对象: " + stagedJson);
-            }
-            manifest = parsed.getAsJsonObject();
-        } catch (RuntimeException e) {
-            throw new IOException("整合包版本 JSON 无法解析: " + stagedJson, e);
-        }
-        manifest.addProperty("id", finalId);
-        var jar = manifest.get("jar");
-        if (jar != null && jar.isJsonPrimitive() && stagedId.equals(jar.getAsString())) {
-            manifest.addProperty("jar", finalId);
-        }
-
-        writeAtomically(stagedJson, new Gson().toJson(manifest));
-        Path finalJson = SafePaths.resolveChild(
-                versionDirectory, finalId + ".json", "final version json");
-        move(stagedJson, finalJson);
-
-        Path stagedJar = SafePaths.resolveChild(
-                versionDirectory, stagedId + ".jar", "staged client jar");
-        if (Files.isRegularFile(stagedJar)) {
-            move(stagedJar, SafePaths.resolveChild(
-                    versionDirectory, finalId + ".jar", "final client jar"));
-        }
-    }
-
-    private static void writeAtomically(Path target, String text) throws IOException {
-        Path parent = target.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-modpack-json-", ".tmp");
-        try {
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, target,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
-        }
-    }
-
     private void downloadArchive(
             ModFile file,
             Path archive,
@@ -302,16 +353,6 @@ public final class ModpackInstaller {
             throw e;
         } catch (IOException | RuntimeException e) {
             throw invalidArchive(displayName, e);
-        }
-    }
-
-    private static String readEntry(ZipFile zip, ZipEntry entry,
-                                    ArchiveExtractionGuard extractionGuard,
-                                    DownloadCancellationToken token)
-            throws IOException, InterruptedException {
-        try (InputStream input = zip.getInputStream(entry)) {
-            extractionGuard.beginEntry();
-            return new String(extractionGuard.readAll(input, token), StandardCharsets.UTF_8);
         }
     }
 
@@ -390,17 +431,6 @@ public final class ModpackInstaller {
                     loaderName, minecraft, instance, installerUri,
                     gameDirectory, listener, token, libraryTransaction);
         }
-    }
-
-    private static URI forgeInstaller(String minecraft, String loader) {
-        String full = loader.startsWith(minecraft + "-") ? loader : minecraft + "-" + loader;
-        return URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
-                + full + "/forge-" + full + "-installer.jar");
-    }
-
-    private static URI neoforgeInstaller(String loader) {
-        return URI.create("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
-                + loader + "/neoforge-" + loader + "-installer.jar");
     }
 
     void extractOverrides(Path archive, Path instanceDirectory, String displayName,
@@ -622,43 +652,6 @@ public final class ModpackInstaller {
         token.throwIfCancelled();
     }
 
-    private static String curseForgeDirectory(int classId) {
-        for (ModContentType type : List.of(
-                ModContentType.MOD, ModContentType.SHADER, ModContentType.RESOURCE_PACK)) {
-            if (type.curseForgeClassId() == classId) {
-                return type.directoryName();
-            }
-        }
-        return null;
-    }
-
-    private static long parseLong(String value, long fallback) {
-        try {
-            return Long.parseLong(value);
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
-    private static DownloadValidator md5Validator(String md5) {
-        if (!hasText(md5)) {
-            return null;
-        }
-        return path -> {
-            if (!HashVerifier.matchesMd5(path, md5)) {
-                throw new IOException("MD5 mismatch");
-            }
-        };
-    }
-
-    private static BackendException invalidFile(String name) {
-        return new BackendException(BackendError.of("modpack.error.invalidFile", name));
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
-    }
-
     private record ModpackArchive(
             ModrinthModpackIndex modrinth,
             CurseForgeModpackManifest curseForge
@@ -666,14 +659,6 @@ public final class ModpackInstaller {
         Map<String, String> dependencies() {
             return modrinth != null ? modrinth.dependencies() : curseForge.dependencies();
         }
-    }
-
-    private static BackendException invalidArchive(String displayName) {
-        return new BackendException(BackendError.of("modpack.error.invalidArchive", displayName));
-    }
-
-    private static BackendException invalidArchive(String displayName, Throwable cause) {
-        return new BackendException(BackendError.of("modpack.error.invalidArchive", displayName), cause);
     }
 
 }
