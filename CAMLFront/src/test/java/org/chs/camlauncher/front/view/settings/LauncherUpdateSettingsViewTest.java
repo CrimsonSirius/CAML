@@ -1,11 +1,14 @@
 package org.chs.camlauncher.front.view.settings;
 
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.RadioButton;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.backend.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.FxTestSupport;
@@ -19,11 +22,14 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.file.Path;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Collectors;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.addStylesheet;
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LauncherUpdateSettingsViewTest {
@@ -46,80 +52,133 @@ class LauncherUpdateSettingsViewTest {
     }
 
     @Test
-    void rendersUpdateGroupAndButtons() throws Exception {
+    void rendersUpdateModeAndUpdateGroups() throws Exception {
         AtomicBoolean opened = new AtomicBoolean();
-        Rendered rendered = onFxThread(() -> {
-            LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
-                    () -> opened.set(true), (onChecked, onError) -> {
-                    });
-            VBox root = layout(view);
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.AUTO, mode -> { }, () -> opened.set(true),
+                (onChecked, onError) -> { }));
 
-            long updateTitles = view.lookupAll(".app-settings-group-title").stream()
-                    .filter(node -> node instanceof Label label && "更新".equals(label.getText()))
-                    .count();
-            Set<String> buttonTexts = view.lookupAll(".caml-button").stream()
-                    .filter(Button.class::isInstance)
-                    .map(Button.class::cast)
-                    .map(Button::getText)
-                    .collect(Collectors.toSet());
-            view.lookupAll(".caml-button").stream()
-                    .filter(Button.class::isInstance)
-                    .map(Button.class::cast)
-                    .filter(button -> "跳转到官网".equals(button.getText()))
-                    .findFirst()
-                    .orElseThrow()
-                    .fire();
-            return new Rendered(updateTitles, buttonTexts);
-        });
+        Set<String> titles = state.titleTexts();
+        assertEquals(Set.of("检查更新模式", "更新"), titles);
+        assertEquals(Set.of("AUTO", "MANUAL"), state.radioTexts());
+        assertEquals(Set.of("检查更新", "跳转到官网"), state.buttonTexts());
 
-        assertEquals("启动器", UiText.tr("settings.section.launcher"));
-        assertEquals(1, rendered.updateTitles(), "启动器页应包含“更新”分组");
-        assertEquals(Set.of("检查更新", "跳转到官网"), rendered.buttonTexts());
+        state.openWebsiteButton().fire();
         assertTrue(opened.get(), "官网按钮应触发打开动作");
     }
 
     @Test
-    void showsAvailableStatusAfterSuccessfulCheck() throws Exception {
-        assertEquals("有新版本", checkStatus(
-                new UpdateCheckResult(UpdateCheckResult.Status.UPDATE_AVAILABLE, "1.0.0", "1.1.0"),
-                null));
-    }
+    void modeSelectionIsReported() throws Exception {
+        AtomicReference<UpdateCheckMode> selected = new AtomicReference<>();
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.AUTO, selected::set, () -> { },
+                (onChecked, onError) -> { }));
 
-    @Test
-    void showsLatestStatusAfterSuccessfulCheck() throws Exception {
-        assertEquals("已是最新", checkStatus(
-                new UpdateCheckResult(UpdateCheckResult.Status.UP_TO_DATE, "1.0.0", "1.0.0"),
-                null));
-    }
-
-    @Test
-    void showsFailureStatusAfterFailedCheck() throws Exception {
-        assertEquals("检查更新失败", checkStatus(null, "network error"));
-    }
-
-    private static String checkStatus(UpdateCheckResult result, String error) throws Exception {
-        return onFxThread(() -> {
-            LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
-                    () -> { }, (onChecked, onError) -> {
-                        if (error == null) {
-                            onChecked.accept(result);
-                        } else {
-                            onError.accept(error);
-                        }
-                    });
-            VBox root = layout(view);
-            root.lookupAll(".caml-button").stream()
-                    .filter(Button.class::isInstance)
-                    .map(Button.class::cast)
-                    .filter(button -> "检查更新".equals(button.getText()))
-                    .findFirst()
-                    .orElseThrow()
-                    .fire();
-            return ((Label) root.lookup(".app-launcher-update-status")).getText();
+        onFxThread(() -> {
+            state.radio("MANUAL").fire();
+            return null;
         });
+        assertEquals(UpdateCheckMode.MANUAL, selected.get());
     }
 
-    private static VBox layout(LauncherUpdateSettingsView view) {
+    @Test
+    void automaticModeChecksOnceOnStartup() throws Exception {
+        AtomicInteger checks = new AtomicInteger();
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.AUTO, mode -> { }, () -> { },
+                (onChecked, onError) -> {
+                    checks.incrementAndGet();
+                    onChecked.accept(new UpdateCheckResult(
+                            UpdateCheckResult.Status.UP_TO_DATE, "1.0.0", "1.0.0"));
+                }));
+
+        onFxThread(() -> {
+            state.view().checkForUpdatesOnStartup();
+            state.view().checkForUpdatesOnStartup();
+            return null;
+        });
+        assertEquals(1, checks.get());
+    }
+
+    @Test
+    void manualModeDoesNotCheckOnStartup() throws Exception {
+        AtomicInteger checks = new AtomicInteger();
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.MANUAL, mode -> { }, () -> { },
+                (onChecked, onError) -> checks.incrementAndGet()));
+
+        onFxThread(() -> {
+            state.view().checkForUpdatesOnStartup();
+            return null;
+        });
+        assertEquals(0, checks.get());
+    }
+
+    @Test
+    void failedCheckRemainsOnTheRight() throws Exception {
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.MANUAL, mode -> { }, () -> { },
+                (onChecked, onError) -> onError.accept("network error")));
+
+        onFxThread(() -> {
+            state.checkButton().fire();
+            return null;
+        });
+        assertEquals("检查更新失败", state.status().getText());
+        assertTrue(state.status().isVisible());
+        assertFalse(state.overlay.get() != null, "失败不应显示遮罩卡片");
+    }
+
+    @Test
+    void newVersionUsesOverlayInsteadOfRightStatus() throws Exception {
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.MANUAL, mode -> { }, () -> { },
+                (onChecked, onError) -> onChecked.accept(new UpdateCheckResult(
+                        UpdateCheckResult.Status.UPDATE_AVAILABLE, "1.0.0", "1.1.0"))));
+
+        onFxThread(() -> {
+            state.checkButton().fire();
+            return null;
+        });
+
+        Node overlay = state.overlay.get();
+        assertTrue(overlay instanceof VBox, "应显示遮罩卡片");
+        assertEquals("", state.status().getText());
+        assertFalse(state.status().isVisible());
+        assertTrue(overlay.lookupAll(".app-launch-warning-title").stream()
+                .anyMatch(node -> node instanceof Label label
+                        && "检查到新版本".equals(label.getText())));
+        Set<String> buttons = overlay.lookupAll(".app-launch-warning-actions .caml-button").stream()
+                .filter(Button.class::isInstance)
+                .map(Button.class::cast)
+                .map(Button::getText)
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("关闭", "更新"), buttons);
+    }
+
+    @Test
+    void upToDateClearsRightStatusAndDoesNotShowOverlay() throws Exception {
+        ViewState state = onFxThread(() -> render(
+                UpdateCheckMode.MANUAL, mode -> { }, () -> { },
+                (onChecked, onError) -> onChecked.accept(new UpdateCheckResult(
+                        UpdateCheckResult.Status.UP_TO_DATE, "1.0.0", "1.0.0"))));
+
+        onFxThread(() -> {
+            state.checkButton().fire();
+            return null;
+        });
+        assertEquals("", state.status().getText());
+        assertFalse(state.status().isVisible());
+        assertFalse(state.overlay.get() != null, "已是最新不应显示遮罩卡片");
+    }
+
+    private static ViewState render(UpdateCheckMode mode,
+                                    java.util.function.Consumer<UpdateCheckMode> onModeChanged,
+                                    Runnable openWebsite,
+                                    LauncherUpdateSettingsView.UpdateCheckAction checkAction) {
+        AtomicReference<Node> overlay = new AtomicReference<>();
+        LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
+                mode, onModeChanged, openWebsite, checkAction, overlay::set, () -> { });
         VBox root = new VBox(view);
         root.setPrefSize(900, 700);
         Scene scene = new Scene(root, 900, 700);
@@ -130,9 +189,64 @@ class LauncherUpdateSettingsViewTest {
         root.resize(900, 700);
         root.applyCss();
         root.layout();
-        return root;
+        return new ViewState(view, root, overlay);
     }
 
-    private record Rendered(long updateTitles, Set<String> buttonTexts) {
+    private record ViewState(LauncherUpdateSettingsView view, VBox root,
+                             AtomicReference<Node> overlay) {
+        Set<String> titleTexts() {
+            return root.lookupAll(".app-settings-group-title").stream()
+                    .filter(Label.class::isInstance)
+                    .map(Label.class::cast)
+                    .map(Label::getText)
+                    .collect(Collectors.toSet());
+        }
+
+        Set<String> radioTexts() {
+            return root.lookupAll(".caml-radio-button").stream()
+                    .filter(RadioButton.class::isInstance)
+                    .map(RadioButton.class::cast)
+                    .map(RadioButton::getText)
+                    .collect(Collectors.toSet());
+        }
+
+        Set<String> buttonTexts() {
+            return root.lookupAll(".caml-button").stream()
+                    .filter(Button.class::isInstance)
+                    .map(Button.class::cast)
+                    .map(Button::getText)
+                    .collect(Collectors.toSet());
+        }
+
+        RadioButton radio(String text) {
+            return root.lookupAll(".caml-radio-button").stream()
+                    .filter(RadioButton.class::isInstance)
+                    .map(RadioButton.class::cast)
+                    .filter(radio -> text.equals(radio.getText()))
+                    .findFirst()
+                    .orElseThrow();
+        }
+
+        Button checkButton() {
+            return root.lookupAll(".caml-button").stream()
+                    .filter(Button.class::isInstance)
+                    .map(Button.class::cast)
+                    .filter(button -> "检查更新".equals(button.getText()))
+                    .findFirst()
+                    .orElseThrow();
+        }
+
+        Button openWebsiteButton() {
+            return root.lookupAll(".caml-button").stream()
+                    .filter(Button.class::isInstance)
+                    .map(Button.class::cast)
+                    .filter(button -> "跳转到官网".equals(button.getText()))
+                    .findFirst()
+                    .orElseThrow();
+        }
+
+        Label status() {
+            return (Label) root.lookup(".app-launcher-update-status");
+        }
     }
 }

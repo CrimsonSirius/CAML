@@ -233,6 +233,7 @@ public final class CAMLBackend implements AutoCloseable {
             throw new UncheckedIOException("Failed to prepare CAML directories", e);
         }
         settings.initializeAutoGameLanguage();
+        settings.initializeUpdateCheckMode();
         downloads.initialize();
         java.initialize();
         accounts.initialize();

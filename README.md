@@ -196,8 +196,9 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 关于页、底栏、游戏参数 `${launcher_version}` 与全部 `User-Agent: CAML/<version>` 同源。
 
 版本号**不从 Git tag 推断**：Gradle 不读 Git，只认 `-PcamlVersion`，未传入时按 `dev` 处理，
-打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。设置页已支持手动检查 GitHub latest
-release（成功结果缓存 24 小时）；自动提示、下载校验与签名后自更新仍未实施，
+打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。设置页已支持 AUTO/MANUAL 更新检查、
+GitHub latest release 查询和 24 小时缓存；新版本提示已有遮罩卡片，但更新包下载校验与
+签名后自更新仍未实施，
 见 [design/version.md](design/version.md)。
 
 ---

@@ -94,8 +94,12 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                 initialFallbackMode, initialFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged);
         launcherUpdateSettings = new LauncherUpdateSettingsView(
+                controller.updateCheckMode(),
+                controller::saveUpdateCheckModeAsync,
                 controller::openProjectWebsite,
-                (onChecked, onError) -> controller.checkForUpdate(onChecked, onError));
+                (onChecked, onError) -> controller.checkForUpdate(onChecked, onError),
+                showOverlay,
+                hideOverlay);
         aboutSettings = new AboutSettingsView(
                 controller.backendStatus(), controller.systemInfo(), controller.deviceInfo(),
                 controller.projectDependencies(),
@@ -221,6 +225,10 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             case LAUNCHER -> launcherUpdateItem;
             case ABOUT -> aboutItem;
         });
+    }
+
+    public void checkForUpdatesOnStartup() {
+        launcherUpdateSettings.checkForUpdatesOnStartup();
     }
 
     public void focusLanguageSetting(boolean fallbackChange) {

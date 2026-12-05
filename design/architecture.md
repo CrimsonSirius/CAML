@@ -126,7 +126,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 
 | 路径 | 内容 |
 |---|---|
-| `~/.caml/settings.properties` | 游戏位置、隔离、内存、JVM 参数、下载、Java 选择与禁用路径、语言、窗口、账号绑定、禁用 Mod 等；损坏文件会改名为 `settings.properties.corrupt-*` 后从默认值恢复 |
+| `~/.caml/settings.properties` | 游戏位置、隔离、内存、JVM 参数、下载、更新检查模式、Java 选择与禁用路径、语言、窗口、账号绑定、禁用 Mod 等；损坏文件会改名为 `settings.properties.corrupt-*` 后从默认值恢复 |
 | `~/.caml/theme.txt` | 当前主题 ID |
 | `~/.caml/themes/*.css` | 外部主题；内置 `coffee.css` / `night.css` 首次启动复制 |
 | `~/.caml/lang/*.json` | 运行时语言文件；内置语言随启动器版本同步 |
@@ -302,9 +302,9 @@ L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `
 关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
 
 L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出包后由单一 release job 做幂等、
-版本单调性、tag 指向、latest 和校验和回读检查。L1 已完成手动查询 GitHub latest release、
-24 小时缓存和设置页状态；自动提示/徽标、下载校验与签名后自更新仍是方案，
-详见 [version.md](version.md)。
+版本单调性、tag 指向、latest 和校验和回读检查。L1 已完成 AUTO/MANUAL 模式、启动/手动检查、
+GitHub latest release 查询、24 小时缓存、失败状态和新版本遮罩；顶栏徽标、下载校验与
+签名后自更新仍是方案，详见 [version.md](version.md)。
 
 ## 12. 相关文档
 
@@ -313,7 +313,7 @@ L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)
 - [ui.md](ui.md)
-- [version.md](version.md)（启动器版本号与更新；L0/L0.5 与 L1 手动检查已实施）
+- [version.md](version.md)（启动器版本号与更新；L0/L0.5 与 L1 检查/提示已实施）
 - [roadmap.md](roadmap.md)（未实现功能清单）
 - [Implement.md](Implement.md)
 - [package.md](package.md)

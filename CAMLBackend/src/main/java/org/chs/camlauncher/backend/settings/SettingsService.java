@@ -33,6 +33,7 @@ public final class SettingsService {
     public static final int MAX_DOWNLOAD_CONCURRENCY = DownloadConcurrency.MAX;
     public static final int DEFAULT_DOWNLOAD_CONCURRENCY = DownloadConcurrency.DEFAULT;
     public static final DownloadSourceMode DEFAULT_DOWNLOAD_SOURCE = DownloadSourceMode.MIRROR;
+    public static final UpdateCheckMode DEFAULT_UPDATE_CHECK_MODE = UpdateCheckMode.AUTO;
     public static final int DEFAULT_ARCHIVE_MAX_ENTRIES = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
     public static final long DEFAULT_ARCHIVE_MAX_ENTRY_MIB =
             ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES / (1024L * 1024L);
@@ -64,6 +65,7 @@ public final class SettingsService {
     private static final String LANGUAGE_FALLBACK_MODE_KEY = "languageFallbackMode";
     private static final String LANGUAGE_FALLBACK_LOCALE_KEY = "languageFallbackLocale";
     private static final String AUTO_GAME_LANGUAGE_KEY = "autoGameLanguage";
+    private static final String UPDATE_CHECK_MODE_KEY = "updateCheckMode";
     private static final String WINDOW_X_KEY = "windowX";
     private static final String WINDOW_Y_KEY = "windowY";
     private static final String WINDOW_WIDTH_KEY = "windowWidth";
@@ -495,6 +497,17 @@ public final class SettingsService {
         Objects.requireNonNull(mode, "mode");
         update(properties -> properties.setProperty(
                 VERSION_ISOLATION_KEY, mode.name().toLowerCase()));
+    }
+
+    public UpdateCheckMode updateCheckMode() throws IOException {
+        String raw = load().getProperty(UPDATE_CHECK_MODE_KEY);
+        return raw == null ? DEFAULT_UPDATE_CHECK_MODE : UpdateCheckMode.fromStored(raw);
+    }
+
+    public void setUpdateCheckMode(UpdateCheckMode mode) throws IOException {
+        Objects.requireNonNull(mode, "mode");
+        update(properties -> properties.setProperty(
+                UPDATE_CHECK_MODE_KEY, mode.name().toLowerCase(Locale.ROOT)));
     }
 
     public int downloadConcurrency() throws IOException {

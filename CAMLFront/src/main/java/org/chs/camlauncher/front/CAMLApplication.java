@@ -270,6 +270,7 @@ public final class CAMLApplication extends Application {
             stage.setMaximized(true);
         }
         applyExtendedWindow(stage, scene, extendedWindow);
+        Platform.runLater(view::checkForUpdatesOnStartup);
 
         logger.info("窗口尺寸 {}x{}（屏幕可用区域 {}x{}）",
                 (long) window.width(), (long) window.height(),
