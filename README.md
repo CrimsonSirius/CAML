@@ -129,7 +129,8 @@ Linux 上运行使用 LWJGL 2 的旧版本还需要 `xrandr` 命令；缺少时�
 产物位于 `build/packages/linux/`（deb、rpm）与 `build/packages/windows/`（EXE、免安装 zip），
 各带 `SHA256SUMS.txt`；`./gradlew collectPackages` 会汇总到 `build/packages/`。
 
-发布包不做代码签名。JDK 选择顺序、WiX 依赖、交叉构建限制、冒烟测试与 CI 流程见
+Linux Release 会对 `SHA256SUMS-linux.txt` 生成 GPG detached 签名，并上传公钥与指纹；
+Windows 发布包仍未签名。JDK 选择顺序、WiX 依赖、交叉构建限制、冒烟测试与 CI 流程见
 [design/package.md](design/package.md)。
 
 ---

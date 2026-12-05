@@ -270,6 +270,51 @@ jobs:
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
           echo "force=$force" >> "$GITHUB_OUTPUT"
+      - name: Sign Linux checksum
+        env:
+          CAML_GPG_PRIVATE_KEY: ${{ secrets.CAML_GPG_PRIVATE_KEY }}
+          CAML_GPG_PASSPHRASE: ${{ secrets.CAML_GPG_PASSPHRASE }}
+          CAML_GPG_KEY_ID: ${{ secrets.CAML_GPG_KEY_ID }}
+        run: |
+          set -euo pipefail
+          if [ -z "${CAML_GPG_PRIVATE_KEY:-}" ]; then
+            echo "::error::缺少 CAML_GPG_PRIVATE_KEY，拒绝发布未签名 Linux 产物"
+            exit 1
+          fi
+
+          export GNUPGHOME="$RUNNER_TEMP/caml-release-gpg"
+          mkdir -p "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          printf '%s\n' "$CAML_GPG_PRIVATE_KEY" | gpg --batch --import
+
+          key_id="${CAML_GPG_KEY_ID:-}"
+          if [ -z "$key_id" ]; then
+            key_id=$(gpg --batch --list-secret-keys --with-colons \
+              | awk -F: '/^sec:/{print $5; exit}')
+          fi
+          if [ -z "$key_id" ]; then
+            echo "::error::没有可用的 GPG 私钥"
+            exit 1
+          fi
+
+          checksum="release-assets/linux/SHA256SUMS-linux.txt"
+          signature="${checksum}.asc"
+          if [ -n "${CAML_GPG_PASSPHRASE:-}" ]; then
+            printf '%s' "$CAML_GPG_PASSPHRASE" \
+              | gpg --batch --yes --armor --detach-sign --local-user "$key_id" \
+                  --pinentry-mode loopback --passphrase-fd 0 \
+                  --output "$signature" "$checksum"
+          else
+            gpg --batch --yes --armor --detach-sign --local-user "$key_id" \
+              --output "$signature" "$checksum"
+          fi
+          gpg --batch --verify "$signature" "$checksum"
+          gpg --batch --armor --export "$key_id" \
+            > release-assets/linux/caml-release-key.asc
+          fingerprint=$(gpg --batch --with-colons --fingerprint "$key_id" \
+            | awk -F: '/^fpr:/{print $10; exit}')
+          echo "$fingerprint" > release-assets/linux/caml-release-key.fingerprint
+          echo "Linux 校验和签名完成：$fingerprint"
       - name: Create release
         if: steps.validate.outputs.exists == 'false'
         env:
@@ -294,7 +339,7 @@ jobs:
             release-assets/linux/* \
             release-assets/windows/* \
             "${args[@]}"
-      - name: Verify uploaded checksums
+      - name: Verify uploaded checksums and Linux signature
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
@@ -304,9 +349,22 @@ jobs:
           gh release download "$GITHUB_REF_NAME" \
             --dir release-verify \
             --pattern 'SHA256SUMS-*.txt' \
+            --pattern 'SHA256SUMS-linux.txt.asc' \
+            --pattern 'caml-release-key.asc' \
+            --pattern 'caml-release-key.fingerprint' \
             --clobber
           cmp release-assets/linux/SHA256SUMS-linux.txt release-verify/SHA256SUMS-linux.txt
           cmp release-assets/windows/SHA256SUMS-windows.txt release-verify/SHA256SUMS-windows.txt
+          cmp release-assets/linux/caml-release-key.asc release-verify/caml-release-key.asc
+          cmp release-assets/linux/caml-release-key.fingerprint \
+            release-verify/caml-release-key.fingerprint
+          export GNUPGHOME="$RUNNER_TEMP/caml-verify-gpg"
+          mkdir -p "$GNUPGHOME"
+          chmod 700 "$GNUPGHOME"
+          gpg --batch --import release-verify/caml-release-key.asc
+          gpg --batch --verify \
+            release-verify/SHA256SUMS-linux.txt.asc \
+            release-verify/SHA256SUMS-linux.txt
       - name: Mark release as latest
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

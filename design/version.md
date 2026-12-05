@@ -246,7 +246,7 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 | **L0 版本号可信** | 新建 `CAMLVersion` 模块；`caml-version.properties` 注入版本；四处出口同源；`-Dcaml.version` 覆盖；打包默认值改 `dev`；tag 解析只在 CI | 无 | 低；纯增量、前端零改动、可单独发布与回滚 |
 | **L0.5 发布链路加固（已实施）** | `workflow_dispatch` 输入必填且去默认值；release 已存在即失败、去掉默认 `--clobber`；版本单调性检查；`--latest=false` 规则；tag 指向校验；tag 路径补跑测试 | L0（共用版本解析） | 中；会改变现有发布习惯为"失败而非覆盖" |
 | **L1 检查与提示（部分实施）** | 已实现 AUTO/MANUAL、启动/手动查询 GitHub `releases/latest`、版本比较、24 小时成功缓存、失败右侧状态和新版本遮罩；未实现顶栏徽标、asset 选择和 `html_url` 展示 | L0 | GitHub 未认证限流 60 次/小时/IP；必须缓存并静默失败 |
-| **L2 下载校验与引导** | 复用 `FileDownloader` 下载 asset 与 `SHA256SUMS-<platform>.txt`，校验后落到 `~/.caml/update/<version>/`；默认**引导**而非静默替换：Linux 打开目录并展示安装命令，Windows 启动安装包或提示解压 portable zip | L1 | 校验和与产物同源，只能防传输损坏，不能防仓库被攻破 |
+| **L2 下载校验与引导** | 复用 `FileDownloader` 下载 asset、`SHA256SUMS-<platform>.txt` 和 Linux `.asc` 签名，校验后落到 `~/.caml/update/<version>/`；默认**引导**而非静默替换：Linux 打开目录并展示安装命令，Windows 启动安装包或提示解压 portable zip | L1 | 客户端必须内置并信任发布公钥；密钥管理成为新的信任根 |
 | **L3 签名后自更新** | Windows 由外部 helper 在进程退出后替换 `app/` 与 `runtime/`；Linux 需 root 或改用用户级安装；配合代码签名 | L2 + 代码签名 | 高；签名落地前不应实现 |
 
 ### 3.1 L0.5 发布链路加固（已实施）

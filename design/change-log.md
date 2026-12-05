@@ -12,6 +12,21 @@
 
 ---
 
+## 2026-12-05 Linux GPG detached 签名
+
+基线：`ecb44d1`。Release job 发布 Linux 产物前强制签名最终校验和：
+
+- 导入 `CAML_GPG_PRIVATE_KEY`，可选使用 `CAML_GPG_PASSPHRASE` 和 `CAML_GPG_KEY_ID`。
+- 对 `SHA256SUMS-linux.txt` 生成 ASCII-armored detached signature。
+- 发布 `SHA256SUMS-linux.txt.asc`、`caml-release-key.asc` 和 `caml-release-key.fingerprint`。
+- 上传后回读公钥与签名并执行 `gpg --verify`，再校验本地/远端 SHA256SUMS 一致。
+- 缺少私钥时发布失败，避免上传未签名的 Linux 产物。
+- 文档补充验证命令和密钥配置；RPM 内嵌签名、APT/DNF 仓库签名和 Windows 签名仍未实现。
+
+验证：actionlint、workflow YAML 解析、临时 GPG Ed25519 密钥 detached 签名与验签。
+
+---
+
 ## 2026-12-05 更新检查模式与提示卡片
 
 基线：`ecb44d1`。完善“启动器 → 更新”页：
