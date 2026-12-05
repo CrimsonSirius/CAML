@@ -6,6 +6,7 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
@@ -49,17 +50,9 @@ class LauncherUpdateSettingsViewTest {
         AtomicBoolean opened = new AtomicBoolean();
         Rendered rendered = onFxThread(() -> {
             LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
-                    () -> opened.set(true));
-            VBox root = new VBox(view);
-            root.setPrefSize(900, 700);
-            Scene scene = new Scene(root, 900, 700);
-            CamlTheme.install(scene);
-            addStylesheet(scene, "/themes/coffee.css");
-            addStylesheet(scene, "/styles/app.css");
-            root.applyCss();
-            root.resize(900, 700);
-            root.applyCss();
-            root.layout();
+                    () -> opened.set(true), (onChecked, onError) -> {
+                    });
+            VBox root = layout(view);
 
             long updateTitles = view.lookupAll(".app-settings-group-title").stream()
                     .filter(node -> node instanceof Label label && "更新".equals(label.getText()))
@@ -83,6 +76,61 @@ class LauncherUpdateSettingsViewTest {
         assertEquals(1, rendered.updateTitles(), "启动器页应包含“更新”分组");
         assertEquals(Set.of("检查更新", "跳转到官网"), rendered.buttonTexts());
         assertTrue(opened.get(), "官网按钮应触发打开动作");
+    }
+
+    @Test
+    void showsAvailableStatusAfterSuccessfulCheck() throws Exception {
+        assertEquals("有新版本", checkStatus(
+                new UpdateCheckResult(UpdateCheckResult.Status.UPDATE_AVAILABLE, "1.0.0", "1.1.0"),
+                null));
+    }
+
+    @Test
+    void showsLatestStatusAfterSuccessfulCheck() throws Exception {
+        assertEquals("已是最新", checkStatus(
+                new UpdateCheckResult(UpdateCheckResult.Status.UP_TO_DATE, "1.0.0", "1.0.0"),
+                null));
+    }
+
+    @Test
+    void showsFailureStatusAfterFailedCheck() throws Exception {
+        assertEquals("检查更新失败", checkStatus(null, "network error"));
+    }
+
+    private static String checkStatus(UpdateCheckResult result, String error) throws Exception {
+        return onFxThread(() -> {
+            LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
+                    () -> { }, (onChecked, onError) -> {
+                        if (error == null) {
+                            onChecked.accept(result);
+                        } else {
+                            onError.accept(error);
+                        }
+                    });
+            VBox root = layout(view);
+            root.lookupAll(".caml-button").stream()
+                    .filter(Button.class::isInstance)
+                    .map(Button.class::cast)
+                    .filter(button -> "检查更新".equals(button.getText()))
+                    .findFirst()
+                    .orElseThrow()
+                    .fire();
+            return ((Label) root.lookup(".app-launcher-update-status")).getText();
+        });
+    }
+
+    private static VBox layout(LauncherUpdateSettingsView view) {
+        VBox root = new VBox(view);
+        root.setPrefSize(900, 700);
+        Scene scene = new Scene(root, 900, 700);
+        CamlTheme.install(scene);
+        addStylesheet(scene, "/themes/coffee.css");
+        addStylesheet(scene, "/styles/app.css");
+        root.applyCss();
+        root.resize(900, 700);
+        root.applyCss();
+        root.layout();
+        return root;
     }
 
     private record Rendered(long updateTitles, Set<String> buttonTexts) {

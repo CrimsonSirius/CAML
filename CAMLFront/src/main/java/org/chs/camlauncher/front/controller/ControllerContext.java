@@ -166,6 +166,10 @@ final class ControllerContext {
         return backend.launch();
     }
 
+    BackendUpdate update() {
+        return backend.update();
+    }
+
     void setLogSink(Consumer<String> logSink) {
         this.logSink = logSink;
     }

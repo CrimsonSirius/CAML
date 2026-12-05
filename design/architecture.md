@@ -41,7 +41,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 
 | 包 | 职责 |
 |---|---|
-| `api` | `CAMLBackend` 组合根、六个领域 facade、`BackendStatus` |
+| `api` | `CAMLBackend` 组合根、七个领域 facade、`BackendStatus` |
 | `auth` | 离线、微软、Yggdrasil、authlib-injector、账号存储和实例账号解析 |
 | `config` | `BackendConfig`、默认数据/游戏目录和启动目录创建 |
 | `download` | 下载模型、监听器、重试入口、单流/分片下载、续传状态、并发执行和下载源 |
@@ -61,6 +61,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `settings` | `settings.properties` 持久化 |
 | `system` | 系统/设备/内存/依赖信息、目录与链接打开 |
 | `theme` | 外部 CSS 主题扫描、默认主题复制和选择持久化 |
+| `update` | GitHub latest release 查询、版本比较与 24 小时结果缓存 |
 
 ## 4. 后端生命周期
 
@@ -79,7 +80,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 9. 标记 backend ready。
 
 `CAMLBackend` 只保留组合和生命周期，领域调用通过 `settings()`、`java()`、
-`accounts()`、`downloads()`、`instances()`、`launch()` 进入对应 facade。
+`accounts()`、`downloads()`、`instances()`、`launch()`、`update()` 进入对应 facade。
 
 #### 4.1 组合根装配（Core + 域工厂）
 
@@ -98,7 +99,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 - `createAccounts(config, core)` → `AccountStack`：`AccountService` 与 `AuthlibInjectorService`。
 
 域工厂只接收上游记录作为参数，从编译期约束“共享单例只能来自上游”，防止重复实例化。
-构造器本身只负责按顺序调用这些工厂并组装六个 facade。
+构造器本身只负责按顺序调用这些工厂并组装七个 facade。
 
 原先 `createLaunchStack` 里还构造了 `JvmArgumentsBuilder`、`GameArgumentsBuilder`、
 `LaunchCommandBuilder` 三个从未使用的局部变量（`ProcessLauncher` 内部会自建
@@ -132,6 +133,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `~/.caml/logs/latest.log` | 本次 UI 日志；有失败时退出额外生成 `.log.gz` 归档 |
 | `~/.caml/cache/version_manifest_v2.json` | 版本清单缓存 |
 | `~/.caml/cache/mod-icons/` | Mod/光影/资源包图标缓存（WebP 转 PNG） |
+| `~/.caml/cache/update.json` | GitHub latest release 的 24 小时检查缓存 |
 | `~/.caml/java/<platform>/<name>/` | CAML 托管 Java |
 | `~/.caml/accounts/accounts.json` | 账号索引，token 字段加密 |
 | `~/.caml/accounts/secret.key` | 本机账号加密密钥 |
@@ -289,7 +291,7 @@ UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥�
 
 ## 10. 测试基线
 
-当前测试共 137 个测试类、605 个测试方法，覆盖后端、前端、语言和版本模块；最近一次全量结果为 0 failure / 0 error / 0 skipped。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。最近一次 JaCoCo 行覆盖约为后端 75.2%、前端 13.7%、语言 99.4%、版本模块 80.4%。
+测试数量以实际 Gradle 结果为准。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
 
 尚未实现的功能不在此处罗列，统一维护在 [roadmap.md](roadmap.md)。
 
@@ -300,8 +302,9 @@ L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `
 关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
 
 L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出包后由单一 release job 做幂等、
-版本单调性、tag 指向、latest 和校验和回读检查。L1–L3（检查提示、下载校验、签名后自更新）
-仍是方案，详见 [version.md](version.md)。
+版本单调性、tag 指向、latest 和校验和回读检查。L1 已完成手动查询 GitHub latest release、
+24 小时缓存和设置页状态；自动提示/徽标、下载校验与签名后自更新仍是方案，
+详见 [version.md](version.md)。
 
 ## 12. 相关文档
 
@@ -310,7 +313,7 @@ L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)
 - [ui.md](ui.md)
-- [version.md](version.md)（启动器版本号与更新；L0/L0.5 已实施，L1–L3 规划中）
+- [version.md](version.md)（启动器版本号与更新；L0/L0.5 与 L1 手动检查已实施）
 - [roadmap.md](roadmap.md)（未实现功能清单）
 - [Implement.md](Implement.md)
 - [package.md](package.md)

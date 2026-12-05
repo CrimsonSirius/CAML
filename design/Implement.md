@@ -45,13 +45,14 @@ CAML/
 
 ### 3.1 Facade 和生命周期
 
-`CAMLBackend` 是组合根，负责构造服务、启动/关闭和维护状态；领域调用通过六个 facade 暴露：
-`settings()`、`java()`、`accounts()`、`downloads()`、`instances()`、`launch()`。
+`CAMLBackend` 是组合根，负责构造服务、启动/关闭和维护状态；领域调用通过七个 facade 暴露：
+`settings()`、`java()`、`accounts()`、`downloads()`、`instances()`、`launch()`、`update()`。
 
 当前对外能力包括：
 
 - 状态、主题、设置、系统/设备信息；
 - 版本号（`CAMLVersion`）：关于页、底栏、`${launcher_version}` 与 `User-Agent` 同源，启动时记录取值来源；
+- 更新检查：设置页手动查询 GitHub latest release，成功结果缓存 24 小时，失败显示状态；
 - 版本清单、下载源、下载器和安装器；
 - Java 扫描、手动添加、禁用/重新启用、版本建议、下载安装和选择；
 - 实例检查、文件夹打开、Mod/资源包开关和更新；实例检查一次返回 Mod、资源包与存档清单及各自数量；
@@ -211,8 +212,8 @@ CAML/
 
 完整功能缺口、状态和有意取舍统一维护在 [roadmap.md](roadmap.md)，本文不再复制清单。
 
-启动器版本号 L0 与发布链路加固 L0.5 已实施（`CAMLVersion` leaf 模块、tag 测试门禁、
-单一幂等 release）；更新检查与下载校验仍待做，见 [version.md](version.md)。
+启动器版本号 L0、发布链路加固 L0.5 和手动更新检查 L1（部分）已实施；
+自动提示、更新包下载校验与自更新仍待做，见 [version.md](version.md)。
 
 ## 8. 构建与运行
 

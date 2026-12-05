@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
+import org.chs.camlauncher.backend.update.UpdateCheckResult;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
@@ -152,6 +153,12 @@ public final class SettingsController {
             context.settings().openProjectWebsite();
             return null;
         }, null, null);
+    }
+
+    public AsyncTaskHandle<UpdateCheckResult> checkForUpdate(
+            Consumer<UpdateCheckResult> onChecked, Consumer<String> onError) {
+        return context.runCheck(UiText.tr("operation.checkForUpdate"),
+                () -> context.update().checkForUpdate(), onChecked, onError);
     }
 
     public void saveJavaSelectionAsync(JavaSelectionMode mode, Path selectedJavaPath) {

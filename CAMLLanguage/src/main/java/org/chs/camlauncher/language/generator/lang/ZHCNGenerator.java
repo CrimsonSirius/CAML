@@ -479,7 +479,13 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.launcher.update.title", "更新");
         t.put("settings.launcher.update.check", "检查更新");
         t.put("settings.launcher.update.website", "跳转到官网");
+        t.put("settings.launcher.update.checking", "正在检查...");
+        t.put("settings.launcher.update.available", "有新版本");
+        t.put("settings.launcher.update.latest", "已是最新");
+        t.put("settings.launcher.update.failed", "检查更新失败");
         t.put("operation.openProjectWebsite", "打开项目官网");
+        t.put("operation.checkForUpdate", "检查启动器更新");
+        t.put("update.error.noRelease", "当前没有可用的发布版本");
 
         // 实例选择
         t.put("instances.picker.scanning", "正在扫描游戏实例...");

@@ -35,7 +35,7 @@ CAML 是一个基于 **Java 25 + JavaFX** 的 Minecraft 启动器，采用前后
 
 ### 尚未实现
 
-实例与内容的高级管理、游戏运行控制、账号扩展、下载暂停、更新检查与自更新等能力尚未提供。
+实例与内容的高级管理、游戏运行控制、账号扩展、下载暂停、自动更新提示与自更新等能力尚未提供。
 完整清单（含每项状态与原因）见 [design/roadmap.md](design/roadmap.md)。
 
 ---
@@ -196,8 +196,9 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 关于页、底栏、游戏参数 `${launcher_version}` 与全部 `User-Agent: CAML/<version>` 同源。
 
 版本号**不从 Git tag 推断**：Gradle 不读 Git，只认 `-PcamlVersion`，未传入时按 `dev` 处理，
-打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。检查更新、下载校验与签名后自更新
-仍未实施，见 [design/version.md](design/version.md)。
+打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。设置页已支持手动检查 GitHub latest
+release（成功结果缓存 24 小时）；自动提示、下载校验与签名后自更新仍未实施，
+见 [design/version.md](design/version.md)。
 
 ---
 
@@ -209,7 +210,7 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 - [design/runtime.md](design/runtime.md)：游戏 Java 运行时
 - [design/ui.md](design/ui.md)：界面、布局、主题与无障碍
 - [design/package.md](design/package.md)：打包、发布与冒烟测试
-- [design/version.md](design/version.md)：启动器版本号与更新（L0/L0.5 已实施，L1–L3 规划中）
+- [design/version.md](design/version.md)：启动器版本号与更新（L0/L0.5 已实施，L1 手动检查已实施）
 - [design/roadmap.md](design/roadmap.md)：未实现功能清单
 - [design/Implement.md](design/Implement.md)：当前实现情况
 - [design/change-log.md](design/change-log.md)：按轮次的改动记录

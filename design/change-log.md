@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-05 手动更新检查
+
+基线：`ecb44d1`。在“启动器 → 更新”页接通手动检查：
+
+- 新增 `backend/update` 领域与 `BackendUpdate` facade；查询 GitHub
+  `repos/CrimsonSirius/CAML/releases/latest`，使用 `VersionInfo.userAgent()`。
+- 解析 `tag_name` 并做数字点版本比较；`dev`/不可比较的当前版本在存在 release 时视为有新版本。
+- 成功结果写入 `~/.caml/cache/update.json`，24 小时内重复点击不发起请求；失败结果不缓存。
+- GitHub 404（当前无 release）、403/5xx、超时、坏 JSON 都进入失败状态，不崩溃、不显示“已是最新”。
+- 设置页“检查更新”按钮异步执行检查，在跳转按钮右侧显示“正在检查... /
+  有新版本 / 已是最新 / 检查更新失败”；检查期间禁用按钮。
+- 新增 `UpdateServiceTest` 覆盖成功、缓存命中/过期、404、坏 JSON 和版本比较；
+  扩展 `LauncherUpdateSettingsViewTest` 覆盖三种结果状态。
+
+验证：`./gradlew test`。
+
+---
+
 ## 2026-12-05 启动器更新设置占位
 
 基线：`ecb44d1`。在设置页新增“启动器”子页，位于“外观”之后、“关于”之前：

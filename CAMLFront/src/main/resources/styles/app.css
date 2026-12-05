@@ -1089,6 +1089,10 @@
     -fx-text-fill: -caml-danger;
 }
 
+.app-launcher-update-available {
+    -fx-text-fill: -caml-accent-text;
+}
+
 /* 结果行是 caml-button（设计字号 14px），几何值按 14px 折算。 */
 .app-mod-item {
     -fx-background-color: -caml-surface-lowest;
