@@ -309,6 +309,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.section.java", "Java 管理");
         t.put("settings.section.download", "下載設定");
         t.put("settings.section.appearance", "外觀");
+        t.put("settings.section.launcher", "啟動器");
 
         // 關於
         t.put("settings.section.about", "關於");
@@ -478,6 +479,11 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.appearance.languageFallback.custom", "自訂語言");
         t.put("settings.appearance.languageFallback.hint", "系統語言備援僅使用系統偵測語言；預設語言固定使用英語；原始鍵值不備援；自訂語言僅使用下方選擇的語言。除預設語言外，缺少的內容都會顯示原始鍵值。");
         t.put("settings.appearance.languageFallback.accessible", "語言備援");
+
+        // 啟動器
+        t.put("settings.launcher.update.title", "更新");
+        t.put("settings.launcher.update.check", "檢查更新");
+        t.put("settings.launcher.update.website", "跳轉到官網");
 
         // 實例選擇
         t.put("instances.picker.scanning", "正在掃描遊戲實例...");

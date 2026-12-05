@@ -304,6 +304,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.section.java", "Java 管理");
         t.put("settings.section.download", "下载设置");
         t.put("settings.section.appearance", "外观");
+        t.put("settings.section.launcher", "启动器");
 
         // 关于
         t.put("settings.section.about", "关于");
@@ -473,6 +474,11 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("settings.appearance.languageFallback.custom", "自定义语言");
         t.put("settings.appearance.languageFallback.hint", "系统语言回退只使用系统检测语言；默认语言固定使用英语；裸键不回退；自定义语言只使用下方选择的语言。除默认语言外，缺失内容都会显示裸键。");
         t.put("settings.appearance.languageFallback.accessible", "语言回退");
+
+        // 启动器
+        t.put("settings.launcher.update.title", "更新");
+        t.put("settings.launcher.update.check", "检查更新");
+        t.put("settings.launcher.update.website", "跳转到官网");
 
         // 实例选择
         t.put("instances.picker.scanning", "正在扫描游戏实例...");

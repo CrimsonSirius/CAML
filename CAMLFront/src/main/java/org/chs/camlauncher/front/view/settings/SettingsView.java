@@ -32,13 +32,14 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
 /**
- * 设置页：左侧子导航，右侧游戏/下载/账号/外观/关于内容。
+ * 设置页：左侧子导航，右侧游戏/下载/账号/外观/启动器/关于内容。
  */
 public final class SettingsView extends VBox implements SidebarPage, PageLifecycle {
     private final GameSettingsView gameSettings;
     private final JavaManagementView javaManagement;
     private final DownloadSettingsView downloadSettings;
     private final LauncherSettingsView launcherSettings;
+    private final LauncherUpdateSettingsView launcherUpdateSettings;
     private final AccountSettingsView accountSettings;
     private final AboutSettingsView aboutSettings;
     private final SettingsController controller;
@@ -47,6 +48,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private final CamlSideNavItem javaItem;
     private final CamlSideNavItem downloadItem;
     private final CamlSideNavItem launcherItem;
+    private final CamlSideNavItem launcherUpdateItem;
     private final CamlSideNavItem accountItem;
     private final CamlSideNavItem aboutItem;
     private final ScrollPane contentScroll = new ScrollPane();
@@ -91,6 +93,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                 initialLanguageMode, initialLanguage,
                 initialFallbackMode, initialFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged);
+        launcherUpdateSettings = new LauncherUpdateSettingsView();
         aboutSettings = new AboutSettingsView(
                 controller.backendStatus(), controller.systemInfo(), controller.deviceInfo(),
                 controller.projectDependencies(),
@@ -115,6 +118,9 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         launcherItem = new CamlSideNavItem(
                 new CamlIcon(CamlIcon.Glyph.APPEARANCE, 20),
                 UiText.tr("settings.section.appearance"));
+        launcherUpdateItem = new CamlSideNavItem(
+                new CamlIcon(CamlIcon.Glyph.PLAY, 20),
+                UiText.tr("settings.section.launcher"));
         aboutItem = new CamlSideNavItem(
                 new CamlIcon(CamlIcon.Glyph.INFO, 20),
                 UiText.tr("settings.section.about"));
@@ -123,6 +129,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         sideNav.addItem(downloadItem);
         sideNav.addItem(accountItem);
         sideNav.addItem(launcherItem);
+        sideNav.addItem(launcherUpdateItem);
         sideNav.addItem(aboutItem);
         sideNav.select(gameItem);
 
@@ -154,6 +161,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             downloadSettings.setPrefWidth(innerWidth);
             accountSettings.setPrefWidth(innerWidth);
             launcherSettings.setPrefWidth(innerWidth);
+            launcherUpdateSettings.setPrefWidth(innerWidth);
             aboutSettings.setPrefWidth(innerWidth);
         });
         sideNav.selectedItemProperty().addListener((observable, oldValue, selected) -> {
@@ -167,6 +175,9 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             } else if (selected == launcherItem) {
                 currentSection = Section.APPEARANCE;
                 showContent(launcherSettings);
+            } else if (selected == launcherUpdateItem) {
+                currentSection = Section.LAUNCHER;
+                showContent(launcherUpdateSettings);
             } else if (selected == downloadItem) {
                 currentSection = Section.DOWNLOAD;
                 showContent(downloadSettings);
@@ -205,6 +216,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             case DOWNLOAD -> downloadItem;
             case ACCOUNT -> accountItem;
             case APPEARANCE -> launcherItem;
+            case LAUNCHER -> launcherUpdateItem;
             case ABOUT -> aboutItem;
         });
     }
@@ -338,6 +350,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         DOWNLOAD,
         ACCOUNT,
         APPEARANCE,
+        LAUNCHER,
         ABOUT
     }
 }

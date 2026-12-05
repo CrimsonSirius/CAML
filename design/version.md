@@ -294,8 +294,8 @@ settings               （L1）updateCheckMode（AUTO / MANUAL / OFF）与 lastU
 cache                  （L1）~/.caml/cache/update.json
 ```
 
-前端侧：`AboutSettingsView` 增加"检查更新"与结果行；`MainView` 顶栏在有新版时显示非阻塞徽标，
-点击进入关于页。不新增独立页面。
+前端侧：设置页已有独立的“启动器”页面和“更新”分组，包含“检查更新 / 跳转到官网”占位按钮；
+L1 接入检查结果、官网跳转和 `MainView` 顶栏更新徽标，不在更新逻辑完成前伪造结果。
 
 ## 6. 测试要点
 
