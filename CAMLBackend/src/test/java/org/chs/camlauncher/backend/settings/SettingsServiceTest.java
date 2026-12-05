@@ -480,6 +480,16 @@ class SettingsServiceTest {
     }
 
     @Test
+    void updateCheckModeDefaultsAutoAndPersists() throws Exception {
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertEquals(UpdateCheckMode.AUTO, service.updateCheckMode());
+        service.setUpdateCheckMode(UpdateCheckMode.MANUAL);
+        assertEquals(UpdateCheckMode.MANUAL,
+                new SettingsService(dataDirectory).updateCheckMode());
+    }
+
+    @Test
     void persistsWindowState() throws Exception {
         SettingsService service = new SettingsService(dataDirectory);
 

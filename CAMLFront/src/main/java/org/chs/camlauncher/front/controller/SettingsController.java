@@ -9,6 +9,7 @@ import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.language.LanguageSnapshot;
 import org.chs.camlauncher.backend.runtime.*;
 import org.chs.camlauncher.backend.settings.GameLocation;
+import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
@@ -70,6 +71,10 @@ public final class SettingsController {
 
     public int downloadConcurrency() {
         return context.downloads().downloadConcurrency();
+    }
+
+    public UpdateCheckMode updateCheckMode() {
+        return context.settings().updateCheckMode();
     }
 
     public DownloadSourceMode downloadSourceMode() {
@@ -254,6 +259,12 @@ public final class SettingsController {
                 () -> context.settings().setVersionIsolationMode(fullVersionIsolation
                         ? VersionIsolationMode.FULL
                         : VersionIsolationMode.NONE));
+    }
+
+    public void saveUpdateCheckModeAsync(UpdateCheckMode mode) {
+        Objects.requireNonNull(mode, "mode");
+        save(UiText.tr("operation.saveUpdateCheckMode"),
+                () -> context.settings().setUpdateCheckMode(mode));
     }
 
     public void saveAutoGameLanguageAsync(boolean enabled) {

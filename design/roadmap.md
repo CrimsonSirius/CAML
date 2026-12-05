@@ -73,7 +73,7 @@
 | 启动器版本号注入 | 已完成 | `CAMLVersion` 模块 + `caml-version.properties`；关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 同源，启动时记录来源 |
 | 打包版本号默认值 | 已完成 | 默认 `dev`，未传 `-PcamlVersion` 时打包失败；`smokeTestPackagedApp` 断言包内版本 |
 | 发布链路加固（L0.5） | 已完成 | tag 先跑全量测试；单一 release job；手动版本必填；重复 release 默认失败；版本单调性、tag 指向、latest 控制、校验和回读 |
-| 更新检查与提示 | 部分 | 已手动查询 GitHub `releases/latest`，成功缓存 24 小时并显示有新版本/已是最新/失败；无更新徽标、启动时静默检查和 `updateCheckMode` |
+| 更新检查与提示 | 部分 | 已实现 AUTO/MANUAL 模式、启动/手动查询、24 小时缓存、失败右侧状态和新版本遮罩；“更新”按钮未接下载，顶栏更新徽标未实现 |
 | 更新包下载与 SHA-256 校验 | 未开始 | 校验和已随 release 发布，客户端不读取 |
 | 自更新 | 不做 | 排在代码签名之后，签名落地前不实现 |
 | 代码签名 | 未开始 | 发布包不做签名，Windows 会触发 SmartScreen |

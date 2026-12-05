@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.language.LanguageSnapshot;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.*;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
@@ -37,6 +38,7 @@ public final class BackendSettings {
     private final DeviceInfo deviceInfo;
     private final List<ProjectDependency> projectDependencies;
     private volatile boolean autoGameLanguage = true;
+    private volatile UpdateCheckMode updateCheckMode = SettingsService.DEFAULT_UPDATE_CHECK_MODE;
 
     BackendSettings(
             ThemeService themeService,
@@ -71,6 +73,15 @@ public final class BackendSettings {
         } catch (IOException e) {
             LOGGER.warn("无法读取自动游戏语言设置，使用默认值 true", e);
             autoGameLanguage = true;
+        }
+    }
+
+    void initializeUpdateCheckMode() {
+        try {
+            updateCheckMode = settingsService.updateCheckMode();
+        } catch (IOException e) {
+            LOGGER.warn("无法读取更新检查模式设置，使用默认值 AUTO", e);
+            updateCheckMode = SettingsService.DEFAULT_UPDATE_CHECK_MODE;
         }
     }
 
@@ -169,6 +180,15 @@ public final class BackendSettings {
 
     public void setVersionIsolationMode(VersionIsolationMode mode) throws IOException {
         settingsService.setVersionIsolationMode(mode);
+    }
+
+    public UpdateCheckMode updateCheckMode() {
+        return updateCheckMode;
+    }
+
+    public void setUpdateCheckMode(UpdateCheckMode mode) throws IOException {
+        settingsService.setUpdateCheckMode(mode);
+        updateCheckMode = mode;
     }
 
     public boolean autoGameLanguage() throws IOException {

@@ -402,6 +402,10 @@ public final class MainView extends StackPane {
         }
     }
 
+    public void checkForUpdatesOnStartup() {
+        settingsView.checkForUpdatesOnStartup();
+    }
+
     public void dispose() {
         if (activeBackPage != null) {
             activeBackPage.setBackStateListener(null);
