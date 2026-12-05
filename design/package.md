@@ -312,12 +312,67 @@ build/packages/SHA256SUMS.txt
 3. 校验 tag 指向的 commit 等于 `GITHUB_SHA`；
 4. 用全部 `v*` tag 的 `sort -V` 最大值检查版本单调性，当前版本必须严格更大；
 5. 已存在同名 release 时默认失败；仅 `force_release=true` 允许继续覆盖资产；
-6. 创建 release 时显式 `--latest=false`，上传资产后回读两个校验和文件并 `cmp`，
+6. 导入发布 GPG 私钥，对 `SHA256SUMS-linux.txt` 生成 `.asc` detached 签名，并导出公钥和指纹；
+7. 创建 release 时显式 `--latest=false`，上传资产后回读两个校验和文件与 Linux 签名并验证，
    全部成功后才执行 `gh release edit --latest`。
 
 `force_release` 是 `Build` 的 `workflow_dispatch` 布尔输入，默认 `false`，只在从 tag 手动运行时生效。
 
-### 12.5 发布冒烟测试
+### 12.5 Linux GPG 签名
+
+Release job 在发布前强制签名 Linux 最终校验和；缺少私钥会失败，不会上传未签名 Linux 产物。
+
+GitHub Secrets：
+
+| Secret | 必需 | 用途 |
+|---|---|---|
+| `CAML_GPG_PRIVATE_KEY` | 是 | ASCII-armored GPG 私钥 |
+| `CAML_GPG_PASSPHRASE` | 否 | 私钥口令；无口令签名键可留空 |
+| `CAML_GPG_KEY_ID` | 否 | 指定签名键；留空时使用导入后的第一个私钥 |
+
+发布的 Linux 资产新增：
+
+```text
+SHA256SUMS-linux.txt
+SHA256SUMS-linux.txt.asc
+caml-release-key.asc
+caml-release-key.fingerprint
+```
+
+用户验证：
+
+```bash
+gpg --import caml-release-key.asc
+gpg --verify SHA256SUMS-linux.txt.asc SHA256SUMS-linux.txt
+sha256sum -c SHA256SUMS-linux.txt
+```
+
+本地生成正式发布键（私钥文件不要提交）：
+
+```bash
+gpg --quick-generate-key "CAML Release Signing <release@example.invalid>" ed25519 sign 2y
+fingerprint=$(gpg --with-colons --fingerprint "CAML Release Signing" \
+  | awk -F: '/^fpr:/{print $10; exit}')
+gpg --armor --export-secret-keys "$fingerprint" > caml-release-private.asc
+gpg --armor --export "$fingerprint" > caml-release-key.asc
+```
+
+配置 GitHub Secrets：
+
+```bash
+gh secret set CAML_GPG_PRIVATE_KEY < caml-release-private.asc
+gh secret set CAML_GPG_KEY_ID --body "$fingerprint"
+gh secret set CAML_GPG_PASSPHRASE   # 有口令时输入；无口令签名键不要设置
+```
+
+配置完成后删除本地私钥导出文件，并把 `caml-release-key.asc` 与指纹提交到 README/仓库。
+
+当前只签最终校验和，不修改 deb/rpm 包内容；RPM 内嵌签名和 APT/DNF 仓库元数据签名仍未实现。
+推荐使用专用 Ed25519 GPG 发布键，主键离线保存，发布签名使用受保护环境或本地离线签名。
+私钥不得提交到仓库或写入日志。生成正式密钥后，应把公钥与指纹同时写入 README/仓库；
+只信任 release 内自带的公钥无法提供独立信任根。
+
+### 12.6 发布冒烟测试
 
 `./gradlew smokeTestPackagedApp` 读取 app-image 自己的 `*.cfg`，把其中的 `--module-path`
 展开为实际路径后启动 `BackendSmoke`，因此校验用的 JVM 参数与安装包完全一致，
@@ -337,7 +392,7 @@ build/packages/SHA256SUMS.txt
 等于 `-PcamlVersion`；不一致时任务失败，避免发出"应用自称 `dev`"的包。因此该任务必须与
 打包使用同一个 `-PcamlVersion`，两个 workflow 都已显式传入。
 
-### 12.6 真实客户端冒烟（手动）
+### 12.7 真实客户端冒烟（手动）
 
 `:CAMLBackend:realClientSmoke` 会下载真实客户端资源、启动真实客户端，并读取日志判定加载器与
 主菜单是否就绪；日志写入 `build/real-client-smoke/logs/`。
@@ -369,7 +424,7 @@ xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
 Windows 设好相同环境变量（`$env:CAML_REAL_CLIENT_SMOKE='true'` 等）后直接运行
 `.\gradlew.bat :CAMLBackend:realClientSmoke`，不需要 xvfb。
 
-### 12.7 失败诊断
+### 12.8 失败诊断
 
 `build` 的 Linux/Windows 矩阵单元在失败时会把 JUnit XML 里的失败用例名和首行断言消息写进 Run Summary，
 两个打包 job 则在打包前把 `JAVA_HOME`、JDK 的 `IMPLEMENTOR`/`JAVA_VERSION` 以及
@@ -380,7 +435,7 @@ Windows 设好相同环境变量（`$env:CAML_REAL_CLIENT_SMOKE='true'` 等）�
 PowerShell 步骤的脚本正文保持 ASCII：GitHub 把 `run` 保存为无 BOM 的 UTF-8，
 非 ASCII 字符在 PowerShell 5.1 下会被按 ANSI 解码而破坏引号配对。
 
-### 12.8 并发与超时
+### 12.9 并发与超时
 
 - `Build` 对分支/PR 使用 `cancel-in-progress: true`；tag 运行改为 `false`，避免取消正在进行的发布；
 - 两个 `Package` workflow 用固定前缀 `caml-linux-packages-<ref>` /
