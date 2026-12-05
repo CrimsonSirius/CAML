@@ -46,6 +46,7 @@ import org.chs.camlauncher.backend.runtime.ManagedJavaRepository;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.*;
 import org.chs.camlauncher.backend.theme.ThemeService;
+import org.chs.camlauncher.backend.update.UpdateService;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
@@ -66,6 +67,7 @@ public final class CAMLBackend implements AutoCloseable {
     private final BackendDownloads downloads;
     private final BackendInstances instances;
     private final BackendLaunch launch;
+    private final BackendUpdate update;
     private final LatestLogService latestLogService;
     private SingleInstanceLock instanceLock;
     private boolean started;
@@ -109,6 +111,8 @@ public final class CAMLBackend implements AutoCloseable {
                 downloadCore.versionInstaller(), launchStack.launchCompatibilityService(),
                 launchStack.launchPlanner(), core.settingsService(), settings,
                 config.dataDirectory());
+        update = new BackendUpdate(new UpdateService(
+                config.dataDirectory().resolve("cache").resolve("update.json"), core.json()));
     }
 
     private static Core createCore(BackendConfig config) {
@@ -276,6 +280,10 @@ public final class CAMLBackend implements AutoCloseable {
 
     public BackendLaunch launch() {
         return launch;
+    }
+
+    public BackendUpdate update() {
+        return update;
     }
 
     @Override

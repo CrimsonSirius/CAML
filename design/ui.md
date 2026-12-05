@@ -285,8 +285,9 @@ CSS 中除 `1px` 描边外，尺寸优先使用 `em`；需要 Java 计算的几�
 ### 8.7 启动器
 
 - 更新分组：检查更新、跳转到官网两个按钮；
-- “检查更新”仍为界面占位；跳转到官网通过后端系统入口打开
-  `https://github.com/CrimsonSirius/CAML`。
+- 检查更新通过后端查询 GitHub latest release，结果显示在跳转按钮右侧：
+  有新版本 / 已是最新 / 检查更新失败；成功结果缓存 24 小时。
+- 跳转到官网通过后端系统入口打开 `https://github.com/CrimsonSirius/CAML`。
 
 ### 8.8 关于
 
