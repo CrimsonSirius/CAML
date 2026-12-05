@@ -12,6 +12,24 @@
 
 ---
 
+## 2026-12-05 L0.5 发布链路加固
+
+基线：`ecb44d1`。把发布收敛到 `Build` 的单一 release job，避免两个平台各自创建 release：
+
+- `v*` tag 现在触发 `Build`，Linux/Windows 全量测试通过后才打包；tag 运行不再被并发设置取消。
+- `Package Linux` / `Package Windows` 只上传平台 artifact，不再直接创建或覆盖 GitHub Release。
+- 手动打包版本号改为必填且无默认值，移除空值兜底为 `1.0.0` 的路径。
+- release job 校验 tag 指向 `GITHUB_SHA`、版本严格大于已有最高 `v*` tag、同名 release 不存在；
+  重复发布默认失败，只有从 tag 手动运行 `Build` 并设置 `force_release=true` 才允许覆盖资产。
+- release 先以 `--latest=false` 创建，资产和回读的 `SHA256SUMS-*.txt` 校验通过后才标记 latest。
+- 新增上传后重新下载校验和并与本地 `cmp` 的步骤；两个 Package workflow 仍各自执行
+  `smokeTestPackagedApp`。
+
+验证：三个工作流通过 `actionlint`；YAML 解析通过；临时 Git 仓库验证 `sort -V` 单调比较
+接受 `1.10.1 > 1.10.0`、拒绝 `1.9.5 < 1.10.0`。实际 Release 行为需在下一次 tag 运行中验收。
+
+---
+
 ## 2026-12-04 后端 instance 分包
 
 基线：`31d2f72`。为降低 `backend/instance` 单包类数量，按后端领域拆分：

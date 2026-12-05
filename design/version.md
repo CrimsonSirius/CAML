@@ -1,10 +1,10 @@
 # CAML 启动器版本与更新
 
-> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出。**L0 已实施**，L0.5 与 L1–L3 仍是方案。
-> 最后核对时间：2026-12-04；基线提交：`31d2f72`。
+> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出。**L0 与 L0.5 已实施**，L1–L3 仍是方案。
+> 最后核对时间：2026-12-05；基线提交：`ecb44d1`。
 > 未实现状态汇总见 [roadmap.md](roadmap.md)。
 
-**状态**：§2（L0）已落地，见下方「实施记录」；§3 起的 L0.5 / L1–L3 仍是方案，不在其它文档另立规则。
+**状态**：§2（L0）与 §3.1（L0.5）已落地，见下方「实施记录」；L1–L3 仍是方案，不在其它文档另立规则。
 
 已确认的方向：
 
@@ -27,6 +27,18 @@
 | CI 冒烟传同一版本号 | `.github/workflows/package-{linux,windows}.yml` |
 | leaf 边界规则 | `ArchitectureBoundaryTest.versionModuleIsALeaf` |
 | 单测 | `CAMLVersion` 的 `VersionInfoTest`（11 例） |
+
+### 实施记录（2026-12-05，L0.5）
+
+| 落地项 | 位置 |
+|---|---|
+| tag 先跑全量测试再打包发布 | `.github/workflows/build.yml` 的 `push.tags`、`build` 与 package job |
+| 单一 release job | `.github/workflows/build.yml` 的 `release` |
+| 手动打包版本必填且无默认值 | `.github/workflows/package-{linux,windows}.yml` |
+| 重复 release 默认失败，显式 force 才允许覆盖 | `Validate release` 与 `force_release` 输入 |
+| 版本单调性与 tag 指向校验 | `Validate release` 的 `sort -V` 与 `git rev-parse` |
+| `latest` 显式控制 | `gh release create --latest=false` 后校验成功再 `gh release edit --latest` |
+| 上传后回读校验和 | `Verify uploaded checksums` |
 
 ## 1. 现状核查（L0 实施前）
 
@@ -216,41 +228,30 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 | 级别 | 内容 | 依赖 | 主要风险 |
 |---|---|---|---|
 | **L0 版本号可信** | 新建 `CAMLVersion` 模块；`caml-version.properties` 注入版本；四处出口同源；`-Dcaml.version` 覆盖；打包默认值改 `dev`；tag 解析只在 CI | 无 | 低；纯增量、前端零改动、可单独发布与回滚 |
-| **L0.5 发布链路加固** | `workflow_dispatch` 输入必填且去默认值；release 已存在即失败、去掉 `--clobber`；版本单调性检查；`--latest=false` 规则；tag 指向校验；tag 路径补跑测试 | L0（共用版本解析） | 中；会改变现有发布习惯为"失败而非覆盖" |
+| **L0.5 发布链路加固（已实施）** | `workflow_dispatch` 输入必填且去默认值；release 已存在即失败、去掉默认 `--clobber`；版本单调性检查；`--latest=false` 规则；tag 指向校验；tag 路径补跑测试 | L0（共用版本解析） | 中；会改变现有发布习惯为"失败而非覆盖" |
 | **L1 检查与提示** | 后端 `update/` 包查询 `GET /repos/{owner}/{repo}/releases/latest`；解析 `tag_name` / `body` / `html_url` / `assets[]`；按平台与安装形态选 asset；关于页"检查更新"按钮 + 启动后静默检查一次；有新版时给非阻塞徽标；`updateCheckMode` 设置；`Version` 类型与数值比较 | L0 | GitHub 未认证限流 60 次/小时/IP；必须缓存并静默失败 |
 | **L2 下载校验与引导** | 复用 `FileDownloader` 下载 asset 与 `SHA256SUMS-<platform>.txt`，校验后落到 `~/.caml/update/<version>/`；默认**引导**而非静默替换：Linux 打开目录并展示安装命令，Windows 启动安装包或提示解压 portable zip | L1 | 校验和与产物同源，只能防传输损坏，不能防仓库被攻破 |
 | **L3 签名后自更新** | Windows 由外部 helper 在进程退出后替换 `app/` 与 `runtime/`；Linux 需 root 或改用用户级安装；配合代码签名 | L2 + 代码签名 | 高；签名落地前不应实现 |
 
-### 3.1 L0.5 发布链路加固
+### 3.1 L0.5 发布链路加固（已实施）
 
-核查发现的四个现状漏洞：
+发布职责已经收敛到 `build.yml` 的单一 `release` job，两个 `Package` workflow 只负责构建并上传平台 artifact。
 
-| # | 位置 | 问题 | 后果 |
-|---|---|---|---|
-| V1 | `package-linux.yml` / `package-windows.yml` 的 release job | `gh release view \|\| gh release create \|\| gh release view` 后 `upload --clobber` | 同 tag 重跑会**静默覆盖**已发布产物，用户手上的包与线上 SHA256 不一致 |
-| V2 | 两个 `package-*.yml` 的 `concurrency` | `cancel-in-progress: false` | 同 tag 连推两次会**排队**而非取消，两次都发布，后到的胜出 |
-| V3 | `build.yml` 的 `on.push` | 只列 `branches: '**'`，**不含 tag** | tag 推送时不跑 `build` → 发布路径**不经过测试**；`package-*.yml` 自身也没有测试步骤 |
-| V4 | `gh release create` 默认行为 | `--latest` 默认为 true | `releases/latest` 按 **created_at** 取"最新"而非 semver 最高；重发或重建旧版本会把 latest 指回旧版，L1 客户端永远收不到新版 |
-
-四层校验：
-
-1. **构建期**（Gradle）：格式校验（已有）+ 显式 `-PcamlVersion`（R3）；不读 tag（R4 移到 CI）。
-2. **CI 发布期**（真正的闸门）：
-   - **幂等检查**：`gh release view <tag>` 成功即**失败**；不吞错、不加 `--clobber`；需要重发时用显式 `--force` 输入（默认 false）；
-   - **单调性检查**：取已发布 tag，`sort -V` 取最大值，要求新版本严格大于它（同时治 V1/V4）；
-   - **tag 指向校验**：`git rev-parse <tag>^{commit}` 必须等于 `GITHUB_SHA`，防 tag 被 `-f` 移动后仍发布；
-   - **tag 输入唯一**：tag 路径忽略 `workflow_dispatch` 的 `inputs.version`，版本只来自 `GITHUB_REF_NAME`；
-   - **`--latest=false`**：除当前最高版本外，一律不碰 latest 指针。
-3. **发布后自校验**：`smokeTestPackagedApp` 断言 app-image 内版本等于 `-PcamlVersion`；上传后回读 `SHA256SUMS-*.txt` 与本地产物比对。
-4. **平台侧**：GitHub Repository ruleset 对 `v*` tag 禁止删除与 force-update，把"不移动 tag"从约定变成强制。
-
-V3 的修法：把 `v*` 加入 `build.yml` 的 `on.push.tags`，让 `windows-packages` 的
-`needs: build` 在 tag 路径上真正生效；或在 `package-*.yml` 的 `package` job 里补一步 `./gradlew test`。
-`package.md` 声称"Windows 打包要求 Windows 用例先通过"，目前在 tag 路径上并不成立。
-
-`workflow_dispatch` 的输入同时收紧：`required: true`、删除 `default: 1.0.0`、删除 `resolve package identity` 里
-`if [ -z "$version" ]; then version="1.0.0"; fi` 的兜底（空值直接 `::error::` 退出）。
-这就是"提示框/文本框"的最终落点：**只在 CI 提供输入框，构建期不做任何交互**。
+1. **测试门禁**：`v*` tag 触发 `Build`，Linux/Windows 全量测试通过后才进入两个 package job；
+   `Build` 的 tag 运行不使用 `cancel-in-progress`，避免发布被后续运行取消。
+2. **手动输入**：两个 `Package` workflow 的 `workflow_dispatch.version` 必填且无默认值；
+   `resolve package identity` 不再把空值兜底为 `1.0.0`。tag 路径始终从 `GITHUB_REF_NAME` 取版本。
+3. **幂等发布**：release 已存在时默认失败；只有从 tag 手动运行 `Build` 并显式设置
+   `force_release=true` 才允许上传并覆盖资产。普通上传不传 `--clobber`。
+4. **版本单调性**：release job 读取全部 `v*` tag，用 `sort -V` 求已存在最高版本，
+   要求当前版本严格大于它；符合条件后才允许发布。
+5. **tag 指向校验**：`git rev-parse refs/tags/<tag>^{commit}` 必须等于本次运行的 `GITHUB_SHA`。
+6. **`latest` 控制**：创建 release 时显式 `--latest=false`；资产上传和校验和回读成功后才执行
+   `gh release edit <tag> --latest`。单调性检查保证当前版本就是最高版本。
+7. **发布后自校验**：`smokeTestPackagedApp` 继续断言 app-image 内版本；release job 上传后重新下载
+   `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`，与本地产物逐字节比较。
+8. **平台侧**：仍需在 GitHub Repository ruleset 中对 `v*` tag 禁止删除与 force-update；
+   这是仓库设置，不能由工作流代码替代。
 
 ## 4. 约束与设计要点
 
@@ -301,8 +302,10 @@ cache                  （L1）~/.caml/cache/update.json
 - **L0**：`VersionInfo` 的取值优先级与回退（正常值、`v1.2.3` 前缀、空白、缺键、无文件、`-D` 覆盖、
   非法值回退）；`User-Agent` 拼接；9 处 `User-Agent` 与四处出口同源（`:CAMLFront:run` 下显示 `dev`）。
 - **L0**：ArchUnit 第 6 条 leaf 规则；`smokeTestPackagedApp` 的版本一致性断言。
-- **L0.5**：`workflow_dispatch` 空版本号必须失败；tag 路径忽略 dispatch 输入；重复 tag 发布必须失败；
-  非最高版本不得改写 latest 指针；tag 指向与 `GITHUB_SHA` 不一致必须失败。
+- **L0.5**：`build.yml` 与两个 Package workflow 已通过 `actionlint`；版本单调比较用临时 Git 仓库验证了
+  `1.10.0 > 1.9.0`、旧版本拒绝和新版本接受。实际 GitHub Release 验收需在 tag 运行中确认：
+  空手动版本失败、tag 忽略 dispatch 输入、重复 release 默认失败、非最高版本被拒绝、
+  tag 指向不一致失败，以及上传后校验和回读一致。
 - **L1**：版本解析与比较（`v1.0.0` / `1.0.0` / `1.0.0-1` / `dev` / 非数字段；`1.10.0 > 1.9.0`）。
 - **L1**：asset 选择（Linux deb 安装版、Linux rpm、Windows EXE、Windows portable、无法识别的形态）。
 - **L1**：网络异常（本地 `HttpServer` 模拟 200 / 404 无 release / 403 限流 / 超时 / 坏 JSON），

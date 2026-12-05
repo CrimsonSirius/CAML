@@ -211,8 +211,8 @@ CAML/
 
 完整功能缺口、状态和有意取舍统一维护在 [roadmap.md](roadmap.md)，本文不再复制清单。
 
-启动器版本号 L0 已实施（`CAMLVersion` leaf 模块）；发布链路加固与更新检查仍待做，
-见 [version.md](version.md)。
+启动器版本号 L0 与发布链路加固 L0.5 已实施（`CAMLVersion` leaf 模块、tag 测试门禁、
+单一幂等 release）；更新检查与下载校验仍待做，见 [version.md](version.md)。
 
 ## 8. 构建与运行
 

@@ -268,7 +268,7 @@ build/packages/SHA256SUMS.txt
 
 ### 12.1 `Build`
 
-- 触发：所有分支 push、PR、手动；
+- 触发：所有分支 push、PR、手动、`v*` tag；
 - `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 137 个测试类、605 个用例）；
 - Linux 单元执行 `xvfb-run ./gradlew test :CAMLFront:distZip`
   （`distZip` 必须一起跑，否则上传 debug distribution 的步骤永远拿不到文件）；
@@ -276,32 +276,48 @@ build/packages/SHA256SUMS.txt
 - 注入 `CURSEFORGE_API_KEY`、`CAML_MICROSOFT_CLIENT_ID` secret；
 - 打包 job 只在 PR、`main`/`crimson`/`namelessgod2008` 分支和 tag 上运行：普通功能分支
   push 只跑测试，避免每次 push 都占用 Linux 45 分钟 + Windows 60 分钟的 runner；
-- `windows-packages` 依赖统一的 `build` 矩阵；任一平台测试失败都不会产出安装包。
+- `linux-packages` / `windows-packages` 依赖统一的 `build` 矩阵；任一平台测试失败都不会产出安装包；
+- tag 路径在两个平台打包完成后进入单一 `release` job，发布前再做幂等、单调性和 tag 指向校验。
 
 ### 12.2 `Package Linux`
 
-- 可被 Build 调用、手动、tag 触发；
+- 可被 Build 调用、手动；不再由 tag 直接触发；
 - Ubuntu 22.04，Zulu 25；
 - 安装 `rpm`（`dpkg-deb` 由 runner 自带）；
-- 版本来源：tag 去掉 `v`、手动输入、PR 号或 run number；手动输入经环境变量传入并以
-  `^[0-9]+(\.[0-9]+)*$` 预先校验，带后缀的 tag（`v1.0.0-beta`）在解析阶段即失败；
+- 版本来源：Build 在 tag 上调用时取 tag 去掉 `v`；手动触发时输入必填且无默认值；PR/分支构建取 PR 号或 run number；
+- 版本经环境变量传入并以 `^[0-9]+(\.[0-9]+)*$` 预先校验，带后缀的 tag（`v1.0.0-beta`）在解析阶段即失败；
 - 打包并检查 deb/rpm；
 - 调用根工程的 `smokeTestPackagedApp` 执行发布冒烟测试；
-- tag 时上传 GitHub Release。
+- 上传 `caml-linux-packages` artifact，不直接创建或上传 GitHub Release。
 
 ### 12.3 `Package Windows`
 
+- 可被 Build 调用、手动；不再由 tag 直接触发；
 - Windows runner，Zulu 25；
 - 自动安装/定位 WiX 3.14，并校验 `light.exe` 存在；
 - 打包 EXE 和 portable ZIP；
 - 检查 EXE/ZIP；
 - 调用根工程的 `smokeTestPackagedApp` 执行发布冒烟测试；
-- tag 时上传 GitHub Release。
+- 上传 `caml-windows-packages` artifact，不直接创建或上传 GitHub Release。
 
-两个 `release` job 都不 checkout，因此显式设置 `GH_REPO: ${{ github.repository }}`，
-否则 `gh release` 会以 “no git remotes found” 失败。
+手动触发 Package workflow 只产出 artifact，不发布 Release。需要发布时从 tag 手动运行 `Build`。
 
-### 12.4 发布冒烟测试
+### 12.4 发布编排
+
+`Build` 的 `release` job 只在 `v*` tag 上运行，并等待 Linux/Windows package job 都成功：
+
+1. checkout 完整 tag 历史；
+2. 下载两个平台 artifact，把 `SHA256SUMS.txt` 分别改名为 `SHA256SUMS-linux.txt` 和
+   `SHA256SUMS-windows.txt`；
+3. 校验 tag 指向的 commit 等于 `GITHUB_SHA`；
+4. 用全部 `v*` tag 的 `sort -V` 最大值检查版本单调性，当前版本必须严格更大；
+5. 已存在同名 release 时默认失败；仅 `force_release=true` 允许继续覆盖资产；
+6. 创建 release 时显式 `--latest=false`，上传资产后回读两个校验和文件并 `cmp`，
+   全部成功后才执行 `gh release edit --latest`。
+
+`force_release` 是 `Build` 的 `workflow_dispatch` 布尔输入，默认 `false`，只在从 tag 手动运行时生效。
+
+### 12.5 发布冒烟测试
 
 `./gradlew smokeTestPackagedApp` 读取 app-image 自己的 `*.cfg`，把其中的 `--module-path`
 展开为实际路径后启动 `BackendSmoke`，因此校验用的 JVM 参数与安装包完全一致，
@@ -321,7 +337,7 @@ build/packages/SHA256SUMS.txt
 等于 `-PcamlVersion`；不一致时任务失败，避免发出"应用自称 `dev`"的包。因此该任务必须与
 打包使用同一个 `-PcamlVersion`，两个 workflow 都已显式传入。
 
-### 12.5 真实客户端冒烟（手动）
+### 12.6 真实客户端冒烟（手动）
 
 `:CAMLBackend:realClientSmoke` 会下载真实客户端资源、启动真实客户端，并读取日志判定加载器与
 主菜单是否就绪；日志写入 `build/real-client-smoke/logs/`。
@@ -353,7 +369,7 @@ xvfb-run -a -s "-screen 0 1280x720x24 +extension GLX +render -noreset" \
 Windows 设好相同环境变量（`$env:CAML_REAL_CLIENT_SMOKE='true'` 等）后直接运行
 `.\gradlew.bat :CAMLBackend:realClientSmoke`，不需要 xvfb。
 
-### 12.6 失败诊断
+### 12.7 失败诊断
 
 `build` 的 Linux/Windows 矩阵单元在失败时会把 JUnit XML 里的失败用例名和首行断言消息写进 Run Summary，
 两个打包 job 则在打包前把 `JAVA_HOME`、JDK 的 `IMPLEMENTOR`/`JAVA_VERSION` 以及
@@ -364,12 +380,14 @@ Windows 设好相同环境变量（`$env:CAML_REAL_CLIENT_SMOKE='true'` 等）�
 PowerShell 步骤的脚本正文保持 ASCII：GitHub 把 `run` 保存为无 BOM 的 UTF-8，
 非 ASCII 字符在 PowerShell 5.1 下会被按 ANSI 解码而破坏引号配对。
 
-### 12.7 并发与超时
+### 12.8 并发与超时
 
-- `Build` 用 `cancel-in-progress: true`，同一分支连续推送取消旧运行；
+- `Build` 对分支/PR 使用 `cancel-in-progress: true`；tag 运行改为 `false`，避免取消正在进行的发布；
 - 两个 `Package` workflow 用固定前缀 `caml-linux-packages-<ref>` /
   `caml-windows-packages-<ref>` 且 `cancel-in-progress: false`：
   被 `workflow_call` 调用时 `github.workflow` 是调用方名字，用它会让两个平台互相排队；
+- `release` job 使用 `caml-release-<ref>` 且 `cancel-in-progress: false`，重复运行会排队，
+  后到的运行由 release 已存在检查拒绝；
 - 超时：每个 `build` 矩阵单元 30 分钟、Linux 打包 45 分钟、Windows 打包 60 分钟、发布 15 分钟。
 
 ## 13. 本地命令
