@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "인스턴스 폴더 열기",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Java 폴더 열기",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "계정 삭제",
   "operation.saveArchiveExtractionLimits": "압축 해제 제한 저장",
   "operation.saveAutoGameLanguage": "게임 언어 자동 설정 저장",

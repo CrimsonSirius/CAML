@@ -484,6 +484,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("settings.launcher.update.title", "更新");
         t.put("settings.launcher.update.check", "檢查更新");
         t.put("settings.launcher.update.website", "跳轉到官網");
+        t.put("operation.openProjectWebsite", "開啟專案官網");
 
         // 實例選擇
         t.put("instances.picker.scanning", "正在掃描遊戲實例...");

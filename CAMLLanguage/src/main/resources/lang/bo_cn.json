@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "དཔེ་གཞིའི་ཡིག་སྣོད་ཁ་ཕྱེ་བ",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Java ཡིག་སྣོད་ཁ་ཕྱེ་བ",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "རྩིས་ཐོ་བསུབ་པ",
   "operation.saveArchiveExtractionLimits": "ཕྱིར་བཏོན་གྱི་ཚད་བཀག་ཉར་ཚགས",
   "operation.saveAutoGameLanguage": "རྩེད་མོའི་སྐད་ཡིག་རང་བཞིན་སྒྲིག་བཀོད་ཉར་ཚགས",

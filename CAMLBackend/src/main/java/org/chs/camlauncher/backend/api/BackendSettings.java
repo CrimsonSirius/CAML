@@ -27,6 +27,7 @@ import java.util.Optional;
  */
 public final class BackendSettings {
     private static final Logger LOGGER = LogManager.getLogger(BackendSettings.class);
+    private static final String PROJECT_WEBSITE = "https://github.com/CrimsonSirius/CAML";
 
     private final ThemeService themeService;
     private final SettingsService settingsService;
@@ -123,6 +124,10 @@ public final class BackendSettings {
 
     public List<ProjectDependency> projectDependencies() {
         return projectDependencies;
+    }
+
+    public void openProjectWebsite() throws IOException {
+        UrlOpener.open(PROJECT_WEBSITE);
     }
 
     public Optional<Path> savedGameDirectory() throws IOException {

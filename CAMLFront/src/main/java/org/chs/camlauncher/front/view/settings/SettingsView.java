@@ -93,7 +93,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                 initialLanguageMode, initialLanguage,
                 initialFallbackMode, initialFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged);
-        launcherUpdateSettings = new LauncherUpdateSettingsView();
+        launcherUpdateSettings = new LauncherUpdateSettingsView(controller::openProjectWebsite);
         aboutSettings = new AboutSettingsView(
                 controller.backendStatus(), controller.systemInfo(), controller.deviceInfo(),
                 controller.projectDependencies(),

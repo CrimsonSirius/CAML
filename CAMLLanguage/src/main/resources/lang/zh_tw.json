@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "開啟實例資料夾",
   "operation.openInstanceLogsFolder": "開啟實例日誌資料夾",
   "operation.openJavaFolder": "開啟 Java 資料夾",
+  "operation.openProjectWebsite": "開啟專案官網",
   "operation.removeAccount": "移除帳號",
   "operation.saveArchiveExtractionLimits": "儲存解壓限制",
   "operation.saveAutoGameLanguage": "儲存自動遊戲語言設定",

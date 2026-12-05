@@ -7,12 +7,15 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlButton;
 
+import java.util.Objects;
+
 /**
  * 设置页中的“启动器”：更新检查与官网入口。
  */
 public final class LauncherUpdateSettingsView extends VBox {
 
-    public LauncherUpdateSettingsView() {
+    public LauncherUpdateSettingsView(Runnable openWebsiteAction) {
+        Objects.requireNonNull(openWebsiteAction, "openWebsiteAction");
         Label heading = new Label(UiText.tr("settings.launcher.update.title"));
         heading.getStyleClass().add("app-settings-group-title");
 
@@ -20,6 +23,7 @@ public final class LauncherUpdateSettingsView extends VBox {
                 UiText.tr("settings.launcher.update.check"));
         CamlButton openWebsite = CamlButton.outlined(
                 UiText.tr("settings.launcher.update.website"));
+        openWebsite.setOnAction(event -> openWebsiteAction.run());
         HBox actions = new HBox(checkForUpdates, openWebsite);
         actions.getStyleClass().add("app-settings-row");
         actions.setAlignment(Pos.CENTER_LEFT);

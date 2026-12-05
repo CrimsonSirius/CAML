@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "Directorium instantiae aperire",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Scrinium Java aperire",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "Rationem tollere",
   "operation.saveArchiveExtractionLimits": "Fines extractionis servare",
   "operation.saveAutoGameLanguage": "Linguam ludi automaticam servare",

@@ -128,6 +128,7 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("settings.launcher.update.title", "Updates");
         translations.putIfAbsent("settings.launcher.update.check", "Check for updates");
         translations.putIfAbsent("settings.launcher.update.website", "Open website");
+        translations.putIfAbsent("operation.openProjectWebsite", "Open project website");
         translations.putIfAbsent("instances.manage.setCurrent", "Set as current instance");
         translations.putIfAbsent("instances.manage.saves.title", "Manage saves");
         translations.putIfAbsent("instances.manage.saves.scanning", "Reading saves...");

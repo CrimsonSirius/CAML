@@ -17,11 +17,13 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.stream.Collectors;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.addStylesheet;
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LauncherUpdateSettingsViewTest {
 
@@ -43,9 +45,11 @@ class LauncherUpdateSettingsViewTest {
     }
 
     @Test
-    void rendersUpdateGroupAndPlaceholderButtons() throws Exception {
+    void rendersUpdateGroupAndButtons() throws Exception {
+        AtomicBoolean opened = new AtomicBoolean();
         Rendered rendered = onFxThread(() -> {
-            LauncherUpdateSettingsView view = new LauncherUpdateSettingsView();
+            LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
+                    () -> opened.set(true));
             VBox root = new VBox(view);
             root.setPrefSize(900, 700);
             Scene scene = new Scene(root, 900, 700);
@@ -65,12 +69,20 @@ class LauncherUpdateSettingsViewTest {
                     .map(Button.class::cast)
                     .map(Button::getText)
                     .collect(Collectors.toSet());
+            view.lookupAll(".caml-button").stream()
+                    .filter(Button.class::isInstance)
+                    .map(Button.class::cast)
+                    .filter(button -> "跳转到官网".equals(button.getText()))
+                    .findFirst()
+                    .orElseThrow()
+                    .fire();
             return new Rendered(updateTitles, buttonTexts);
         });
 
         assertEquals("启动器", UiText.tr("settings.section.launcher"));
         assertEquals(1, rendered.updateTitles(), "启动器页应包含“更新”分组");
         assertEquals(Set.of("检查更新", "跳转到官网"), rendered.buttonTexts());
+        assertTrue(opened.get(), "官网按钮应触发打开动作");
     }
 
     private record Rendered(long updateTitles, Set<String> buttonTexts) {
