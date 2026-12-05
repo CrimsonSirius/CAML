@@ -299,8 +299,9 @@ L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `
 运行期按 `-Dcaml.version` → 内置资源 → `dev` 取值，并在 `latest.log` 记录一次来源；
 关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
 
-L0.5（发布链路加固）与 L1–L3（检查提示、下载校验、签名后自更新）仍是方案，
-详见 [version.md](version.md)。
+L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出包后由单一 release job 做幂等、
+版本单调性、tag 指向、latest 和校验和回读检查。L1–L3（检查提示、下载校验、签名后自更新）
+仍是方案，详见 [version.md](version.md)。
 
 ## 12. 相关文档
 
@@ -309,7 +310,7 @@ L0.5（发布链路加固）与 L1–L3（检查提示、下载校验、签名�
 - [auth.md](auth.md)
 - [runtime.md](runtime.md)
 - [ui.md](ui.md)
-- [version.md](version.md)（启动器版本号与更新；L0 已实施，L0.5 与 L1–L3 规划中）
+- [version.md](version.md)（启动器版本号与更新；L0/L0.5 已实施，L1–L3 规划中）
 - [roadmap.md](roadmap.md)（未实现功能清单）
 - [Implement.md](Implement.md)
 - [package.md](package.md)

@@ -4,8 +4,16 @@ on:
   push:
     branches:
       - '**'
+    tags:
+      - 'v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      force_release:
+        description: Overwrite assets for an existing release
+        required: false
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -13,7 +21,8 @@ permissions:
 # 同一分支连续推送时取消旧运行，避免多个打包任务并行抢占 runner。
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # tag 发布不能被后来的运行取消；分支和 PR 仍保持快速迭代。
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
   build:
@@ -155,10 +164,11 @@ jobs:
       || github.ref == 'refs/heads/main'
       || github.ref == 'refs/heads/crimson'
       || github.ref == 'refs/heads/namelessgod2008'
-    permissions:
-      # tag 发布需要写权限；普通分支运行由上面的 if 拦住，不会因放宽而多做写入。
-      contents: write
+      || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/package-linux.yml
+    with:
+      # 非 tag 的 Build 手动运行只产出测试构建；tag 路径会忽略该值并使用 tag 版本。
+      version: '1.0.0'
     secrets: inherit
 
   windows-packages:
@@ -169,7 +179,136 @@ jobs:
       || github.ref == 'refs/heads/main'
       || github.ref == 'refs/heads/crimson'
       || github.ref == 'refs/heads/namelessgod2008'
+      || startsWith(github.ref, 'refs/tags/v')
+    uses: ./.github/workflows/package-windows.yml
+    with:
+      # 非 tag 的 Build 手动运行只产出测试构建；tag 路径会忽略该值并使用 tag 版本。
+      version: '1.0.0'
+    secrets: inherit
+
+  release:
+    # 只有在两个平台都已通过测试并成功产出安装包后才进入发布。
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs:
+      - linux-packages
+      - windows-packages
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
     permissions:
       contents: write
-    uses: ./.github/workflows/package-windows.yml
-    secrets: inherit
+    concurrency:
+      group: caml-release-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Checkout tag history
+        uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          name: caml-linux-packages
+          path: release-assets/linux
+      - name: Download Windows packages
+        uses: actions/download-artifact@v4
+        with:
+          name: caml-windows-packages
+          path: release-assets/windows
+      - name: Prepare release assets
+        run: |
+          set -euo pipefail
+          mv release-assets/linux/SHA256SUMS.txt release-assets/linux/SHA256SUMS-linux.txt
+          mv release-assets/windows/SHA256SUMS.txt release-assets/windows/SHA256SUMS-windows.txt
+          find release-assets -maxdepth 2 -type f -print | sort
+      - name: Validate release
+        id: validate
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          FORCE_RELEASE: ${{ github.event.inputs.force_release }}
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+
+          tag="$GITHUB_REF_NAME"
+          version="${tag#v}"
+          force="${FORCE_RELEASE:-false}"
+
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::tag 版本号必须是数字和点组成（例如 v1.0.0），当前：$tag"
+            exit 1
+          fi
+
+          tag_commit=$(git rev-parse "refs/tags/${tag}^{commit}")
+          if [ "$tag_commit" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $tag 指向 $tag_commit，与本次运行的 GITHUB_SHA $GITHUB_SHA 不一致"
+            exit 1
+          fi
+
+          previous=$(git tag --list 'v*' \
+            | sed 's/^v//' \
+            | grep -E '^[0-9]+(\.[0-9]+)*$' \
+            | grep -vx "$version" \
+            | sort -V \
+            | tail -n 1 || true)
+          if [ -n "$previous" ]; then
+            newest=$(printf '%s\n%s\n' "$previous" "$version" | sort -V | tail -n 1)
+            if [ "$newest" != "$version" ]; then
+              echo "::error::版本 $version 必须严格大于已存在的最高版本 $previous"
+              exit 1
+            fi
+          fi
+
+          if gh release view "$tag" --json tagName >/dev/null 2>&1; then
+            if [ "$force" != "true" ]; then
+              echo "::error::release $tag 已存在；如需覆盖其资产，请从 tag 手动运行 Build 并设置 force_release=true"
+              exit 1
+            fi
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+          echo "force=$force" >> "$GITHUB_OUTPUT"
+      - name: Create release
+        if: steps.validate.outputs.exists == 'false'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "CAML $GITHUB_REF_NAME" \
+            --latest=false
+      - name: Upload release assets
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          args=()
+          if [ "${{ steps.validate.outputs.force }}" = "true" ]; then
+            args+=(--clobber)
+          fi
+          gh release upload "$GITHUB_REF_NAME" \
+            release-assets/linux/* \
+            release-assets/windows/* \
+            "${args[@]}"
+      - name: Verify uploaded checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-verify
+          gh release download "$GITHUB_REF_NAME" \
+            --dir release-verify \
+            --pattern 'SHA256SUMS-*.txt' \
+            --clobber
+          cmp release-assets/linux/SHA256SUMS-linux.txt release-verify/SHA256SUMS-linux.txt
+          cmp release-assets/windows/SHA256SUMS-windows.txt release-verify/SHA256SUMS-windows.txt
+      - name: Mark release as latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+        run: gh release edit "$GITHUB_REF_NAME" --latest

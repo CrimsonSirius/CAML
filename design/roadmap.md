@@ -66,13 +66,13 @@
 ## 6. 启动器版本与更新
 
 方案分五级：L0 版本号 → L0.5 发布链路加固 → L1 检查提示 → L2 下载校验 → L3 签名后自更新。
-**L0 已实施**，其余仍待做，细则见 [version.md](version.md)。
+**L0 与 L0.5 已实施**，L1–L3 仍待做，细则见 [version.md](version.md)。
 
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 启动器版本号注入 | 已完成 | `CAMLVersion` 模块 + `caml-version.properties`；关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 同源，启动时记录来源 |
 | 打包版本号默认值 | 已完成 | 默认 `dev`，未传 `-PcamlVersion` 时打包失败；`smokeTestPackagedApp` 断言包内版本 |
-| 发布链路加固（L0.5） | 未开始 | 仍是 `upload --clobber`、`cancel-in-progress: false`、无 `--latest=false`、tag 路径不跑测试 |
+| 发布链路加固（L0.5） | 已完成 | tag 先跑全量测试；单一 release job；手动版本必填；重复 release 默认失败；版本单调性、tag 指向、latest 控制、校验和回读 |
 | 更新检查与提示 | 未开始 | 不查询 releases，无更新徽标与 `updateCheckMode` |
 | 更新包下载与 SHA-256 校验 | 未开始 | 校验和已随 release 发布，客户端不读取 |
 | 自更新 | 不做 | 排在代码签名之后，签名落地前不实现 |
