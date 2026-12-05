@@ -124,6 +124,10 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("settings.game.location.addFailed",
                 "Failed to add game folder: %s");
         translations.putIfAbsent("settings.game.location.defaultName", "Default folder");
+        translations.putIfAbsent("settings.section.launcher", "Launcher");
+        translations.putIfAbsent("settings.launcher.update.title", "Updates");
+        translations.putIfAbsent("settings.launcher.update.check", "Check for updates");
+        translations.putIfAbsent("settings.launcher.update.website", "Open website");
         translations.putIfAbsent("instances.manage.setCurrent", "Set as current instance");
         translations.putIfAbsent("instances.manage.saves.title", "Manage saves");
         translations.putIfAbsent("instances.manage.saves.scanning", "Reading saves...");
