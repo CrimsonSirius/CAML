@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "Instanzordner öffnen",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Java-Ordner öffnen",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "Konto entfernen",
   "operation.saveArchiveExtractionLimits": "Grenzen beim Entpacken speichern",
   "operation.saveAutoGameLanguage": "Automatische Spielsprache speichern",

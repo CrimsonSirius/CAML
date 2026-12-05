@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "インスタンスフォルダーを開く",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Java のフォルダーを開く",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "アカウントを削除",
   "operation.saveArchiveExtractionLimits": "展開制限を保存",
   "operation.saveAutoGameLanguage": "ゲーム言語の自動設定を保存",

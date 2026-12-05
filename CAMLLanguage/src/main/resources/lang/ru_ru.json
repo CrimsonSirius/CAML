@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "Открыть папку сборки",
   "operation.openInstanceLogsFolder": "Open instance logs folder",
   "operation.openJavaFolder": "Открыть папку Java",
+  "operation.openProjectWebsite": "Open project website",
   "operation.removeAccount": "Удалить учётную запись",
   "operation.saveArchiveExtractionLimits": "Сохранить ограничения распаковки",
   "operation.saveAutoGameLanguage": "Сохранение настройки языка игры",

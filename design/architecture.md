@@ -59,7 +59,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `modpack` | Modrinth `.mrpack` 与 CurseForge `manifest.json` 整合包安装（staging + 原子发布） |
 | `runtime` | 游戏 Java 检测、要求匹配、托管仓库和 Foojay 下载 |
 | `settings` | `settings.properties` 持久化 |
-| `system` | 系统/设备/内存/依赖信息和目录打开 |
+| `system` | 系统/设备/内存/依赖信息、目录与链接打开 |
 | `theme` | 外部 CSS 主题扫描、默认主题复制和选择持久化 |
 
 ## 4. 后端生命周期

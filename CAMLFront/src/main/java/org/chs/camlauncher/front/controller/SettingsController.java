@@ -147,6 +147,13 @@ public final class SettingsController {
         }, onError);
     }
 
+    public AsyncTaskHandle<Void> openProjectWebsite() {
+        return context.runJava(UiText.tr("operation.openProjectWebsite"), () -> {
+            context.settings().openProjectWebsite();
+            return null;
+        }, null, null);
+    }
+
     public void saveJavaSelectionAsync(JavaSelectionMode mode, Path selectedJavaPath) {
         save(UiText.tr("operation.saveJavaSelection"),
                 () -> context.java().setJavaSelection(mode, selectedJavaPath));

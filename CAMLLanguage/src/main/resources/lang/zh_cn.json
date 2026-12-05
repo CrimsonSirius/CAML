@@ -525,6 +525,7 @@
   "operation.openInstanceFolder": "打开实例文件夹",
   "operation.openInstanceLogsFolder": "打开实例日志文件夹",
   "operation.openJavaFolder": "打开 Java 文件夹",
+  "operation.openProjectWebsite": "打开项目官网",
   "operation.removeAccount": "移除账号",
   "operation.saveArchiveExtractionLimits": "保存解压限制",
   "operation.saveAutoGameLanguage": "保存自动游戏语言设置",

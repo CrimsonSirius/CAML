@@ -17,7 +17,7 @@
 基线：`ecb44d1`。在设置页新增“启动器”子页，位于“外观”之后、“关于”之前：
 
 - 新增 `LauncherUpdateSettingsView`，包含“更新”分组和“检查更新 / 跳转到官网”两个按钮。
-- 两个按钮当前不绑定动作，保留为 L1 更新检查与官网入口的界面占位。
+- “检查更新”暂不绑定动作；“跳转到官网”通过后端 URL 打开器跳转到项目 GitHub 页面。
 - 导航新增 `SettingsView.Section.LAUNCHER`，侧栏顺序为游戏、Java、下载、账号、外观、启动器、关于。
 - 新增语言键 `settings.section.launcher` 与 `settings.launcher.update.*`；简体/繁体提供本地化，
   其他语言由生成器默认补齐英文。
