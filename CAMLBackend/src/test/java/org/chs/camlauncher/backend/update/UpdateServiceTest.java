@@ -108,8 +108,32 @@ class UpdateServiceTest {
                 UpdateService.compare("1.9.0", "1.10.0"));
         assertEquals(UpdateCheckResult.Status.UP_TO_DATE,
                 UpdateService.compare("1.10.0", "v1.10.0"));
+        assertEquals(UpdateCheckResult.Status.UP_TO_DATE,
+                UpdateService.compare("1.10", "1.10.0"), "少写一段按 0 补齐");
         assertEquals(UpdateCheckResult.Status.UPDATE_AVAILABLE,
                 UpdateService.compare("dev", "1.0.0"));
+        assertThrows(IllegalArgumentException.class,
+                () -> UpdateService.compare("1.0.0", "dev"), "最新版本不可比较属于上游数据异常");
+    }
+
+    @Test
+    void skipsCheckWhenVersionComesFromDiagnosticOverride() throws Exception {
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server(200, new AtomicReference<>(releaseJson("v1.1.0")), requests);
+        try {
+            Path cache = tempDirectory.resolve("cache/update.json");
+            UpdateCheckResult result = new UpdateService(
+                    uri(server), cache, new JsonService(), HttpClient.newHttpClient(),
+                    Clock.fixed(NOW, ZoneOffset.UTC), "9.9.9", true).checkForUpdate();
+
+            assertEquals(UpdateCheckResult.Status.SKIPPED, result.status());
+            assertEquals("9.9.9", result.currentVersion());
+            assertEquals("9.9.9", result.latestVersion());
+            assertEquals(0, requests.get(), "诊断覆盖时不应发起网络请求");
+            assertFalse(Files.exists(cache), "跳过时不应写缓存");
+        } finally {
+            server.stop(0);
+        }
     }
 
     private static UpdateService service(HttpServer server, Path cache, Instant now,

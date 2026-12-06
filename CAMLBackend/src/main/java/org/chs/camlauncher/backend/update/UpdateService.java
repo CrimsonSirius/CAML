@@ -7,10 +7,10 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.json.JsonService;
+import org.chs.camlauncher.version.Version;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
-import java.math.BigInteger;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -24,10 +24,12 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.regex.Pattern;
 
 /**
  * 查询 GitHub 最新 release，并缓存成功结果 24 小时。
+ *
+ * <p>版本解析与数值比较由 {@link Version} 负责，本类只保留“检查策略”：
+ * 何时跳过、何时缓存、失败如何降级。</p>
  */
 public final class UpdateService {
     public static final URI DEFAULT_LATEST_RELEASE_URI =
@@ -35,7 +37,6 @@ public final class UpdateService {
     private static final Logger LOGGER = LogManager.getLogger(UpdateService.class);
     private static final Duration CACHE_TTL = Duration.ofHours(24);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
-    private static final Pattern VERSION_PATTERN = Pattern.compile("[0-9]+(\\.[0-9]+)*");
 
     private final URI latestReleaseUri;
     private final Path cacheFile;
@@ -43,24 +44,44 @@ public final class UpdateService {
     private final HttpClient httpClient;
     private final Clock clock;
     private final String currentVersion;
+    private final boolean diagnosticOverride;
 
     public UpdateService(Path cacheFile, JsonService jsonService) {
-        this(DEFAULT_LATEST_RELEASE_URI, cacheFile, jsonService,
-                HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build(),
-                Clock.systemUTC(), VersionInfo.version());
+        this(DEFAULT_LATEST_RELEASE_URI, cacheFile, jsonService, defaultHttpClient(),
+                Clock.systemUTC(), VersionInfo.version(),
+                VersionInfo.source() == VersionInfo.Source.SYSTEM_PROPERTY);
     }
 
     UpdateService(URI latestReleaseUri, Path cacheFile, JsonService jsonService,
                   HttpClient httpClient, Clock clock, String currentVersion) {
+        this(latestReleaseUri, cacheFile, jsonService, httpClient, clock, currentVersion, false);
+    }
+
+    UpdateService(URI latestReleaseUri, Path cacheFile, JsonService jsonService,
+                  HttpClient httpClient, Clock clock, String currentVersion,
+                  boolean diagnosticOverride) {
         this.latestReleaseUri = Objects.requireNonNull(latestReleaseUri, "latestReleaseUri");
         this.cacheFile = Objects.requireNonNull(cacheFile, "cacheFile");
         this.jsonService = Objects.requireNonNull(jsonService, "jsonService");
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.currentVersion = Objects.requireNonNull(currentVersion, "currentVersion");
+        this.diagnosticOverride = diagnosticOverride;
     }
 
+    /**
+     * 检查是否有新版本。
+     *
+     * <p>版本来自 {@code -Dcaml.version} 时直接返回 {@link UpdateCheckResult.Status#SKIPPED}：
+     * 诊断用的假版本号与远端发布号不可比，若照常比较会把真实更新吞掉（{@code 9.9.9}）
+     * 或反复提示（{@code 0.0.1}）。</p>
+     */
     public UpdateCheckResult checkForUpdate() throws IOException, InterruptedException {
+        if (diagnosticOverride) {
+            LOGGER.debug("-Dcaml.version 覆盖生效，跳过更新检查");
+            return new UpdateCheckResult(
+                    UpdateCheckResult.Status.SKIPPED, currentVersion, currentVersion);
+        }
         Optional<String> cachedVersion = readCachedVersion();
         String latestVersion = cachedVersion.isPresent()
                 ? cachedVersion.get()
@@ -97,7 +118,7 @@ public final class UpdateService {
             String tag = release.has("tag_name") && !release.get("tag_name").isJsonNull()
                     ? release.get("tag_name").getAsString().trim()
                     : "";
-            String normalized = normalizeVersion(tag);
+            String normalized = Version.parse(tag).map(Version::toString).orElse(null);
             if (normalized == null) {
                 throw new BackendException(BackendError.of(
                         "network.responseInvalid", latestReleaseUri));
@@ -117,12 +138,16 @@ public final class UpdateService {
         }
         try {
             CacheEntry entry = jsonService.read(cacheFile, CacheEntry.class);
-            if (entry == null || normalizeVersion(entry.latestVersion()) == null) {
+            if (entry == null) {
+                return Optional.empty();
+            }
+            Optional<Version> cached = Version.parse(entry.latestVersion());
+            if (cached.isEmpty()) {
                 return Optional.empty();
             }
             Instant checkedAt = Instant.ofEpochSecond(entry.checkedAtEpochSecond());
             if (checkedAt.plus(CACHE_TTL).isAfter(clock.instant())) {
-                return Optional.of(normalizeVersion(entry.latestVersion()));
+                return cached.map(Version::toString);
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.debug("无法读取更新检查缓存: {}", cacheFile, e);
@@ -149,44 +174,24 @@ public final class UpdateService {
         }
     }
 
+    /**
+     * 比较当前版本与远端最新版本。
+     *
+     * <p>最新版本必须可解析，否则说明上游数据异常；当前版本不可比较（{@code dev}、
+     * 构建期未注入）时按“有新版”处理，因为这种包一定早于任何正式发布。</p>
+     */
     static UpdateCheckResult.Status compare(String currentVersion, String latestVersion) {
-        String latest = normalizeVersion(latestVersion);
-        if (latest == null) {
-            throw new IllegalArgumentException("latestVersion must be numeric");
-        }
-        String current = normalizeVersion(currentVersion);
-        if (current == null) {
-            return UpdateCheckResult.Status.UPDATE_AVAILABLE;
-        }
-        return compareNumeric(current, latest) < 0
-                ? UpdateCheckResult.Status.UPDATE_AVAILABLE
-                : UpdateCheckResult.Status.UP_TO_DATE;
+        Version latest = Version.parse(latestVersion)
+                .orElseThrow(() -> new IllegalArgumentException("latestVersion must be numeric"));
+        return Version.parse(currentVersion)
+                .map(current -> current.compareTo(latest) < 0
+                        ? UpdateCheckResult.Status.UPDATE_AVAILABLE
+                        : UpdateCheckResult.Status.UP_TO_DATE)
+                .orElse(UpdateCheckResult.Status.UPDATE_AVAILABLE);
     }
 
-    private static String normalizeVersion(String raw) {
-        if (raw == null) {
-            return null;
-        }
-        String value = raw.trim();
-        if (value.startsWith("v") || value.startsWith("V")) {
-            value = value.substring(1).trim();
-        }
-        return VERSION_PATTERN.matcher(value).matches() ? value : null;
-    }
-
-    private static int compareNumeric(String left, String right) {
-        String[] leftParts = left.split("\\.");
-        String[] rightParts = right.split("\\.");
-        int length = Math.max(leftParts.length, rightParts.length);
-        for (int i = 0; i < length; i++) {
-            BigInteger a = i < leftParts.length ? new BigInteger(leftParts[i]) : BigInteger.ZERO;
-            BigInteger b = i < rightParts.length ? new BigInteger(rightParts[i]) : BigInteger.ZERO;
-            int comparison = a.compareTo(b);
-            if (comparison != 0) {
-                return comparison;
-            }
-        }
-        return 0;
+    private static HttpClient defaultHttpClient() {
+        return HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
     }
 
     private record CacheEntry(long checkedAtEpochSecond, String latestVersion) {
