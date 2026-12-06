@@ -92,6 +92,10 @@ public final class JavaLocator {
 
     private List<Path> candidates() {
         List<Path> candidates = new ArrayList<>();
+        if (launcherJavaHome != null) {
+            addJavaHome(candidates, launcherJavaHome.toString());
+        }
+        addJavaHome(candidates, System.getProperty("java.home"));
         addJavaHome(candidates, System.getenv("JAVA_HOME"));
         addPathCandidates(candidates);
 
@@ -134,9 +138,7 @@ public final class JavaLocator {
     }
 
     private void addAutomaticCandidate(List<Path> candidates, Path executable) {
-        if (!isLauncherJava(executable)) {
-            candidates.add(executable);
-        }
+        candidates.add(executable);
     }
 
     private boolean isLauncherJava(Path executable) {
@@ -276,9 +278,27 @@ public final class JavaLocator {
 
     private List<JavaRuntime> scan() {
         return scanAll().stream()
+                .filter(runtime -> !isLauncherJava(runtime.executable())
+                        || isManualJava(runtime.executable()))
                 .filter(runtime -> !disabledExecutables.contains(
                         canonicalKey(runtime.executable())))
                 .toList();
+    }
+
+    /**
+     * 工具型子进程（installer）可使用启动器 JDK；游戏自动选择仍排除它。
+     */
+    public List<JavaRuntime> discoverForTools() {
+        return scanAll().stream()
+                .filter(runtime -> !disabledExecutables.contains(
+                        canonicalKey(runtime.executable())))
+                .toList();
+    }
+
+    private boolean isManualJava(Path executable) {
+        String key = canonicalKey(executable);
+        return manualExecutables.stream()
+                .anyMatch(path -> canonicalKey(path).equals(key));
     }
 
     private List<JavaRuntime> scanAll() {
@@ -327,6 +347,9 @@ public final class JavaLocator {
 
         for (JavaRuntime runtime : scanAll()) {
             String key = canonicalKey(runtime.executable());
+            if (isLauncherJava(runtime.executable()) && !manualKeys.contains(key)) {
+                continue;
+            }
             candidates.put(key, JavaCandidate.from(
                     runtime, manualKeys.contains(key), disabledKeys.contains(key)));
         }

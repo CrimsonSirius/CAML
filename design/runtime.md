@@ -18,7 +18,9 @@ JavaRuntime
 ProcessLauncher
 ```
 
-`JavaLocator` 的自动扫描排除启动器 `java.home`；手动添加的 Java 会明确参与自动选择。
+`JavaLocator` 的游戏自动扫描排除启动器 `java.home`；手动添加的 Java 会明确参与自动选择。
+Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForTools()`，仍可使用
+启动器运行时。
 
 ## 2. 数据结构
 
@@ -51,7 +53,8 @@ ProcessLauncher
 - `<data>/java` 托管仓库；
 - 用户手动添加的 Java。
 
-扫描结果缓存 60 秒；手动添加、安装、禁用路径会显式失效。
+扫描结果缓存 60 秒；手动添加、安装、禁用路径会显式失效。`discoverForTools()` 不缓存，
+只用于 installer 工具选择。
 手动添加路径由 `setManualPaths()` 注入，自动 `discover()`、`findSuitable()` 和
 `findClosest()` 都能看到；禁用状态仍然优先。
 

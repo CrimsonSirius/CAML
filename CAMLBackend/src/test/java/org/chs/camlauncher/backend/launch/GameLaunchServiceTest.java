@@ -41,6 +41,13 @@ class GameLaunchServiceTest {
     @TempDir
     Path rootDirectory;
 
+    private static Path currentJavaExecutable() {
+        String name = System.getProperty("os.name").toLowerCase().contains("win")
+                ? "java.exe"
+                : "java";
+        return Path.of(System.getProperty("java.home"), "bin", name);
+    }
+
     @Test
     void installsAndLaunchesFakeClientEndToEnd() throws Exception {
         Path clientJar = rootDirectory.resolve("client.jar");
@@ -105,6 +112,8 @@ class GameLaunchServiceTest {
         };
 
         try {
+            JavaLocator javaLocator = new JavaLocator();
+            javaLocator.setManualPaths(List.of(currentJavaExecutable()));
             GameLaunchService service = new GameLaunchService(
                     URI.create(baseUrl + "/manifest.json"),
                     rootDirectory.resolve("cache/version_manifest_v2.json"),
@@ -115,7 +124,7 @@ class GameLaunchServiceTest {
                             new AssetDownloadPlanner(),
                             new FileDownloader()
                     ),
-                    new JavaLocator(),
+                    javaLocator,
                     new LaunchPlanner(),
                     new ClasspathBuilder(),
                     new NativeExtractor(),

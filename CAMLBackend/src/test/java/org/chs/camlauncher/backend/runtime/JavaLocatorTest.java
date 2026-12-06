@@ -132,6 +132,8 @@ class JavaLocatorTest {
 
         assertFalse(locator.discover().stream()
                 .anyMatch(runtime -> runtime.executable().equals(executable.toAbsolutePath())));
+        assertTrue(locator.discoverForTools().stream()
+                .anyMatch(runtime -> runtime.executable().equals(executable.toAbsolutePath())));
     }
 
     /**

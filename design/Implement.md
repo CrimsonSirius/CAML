@@ -34,7 +34,7 @@ CAML 已覆盖一条可运行的完整链路：
 | 启动 | LaunchPlan、classpath、JVM/游戏参数、占位符、natives、virtual assets、argfile/manifest 回退 |
 | 进程 | 工作目录、环境变量、stdout/stderr、退出分类、崩溃规则、3 秒强杀 |
 | 账号 | 离线、Microsoft、Yggdrasil、authlib-injector、多角色、实例账号、加密存储、损坏恢复 |
-| Java | 扫描缓存、手动/禁用、托管下载、版本建议、最接近运行时 |
+| Java | 扫描缓存、手动/禁用、托管下载、版本建议、最接近运行时；游戏自动选择排除启动器 JDK |
 | 实例 | 游戏位置、实例列表/详情、Mod/资源包/存档、实例账号、内容锁 |
 | 内容 | Modrinth/CurseForge 搜索/详情/依赖/下载、地图、Modpack |
 | 设置 | properties、窗口状态、游戏位置、并发、解压限制、语言、主题、Java |
