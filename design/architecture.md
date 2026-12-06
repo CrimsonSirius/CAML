@@ -28,7 +28,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言标识、语言文本契约、生成期翻译工具、11 套内置 JSON | Gson |
-| `CAMLVersion` | 启动器版本号：读取 `caml-version.properties`、优先级、回退与 `User-Agent`；L1 增加解析与比较 | 无（零第三方依赖） |
+| `CAMLVersion` | 启动器版本号：读取 `caml-version.properties`、优先级、回退与 `User-Agent`；`Version` 提供数字点版本的解析与数值比较 | 无（零第三方依赖） |
 | `CAMLBackend` | 组合服务、生命周期、状态；按领域暴露 facade | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | JavaFX 控件库、页面宿主、缩放工具、结构样式 | JavaFX Controls |
 | `CAMLFront` | JavaFX 应用入口、页面、控制器、异步任务、进程日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
@@ -302,9 +302,16 @@ L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `
 关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
 
 L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出包后由单一 release job 做幂等、
-版本单调性、tag 指向、latest 和校验和回读检查。L1 已完成 AUTO/MANUAL 模式、启动/手动检查、
-GitHub latest release 查询、24 小时缓存、失败状态和新版本遮罩；顶栏徽标、下载校验与
-签名后自更新仍是方案，详见 [version.md](version.md)。
+版本单调性、tag 指向（比较检出后的 `HEAD`）、latest 和校验和回读检查，
+并断言产物文件名含本次 tag 版本号。
+
+L1 已完成 AUTO/MANUAL 模式、启动/手动检查、GitHub latest release 查询、24 小时缓存、
+失败状态和新版本遮罩；版本解析与数值比较下沉到 `CAMLVersion` 的 `Version`，被
+`VersionInfo` 与 `UpdateService` 共用；`-Dcaml.version` 诊断覆盖时检查返回 `SKIPPED`
+而不发起请求。非 tag 构建的版本号由 `build.yml` 的 `identity` job 从
+`.github/next-version.txt` 解析，不再写死 `1.0.0`。
+
+顶栏徽标、下载校验与签名后自更新仍是方案，详见 [version.md](version.md)。
 
 ## 12. 相关文档
 

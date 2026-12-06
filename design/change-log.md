@@ -12,6 +12,50 @@
 
 ---
 
+## 2026-12-06 版本比较同源、诊断覆盖跳过检查与发布侧加固
+
+基线：`1af5292`。收尾 L1 并修掉三处会让版本号失真的问题：
+
+- **版本比较同源**：新增 `CAMLVersion` 的 `Version`（`parse` / `compareTo`），按点分段、
+  逐段用 `BigInteger` 比较、长度不足补 0；`equals`/`hashCode` 与比较结果一致（`1.2` 与 `1.02`
+  相等但保留原始文本）。`VersionInfo.normalize` 与 `UpdateService` 改为共用它，
+  删掉 `UpdateService` 里重复的正则与 `compareNumeric`。
+- **R5 落地**：版本来自 `-Dcaml.version` 时 `UpdateService.checkForUpdate()` 返回新增的
+  `UpdateCheckResult.Status.SKIPPED`，不发起请求、不写缓存。此前用 `-Dcaml.version=9.9.9`
+  诊断会让界面稳定显示“已是最新”，把真实更新静默吞掉。
+  前端把 `SKIPPED` 与 `UP_TO_DATE` 同样静默处理，不弹提示也不报失败。
+- **非 tag 构建版本号**：新增 `.github/next-version.txt`（当前 `1.0.2`）与 `build.yml` 的
+  `identity` job；两个 Package workflow 的非 tag 路径改用调用方版本号，缺失时直接失败。
+  此前 `1.0.1` 已发布，而 `main` 上任何新代码出的包仍自称 `1.0.0`，装上去会被提示“有新版”。
+- **tag 指向校验**：`Validate release` 改为比较 `git rev-parse HEAD` 而不是 `GITHUB_SHA`。
+  注解标签（`v1.0.1` 就是）在 push 事件里 `GITHUB_SHA` 可能指向 tag 对象而非提交，
+  原写法只对轻量标签放行。同时把 tag 类型与两个 SHA 写进 Run Summary。
+- **产物名版本校验**：`Validate release` 断言每个包文件名都含本次 tag 版本号，
+  挡住“tag 是 `1.0.2`、产物还是 `1.0.1`”的错配。
+
+文档同步：`version.md`（新增 §2.5 之外的结构树条目、修正 asset 命名与 deb 下划线、
+澄清 `dev` 与诊断覆盖的区别、`SKIPPED` 语义、§3.1 第 5 条）、`package.md`（非 tag 版本来源、
+identity job、发布校验步骤）、`architecture.md` 第 11 节、`roadmap.md` 第 6/8 节、
+`README.md`、`change-log.md`。
+
+验证：
+
+```powershell
+.\gradlew.bat :CAMLVersion:test :CAMLBackend:test
+.\gradlew.bat test
+```
+
+- 全量测试：141 个测试类、628 个测试方法，0 failure / 0 error / 0 skipped。
+- `VersionTest` 7 例覆盖去前导 `v`、拒绝 `dev`/后缀/空段、逐段数值比较、缺失段补 0、
+  超长数字段与 `equals`/`hashCode` 一致性。
+- `UpdateServiceTest` 新增诊断覆盖用例：`SKIPPED` 且请求数为 0、不写缓存；
+  并补“最新版本不可比较时抛 `IllegalArgumentException`”。
+
+未实施：`build.yml` 的 `identity` job 与新的 `Validate release` 尚未在 GitHub 上实跑，
+需要一次 tag 运行确认（含注解标签路径）；更新包下载校验、发布说明提炼与顶栏徽标仍未开始。
+
+---
+
 ## 2026-12-05 Linux GPG detached 签名
 
 基线：`ecb44d1`。Release job 发布 Linux 产物前强制签名最终校验和：
@@ -565,8 +609,8 @@ JaCoCo 行覆盖约为 Backend 75.1%、Front 13.8%、Language 99.4%。
 
 用户提出：本项目是否缺少用户端版本管理——使用旧版的用户无法得知并升级到新版本。
 本轮**只做核查、方案与文档**，不改任何代码。核查对象为 `CAMLBackend.VERSION`、
-`LaunchPlaceholders`、`CAMLBackend/build.gradle.kts` 的 `generateBuildProperties`、
-`gradle/packaging.gradle.kts`、`.github/workflows/package-{linux,windows}.yml`、
+`LaunchPlaceholders`、`CAMLBackend/build.gradle.kts`、`gradle/packaging.gradle.kts`、
+`.github/workflows/package-{linux,windows}.yml`、
 `README.md` 的“发布包不做代码签名”以及全仓库的 HTTP 客户端。
 
 结论：问题成立，且比“只能提示不能自动更新”更严重——**客户端连自己是哪个版本都不知道**。

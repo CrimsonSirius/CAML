@@ -30,6 +30,19 @@ Linux/Deb/RPM 版本允许数字与点；Windows EXE 的 ProductVersion 额外�
 > 由 workflow 解析后传给 `-PcamlVersion`；`smokeTestPackagedApp` 断言 app-image 内版本与该值一致。
 > 应用内版本由 `CAMLVersion` 模块读取 `caml-version.properties`，见 [version.md](version.md)。
 
+CI 中非 tag 构建（分支 push / PR / 手动运行）的版本号统一来自 **`.github/next-version.txt`**：
+
+- `build.yml` 的 `identity` job 读取该文件、校验格式，并要求它**严格大于**已发布的最高 `v*` tag；
+- 两个 Package workflow 的 `version` 入参由此传入，非 tag 路径**不再写死 `1.0.0`**，
+  入参缺失时直接失败而不是兜底；
+- 发版后**必须**把该文件改成下一个版本号：release job 会把这条提醒写进 Run Summary；
+  不改的话下一次分支构建会因“版本必须大于已发布最高 tag”直接失败（这是刻意的，
+  避免分支产物继续复用刚发布的版本号）；
+- tag 路径完全忽略该文件，版本只取 `GITHUB_REF_NAME`。
+
+这条规则解决的是"分支产物自称 `1.0.0`、而 `1.0.1` 已发布"的失真：版本号必须能回答
+"这个包比线上新还是旧"，否则更新检查会把开发包判成旧版本。
+
 ## 3. 打包 JDK
 
 只接受 **Azul Zulu 25**：
@@ -269,14 +282,16 @@ build/packages/SHA256SUMS.txt
 ### 12.1 `Build`
 
 - 触发：所有分支 push、PR、手动、`v*` tag；
-- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 137 个测试类、605 个用例）；
+- `build` 使用 `ubuntu-latest` / `windows-latest` OS matrix，矩阵单元都使用 Zulu 25 并跑全量测试（当前 141 个测试类、628 个用例）；
 - Linux 单元执行 `xvfb-run ./gradlew test :CAMLFront:distZip`
   （`distZip` 必须一起跑，否则上传 debug distribution 的步骤永远拿不到文件）；
 - Windows 单元执行 `.\gradlew.bat test`；失败时按操作系统上传独立测试报告；
 - 注入 `CURSEFORGE_API_KEY`、`CAML_MICROSOFT_CLIENT_ID` secret；
 - 打包 job 只在 PR、`main`/`crimson`/`namelessgod2008` 分支和 tag 上运行：普通功能分支
   push 只跑测试，避免每次 push 都占用 Linux 45 分钟 + Windows 60 分钟的 runner；
-- `linux-packages` / `windows-packages` 依赖统一的 `build` 矩阵；任一平台测试失败都不会产出安装包；
+- `linux-packages` / `windows-packages` 依赖统一的 `build` 矩阵与 `identity` job；任一平台测试失败都不会产出安装包；
+- `identity` job 从 `.github/next-version.txt`（非 tag）或 `GITHUB_REF_NAME`（tag）解析构建版本号并校验，
+  非 tag 路径还要求该值严格大于已发布的最高 `v*` tag；
 - tag 路径在两个平台打包完成后进入单一 `release` job，发布前再做幂等、单调性和 tag 指向校验。
 
 ### 12.2 `Package Linux`
@@ -284,7 +299,8 @@ build/packages/SHA256SUMS.txt
 - 可被 Build 调用、手动；不再由 tag 直接触发；
 - Ubuntu 22.04，Zulu 25；
 - 安装 `rpm`（`dpkg-deb` 由 runner 自带）；
-- 版本来源：Build 在 tag 上调用时取 tag 去掉 `v`；手动触发时输入必填且无默认值；PR/分支构建取 PR 号或 run number；
+- 版本来源：Build 在 tag 上调用时取 tag 去掉 `v`；手动触发时输入必填且无默认值；PR/分支构建由
+  Build 的 `identity` job 从 `.github/next-version.txt` 传入，**缺失时直接失败**，不再兜底 `1.0.0`；
 - 版本经环境变量传入并以 `^[0-9]+(\.[0-9]+)*$` 预先校验，带后缀的 tag（`v1.0.0-beta`）在解析阶段即失败；
 - 打包并检查 deb/rpm；
 - 调用根工程的 `smokeTestPackagedApp` 执行发布冒烟测试；
@@ -309,11 +325,13 @@ build/packages/SHA256SUMS.txt
 1. checkout 完整 tag 历史；
 2. 下载两个平台 artifact，把 `SHA256SUMS.txt` 分别改名为 `SHA256SUMS-linux.txt` 和
    `SHA256SUMS-windows.txt`；
-3. 校验 tag 指向的 commit 等于 `GITHUB_SHA`；
+3. 校验 tag 指向的 commit 等于**检出后的 `HEAD`**（不比较 `GITHUB_SHA`：注解标签的 push 事件里
+   该值可能指向 tag 对象），并把 tag 类型与两个 SHA 写进 Run Summary；
 4. 用全部 `v*` tag 的 `sort -V` 最大值检查版本单调性，当前版本必须严格更大；
-5. 已存在同名 release 时默认失败；仅 `force_release=true` 允许继续覆盖资产；
-6. 导入发布 GPG 私钥，对 `SHA256SUMS-linux.txt` 生成 `.asc` detached 签名，并导出公钥和指纹；
-7. 创建 release 时显式 `--latest=false`，上传资产后回读两个校验和文件与 Linux 签名并验证，
+5. 断言每个包文件名都含本次 tag 版本号，挡住"tag 是 `1.0.2`、产物还是 `1.0.1`"的错配；
+6. 已存在同名 release 时默认失败；仅 `force_release=true` 允许继续覆盖资产；
+7. 导入发布 GPG 私钥，对 `SHA256SUMS-linux.txt` 生成 `.asc` detached 签名，并导出公钥和指纹；
+8. 创建 release 时显式 `--latest=false`，上传资产后回读两个校验和文件与 Linux 签名并验证，
    全部成功后才执行 `gh release edit --latest`。
 
 `force_release` 是 `Build` 的 `workflow_dispatch` 布尔输入，默认 `false`，只在从 tag 手动运行时生效。
@@ -512,6 +530,7 @@ Get-Content build/packages/windows/SHA256SUMS.txt
 - 不得打包 Minecraft 客户端、assets、libraries 或游戏资源。
 - 修改升级 UUID 会让新旧版本并存。
 - 修改 `camlVersion`/`camlRelease` 后重新生成校验文件。
+- 打 tag 发布后立刻把 `.github/next-version.txt` 提到更大的版本号，否则后续分支构建会失败。
 - 发布 tag 前先跑 `./gradlew test` 和当前平台打包任务。
 - 修改 `--add-modules` 时必须同步 `packagedRuntimeModules`（Linux/Windows 共用），
   并运行 `smokeTestPackagedApp` 确认裁剪运行时的 `MODULES` 覆盖该列表。
