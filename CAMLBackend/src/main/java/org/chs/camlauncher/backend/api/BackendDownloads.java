@@ -15,6 +15,8 @@ import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
+import org.chs.camlauncher.backend.loader.InstallerApproval;
+import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.LoaderVersionCache;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
@@ -76,6 +78,7 @@ public final class BackendDownloads {
     private final OptiFineService optiFineService;
     private final OptiFineInstaller optiFineInstaller;
     private final ExternalLoaderInstaller externalLoaderInstaller;
+    private final InstallerApprovalService installerApprovalService;
     private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
     private volatile int archiveMaxEntries = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES;
     private volatile long archiveMaxEntryMiB = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB;
@@ -102,7 +105,8 @@ public final class BackendDownloads {
             QuiltInstaller quiltInstaller,
             OptiFineService optiFineService,
             OptiFineInstaller optiFineInstaller,
-            ExternalLoaderInstaller externalLoaderInstaller
+            ExternalLoaderInstaller externalLoaderInstaller,
+            InstallerApprovalService installerApprovalService
     ) {
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
@@ -125,6 +129,12 @@ public final class BackendDownloads {
         this.optiFineInstaller = Objects.requireNonNull(optiFineInstaller, "optiFineInstaller");
         this.externalLoaderInstaller = Objects.requireNonNull(
                 externalLoaderInstaller, "externalLoaderInstaller");
+        this.installerApprovalService = Objects.requireNonNull(
+                installerApprovalService, "installerApprovalService");
+    }
+
+    public void setInstallerApproval(InstallerApproval approval) {
+        installerApprovalService.setApproval(approval);
     }
 
     void initialize() {

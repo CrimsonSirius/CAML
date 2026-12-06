@@ -29,6 +29,18 @@
 当时未实施：停止按钮、installer 可信哈希、symlink、journal 断电、并发 refresh、
 前端设置回滚、真实客户端矩阵。
 
+## 2026-12-07 无哈希 installer 显式确认
+
+基线：`7deedcf`。
+
+- Forge/NeoForge installer 缺少 `.sha1`、OptiFine installer 无哈希时，后端在写入版本目录或
+  共享库前暂停，通过 `InstallerApprovalService` 请求前端确认。
+- 前端在全局高斯模糊遮罩上显示“停止安装/继续安装”卡片。
+- 停止会终止安装，不创建版本、staging 或安装器文件；继续才进入下载/执行。
+- 真实客户端冒烟显式自动批准，避免无 UI 环境阻塞。
+
+验证：`./gradlew test` 通过；141 个测试类、637 个方法、0 failure/error/skipped。
+
 ## 2026-12-05 ~ 2026-12-06 版本与发布加固
 
 - `CAMLVersion` 统一版本号；`Version` 数字点比较。

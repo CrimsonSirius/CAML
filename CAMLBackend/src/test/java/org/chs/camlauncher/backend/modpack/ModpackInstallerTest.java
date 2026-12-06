@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.loader.FakeForgeInstallerMain;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
+import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricService;
 import org.chs.camlauncher.backend.loader.quilt.QuiltInstaller;
@@ -39,6 +40,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -161,7 +163,7 @@ class ModpackInstallerTest {
             Path cache = temporaryDirectory.resolve("success-manifest.json");
             ExternalLoaderInstaller external = new ExternalLoaderInstaller(
                     versionInstaller, new JavaLocator(), downloader,
-                    new MetadataService(), manifest, cache);
+                    new MetadataService(), manifest, cache, autoApprove());
             String forgeInstaller = "https://maven.minecraftforge.net/net/minecraftforge/forge/"
                     + "1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar";
             String localInstaller = root + "installer.jar";
@@ -288,7 +290,7 @@ class ModpackInstallerTest {
             Path cache = temporaryDirectory.resolve("curse-manifest.json");
             ExternalLoaderInstaller external = new ExternalLoaderInstaller(
                     versionInstaller, new JavaLocator(), downloader,
-                    new MetadataService(), manifest, cache);
+                    new MetadataService(), manifest, cache, autoApprove());
             String forgeInstaller = "https://maven.minecraftforge.net/net/minecraftforge/forge/"
                     + "1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar";
             String localInstaller = root + "installer.jar";
@@ -416,7 +418,7 @@ class ModpackInstallerTest {
             Path cache = temporaryDirectory.resolve("rollback-manifest.json");
             ExternalLoaderInstaller external = new ExternalLoaderInstaller(
                     versionInstaller, new JavaLocator(), downloader,
-                    new MetadataService(), manifest, cache);
+                    new MetadataService(), manifest, cache, autoApprove());
             String forgeInstaller = "https://maven.minecraftforge.net/net/minecraftforge/forge/"
                     + "1.20.1-47.2.0/forge-1.20.1-47.2.0-installer.jar";
             String localInstaller = "http://127.0.0.1:"
@@ -574,11 +576,17 @@ class ModpackInstallerTest {
                 new FabricInstaller(versionInstaller, new FabricService(), downloader, manifest, cache),
                 new QuiltInstaller(versionInstaller, new QuiltService(), downloader, manifest, cache),
                 new ExternalLoaderInstaller(versionInstaller, new JavaLocator(), downloader,
-                        new MetadataService(), manifest, cache),
+                        new MetadataService(), manifest, cache, autoApprove()),
                 downloader,
                 manifest,
                 cache
         );
+    }
+
+    private static InstallerApprovalService autoApprove() {
+        InstallerApprovalService service = new InstallerApprovalService();
+        service.setApproval(installer -> CompletableFuture.completedFuture(true));
+        return service;
     }
 
     private static ModFile modFile(HttpServer server, String name, byte[] content) {
