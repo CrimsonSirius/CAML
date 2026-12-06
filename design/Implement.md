@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-06；基线：`7deedcf`。
+> 最后核对：2026-12-07；基线：`9947abf`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -30,7 +30,7 @@ CAML 已覆盖一条可运行的完整链路：
 | API | `CAMLBackend` 组合根 + 七个 facade + `BackendStatus` |
 | 元数据 | manifest 缓存、版本 JSON SHA-1、规则、继承、参数、libraries、assets、Log4j |
 | 下载 | 候选源、重试、单流/分片、Range、续传、取消、并发、SHA-1/MD5、临时文件 |
-| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、共享库事务 |
+| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、共享库事务、无哈希 installer 写盘前确认 |
 | 启动 | LaunchPlan、classpath、JVM/游戏参数、占位符、natives、virtual assets、argfile/manifest 回退 |
 | 进程 | 工作目录、环境变量、stdout/stderr、退出分类、崩溃规则、3 秒强杀 |
 | 账号 | 离线、Microsoft、Yggdrasil、authlib-injector、多角色、实例账号、加密存储、损坏恢复 |

@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：`7deedcf`（2026-12-06）。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：`9947abf`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
@@ -28,6 +28,8 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 - 镜像 / 官方 / 自定义下载源；SHA-1 校验、临时文件、`.part` 续传、Range 分片、取消、
   并发限制；`ATOMIC_MOVE` 不支持时降级为普通移动。
 - 新实例 staging 后发布；实例锁、共享库事务、Mod 更新备份与回滚。
+- Forge/NeoForge 缺 `.sha1`、OptiFine installer 无哈希时，写盘前弹出高斯模糊停止/继续确认；
+  停止不留下版本、staging 或安装器文件。
 - FULL / NONE 版本隔离；整合包实例在启动和实例内容入口强制 FULL。
 - Mod、光影、资源包、地图和 Modrinth `.mrpack` / CurseForge `manifest.json` 整合包。
 - 离线、Microsoft 设备码、Yggdrasil、authlib-injector、多角色和实例账号。

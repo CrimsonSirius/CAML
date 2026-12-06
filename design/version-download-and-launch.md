@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-06；基线：`7deedcf`。
+> 最后核对：2026-12-07；基线：`9947abf`。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -39,12 +39,15 @@
 - `BackendDownloads.installVersion`：原版/本地/loader 复用入口。
 - Fabric/Quilt：元数据 profile → staging → 共享库事务 → 发布。
 - Forge/NeoForge：installer 归档 → 内嵌/远程库事务 → installer 子进程 → 发布。
-- OptiFine：Forge 安装 → OptiFine installer → staging JSON 合并 → 替换。
+- OptiFine：OptiFine/Forge 哈希检查与确认 → Forge 安装 → base 版本 → OptiFine installer
+  → staging JSON 合并 → 替换。
 - Modpack：隐藏 staging → loader/overrides/文件 → 标记 → 发布。
 
 外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
 `InstallerApprovalService` 请求前端确认。前端显示带高斯模糊遮罩的“停止安装/继续安装”
-卡片；停止会终止操作，不创建版本、staging 或安装器文件。
+卡片；停止会终止操作，不保留版本、staging 或安装器文件。
+OptiFine 的 base 版本在 Forge installer 成功之后才安装，因此 Forge 确认阶段停止也不会留下
+base 版本。
 
 新实例先写 staging；失败清理 staging；实例扫描忽略 staging 前缀。
 共享库事务按内容比较，保留 journal 和备份；强杀/断电残留恢复仍不完整。
