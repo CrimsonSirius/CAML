@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-06；基线：`7deedcf`。
+> 最后核对：2026-12-07；基线：`9947abf`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -146,8 +146,10 @@ BackendDownloads
 
 - 原版：staging 写版本 JSON/client/libraries/assets → 校验 → 发布。
 - Fabric/Quilt：元数据 → staging → 共享库事务 → 发布。
-- Forge/NeoForge：installer 归档 → 内嵌/远程库事务 → installer 子进程 → 发布。
-- OptiFine：Forge 安装 → OptiFine installer → staging JSON 合并 → 替换。
+- Forge/NeoForge：哈希检查/无哈希确认 → installer 归档 → 内嵌/远程库事务 → installer 子进程
+  → 发布。
+- OptiFine：OptiFine/Forge 确认 → Forge 安装 → base 版本 → OptiFine installer → staging
+  JSON 合并 → 替换。
 - Modpack：隐藏 staging → loader/overrides/文件 → `.caml-modpack.json` → 发布。
 
 所有实例内容写操作通过 `InstanceInstallLock`。新实例先 staging，实例扫描忽略
@@ -198,7 +200,8 @@ BackendLaunch
 
 `CAMLApplication` 负责后端初始化、主题/语言、窗口几何、场景根切换和关闭清理。
 `MainView` 是壳层：主导航为主页/下载/任务/实例/设置；`CamlPageHost` 负责页面与侧栏过渡；
-全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示和崩溃卡片。
+全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示、崩溃卡片和无哈希 installer
+的停止/继续确认。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
@@ -218,6 +221,7 @@ BackendLaunch
   `GameLaunch` 的 `toString()` 已脱敏。
 - 启动命令使用 `List<String>`；未知占位符在启动前失败。
 - `SafePaths` 做词法边界检查，但仍不能阻止已有符号链接逃逸。
+- 无哈希外部 installer 在写盘前经过 `InstallerApprovalService`，默认拒绝；前端确认后才执行。
 - 发布包不包含游戏资源；许可证和 JDK 法律文件由打包任务 staging。
 
 ## 11. 测试
