@@ -18,7 +18,7 @@ JavaRuntime
 ProcessLauncher
 ```
 
-当前 `JavaLocator` 仍把 `java.home` 加入候选，和严格分离语义存在冲突；这是待调整事实。
+`JavaLocator` 的自动扫描排除启动器 `java.home`；手动添加的 Java 会明确参与自动选择。
 
 ## 2. 数据结构
 
@@ -45,14 +45,15 @@ ProcessLauncher
 
 `JavaLocator.candidates()`：
 
-- `System.getProperty("java.home")`；
 - `JAVA_HOME`；
 - `PATH` 中的 `java`/`javaw`；
 - 常见 JDK 目录；
-- `~/.caml/java` 托管仓库。
+- `<data>/java` 托管仓库；
+- 用户手动添加的 Java。
 
 扫描结果缓存 60 秒；手动添加、安装、禁用路径会显式失效。
-手动添加路径只在设置页候选合并，不会进入自动 `discover()`，属于待修复链路。
+手动添加路径由 `setManualPaths()` 注入，自动 `discover()`、`findSuitable()` 和
+`findClosest()` 都能看到；禁用状态仍然优先。
 
 ## 5. 识别 Java
 
@@ -70,10 +71,10 @@ ProcessLauncher
 
 ## 7. 托管 Java 仓库
 
-- 位于 `<data>/java/<platform>/<name>/`。
+- 位于 `<data>/java/<platform>/<name>/`，`JavaLocator` 使用同一个 `<data>/java` 根。
 - 支持 JDK/JRE、Temurin/Zulu/Liberica/GraalVM/Corretto/Semeru 等 Fooyjay 发行版。
 - 安装后写 manifest，扫描时识别。
-- 非默认 `dataDirectory` 下托管仓库不会进入 `JavaLocator` 的自动扫描，属于待修复项。
+- 非默认 `dataDirectory` 下托管仓库会进入自动扫描。
 
 ## 8. Java 下载
 
@@ -110,4 +111,4 @@ Linux 包当前未声明 xrandr 系统依赖。
 ## 12. 测试
 
 已覆盖：Java 要求、版本建议、扫描缓存、探测回退、禁用路径、最接近运行时选择。
-缺口：手动 Java 自动选择、非默认 dataDirectory、Java 下载校验/解压取消、进程探测大输出/超时。
+缺口：Java 下载校验/解压取消、解压上限、临时目录并发、进程探测大输出/超时。

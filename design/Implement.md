@@ -19,7 +19,7 @@ CAML 已覆盖一条可运行的完整链路：
 
 - 五模块：Backend、Version、UI、Language、Front。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 141 个测试类、631 个方法；JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、
+- 141 个测试类、634 个方法；JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、
   Language 99.4%、CAMLVersion 85.7%。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程。
 
@@ -79,7 +79,7 @@ CAML 已覆盖一条可运行的完整链路：
 已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、共享库事务、loader 重试、
 账号恢复、Java 建议、退出分类、崩溃规则、前端布局/焦点/任务、语言一致性。
 
-缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、手动 Java 自动选择、
+缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、Java 下载取消/解压上限、
 前端设置回滚、真实客户端矩阵。
 
 ## 7. 构建与运行

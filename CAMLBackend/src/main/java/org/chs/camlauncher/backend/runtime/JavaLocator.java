@@ -32,23 +32,48 @@ public final class JavaLocator {
      */
     private static final long DEFAULT_CACHE_TTL_MILLIS = 60_000;
 
+    private final Path managedRepositoryRoot;
+    private final Path launcherJavaHome;
     private final long cacheTtlMillis;
     private volatile CachedDiscovery cache;
     private volatile Set<String> disabledExecutables = Set.of();
+    private volatile Set<Path> manualExecutables = Set.of();
     /**
      * 实际执行扫描的次数；仅用于测试断言缓存是否生效。
      */
     private int scans;
 
     public JavaLocator() {
-        this(DEFAULT_CACHE_TTL_MILLIS);
+        this(defaultManagedRepositoryRoot(), defaultLauncherJavaHome(), DEFAULT_CACHE_TTL_MILLIS);
+    }
+
+    public JavaLocator(Path managedRepositoryRoot) {
+        this(managedRepositoryRoot, defaultLauncherJavaHome(), DEFAULT_CACHE_TTL_MILLIS);
     }
 
     JavaLocator(long cacheTtlMillis) {
+        this(defaultManagedRepositoryRoot(), defaultLauncherJavaHome(), cacheTtlMillis);
+    }
+
+    JavaLocator(Path managedRepositoryRoot, Path launcherJavaHome, long cacheTtlMillis) {
         if (cacheTtlMillis < 0) {
             throw new IllegalArgumentException("cacheTtlMillis must not be negative");
         }
+        this.managedRepositoryRoot = Objects.requireNonNull(
+                managedRepositoryRoot, "managedRepositoryRoot").toAbsolutePath().normalize();
+        this.launcherJavaHome = launcherJavaHome == null
+                ? null
+                : launcherJavaHome.toAbsolutePath().normalize();
         this.cacheTtlMillis = cacheTtlMillis;
+    }
+
+    private static Path defaultManagedRepositoryRoot() {
+        return Path.of(System.getProperty("user.home"), ".caml", "java");
+    }
+
+    private static Path defaultLauncherJavaHome() {
+        String home = System.getProperty("java.home");
+        return home == null || home.isBlank() ? null : Path.of(home);
     }
 
     /**
@@ -65,47 +90,58 @@ public final class JavaLocator {
         return current;
     }
 
-    private static List<Path> candidates() {
+    private List<Path> candidates() {
         List<Path> candidates = new ArrayList<>();
-        addJavaHome(candidates, System.getProperty("java.home"));
         addJavaHome(candidates, System.getenv("JAVA_HOME"));
         addPathCandidates(candidates);
 
         for (Path root : commonRoots()) {
             addChildren(candidates, root);
         }
-        candidates.addAll(managedJavaExecutables(
-                Path.of(System.getProperty("user.home"), ".caml", "java")));
+        candidates.addAll(managedJavaExecutables(managedRepositoryRoot));
+        candidates.addAll(manualExecutables);
         return candidates;
     }
 
-    private static void addJavaHome(List<Path> candidates, String home) {
+    private void addJavaHome(List<Path> candidates, String home) {
         if (home == null || home.isBlank()) {
             return;
         }
-        candidates.add(Path.of(home, "bin", JAVA_EXECUTABLE));
+        addAutomaticCandidate(candidates, Path.of(home, "bin", JAVA_EXECUTABLE));
     }
 
-    private static void addPathCandidates(List<Path> candidates) {
+    private void addPathCandidates(List<Path> candidates) {
         String path = System.getenv("PATH");
         if (path == null || path.isBlank()) {
             return;
         }
         for (String entry : path.split(File.pathSeparator)) {
             if (!entry.isBlank()) {
-                candidates.add(Path.of(entry, JAVA_EXECUTABLE));
+                addAutomaticCandidate(candidates, Path.of(entry, JAVA_EXECUTABLE));
             }
         }
     }
 
-    private static void addChildren(List<Path> candidates, Path root) {
+    private void addChildren(List<Path> candidates, Path root) {
         if (!Files.isDirectory(root)) {
             return;
         }
         try (Stream<Path> children = Files.list(root)) {
-            children.forEach(child -> candidates.add(child.resolve("bin").resolve(JAVA_EXECUTABLE)));
+            children.forEach(child -> addAutomaticCandidate(
+                    candidates, child.resolve("bin").resolve(JAVA_EXECUTABLE)));
         } catch (IOException ignored) {
         }
+    }
+
+    private void addAutomaticCandidate(List<Path> candidates, Path executable) {
+        if (!isLauncherJava(executable)) {
+            candidates.add(executable);
+        }
+    }
+
+    private boolean isLauncherJava(Path executable) {
+        return launcherJavaHome != null && canonicalKey(executable).equals(
+                canonicalKey(launcherJavaHome.resolve("bin").resolve(JAVA_EXECUTABLE)));
     }
 
     static List<Path> managedJavaExecutables(Path repositoryRoot) {
@@ -184,6 +220,22 @@ public final class JavaLocator {
             }
         }
         disabledExecutables = Set.copyOf(keys);
+        invalidate();
+    }
+
+    /**
+     * 用户手动添加的 Java 同时参与自动选择；禁用状态仍然优先。
+     */
+    public void setManualPaths(Collection<Path> paths) {
+        Set<Path> executables = new LinkedHashSet<>();
+        if (paths != null) {
+            for (Path path : paths) {
+                if (path != null) {
+                    executables.add(path.toAbsolutePath().normalize());
+                }
+            }
+        }
+        manualExecutables = Set.copyOf(executables);
         invalidate();
     }
 

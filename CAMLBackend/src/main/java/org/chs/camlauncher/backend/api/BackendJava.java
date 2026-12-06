@@ -50,6 +50,7 @@ public final class BackendJava {
 
     void initialize() {
         try {
+            javaLocator.setManualPaths(settingsService.manualJavaPaths());
             javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
             gameLaunchService.setJavaSelection(
                     settingsService.javaSelectionMode(),
@@ -147,8 +148,8 @@ public final class BackendJava {
                 .orElseThrow(() -> new IOException("不是有效的 Java 可执行文件：" + normalized));
         settingsService.setJavaDisabled(normalized, false);
         settingsService.addManualJavaPath(normalized);
+        javaLocator.setManualPaths(settingsService.manualJavaPaths());
         javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
-        javaLocator.invalidate();
         return JavaCandidate.from(runtime, true, false);
     }
 

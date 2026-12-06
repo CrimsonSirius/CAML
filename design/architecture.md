@@ -222,7 +222,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 141 个测试类、631 个测试方法，0 failure/error/skipped。
+- 141 个测试类、634 个测试方法，0 failure/error/skipped。
 - JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、Language 99.4%、CAMLVersion 85.7%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

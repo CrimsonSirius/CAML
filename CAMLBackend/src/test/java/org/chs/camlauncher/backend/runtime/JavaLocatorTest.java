@@ -18,6 +18,24 @@ class JavaLocatorTest {
         return System.getProperty("os.name").toLowerCase().contains("win") ? "java.exe" : "java";
     }
 
+    private Path fakeJava(Path home, int majorVersion) throws Exception {
+        Path bin = home.resolve("bin");
+        Files.createDirectories(bin);
+        Path executable = bin.resolve(javaExecutableName());
+        Files.writeString(executable, "not a real java binary");
+        Files.writeString(bin.resolve(
+                javaExecutableName().equals("java.exe") ? "javac.exe" : "javac"),
+                "not a real javac");
+        Files.writeString(home.resolve("release"), """
+                IMPLEMENTOR="Test Vendor"
+                JAVA_VERSION="%d.0.1"
+                OS_ARCH="x86_64"
+                OS_NAME="Linux"
+                IMAGE_TYPE="JDK"
+                """.formatted(majorVersion));
+        return executable;
+    }
+
     @Test
     void inspectsCurrentJavaRuntime() {
         Path home = Path.of(System.getProperty("java.home"));
@@ -60,6 +78,11 @@ class JavaLocatorTest {
                 .orElseThrow();
         assertTrue(disabled.disabled());
 
+        locator.setManualPaths(List.of(realExecutable));
+        assertTrue(locator.discover().stream()
+                .anyMatch(item -> item.executable().toAbsolutePath().normalize()
+                        .equals(realExecutable)));
+
         locator.setDisabledPaths(List.of(realExecutable));
         assertFalse(locator.discover().stream()
                 .anyMatch(item -> item.executable().toAbsolutePath().normalize().equals(realExecutable)));
@@ -75,6 +98,40 @@ class JavaLocatorTest {
         List<Path> executables = JavaLocator.managedJavaExecutables(repository);
 
         assertEquals(List.of(executable), executables);
+    }
+
+    @Test
+    void manuallyAddedJavaJoinsAutomaticDiscovery() throws Exception {
+        Path executable = fakeJava(tempDirectory.resolve("manual-jdk"), 21);
+        JavaLocator locator = new JavaLocator(
+                tempDirectory.resolve("managed"), Path.of(System.getProperty("java.home")), 0);
+
+        locator.setManualPaths(List.of(executable));
+
+        assertTrue(locator.discover().stream()
+                .anyMatch(runtime -> runtime.executable().equals(executable.toAbsolutePath())));
+    }
+
+    @Test
+    void customManagedRepositoryJoinsAutomaticDiscovery() throws Exception {
+        Path repository = tempDirectory.resolve("custom-data/java");
+        Path executable = fakeJava(repository.resolve("linux-x86_64/test-jdk"), 17);
+        JavaLocator locator = new JavaLocator(
+                repository, Path.of(System.getProperty("java.home")), 0);
+
+        assertTrue(locator.discover().stream()
+                .anyMatch(runtime -> runtime.executable().equals(executable.toAbsolutePath())));
+    }
+
+    @Test
+    void launcherJavaHomeIsNotAnAutomaticGameJavaCandidate() throws Exception {
+        Path launcherHome = tempDirectory.resolve("launcher-runtime");
+        Path executable = fakeJava(launcherHome, 25);
+        JavaLocator locator = new JavaLocator(
+                tempDirectory.resolve("managed"), launcherHome, 0);
+
+        assertFalse(locator.discover().stream()
+                .anyMatch(runtime -> runtime.executable().equals(executable.toAbsolutePath())));
     }
 
     /**

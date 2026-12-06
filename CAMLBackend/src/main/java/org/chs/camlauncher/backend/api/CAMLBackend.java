@@ -119,7 +119,7 @@ public final class CAMLBackend implements AutoCloseable {
         return new Core(
                 new JsonService(),
                 new MetadataService(),
-                new JavaLocator(),
+                new JavaLocator(config.dataDirectory().resolve("java")),
                 new FileDownloader(),
                 settingsService,
                 new LanguageService(config.dataDirectory(), settingsService),
