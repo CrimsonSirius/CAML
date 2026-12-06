@@ -1,12 +1,12 @@
 # CAML 启动器版本与更新
 
-> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出。**L0 与 L0.5 已实施，L1 检查、模式与提示遮罩已实施**；
-> L1 其余能力与 L2–L3 仍是方案。
-> 最后核对时间：2026-12-05；基线提交：`ecb44d1`。
+> 本文于 2026-12-03 自 `architecture.md` 第 11 节移出。**L0、L0.5 与 L1 的检查、模式与提示遮罩已实施**；
+> L1 剩余能力与 L2–L3 仍是方案。
+> 最后核对时间：2026-12-06；基线提交：`1af5292`。
 > 未实现状态汇总见 [roadmap.md](roadmap.md)。
 
-**状态**：§2（L0）、§3.1（L0.5）和 L1 更新检查模式、启动/手动检查、失败状态与提示遮罩已落地；
-顶栏更新徽标与 L2–L3 仍是方案，不在其它文档另立规则。
+**状态**：§2（L0）、§3.1（L0.5）、L1 更新检查模式、启动/手动检查、失败状态、提示遮罩
+与“诊断覆盖时跳过检查”已落地；顶栏更新徽标、更新包下载与 L2–L3 仍是方案，不在其它文档另立规则。
 
 已确认的方向：
 
@@ -55,6 +55,17 @@
 | AUTO 启动检查一次 | `CAMLApplication.start()` → `MainView.checkForUpdatesOnStartup()` |
 | 新版本遮罩卡片 | `LauncherUpdateSettingsView.showUpdateAvailable()` |
 | 404/无 release、403、超时、坏 JSON 都进入失败状态 | `UpdateServiceTest` + 设置页状态测试 |
+
+### 实施记录（2026-12-06，L1 收尾与发布侧加固）
+
+| 落地项 | 位置 |
+|---|---|
+| 版本解析与数值比较下沉到 leaf 模块 | `CAMLVersion` 的 `Version`（`parse` / `compareTo`），`VersionInfo.normalize` 与 `UpdateService` 共用 |
+| `-Dcaml.version` 诊断覆盖时跳过更新检查（R5） | `UpdateService.checkForUpdate()` 返回 `UpdateCheckResult.Status.SKIPPED`，不发起请求、不写缓存 |
+| 非发布构建的版本号集中解析 | `.github/next-version.txt` + `build.yml` 的 `identity` job |
+| 分支产物不再自称 `1.0.0` | 两个 Package workflow 的非 tag 路径改用调用方版本号，缺值时直接失败 |
+| tag 指向校验改用检出后的 HEAD | `Validate release` 的 `git rev-parse HEAD`，并把 tag 类型与两个 SHA 写进 Run Summary |
+| 产物文件名版本校验 | `Validate release` 断言每个包名都含本次 tag 版本号 |
 
 ## 1. 现状核查（L0 实施前）
 
@@ -158,6 +169,7 @@ CAMLVersion/
 └─ src/main/
    ├─ java/org/chs/camlauncher/version/
    │   ├─ VersionInfo.java     取值 + 优先级 + 回退 + UA
+   │   ├─ Version.java         数字点版本号的解析与数值比较（L1 引入）
    │   └─ BuildProperties.java 包内工具：读资源、失败返回 fallback
    └─ resources/caml-version.properties   ← 构建期生成，勿手改
 ```
@@ -234,6 +246,7 @@ CI 侧的"输入框"是 `workflow_dispatch` 的 `inputs.version`。
 | 本地 HEAD 有 tag `v1.2.3`、打包传 `-PcamlVersion=1.1.0` | 构建成功（Gradle 不读 tag）；只有 CI 的 tag 路径不接受这个组合 |
 | CI 在 tag `v1.2.3` 上发布 | 包内版本必定是 `1.2.3`（workflow 从 `GITHUB_REF_NAME` 解析，忽略 dispatch 输入） |
 | `-Dcaml.version=9.9.9` | 覆盖生效，且 `latest.log` 记录来源为 `system-property` |
+| `-Dcaml.version=9.9.9` 时点“检查更新” | 返回 `SKIPPED`：不发起请求、不写缓存、不提示更新也不报失败 |
 | `caml-version.properties` 缺失或损坏 | 回退 `dev`，不抛异常、不影响启动 |
 | 单测 | 覆盖：正常值、`v1.2.3` 前缀、空白值、缺键、无文件、`-D` 覆盖、非法值回退 |
 
@@ -261,13 +274,14 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
    `force_release=true` 才允许上传并覆盖资产。普通上传不传 `--clobber`。
 4. **版本单调性**：release job 读取全部 `v*` tag，用 `sort -V` 求已存在最高版本，
    要求当前版本严格大于它；符合条件后才允许发布。
-5. **tag 指向校验**：`git rev-parse refs/tags/<tag>^{commit}` 必须等于本次运行的 `GITHUB_SHA`。
+5. **tag 指向校验**：`git rev-parse refs/tags/<tag>^{commit}` 必须等于**检出后的 `HEAD`**。
+   不比较 `GITHUB_SHA`：注解标签（`git tag -a`）的 push 事件里该值可能指向 tag 对象而非提交，
+   直接比较会把合法的注解标签判为不一致。tag 类型与两个 SHA 一并写进 Run Summary 便于排查。
 6. **`latest` 控制**：创建 release 时显式 `--latest=false`；资产上传和校验和回读成功后才执行
    `gh release edit <tag> --latest`。单调性检查保证当前版本就是最高版本。
 7. **发布后自校验**：`smokeTestPackagedApp` 继续断言 app-image 内版本；release job 上传后重新下载
    `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`，与本地产物逐字节比较。
-8. **平台侧**：仍需在 GitHub Repository ruleset 中对 `v*` tag 禁止删除与 force-update；
-   这是仓库设置，不能由工作流代码替代。
+   另外校验每个包文件名都含本次 tag 版本号，挡住"tag 是 1.0.2、产物还是 1.0.1"的错配。
 
 ## 4. 约束与设计要点
 
@@ -279,10 +293,14 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 - **启动路径零影响。** 检查必须走既有的 `caml-check-worker`（`ControllerContext` 已提供），
   失败静默；启动游戏流程不得等待更新检查。
 - **安装形态识别。** 需要区分 deb / rpm / Windows EXE 安装式 / Windows portable zip / 源码运行：
-  portable 无法自更新，只能提示下载新 zip；源码运行（`dev`）直接跳过。
-- **asset 命名契约。** 现有产物名固定为 `caml-launcher-<version>-<release>-<platform>.{deb,rpm,exe}`、
-  `...-portable.zip`，校验和文件名在上传时被改写为 `SHA256SUMS-linux.txt` /
-  `SHA256SUMS-windows.txt`。客户端按这组名字匹配，改名即破坏更新链路。
+  portable 无法自更新，只能提示下载新 zip；**L2/L3 的自动替换对源码运行（`dev`）直接跳过**。
+  注意这与更新检查是两件事：`dev` 仍会检查并提示更新（因为它一定早于任何正式发布），
+  只有 `-Dcaml.version` 诊断覆盖才跳过检查（见 §2.2 R5）。
+- **asset 命名契约。** 现有产物名固定，deb/rpm 用下划线分隔版本，Windows 用前后缀：
+  `caml-launcher_<version>-<release>_amd64.deb`、`caml-launcher-<version>-<release>.x86_64.rpm`、
+  `caml-launcher-<version>-<release>-windows-x64.exe`、`...-portable.zip`。
+  校验和文件名在上传时被改写为 `SHA256SUMS-linux.txt` / `SHA256SUMS-windows.txt`。
+  客户端按这组名字匹配，改名即破坏更新链路（`Validate release` 会拒绝不含版本号的包名）。
 - **预发布过滤。** `releases/latest` 不返回 prerelease/draft，但若将来改用 `releases` 列表，
   必须显式过滤 `prerelease` 与 `draft`。
 - **构建期零交互。** 任何需要人工确认的构建步骤都不进入 Gradle：CI 用 `workflow_dispatch`
@@ -299,12 +317,16 @@ L0 的详细规范见 §2；L0.5 的细节见 §3.1。
 
 ```text
 backend/update/
-  UpdateService        GitHub latest release 查询、24h 缓存、版本比较
-  UpdateCheckResult    UP_TO_DATE / UPDATE_AVAILABLE、当前版本、最新版本
+  UpdateService        GitHub latest release 查询、24h 缓存、版本比较、诊断覆盖时跳过
+  UpdateCheckResult    UP_TO_DATE / UPDATE_AVAILABLE / SKIPPED、当前版本、最新版本
 api/BackendUpdate      checkForUpdate()
 settings               updateCheckMode（AUTO / MANUAL）
 cache                  ~/.caml/cache/update.json
+CAMLVersion/Version    数字点版本的解析与数值比较（update 与 VersionInfo 共用）
 ```
+
+`SKIPPED` 的语义是“本次没比”：`latestVersion` 与 `currentVersion` 相同，前端与它按
+`UP_TO_DATE` 一样静默处理，**不得**据此弹更新提示。
 
 仍待实现：顶栏更新徽标、asset 选择、发布说明展示、更新包下载与 `SHA256SUMS-*` 校验、
 引导安装。设置页已有“启动器”页面、“检查更新模式”和“更新”分组；失败结果显示在按钮右侧，
@@ -320,7 +342,10 @@ cache                  ~/.caml/cache/update.json
   空手动版本失败、tag 忽略 dispatch 输入、重复 release 默认失败、非最高版本被拒绝、
   tag 指向不一致失败，以及上传后校验和回读一致。
 - **L1 已实现**：`UpdateServiceTest` 覆盖 `1.10.0 > 1.9.0`、`dev` 视为可更新、24 小时缓存命中、
-  25 小时后刷新、404 无 release、坏 JSON 和缓存不写入失败结果。
+  25 小时后刷新、404 无 release、坏 JSON 和缓存不写入失败结果；`-Dcaml.version` 覆盖时返回
+  `SKIPPED` 且不发起请求、不写缓存；最新版本不可比较时抛 `IllegalArgumentException`。
+- **L1 版本类型**：`VersionTest` 覆盖去前导 `v`、拒绝 `dev`/后缀/空段、逐段数值比较、
+  缺失段补 0、超长数字段、`equals`/`hashCode` 与比较一致。
 - **L1 前端已实现**：`LauncherUpdateSettingsViewTest` 覆盖 AUTO 启动检查一次、MANUAL 不启动检查、
   失败右侧状态、新版本遮罩、已是最新无右侧文案和官网按钮。
 - **L1 未实现**：asset 选择、顶栏更新徽标、手动强制刷新和发布说明展示。

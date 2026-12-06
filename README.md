@@ -197,9 +197,13 @@ CURSEFORGE_API_KEY='你的Key' ./gradlew :CAMLFront:run
 关于页、底栏、游戏参数 `${launcher_version}` 与全部 `User-Agent: CAML/<version>` 同源。
 
 版本号**不从 Git tag 推断**：Gradle 不读 Git，只认 `-PcamlVersion`，未传入时按 `dev` 处理，
-打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。设置页已支持 AUTO/MANUAL 更新检查、
-GitHub latest release 查询和 24 小时缓存；新版本提示已有遮罩卡片，但更新包下载校验与
-签名后自更新仍未实施，
+打包任务会直接失败；`v*` tag 只由 CI 解析成版本输入。非 tag 构建（分支 / PR / 手动运行）的
+版本号来自 `.github/next-version.txt`，由 `build.yml` 的 `identity` job 解析并要求大于已发布的
+最高 tag，因此开发包不会自称 `1.0.0`。
+
+设置页已支持 AUTO/MANUAL 更新检查、GitHub latest release 查询和 24 小时缓存；新版本提示已有
+遮罩卡片。版本比较规则由 `CAMLVersion` 的 `Version` 统一提供；用 `-Dcaml.version` 覆盖版本时
+更新检查会返回跳过（`SKIPPED`）而不发起请求。更新包下载校验与签名后自更新仍未实施，
 见 [design/version.md](design/version.md)。
 
 ---
@@ -212,7 +216,7 @@ GitHub latest release 查询和 24 小时缓存；新版本提示已有遮罩卡
 - [design/runtime.md](design/runtime.md)：游戏 Java 运行时
 - [design/ui.md](design/ui.md)：界面、布局、主题与无障碍
 - [design/package.md](design/package.md)：打包、发布与冒烟测试
-- [design/version.md](design/version.md)：启动器版本号与更新（L0/L0.5 已实施，L1 手动检查已实施）
+- [design/version.md](design/version.md)：启动器版本号与更新（L0/L0.5 已实施，L1 检查与提示已实施）
 - [design/roadmap.md](design/roadmap.md)：未实现功能清单
 - [design/Implement.md](design/Implement.md)：当前实现情况
 - [design/change-log.md](design/change-log.md)：按轮次的改动记录

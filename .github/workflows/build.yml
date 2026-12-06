@@ -155,8 +155,62 @@ jobs:
           Write-Output $report
           Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $report
 
+  identity:
+    # 非 tag 构建（分支 / PR / 手动运行）的版本号来自 .github/next-version.txt，
+    # 在这里集中解析与校验：打包 job 不再各自写死 1.0.0，也不会出现
+    # “分支产物自称 1.0.0、而 1.0.1 已发布”的版本失真。
+    # tag 运行仍以 tag 为准（打包 job 内部忽略本 job 的输出）。
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+      - name: Resolve version
+        id: resolve
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LC_ALL=C
+
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="$(tr -d ' \t\r\n' < .github/next-version.txt)"
+          fi
+
+          if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
+            echo "::error::版本号必须是数字和点组成，当前：$version"
+            exit 1
+          fi
+
+          if [ "$GITHUB_REF_TYPE" != "tag" ]; then
+            # 版本单调性在这里先挡一次：分支产物不能复用已发布的版本号，
+            # 否则安装版无法从版本号推断自己相对发布进度处于哪个位置。
+            highest=$(git tag --list 'v*' \
+              | sed 's/^v//' \
+              | grep -E '^[0-9]+(\.[0-9]+)*$' \
+              | sort -V \
+              | tail -n 1 || true)
+            if [ -n "$highest" ]; then
+              newest=$(printf '%s\n%s\n' "$highest" "$version" | sort -V | tail -n 1)
+              if [ "$newest" != "$version" ] || [ "$version" = "$highest" ]; then
+                echo "::error::.github/next-version.txt 必须大于已发布的最高版本 $highest；当前：$version"
+                exit 1
+              fi
+            fi
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "构建版本：$version" >> "$GITHUB_STEP_SUMMARY"
+    outputs:
+      version: ${{ steps.resolve.outputs.version }}
+
   linux-packages:
-    needs: build
+    needs:
+      - build
+      - identity
     # 普通功能分支 push 只跑测试（同一提交在 PR 里还会再跑一次打包），
     # 长期开发分支与 tag 才出包：main / crimson / namelessgod2008。
     if: >-
@@ -167,13 +221,15 @@ jobs:
       || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/package-linux.yml
     with:
-      # 非 tag 的 Build 手动运行只产出测试构建；tag 路径会忽略该值并使用 tag 版本。
-      version: '1.0.0'
+      # 由 identity job 解析：非 tag 取 .github/next-version.txt，tag 路径打包 workflow 内部忽略该值。
+      version: ${{ needs.identity.outputs.version }}
     secrets: inherit
 
   windows-packages:
     # Windows 用例失败时不再产出安装包：测试红了仍然上传产物等于把问题直接发给用户。
-    needs: build
+    needs:
+      - build
+      - identity
     if: >-
       github.event_name != 'push'
       || github.ref == 'refs/heads/main'
@@ -182,8 +238,8 @@ jobs:
       || startsWith(github.ref, 'refs/tags/v')
     uses: ./.github/workflows/package-windows.yml
     with:
-      # 非 tag 的 Build 手动运行只产出测试构建；tag 路径会忽略该值并使用 tag 版本。
-      version: '1.0.0'
+      # 由 identity job 解析：非 tag 取 .github/next-version.txt，tag 路径打包 workflow 内部忽略该值。
+      version: ${{ needs.identity.outputs.version }}
     secrets: inherit
 
   release:
@@ -241,8 +297,37 @@ jobs:
           fi
 
           tag_commit=$(git rev-parse "refs/tags/${tag}^{commit}")
-          if [ "$tag_commit" != "$GITHUB_SHA" ]; then
-            echo "::error::tag $tag 指向 $tag_commit，与本次运行的 GITHUB_SHA $GITHUB_SHA 不一致"
+          head_commit=$(git rev-parse HEAD)
+          tag_type=$(git cat-file -t "refs/tags/${tag}")
+          {
+            echo '### Release tag'
+            echo '```text'
+            echo "tag=$tag type=$tag_type"
+            echo "tag_commit=$tag_commit"
+            echo "head_commit=$head_commit"
+            echo "github_sha=$GITHUB_SHA"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          # 与检出后的 HEAD 比较，而不是 GITHUB_SHA：注解标签的 push 事件里
+          # GITHUB_SHA 可能指向 tag 对象而不是提交，直接比较会把合法的注解标签判为不一致。
+          if [ "$tag_commit" != "$head_commit" ]; then
+            echo "::error::tag $tag 指向 $tag_commit，与本次检出提交 $head_commit 不一致"
+            exit 1
+          fi
+
+          # 资产文件名必须带上本次版本号：包内版本由打包 workflow 从同一个 tag 解析，
+          # 这里再挡一次“tag 是 1.0.2、产物还是 1.0.1”的错配。
+          escaped_version=$(printf '%s' "$version" | sed 's/\./\\./g')
+          mismatched=0
+          while IFS= read -r asset; do
+            name=$(basename "$asset")
+            if ! printf '%s' "$name" | grep -Eq "[-_]${escaped_version}-"; then
+              echo "::error::产物 $name 的文件名不含版本 $version"
+              mismatched=1
+            fi
+          done < <(find release-assets -maxdepth 2 -type f \
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.exe' -o -name '*.zip' \) | sort)
+          if [ "$mismatched" -ne 0 ]; then
             exit 1
           fi
 
@@ -370,3 +455,13 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
         run: gh release edit "$GITHUB_REF_NAME" --latest
+      - name: Remind to bump next version
+        # identity job 要求 .github/next-version.txt 严格大于已发布最高 tag，
+        # 发版后不改会把下一次分支构建直接判失败，所以在这里显式提醒。
+        run: |
+          {
+            echo '### 发版后必做'
+            echo ''
+            echo "把 \`.github/next-version.txt\` 改成大于 \`${GITHUB_REF_NAME#v}\` 的版本号。"
+            echo '否则分支与 PR 构建的 `identity` job 会失败（版本必须大于已发布最高 tag）。'
+          } >> "$GITHUB_STEP_SUMMARY"

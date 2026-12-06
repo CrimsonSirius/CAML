@@ -126,6 +126,8 @@ public final class LauncherUpdateSettingsView extends VBox {
                         checking = false;
                         checkButton.setDisable(false);
                         clearStatus();
+                        // SKIPPED（-Dcaml.version 诊断覆盖）与 UP_TO_DATE 走同一分支：
+                        // 不提示更新，也不显示失败。
                         if (result.status() == UpdateCheckResult.Status.UPDATE_AVAILABLE) {
                             showUpdateAvailable(result);
                         }

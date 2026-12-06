@@ -69,6 +69,12 @@ jobs:
         env:
           INPUT_VERSION: ${{ inputs.version }}
         run: |
+          # 非 tag 路径（分支 push / PR / 手动运行）的版本号由调用方给出：
+          # Build 的 identity job 从 .github/next-version.txt 解析，这里不再兜底 1.0.0。
+          if [ "$GITHUB_REF_TYPE" != "tag" ] && [ -z "$INPUT_VERSION" ]; then
+            echo "::error::非 tag 构建必须由调用方提供 version（Build 会从 .github/next-version.txt 解析）"
+            exit 1
+          fi
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then
             version="${GITHUB_REF_NAME#v}"
             release="1"
@@ -78,11 +84,11 @@ jobs:
             release="1"
             artifact="caml-linux-packages"
           elif [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
-            version="1.0.0"
+            version="$INPUT_VERSION"
             release="${{ github.event.pull_request.number }}"
             artifact="caml-linux-packages-pr-$release"
           else
-            version="1.0.0"
+            version="$INPUT_VERSION"
             message=$(git log -1 --pretty=%B)
             pr=$(printf '%s\n' "$message" | sed -n 's/.*Merge pull request #\([0-9][0-9]*\).*/\1/p' | head -n 1)
             if [ -z "$pr" ]; then

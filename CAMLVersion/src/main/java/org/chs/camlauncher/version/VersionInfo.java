@@ -1,7 +1,5 @@
 package org.chs.camlauncher.version;
 
-import java.util.regex.Pattern;
-
 /**
  * 应用内版本号的唯一取值来源。
  *
@@ -20,7 +18,6 @@ public final class VersionInfo {
     public static final String USER_AGENT_PREFIX = "CAML/";
 
     private static final String SYSTEM_PROPERTY = "caml.version";
-    private static final Pattern VERSION_PATTERN = Pattern.compile("[0-9]+(\\.[0-9]+)*");
     private static final Resolution RESOLUTION = Resolution.resolve();
 
     private VersionInfo() {
@@ -87,6 +84,9 @@ public final class VersionInfo {
         /**
          * 归一化一层取值：去空白、去前导 {@code v}、校验格式。
          *
+         * <p>格式判定交给 {@link Version#parse(String)}，与 L1 的版本比较共用同一份规则，
+         * 避免两处正则各改各的。</p>
+         *
          * @return 合法版本号；空白、非法或不可读时返回 {@code null}，让下一层接手
          */
         static String normalize(String raw) {
@@ -97,16 +97,10 @@ public final class VersionInfo {
             if (value.isEmpty()) {
                 return null;
             }
-            if (value.startsWith("v") || value.startsWith("V")) {
-                value = value.substring(1).trim();
-            }
-            if (value.isEmpty()) {
-                return null;
-            }
             if (FALLBACK_VERSION.equals(value)) {
                 return value;
             }
-            return VERSION_PATTERN.matcher(value).matches() ? value : null;
+            return Version.parse(value).map(Version::toString).orElse(null);
         }
 
         private static String readSystemProperty() {

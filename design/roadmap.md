@@ -66,14 +66,18 @@
 ## 6. 启动器版本与更新
 
 方案分五级：L0 版本号 → L0.5 发布链路加固 → L1 检查提示 → L2 下载校验 → L3 签名后自更新。
-**L0 与 L0.5 已实施，L1 仅完成手动检查**，其余仍待做，细则见 [version.md](version.md)。
+**L0、L0.5 与 L1 的检查/提示已实施**，L1 剩余项与 L2–L3 仍待做，细则见 [version.md](version.md)。
 
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 启动器版本号注入 | 已完成 | `CAMLVersion` 模块 + `caml-version.properties`；关于页、底栏、`${launcher_version}`、9 处 `User-Agent` 同源，启动时记录来源 |
 | 打包版本号默认值 | 已完成 | 默认 `dev`，未传 `-PcamlVersion` 时打包失败；`smokeTestPackagedApp` 断言包内版本 |
-| 发布链路加固（L0.5） | 已完成 | tag 先跑全量测试；单一 release job；手动版本必填；重复 release 默认失败；版本单调性、tag 指向、latest 控制、校验和回读 |
+| 发布链路加固（L0.5） | 已完成 | tag 先跑全量测试；单一 release job；手动版本必填；重复 release 默认失败；版本单调性、tag 指向（比较检出后的 `HEAD`）、latest 控制、校验和回读、产物文件名版本校验 |
+| 版本解析与比较同源 | 已完成 | `CAMLVersion` 的 `Version` 提供解析与逐段数值比较，`VersionInfo.normalize` 与 `UpdateService` 共用一份规则 |
+| 诊断覆盖跳过检查 | 已完成 | `-Dcaml.version` 生效时 `UpdateService` 返回 `SKIPPED`，不请求、不写缓存 |
+| 非 tag 构建版本号 | 已完成 | `.github/next-version.txt` + `build.yml` 的 `identity` job；分支产物不再自称 `1.0.0` |
 | 更新检查与提示 | 部分 | 已实现 AUTO/MANUAL 模式、启动/手动查询、24 小时缓存、失败右侧状态和新版本遮罩；“更新”按钮未接下载，顶栏更新徽标未实现 |
+| 发布说明展示 | 未开始 | release notes 只有标题，需先把 `change-log.md` 对应轮次提炼进去 |
 | 更新包下载与 SHA-256 校验 | 未开始 | 校验和已随 release 发布，客户端不读取 |
 | 自更新 | 不做 | 排在代码签名之后，签名落地前不实现 |
 | 代码签名 | 部分 | Linux 已对最终校验和生成 GPG detached 签名；RPM 内嵌签名、APT/DNF 仓库签名和 Windows 签名未实现 |
@@ -92,7 +96,7 @@
 | 项 | 状态 | 说明 |
 |---|---|---|
 | 可视化主题编辑器 | 不做 | 主题只支持外部 CSS 文件 |
-| 启动器页的更新入口 | 部分 | 设置页已有“启动器 → 更新”分组；官网跳转已可用，检查更新仍未接入，依赖第 6 节 |
+| 启动器页的更新入口 | 部分 | 设置页已有“启动器 → 更新”分组，检查更新与官网跳转已接入；顶栏更新徽标与“更新”按钮的下载流程仍未实现，依赖第 6 节 |
 
 ## 9. 工程与测试
 
@@ -109,5 +113,5 @@
 
 - [architecture.md](architecture.md)：模块、生命周期、并发与边界
 - [Implement.md](Implement.md)：当前实现情况
-- [version.md](version.md)：启动器版本号与更新方案（L0 已实施）
+- [version.md](version.md)：启动器版本号与更新方案（L0/L0.5 与 L1 检查已实施）
 - [change-log.md](change-log.md)：按轮次的改动记录
