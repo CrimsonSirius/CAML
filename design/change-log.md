@@ -24,7 +24,7 @@
 - ArchUnit 增加前端文件/HTTP/Runtime 和 CAMLVersion 零第三方依赖规则。
 - 全面重写 README、AGENTS、CONTRIBUTING、HANDOFF、TODO、DANGER、DIFFER 和 design 文档。
 
-验证：`./gradlew test` 通过；141 个测试类、631 个方法、0 failure/error/skipped。
+验证：`./gradlew test` 通过；141 个测试类、634 个方法、0 failure/error/skipped。
 
 当时未实施：停止按钮、installer 可信哈希、symlink、journal 断电、并发 refresh、
 前端设置回滚、真实客户端矩阵。
