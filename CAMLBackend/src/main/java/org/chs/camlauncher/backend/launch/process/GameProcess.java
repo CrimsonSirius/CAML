@@ -8,13 +8,16 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GameProcess implements AutoCloseable {
     private static final int MAX_RECENT_LINES = 200;
+    private static final long STOP_GRACE_SECONDS = 3L;
 
     private final Process process;
     private final List<String> command;
@@ -27,7 +30,7 @@ public final class GameProcess implements AutoCloseable {
 
     GameProcess(Process process, List<String> command, ProcessListener listener, Path cleanupFile) {
         this.process = process;
-        this.command = List.copyOf(command);
+        this.command = redactCommand(command);
         ProcessListener actualListener = listener == null ? ProcessListener.NONE : listener;
         this.stdoutPump = pump(process.getInputStream(), false, actualListener, "caml-game-stdout");
         this.stderrPump = pump(process.getErrorStream(), true, actualListener, "caml-game-stderr");
@@ -75,7 +78,19 @@ public final class GameProcess implements AutoCloseable {
 
     public void stop() {
         userStopRequested = true;
+        process.descendants().forEach(ProcessHandle::destroy);
         process.destroy();
+        try {
+            if (!process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS)) {
+                process.descendants().forEach(ProcessHandle::destroyForcibly);
+                process.destroyForcibly();
+                process.waitFor(STOP_GRACE_SECONDS, TimeUnit.SECONDS);
+            }
+        } catch (InterruptedException e) {
+            process.descendants().forEach(ProcessHandle::destroyForcibly);
+            process.destroyForcibly();
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -127,5 +142,43 @@ public final class GameProcess implements AutoCloseable {
         synchronized (recentLines) {
             return List.copyOf(recentLines);
         }
+    }
+
+    private static List<String> redactCommand(List<String> command) {
+        List<String> result = new ArrayList<>(command.size());
+        boolean redactNext = false;
+        for (String argument : command) {
+            if (redactNext) {
+                result.add("<redacted>");
+                redactNext = false;
+                continue;
+            }
+            String lower = argument == null ? "" : argument.toLowerCase(Locale.ROOT);
+            if (lower.equals("--accesstoken")
+                    || lower.equals("--clienttoken")
+                    || lower.equals("--auth_session")
+                    || lower.equals("--auth_access_token")) {
+                result.add(argument);
+                redactNext = true;
+                continue;
+            }
+            result.add(redactInlineToken(argument));
+        }
+        return List.copyOf(result);
+    }
+
+    private static String redactInlineToken(String argument) {
+        if (argument == null) {
+            return null;
+        }
+        String lower = argument.toLowerCase(Locale.ROOT);
+        if (lower.startsWith("--accesstoken=")
+                || lower.startsWith("--clienttoken=")
+                || lower.startsWith("--auth_session=")
+                || lower.startsWith("--auth_access_token=")) {
+            int separator = argument.indexOf('=');
+            return argument.substring(0, separator + 1) + "<redacted>";
+        }
+        return argument;
     }
 }

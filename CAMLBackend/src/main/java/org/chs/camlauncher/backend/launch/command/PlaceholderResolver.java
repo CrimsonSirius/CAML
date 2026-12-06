@@ -1,5 +1,8 @@
 package org.chs.camlauncher.backend.launch.command;
 
+import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.error.BackendRuntimeException;
+
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -17,9 +20,13 @@ public final class PlaceholderResolver {
         StringBuffer result = new StringBuffer();
         while (matcher.find()) {
             String replacement = placeholders.get(matcher.group(1));
+            if (replacement == null) {
+                throw new BackendRuntimeException(BackendError.of(
+                        "launch.placeholderUnresolved", matcher.group(1)));
+            }
             matcher.appendReplacement(
                     result,
-                    Matcher.quoteReplacement(replacement != null ? replacement : matcher.group())
+                    Matcher.quoteReplacement(replacement)
             );
         }
         matcher.appendTail(result);

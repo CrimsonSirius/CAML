@@ -17,12 +17,12 @@ import javafx.stage.StageStyle;
 import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
@@ -54,14 +54,14 @@ public final class CAMLApplication extends Application {
     private Logger logger;
     private List<ThemeInfo> themes = List.of();
     private ThemeInfo activeTheme;
-    private int savedMaxMemoryMb = SettingsService.DEFAULT_MAX_MEMORY_MB;
+    private int savedMaxMemoryMb = BackendSettings.DEFAULT_MAX_MEMORY_MB;
     private SystemMemoryInfo systemMemory;
     private Path gameDirectory;
     private Path defaultGameDirectory;
     private List<GameLocation> gameLocations = List.of();
-    private boolean fullVersionIsolation = SettingsService.DEFAULT_VERSION_ISOLATION
+    private boolean fullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
             == VersionIsolationMode.FULL;
-    private String jvmArguments = SettingsService.DEFAULT_JVM_ARGUMENTS;
+    private String jvmArguments = BackendSettings.DEFAULT_JVM_ARGUMENTS;
     private boolean autoGameLanguage = true;
     private JavaSelectionMode javaSelectionMode = JavaSelectionMode.AUTO;
     private Path selectedJavaPath;
@@ -144,7 +144,7 @@ public final class CAMLApplication extends Application {
         try {
             savedMaxMemoryMb = settingsApi.maxMemoryMb();
         } catch (IOException e) {
-            logger.warn("无法读取内存设置，使用默认值 {}", SettingsService.DEFAULT_MAX_MEMORY_MB, e);
+            logger.warn("无法读取内存设置，使用默认值 {}", BackendSettings.DEFAULT_MAX_MEMORY_MB, e);
         }
         try {
             gameDirectory = settingsApi.savedGameDirectory().orElse(config.gameDirectory());
@@ -161,9 +161,9 @@ public final class CAMLApplication extends Application {
         try {
             fullVersionIsolation = settingsApi.versionIsolationMode() == VersionIsolationMode.FULL;
         } catch (IOException e) {
-            fullVersionIsolation = SettingsService.DEFAULT_VERSION_ISOLATION
+            fullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
                     == VersionIsolationMode.FULL;
-            logger.warn("无法读取版本隔离设置，使用默认值 {}", SettingsService.DEFAULT_VERSION_ISOLATION, e);
+            logger.warn("无法读取版本隔离设置，使用默认值 {}", BackendSettings.DEFAULT_VERSION_ISOLATION, e);
         }
         try {
             jvmArguments = settingsApi.jvmArguments();

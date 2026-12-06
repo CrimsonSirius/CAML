@@ -16,6 +16,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.*;
 
@@ -462,8 +463,9 @@ public final class LaunchFormView extends BorderPane {
         if (info.hasInstalledVersions()) {
             String current = launchSettings.selectedVersion();
             if (current == null || current.isBlank() || !info.installedVersions().contains(current)) {
-                launchSettings.setSelectedVersion(
-                        info.installedVersions().get(info.installedVersions().size() - 1));
+                info.installedVersions().stream()
+                        .min(MinecraftVersionComparator.NEWEST_FIRST)
+                        .ifPresent(launchSettings::setSelectedVersion);
             }
         } else {
             launchSettings.setSelectedVersion("");

@@ -701,10 +701,10 @@ class ModServiceTest {
     @Test
     void mergedSearchKeepsPageSizeAndPagingOffsets() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        // Modrinth 返回 10 条，CurseForge 返回 10 条，双来源合并后必须裁剪到 pageSize。
+        // 每个来源按 pageSize 返回 8 条，合并后裁剪到 pageSize。
         server.createContext("/v2/search", exchange -> {
             StringBuilder hits = new StringBuilder();
-            for (int i = 0; i < 10; i++) {
+            for (int i = 0; i < 8; i++) {
                 if (i > 0) {
                     hits.append(',');
                 }
@@ -718,7 +718,7 @@ class ModServiceTest {
         });
         server.createContext("/v1/mods/search", exchange -> {
             StringBuilder data = new StringBuilder();
-            for (int i = 0; i < 10; i++) {
+            for (int i = 0; i < 8; i++) {
                 if (i > 0) {
                     data.append(',');
                 }

@@ -93,8 +93,8 @@ class FocusStyleTest {
     }
 
     @Test
-    void nightNavigationCapsulesDropSelectedAndFocusBorders() throws Exception {
-        boolean transparent = onFxThread(() -> {
+    void nightNavigationCapsulesShowVisibleFocusBorders() throws Exception {
+        boolean visible = onFxThread(() -> {
             CamlTopNavItem top = new CamlTopNavItem("主页");
             CamlSideNavItem side = new CamlSideNavItem("设置");
             VBox root = new VBox(top, side);
@@ -106,10 +106,10 @@ class FocusStyleTest {
             side.pseudoClassStateChanged(FOCUSED, true);
             applyStyles(root);
 
-            return isTransparent(top) && isTransparent(side);
+            return !isTransparent(top) && !isTransparent(side);
         });
 
-        assertTrue(transparent, "night 主题下导航胶囊不应显示选中或焦点边框");
+        assertTrue(visible, "night 主题下导航胶囊必须显示可见焦点边框");
     }
 
     @Test

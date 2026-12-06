@@ -3,7 +3,6 @@ package org.chs.camlauncher.backend.api;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.auth.AccountService;
-import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.error.BackendError;
@@ -15,7 +14,6 @@ import org.chs.camlauncher.backend.launch.*;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.JavaCompatibilityCheck;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
 import org.chs.camlauncher.backend.settings.SettingsService;
 
 import java.io.IOException;
@@ -32,7 +30,6 @@ public final class BackendLaunch {
     private final AccountService accountService;
     private final VersionInstaller versionInstaller;
     private final LaunchCompatibilityService launchCompatibilityService;
-    private final LaunchPlanner launchPlanner;
     private final SettingsService settingsService;
     private final BackendSettings settings;
     private final Path dataDirectory;
@@ -42,7 +39,6 @@ public final class BackendLaunch {
             AccountService accountService,
             VersionInstaller versionInstaller,
             LaunchCompatibilityService launchCompatibilityService,
-            LaunchPlanner launchPlanner,
             SettingsService settingsService,
             BackendSettings settings,
             Path dataDirectory
@@ -52,19 +48,9 @@ public final class BackendLaunch {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.launchCompatibilityService = Objects.requireNonNull(
                 launchCompatibilityService, "launchCompatibilityService");
-        this.launchPlanner = Objects.requireNonNull(launchPlanner, "launchPlanner");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
-    }
-
-    public LaunchPlan createLaunchPlan(
-            InstalledVersion instance,
-            AuthSession auth,
-            JavaRuntime java,
-            LaunchOptions options
-    ) {
-        return launchPlanner.create(instance, auth, java, options);
     }
 
     public boolean needsXrandrWarning(String versionId, Path gameDirectory) {

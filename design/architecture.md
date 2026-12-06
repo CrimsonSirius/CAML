@@ -1,20 +1,20 @@
 # CAML 总体架构
 
-> 本文按当前代码重写，最后核对时间：2026-12-04；基线提交：`31d2f72`。
-> 涉及“已实现/未实现”的表述以仓库代码和测试为准，不以历史计划为准。
+> 最后核对：2026-12-06；基线：`7deedcf`。
+> 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
 
-CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，架构目标是把协议、下载、安装、认证、Java 运行时和进程启动集中在纯 Java 后端，把界面、状态绑定和用户交互留在前端。
+CAML 把协议、下载、安装、认证、Java、实例和进程启动集中在纯 Java 后端，把界面、状态绑定
+和用户交互留在 JavaFX 前端。
 
-硬边界如下：
-
-- `CAMLBackend` 是纯 Java，不 import JavaFX，不依赖 `CAMLFront`。
-- `CAMLFront` 只负责 JavaFX 页面、交互和状态绑定，不直接读写文件、不直接发 HTTP、不直接启动进程。
-- `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端业务模块。
-- `CAMLLanguage` 只包含语言契约、生成器工具和语言 JSON，不在运行时读取文件、检测语言、执行回退或格式化文本。
-- 前后端通过 `CAMLBackend` 及其领域 facade、DTO、`CompletableFuture`、下载/进程监听器和语言事件交互。
-- 游戏安装与启动不得依赖第三方 Minecraft 启动库，元数据和启动逻辑按公开协议自行实现。
+- `CAMLBackend` 不 import JavaFX，不依赖 `CAMLFront`。
+- `CAMLFront` 不直接读写文件、不直接发 HTTP、不直接启动进程。
+- `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端。
+- `CAMLLanguage` 只包含语言契约、生成器和 JSON，运行时语言逻辑在 `LanguageService`。
+- `CAMLVersion` 是零第三方依赖 leaf 模块。
+- 安装与启动不依赖第三方 Minecraft 启动库。
+- 前后端通过 facade、DTO、事件和前端异步任务交互；后端不把认证会话或完整启动计划暴露给前端。
 
 ## 2. 模块与依赖
 
@@ -27,300 +27,202 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
-| `CAMLLanguage` | 语言标识、语言文本契约、生成期翻译工具、11 套内置 JSON | Gson |
-| `CAMLVersion` | 启动器版本号：读取 `caml-version.properties`、优先级、回退与 `User-Agent`；`Version` 提供数字点版本的解析与数值比较 | 无（零第三方依赖） |
-| `CAMLBackend` | 组合服务、生命周期、状态；按领域暴露 facade | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
-| `CAMLUI` | JavaFX 控件库、页面宿主、缩放工具、结构样式 | JavaFX Controls |
-| `CAMLFront` | JavaFX 应用入口、页面、控制器、异步任务、进程日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
+| `CAMLLanguage` | 语言标识、文本契约、生成器、11 套 JSON | Gson |
+| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较 | 无第三方依赖 |
+| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
+| `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
+| `CAMLFront` | 应用入口、页面、控制器、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
 
-`CAMLVersion` 是 leaf 模块，与 `CAMLLanguage` 对称：被后端依赖，自己谁也不依赖，
-并由 `ArchitectureBoundaryTest` 的第 6 条规则固化（详见
-[version.md](version.md) §2.5）。
+`CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
+Language 不依赖 JavaFX/后端/前端/UI、Version 不依赖第三方包、前端不直接使用文件/HTTP/进程。
 
 ## 3. 后端包结构
 
 | 包 | 职责 |
 |---|---|
-| `api` | `CAMLBackend` 组合根、七个领域 facade、`BackendStatus` |
-| `auth` | 离线、微软、Yggdrasil、authlib-injector、账号存储和实例账号解析 |
-| `config` | `BackendConfig`、默认数据/游戏目录和启动目录创建 |
-| `download` | 下载模型、监听器、重试入口、单流/分片下载、续传状态、并发执行和下载源 |
+| `api` | `CAMLBackend` 组合根、七个 facade、`BackendStatus` |
+| `auth` | 离线、微软、Yggdrasil、authlib-injector、账号存储 |
+| `config` | `BackendConfig`、`BackendPaths`、单实例锁 |
+| `download` | 下载模型、监听器、重试、单流/分片、续传、并发、下载源 |
 | `download.plan` | 版本文件与资源对象下载计划 |
-| `error` | 稳定错误码 `BackendError` 和结构化异常 |
-| `instance` | `name` 名称规则、`layout` 隔离与目录、`install` 版本安装/锁/事务、`content` 检查与内容元数据 |
-| `io` | 路径越界防护 `SafePaths` |
+| `error` | `BackendError`、`BackendException`、`BackendRuntimeException` |
+| `instance` | 名称、布局、安装、内容检查 |
+| `io` | `SafePaths`、`ArchiveExtractionGuard` |
 | `json` | Gson 文件读写 |
-| `language` | 语言初始化、发现、目录加载、回退、格式化与事件发布 |
-| `launch` | 启动计划、classpath、参数、natives、virtual assets、旧版兼容补丁、进程与预检 |
-| `loader` | Fabric/Quilt/Forge/NeoForge/OptiFine 版本查询和安装 |
-| `log` | UI 日志 `latest.log`、失败归档 |
-| `metadata` | 版本清单、版本 JSON、规则、继承合并 |
-| `mod` | Modrinth/CurseForge 搜索、详情、依赖展示、下载和图标 |
-| `modpack` | Modrinth `.mrpack` 与 CurseForge `manifest.json` 整合包安装（staging + 原子发布） |
-| `runtime` | 游戏 Java 检测、要求匹配、托管仓库和 Foojay 下载 |
+| `language` | 语言发现、加载、回退、格式化与事件 |
+| `launch` | 启动计划、classpath、参数、natives、virtual assets、进程、崩溃、预检 |
+| `loader` | Fabric/Quilt/Forge/NeoForge/OptiFine |
+| `log` | UI 日志 `latest.log` 与失败归档 |
+| `metadata` | 清单、版本 JSON、规则、继承 |
+| `mod` | Modrinth/CurseForge 搜索、详情、依赖、下载、图标 |
+| `modpack` | Modrinth `.mrpack` 与 CurseForge ZIP |
+| `runtime` | 游戏 Java 检测、要求、托管仓库、Foojay 下载 |
 | `settings` | `settings.properties` 持久化 |
-| `system` | 系统/设备/内存/依赖信息、目录与链接打开 |
-| `theme` | 外部 CSS 主题扫描、默认主题复制和选择持久化 |
-| `update` | GitHub latest release 查询、版本比较与 24 小时结果缓存 |
+| `system` | 系统/设备/内存/依赖信息、目录/链接打开 |
+| `theme` | CSS 主题扫描、默认主题复制、选择持久化 |
+| `update` | GitHub latest release、版本比较、24 小时缓存 |
 
-## 4. 后端生命周期
+## 4. 生命周期
 
 `CAMLApplication.init()` 创建 `CAMLBackend(BackendConfig.defaults())` 并调用 `start()`。
 
-`CAMLBackend.start()` 的固定顺序：
+`CAMLBackend.start()` 的顺序：
 
 1. `BackendPaths.ensure()` 创建数据目录、`logs`、`cache`、`themes`、`java`、游戏目录和 `versions`。
-2. `SingleInstanceLock.tryAcquire()` 获取启动器单实例锁。
-3. `BackendSettings.ensureThemes()` 复制缺失的内置主题；旧版 `mango.css` 自动迁移为 `coffee.css`，不覆盖已有文件。
-4. `LatestLogService.start()` 截断并打开 `logs/latest.log`。
-5. `BackendSettings.initializeLanguage()` 同步内置语言、读取语言设置并建立语言快照。
-6. 读取自动游戏语言。
-7. `BackendDownloads.initialize()` 读取下载并发、解压限制和下载源，并应用到安装器与 HTTP 客户端。
-8. `BackendJava.initialize()` 应用 Java 选择并恢复禁用路径；`BackendAccounts.initialize()` 应用 authlib-injector 覆盖路径。
-9. 标记 backend ready。
+2. `SingleInstanceLock.tryAcquire()` 获取单实例锁。
+3. `BackendSettings.ensureThemes()` 复制缺失的内置主题并迁移旧主题。
+4. `LatestLogService.start()` 打开 `logs/latest.log`。
+5. `BackendSettings.initializeLanguage()` 同步内置语言并建立语言快照。
+6. 读取自动游戏语言和更新检查模式。
+7. `BackendDownloads.initialize()` 应用并发、解压限制和下载源。
+8. `BackendJava.initialize()` 应用 Java 选择并恢复禁用路径。
+9. `BackendAccounts.initialize()` 恢复账号状态。
 
-`CAMLBackend` 只保留组合和生命周期，领域调用通过 `settings()`、`java()`、
-`accounts()`、`downloads()`、`instances()`、`launch()`、`update()` 进入对应 facade。
+`close()` 关闭日志、释放单实例锁。后端启动失败时保留可诊断日志；组合根构造器仍会读取
+系统/设备信息，这是当前实现事实，后续应改为惰性 provider。
 
-#### 4.1 组合根装配（Core + 域工厂）
+## 5. 七个领域 facade
 
-构造器不再顺序 `new` 全部服务，而是拆成“共享记录 + 域工厂”，避免手写装配过长导致
-“看起来接上了、其实没接”的重复实例：
+`CAMLBackend` 暴露 `settings()`、`java()`、`accounts()`、`downloads()`、`instances()`、
+`launch()`、`update()`。facade 构造器包私有，领域服务由组合根装配。
 
-- `createCore(config)` → `Core`：`JsonService`、`MetadataService`、`JavaLocator`、
-  `FileDownloader`、`SettingsService`、`LanguageService`、`ThemeService`、内存/系统/设备信息。
-  这些是**全程共享的单例**，重复构造会出错（例如 `FileDownloader` 双实例会带来双份线程池）。
-- `createDownloadCore(config, core)` → `DownloadCore`：版本清单、下载计划、`ModService`、
-  图标、托管 Java 与 `VersionInstaller`。
-- `createLoaders(config, core, downloadCore)` → `LoaderStack`：Fabric/Quilt/Forge/NeoForge/
-  OptiFine 服务与安装器、`ExternalLoaderInstaller`、`ModpackInstaller`。
-- `createLaunchStack(config, core, downloadCore)` → `LaunchStack`：兼容修复、启动计划、
-  `GameLaunchService`。
-- `createAccounts(config, core)` → `AccountStack`：`AccountService` 与 `AuthlibInjectorService`。
+典型返回：
 
-域工厂只接收上游记录作为参数，从编译期约束“共享单例只能来自上游”，防止重复实例化。
-构造器本身只负责按顺序调用这些工厂并组装七个 facade。
+- 同步 DTO 读取：设置、账号列表、实例详情、Java 候选；
+- 可中断的阻塞操作：下载、安装、登录、启动、更新检查；
+- 监听器/结构化事件：下载进度、进程日志、语言事件；
+- 稳定错误：`BackendError(code, args)` 或实现 `BackendErrorCarrier` 的异常。
 
-原先 `createLaunchStack` 里还构造了 `JvmArgumentsBuilder`、`GameArgumentsBuilder`、
-`LaunchCommandBuilder` 三个从未使用的局部变量（`ProcessLauncher` 内部会自建
-`LaunchCommandBuilder`）。它们已在独立改动中删除，组合根不再保留死代码。
+## 6. 数据目录
 
-#### 4.2 依赖可见性与可执行约束
+默认数据目录 `~/.caml`，默认游戏目录 `~/.minecraft`。
 
-- `CAMLBackend` 使用 `java-library` 插件，并把 `CAMLLanguage` 声明为 `api` 依赖：
-  `BackendSettings` 的公开签名直接返回 `LanguageSelectionMode`、`LanguageFallbackMode`
-  和 `LanguageService`（实现 `LanguageTextProvider`），必须是 `api` 才能进入消费者的
-  编译类路径。
-- 第 1 节的硬边界由 `CAMLFront` 的 `ArchitectureBoundaryTest`（ArchUnit）逐条断言：
-  后端不引用 `javafx.*`、不反向依赖 `front`/`ui`；`CAMLUI` 只依赖 JavaFX；
-  `CAMLLanguage` 不依赖其它模块；`CAMLFront` 不直接使用 `ProcessBuilder`。
-  测试放在 `CAMLFront`，因为它是唯一同时看到四个模块字节码的位置。
+```text
+~/.caml/settings.properties
+~/.caml/theme.txt
+~/.caml/themes/*.css
+~/.caml/lang/*.json
+~/.caml/logs/latest.log
+~/.caml/cache/version_manifest_v2.json
+~/.caml/cache/update.json
+~/.caml/cache/mod-icons/
+~/.caml/java/<platform>/<name>/
+~/.caml/accounts/accounts.json
+~/.caml/accounts/secret.key
+~/.caml/accounts/servers.json
+~/.caml/authlib-injector/1.2.5/
+~/.minecraft/versions/<id>/
+~/.minecraft/versions/.caml-version-install-*/
+~/.minecraft/versions/.caml-modpack-stage-*/
+~/.minecraft/versions/.caml-locks/
+~/.minecraft/libraries/
+~/.minecraft/assets/
+```
 
-## 5. 数据目录
+版本隔离只有 FULL/NONE。FULL 让 `--gameDir` 指向版本目录；NONE 指向游戏根目录。
+`libraries` 和 `assets` 始终来自根目录。整合包实例存在 `.caml-modpack.json` 时，启动和
+实例内容入口强制 FULL。
 
-默认 `BackendConfig`：
+## 7. 核心链路
 
-- 数据目录：`~/.caml`
-- 游戏目录：`~/.minecraft`
-- 两者在 Windows/Linux 都以用户主目录为基准，避免安装目录只读问题。
+### 7.1 下载
 
-| 路径 | 内容 |
-|---|---|
-| `~/.caml/settings.properties` | 游戏位置、隔离、内存、JVM 参数、下载、更新检查模式、Java 选择与禁用路径、语言、窗口、账号绑定、禁用 Mod 等；损坏文件会改名为 `settings.properties.corrupt-*` 后从默认值恢复 |
-| `~/.caml/theme.txt` | 当前主题 ID |
-| `~/.caml/themes/*.css` | 外部主题；内置 `coffee.css` / `night.css` 首次启动复制 |
-| `~/.caml/lang/*.json` | 运行时语言文件；内置语言随启动器版本同步 |
-| `~/.caml/logs/latest.log` | 本次 UI 日志；有失败时退出额外生成 `.log.gz` 归档 |
-| `~/.caml/cache/version_manifest_v2.json` | 版本清单缓存 |
-| `~/.caml/cache/mod-icons/` | Mod/光影/资源包图标缓存（WebP 转 PNG） |
-| `~/.caml/cache/update.json` | GitHub latest release 的 24 小时检查缓存 |
-| `~/.caml/java/<platform>/<name>/` | CAML 托管 Java |
-| `~/.caml/accounts/accounts.json` | 账号索引，token 字段加密 |
-| `~/.caml/accounts/secret.key` | 本机账号加密密钥 |
-| `~/.caml/accounts/servers.json` | Yggdrasil metadata 磁盘缓存 |
-| `~/.caml/authlib-injector/1.2.5/` | authlib-injector jar 与 SHA-256 记录 |
-| `~/.minecraft/versions/<id>/` | 版本 JSON、客户端 jar、natives、实例数据 |
-| `~/.minecraft/libraries/` | 全局库 |
-| `~/.minecraft/assets/` | 资源索引、objects、log_configs、虚拟资源 |
-| `~/.minecraft/mods|resourcepacks|shaderpacks/` | 非隔离实例内容目录 |
+```text
+BackendDownloads
+  → DownloadPlanner / AssetDownloadPlanner
+  → DownloadExecutor
+  → FileDownloader（候选源/重试）
+  → DownloadAttempt
+      ├─ SingleStreamDownload
+      └─ SegmentedDownload + SegmentResumeState
+```
 
-版本隔离只改变“游戏数据目录”，`libraries` 与 `assets` 始终位于 `.minecraft` 根目录。
+- 版本 JSON 必须带 SHA-1；文件下载校验 SHA-1；CurseForge 内容可回退 MD5。
+- 先写 `.part`，校验后移动到目标；不支持 `ATOMIC_MOVE` 时降级为普通移动。
+- `.part.json` 保存分片检查点；可恢复失败保留检查点，取消/终止性失败清理临时文件。
+- 内容下载缺少 SHA-1 和 MD5 时拒绝写入。
 
-## 6. 核心链路
+### 7.2 安装
 
-### 6.1 元数据
+- 原版：staging 写版本 JSON/client/libraries/assets → 校验 → 发布。
+- Fabric/Quilt：元数据 → staging → 共享库事务 → 发布。
+- Forge/NeoForge：installer 归档 → 内嵌/远程库事务 → installer 子进程 → 发布。
+- OptiFine：Forge 安装 → OptiFine installer → staging JSON 合并 → 替换。
+- Modpack：隐藏 staging → loader/overrides/文件 → `.caml-modpack.json` → 发布。
 
-- 版本清单默认地址：`https://piston-meta.mojang.com/mc/game/version_manifest_v2.json`。
-- 版本 JSON 下载后按清单中的 SHA-1 校验，再解析为 `VersionInfo`。
-- 清单网络失败时回退 `version_manifest_v2.json` 磁盘缓存。
-- `ManifestResolver` 负责 `inheritsFrom`：标量由子版本覆盖，game/JVM 参数合并，libraries 子版本优先，`jar` 默认继承。
-- 规则由 `RuleEvaluator` 按顺序匹配，最后一个匹配规则决定 allow/deny；无规则默认允许。
+所有实例内容写操作通过 `InstanceInstallLock`。新实例先 staging，实例扫描忽略
+`.caml-version-install-*` 与 `.caml-modpack-stage-*`。
 
-### 6.2 下载
+### 7.3 启动与退出
 
-- 下载源模式：镜像、官方、自定义。镜像默认 BMCLAPI，最终仍追加原始官方 URL 作为兜底。
-- `FileDownloader` 只保留候选源轮换和重试；`DownloadAttempt` 选择单流/分片，`SingleStreamDownload`、`SegmentedDownload` 和 `SegmentResumeState` 分别处理普通下载、分片与续传检查点。
-- 已知大小且不少于 4 MiB 的文件先探测 HTTP Range；支持时最多 4 段并行，全局最多 8 个分段槽位。
-- 分片下载使用 `.part` 和 `.part.json` 检查点，校验 ETag/Last-Modified，支持断点续传；Range 失效时清理分片并回退单流。
-- 所有路径使用临时文件，大小与哈希/自定义校验通过后原子移动到目标；失败或取消清理临时文件。
-- `DownloadExecutor` 使用 1–256 的并发数聚合多项进度；安装器依赖缺少声明大小时，从实际响应动态补齐总字节数。
+```text
+BackendLaunch
+  → VersionInstaller 补全版本
+  → JavaVersionAdvisor / JavaLocator
+  → GameDataLayout（FULL/NONE，整合包强制 FULL）
+  → LaunchPlanner
+  → VirtualAssetInstaller / NativeExtractor
+  → ClasspathBuilder / 参数构建 / 占位符替换
+  → ProcessLauncher → GameProcess
+      → GameExitClassifier + CrashAnalyzer → GameExit
+```
 
-### 6.3 实例与加载器
+`GameProcess` 保留最近 200 行输出。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
+超时强制终止。`GameLaunch` 只公开实例、Java、classpath 和进程句柄。
 
-- 本地已有 `versions/<id>/<id>.json` 时优先使用本地版本，不重写 JSON。
-- 远程安装使用官方版本 ID 拉元数据，可用独立实例 ID 命名目录；新实例先写版本 staging，client jar 一并暂存，成功后才原子发布。
-- 基础版本安装补齐 client、libraries、natives、asset index、assets objects 和 Logging 配置。
-- Fabric/Quilt 通过 Meta profile 安装：loader 库登记到共享库事务，版本目录先写 staging，校验成功后原子移动。
-- Forge/NeoForge 下载官方 installer，优先提取 installer 内嵌 `maven/` 库，其余依赖使用共享库事务；installer 子进程失败时使用全新 staging 重试。
-- Forge/NeoForge 安装器库首轮沿用 6 次下载，之后每 5 秒重试一轮，最多 10 轮；仍然失败就抛
-  `loader.libraries.downloadFailed` 并停止安装。永久失效的库坐标不会再让任务无限挂起。
-  重试轮不会重复累计进度总字节。
-- OptiFine 仅在 Forge 组合中启用：先装 Forge，再运行 OptiFine 官方 installer；LaunchWrapper Forge
-  合并库、注入 tweak 参数并移除会误加载的 `META-INF/mods.toml`，现代 Forge 保留 `mods.toml` 并把
-  OptiFine jar 放入实例 `mods/`。
-- 已知兼容冲突：OptiFine 1.20.1 HD U I6 不允许 Forge 47.4.27 及以上。
+### 7.4 账号
 
-### 6.4 启动
+- 离线账号使用 `UUID.nameUUIDFromBytes("OfflinePlayer:" + username)`。
+- Microsoft 使用设备码 OAuth → Xbox Live → XSTS → Minecraft Services。
+- Yggdrasil 支持 authenticate/refresh/validate、多角色、authlib-injector。
+- accessToken/refreshToken 加密保存；密码不落盘。
+- 实例账号优先，其次全局默认账号。
 
-`GameLaunchService.launch()` 的顺序：
+### 7.5 内容
 
-1. `VersionInstaller.install()` 确保版本文件完整。
-2. 按自动或手动模式选择 Java；`JavaVersionAdvisor` 结合版本 JSON、游戏版本和 Forge/NeoForge 组合给出推荐范围，自动模式优先选择最接近建议的运行时，找不到精确版本时仍使用可用运行时。
-3. 按 `VersionIsolationMode` 解析游戏数据目录。
-4. 可选写入首次游戏语言；应用 NeoForge 26.2 + Vulkan 修复。
-5. 创建不可变 `LaunchPlan`，可选注入 authlib-injector。
-6. 为旧资源索引准备 virtual assets；natives 增量解压，并在成功后清理不再需要的旧文件。
-7. 构建 classpath、JVM 参数和游戏参数，启动子进程。
-8. 后台线程读取 stdout/stderr，转换 Log4j XML 为 `[HH:mm:ss] [线程/级别]: 消息`；退出时结合退出码、用户停止标记和最近日志分类为正常退出、用户停止、JVM 启动失败、游戏崩溃、权限错误或未知退出，并对异常退出运行崩溃规则分析。
+- `ModService` 聚合 Modrinth 与 CurseForge，支持 MOD、MODPACK、SHADER、RESOURCE_PACK、WORLD。
+- 地图仅 CurseForge，下载 ZIP 后解压到实例 `saves/<世界名>`。
+- Modrinth 依赖名批量查询；CurseForge 文件列表大分页、依赖名批量查询。
+- Mod 更新在实例锁内 staging，备份旧文件后替换，失败恢复。
 
-Java 建议不是后端硬拒绝：后端只给出推荐范围和最接近的运行时，前端在建议非空时显示“停止 /
-强制启动”；Forge/NeoForge/OptiFine 安装前也会先做同样的建议检查并显示“停止 / 强制安装”。
+### 7.6 设置、主题、语言、日志
 
-Linux + LWJGL 2 启动前会异步检查 `xrandr`；缺失时前端显示非阻塞提示，但启动任务已经提交，不改变启动结果。
+- 设置写入由写锁串行化，使用临时文件 + 移动；损坏 properties 隔离后恢复。
+- 设置读取-修改-写入不是整体事务，`gameLocations`/`clientToken` 并发路径仍需补强。
+- 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。
+- 11 种内置语言由生成器产出；新增语言需要登记生成器列表、`BUNDLED_LOCALES`、
+  后端名称表和测试列表。
+- `LatestLogService` 异步写 `latest.log`，失败/显式标记时归档 `.log.gz`。
 
-### 6.5 账号
+## 8. 前端架构
 
-- 离线账号：稳定离线 UUID，仅本地。
-- 微软账号：OAuth 2.0 设备码 → Xbox Live → XSTS → Minecraft Services → entitlements/profile；accessToken 与 refreshToken 加密保存，启动前按过期时间刷新。
-- Yggdrasil：metadata、authenticate、refresh、validate；支持多角色切换，启动刷新时把服务器最新角色名与角色列表写回账号。网络/5xx/限流按“暂不可用”分类，可继续使用已有 token。
-- `accounts.json` 解析失败时先改名隔离为 `accounts.json.corrupt-*`，再按空列表继续；`secret.key` 缺失或损坏时同样先隔离再重建。单个 token 解密失败只丢弃该 token，不删除账号条目。
-- 实例账号优先，其次全局默认账号；未配置账号时主页可退回输入的离线用户名；游戏位置变化后可检测并套用旧位置的实例绑定。
-- 第三方账号通过 authlib-injector `-javaagent` 注入，不修改版本 JSON、libraries 或 classpath。
-- 账号相关的功能缺口见 [roadmap.md](roadmap.md)。
+`CAMLApplication` 负责后端初始化、主题/语言、窗口几何、场景根切换和关闭清理。
+`MainView` 是壳层：主导航为主页/下载/任务/实例/设置；`CamlPageHost` 负责页面与侧栏过渡；
+全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示和崩溃卡片。
 
-### 6.6 内容下载
+`view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
+`ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
+`Platform.runLater` 回 UI。
 
-- `ModService` 聚合 Modrinth 与 CurseForge，支持 MOD、SHADER、RESOURCE_PACK、WORLD 四种内容类型；地图仅使用 CurseForge；内容写入和启停共用实例锁。
-- Modrinth `.mrpack` 与 CurseForge `manifest.json` ZIP 整合包由独立安装器处理：先在隐藏 staging 实例安装依赖加载器、下载清单文件、解压 overrides 并写入整合包标记，改写版本 JSON/jar 后原子发布最终目录；地图和整合包解压都传播取消令牌。
-- Modrinth 使用官方 v2 API；CurseForge 使用官方 v1 API，要求 API Key。
-- 双来源（全部来源）搜索：单来源每页最多 50 条；合并时向两侧各请求 pageSize*2（上限 100），
-  按下载量合并排序后裁剪回 pageSize，并返回请求的 pageSize，前端按 pageIndex*pageSize
-  计算偏移时不会重复或跳过条目。
-- 文件下载支持 SHA-1，CURSEFORGE 文件缺少 SHA-1 时可回退 MD5。
-- CurseForge 详情页文件列表按 `pageSize=50` 抓取，最多 200 页（超出截断并 `WARN`），
-  按实际返回条数推进 `index`；依赖名按 `API_BATCH_SIZE=100` 分批，单批失败回退为 `modId`；
-  项目详情有 5 分钟、最多 64 项的实例级缓存。
-- CurseForge 下载地址保留原始 URL，只在 URL 路径最后一段确实是文件名时替换为编码形式；
-  地址为空或全部无法解析时才按 `fileId` 回退 CDN，低位补足三位（如 `1000/001`）。
-- 图标由后端下载并缓存；Modrinth WebP 在后端转 PNG 后交给 JavaFX。
-- 地图下载 ZIP 后由后端安全解压为实例数据目录下的 `saves/<世界名>`，已有同名世界不覆盖。
-- 管理当前实例页可检查本地 Mod 更新：Modrinth 使用哈希匹配，CurseForge 使用 MurmurHash2 指纹匹配；更新在实例锁内 staging，备份旧文件后原子替换，设置失败时恢复。
+## 9. 线程模型
 
-### 6.7 设置、主题、语言和日志
+- 网络、磁盘、认证、安装、进程和更新检查在后台执行器运行。
+- 前端通过 `AsyncTaskHandle` 取消任务；后端阻塞 API 接受下载/取消令牌。
+- UI 更新统一 `Platform.runLater`。
+- 已知例外/缺口：`HomeController` 曾在启动成功回调直接写设置，已改为设置线程；
+  账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 
-- 设置写入由写锁串行化，使用临时文件 + 原子替换；损坏的 properties 会隔离后按默认值恢复。
-- `theme.txt` 和首次主题文件复制使用临时文件 + 原子移动。
-- 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端负责加载 CSS。
-- 内置语言为 `zh_cn`、`zh_tw`、`en_us`、`fn_cn`、`ja_jp`、`ko_kr`、`fr_fr`、`de_de`、`ru_ru`、`la_la`、`bo_cn`；语言文件由生成器生成，前后端不手改 JSON。
+## 10. 安全边界
 
-新增内置语言需要四处登记，漏一处就会出现"界面能选、文本缺失"：
+- 密码不持久化；refresh token 加密；`AuthSession`、`LaunchPlan`、`LaunchCommand`、
+  `GameLaunch` 的 `toString()` 已脱敏。
+- 启动命令使用 `List<String>`；未知占位符在启动前失败。
+- `SafePaths` 做词法边界检查，但仍不能阻止已有符号链接逃逸。
+- 发布包不包含游戏资源；许可证和 JDK 法律文件由打包任务 staging。
 
-| # | 位置 | 作用 |
-|---|---|---|
-| 1 | `CAMLLanguage` 的 `generator.lang` 包下新增生成器，`locale()` 返回新标识 | 生成 `lang/<locale>.json` |
-| 2 | `TranslationGeneratorRunner` 的生成器列表 | 让 `:CAMLLanguage:generateTranslation` 覆盖该语言 |
-| 3 | `LanguageConstants.BUNDLED_LOCALES` | 决定安装、同步与下拉框顺序 |
-| 4 | 后端 `LanguageLocales` 的名称表 | 语言名不写入翻译文件，由名称表提供 |
+## 11. 测试
 
-需要参与系统自动检测时，还要在 `LanguageLocales.DETECTED_LANGUAGE_LOCALES` 登记语言代码
-（简体/繁体中文另有独立判定，拉丁文与藏文不参与检测）。`LanguageTest` 会校验
-`BUNDLED_LOCALES`、生成器与已提交 JSON 三者一一对应。
-
-- `LatestLogService` 异步写入 UI 日志；检测到异常/失败关键字或显式标记失败时，退出后额外压缩归档。
-
-## 7. 前端架构
-
-`CAMLApplication` 负责后端初始化、主题/语言加载、窗口几何、场景根切换和关闭清理。`MainView` 是应用壳层：
-
-`view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包；
-`MainView` 作为壳层保留在根包，只负责页面装配和导航。
-
-- 顶栏主导航：主页 / 下载 / 任务 / 实例 / 设置。
-- 页面内容交给 `CamlPageHost`，支持页面与侧栏的淡入/位移过渡。
-- 全局 `StackPane` 遮罩层承载 Java 下载、Java 版本确认与安装建议、xrandr 提示、异常退出崩溃卡片等应用内弹窗。
-- 底栏显示版本、后端就绪状态和数据目录。
-
-页面控制器通过 `ControllerContext` 访问后端。控制器只处理参数、任务派发和 UI 回调，不直接触碰磁盘/网络/进程。
-
-实例页（`InstancesView`）是唯一自带侧栏的非下载页面：左侧 `CamlSideNav` 列出全部游戏位置并提供“添加文件夹”遮罩表单，右侧 `CamlPageHost` 依次承载 `InstanceListView` → `InstanceDetailView` → `ManageInstancesView` / `InstanceResourcePackManagementView` / `ManageSavesView`，返回动作由 `BackNavigable` 逐级回退。主页二级页另有 `InstancePickerView`（选择当前实例）、`InstanceManagementView`（管理入口）和 `InstanceAccountView`（实例账号）。存档页当前只读：列出 `saves` 中的世界名与文件夹名，仅提供打开文件夹。
-
-## 8. 并发与线程模型
-
-后端所有阻塞操作由前端线程池移出 JavaFX Application Thread：
-
-| 线程池 | 线程/并发 | 用途 |
-|---|---:|---|
-| `caml-download-worker` | 1 | 普通下载、目录检查等长任务 |
-| `caml-settings-worker` | 1 | 设置写入 |
-| `caml-check-worker` | 1 | 实例名、目录、启动环境检查 |
-| `caml-metadata-worker` | 6 | 版本/加载器/Mod 元数据 |
-| `caml-mod-icon-worker` | 8 | 图标下载 |
-| `caml-mod-icon-retry` | 4 | 图标延迟重试 |
-| `caml-java-worker` | 1 | Java 扫描、添加、下载 |
-| `caml-launch-worker` | 1 | 游戏安装/启动 |
-
-UI 更新统一切回 `Platform.runLater`。下载详情页每 200ms 轮询遥测，任务中心列表每 250ms 刷新，设置页内存监视每 500ms 读取一次。
-
-## 9. 错误与安全
-
-- 后端公开错误使用 `BackendError(code, args)`；前端通过 `LanguageTextProvider` 本地化，不显示服务器原文或 token。
-- 路径写入统一经过 `SafePaths`，拒绝越界；下载/解压也检查路径。
-- accessToken/refreshToken 使用 AES-GCM 加密后落盘；key 位于 `~/.caml/accounts/secret.key`，POSIX 下尽量收紧权限。
-- 密码不落盘、不写日志；登录后由表单清除。
-- 不打包 Minecraft 客户端 jar、assets、libraries 或游戏资源。
-
-## 10. 测试基线
-
-测试数量以实际 Gradle 结果为准。`CAMLUI` 尚无单元测试（`:CAMLUI:test` 为 NO-SOURCE）。
-
-尚未实现的功能不在此处罗列，统一维护在 [roadmap.md](roadmap.md)。
-
-## 11. 启动器版本与更新
-
-L0（版本号可信）已实施：`CAMLVersion` leaf 模块在构建期写入 `caml-version.properties`，
-运行期按 `-Dcaml.version` → 内置资源 → `dev` 取值，并在 `latest.log` 记录一次来源；
-关于页、底栏、`${launcher_version}` 与 9 处 `User-Agent` 全部同源。
-
-L0.5（发布链路加固）已实施：tag 先跑全量测试，两个平台出包后由单一 release job 做幂等、
-版本单调性、tag 指向（比较检出后的 `HEAD`）、latest 和校验和回读检查，
-并断言产物文件名含本次 tag 版本号。
-
-L1 已完成 AUTO/MANUAL 模式、启动/手动检查、GitHub latest release 查询、24 小时缓存、
-失败状态和新版本遮罩；版本解析与数值比较下沉到 `CAMLVersion` 的 `Version`，被
-`VersionInfo` 与 `UpdateService` 共用；`-Dcaml.version` 诊断覆盖时检查返回 `SKIPPED`
-而不发起请求。非 tag 构建的版本号由 `build.yml` 的 `identity` job 从
-`.github/next-version.txt` 解析，不再写死 `1.0.0`。
-
-顶栏徽标、下载校验与签名后自更新仍是方案，详见 [version.md](version.md)。
-
-## 12. 相关文档
-
-- [change-log.md](change-log.md)（按轮次记录已落地的修复与未实施项）
-- [version-download-and-launch.md](version-download-and-launch.md)
-- [auth.md](auth.md)
-- [runtime.md](runtime.md)
-- [ui.md](ui.md)
-- [version.md](version.md)（启动器版本号与更新；L0/L0.5 与 L1 检查/提示已实施）
-- [roadmap.md](roadmap.md)（未实现功能清单）
-- [Implement.md](Implement.md)
-- [package.md](package.md)
+- 141 个测试类、631 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、Language 99.4%、CAMLVersion 85.7%。
+- 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
+- 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

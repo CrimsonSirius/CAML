@@ -30,7 +30,7 @@ class InputContrastTest {
         Ratios ratios = onFxThread(() -> {
             CamlTextField field = new CamlTextField();
             VBox root = new VBox(field);
-            applyStyles(root);
+            applyStyles(root, "/themes/coffee.css");
             return ratios(root, field, field.getBorder().getStrokes().getFirst().getBottomStroke());
         });
 
@@ -42,11 +42,23 @@ class InputContrastTest {
         Ratios ratios = onFxThread(() -> {
             CamlComboBox<String> combo = new CamlComboBox<>();
             VBox root = new VBox(combo);
-            applyStyles(root);
+            applyStyles(root, "/themes/coffee.css");
             return ratios(root, combo, combo.getBorder().getStrokes().getFirst().getTopStroke());
         });
 
         assertRatios(ratios, "下拉框");
+    }
+
+    @Test
+    void nightInputBordersMeetNonTextContrast() throws Exception {
+        Ratios ratios = onFxThread(() -> {
+            CamlTextField field = new CamlTextField();
+            VBox root = new VBox(field);
+            applyStyles(root, "/themes/night.css");
+            return ratios(root, field, field.getBorder().getStrokes().getFirst().getBottomStroke());
+        });
+
+        assertRatios(ratios, "night 文本框");
     }
 
     private static Ratios ratios(Region root, Region control, Paint borderPaint) {
@@ -64,10 +76,10 @@ class InputContrastTest {
                 name + "边框对填充背景的对比度不足: " + ratios.againstFill());
     }
 
-    private static void applyStyles(VBox root) {
+    private static void applyStyles(VBox root, String theme) {
         Scene scene = new Scene(root, 400, 300);
         CamlTheme.install(scene);
-        addStylesheet(scene, "/themes/coffee.css");
+        addStylesheet(scene, theme);
         addStylesheet(scene, "/styles/app.css");
         root.applyCss();
         root.resize(400, 300);

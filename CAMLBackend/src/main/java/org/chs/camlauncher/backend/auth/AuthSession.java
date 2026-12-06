@@ -23,4 +23,12 @@ public record AuthSession(
             throw new IllegalArgumentException("accessToken must not be blank");
         }
     }
+
+    @Override
+    public String toString() {
+        return "AuthSession[username=" + username
+                + ", uuid=" + uuid
+                + ", accessToken=<redacted>, userType=" + userType
+                + ", userProperties=<redacted>]";
+    }
 }

@@ -19,6 +19,7 @@ import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 import org.chs.camlauncher.backend.mod.source.ModrinthClient;
+import org.chs.camlauncher.backend.modpack.ModpackLayout;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -217,6 +218,9 @@ public final class ModService {
         if (!file.hasDownloadUri()) {
             throw new BackendException(BackendError.of("mod.error.downloadUrlMissing", file.name()));
         }
+        if (!hasText(file.sha1()) && !hasText(file.md5())) {
+            throw new BackendException(BackendError.of("mod.error.hashMissing", file.name()));
+        }
         Map<String, String> headers = file.source() == ModSource.CURSEFORGE
                 ? curseForge.downloadHeaders()
                 : Map.of();
@@ -285,19 +289,19 @@ public final class ModService {
         String instance = InstanceNameRules.validate(instanceId);
         Path versionDirectory = SafePaths.resolveChild(
                 gameDirectory.resolve("versions"), instance, "instance id");
-        Path dataDirectory = GameDataLayout.resolve(gameDirectory, versionDirectory, isolationMode);
+        VersionIsolationMode effectiveIsolation = ModpackLayout.isModpack(versionDirectory)
+                ? VersionIsolationMode.FULL
+                : isolationMode;
+        Path dataDirectory = GameDataLayout.resolve(
+                gameDirectory, versionDirectory, effectiveIsolation);
         return dataDirectory.resolve(type.directoryName());
     }
 
     private ModSearchPage searchAll(ModSearchQuery query) throws IOException, InterruptedException {
         boolean curseConfigured = curseForgeConfigured();
-        // 每个来源取同样的 pageSize 条，合并后裁剪回 pageSize，保证：
-        // 1) 返回页的条目数不超过 pageSize；
-        // 2) 前端按 pageIndex * pageSize 计算 offset 时不会重复或跳过条目。
-        int perSource = curseConfigured
-                ? Math.max(query.pageSize(), 1) * 2
-                : query.pageSize();
-        perSource = Math.min(perSource, MAX_PER_SOURCE_REQUEST);
+        // 每个来源按同一页索引取 pageSize 条后合并。不能超取再丢弃尾部，
+        // 否则下一页的 offset 会越过被丢弃的条目。
+        int perSource = Math.min(Math.max(query.pageSize(), 1), MAX_PER_SOURCE_REQUEST);
         ModSearchQuery sourceQuery = new ModSearchQuery(
                 query.text(), null, query.gameVersion(), query.loader(),
                 query.pageIndex(), perSource, query.type());
@@ -320,10 +324,8 @@ public final class ModService {
                 ? List.copyOf(items.subList(0, query.pageSize()))
                 : List.copyOf(items);
         int total = modrinthPage.totalCount() + (cursePage == null ? 0 : cursePage.totalCount());
-        // 本轮两个来源都还能翻页，或本轮被裁剪掉的条目本身就可继续使用。
         boolean hasNext = modrinthPage.hasNext()
-                || (cursePage != null && cursePage.hasNext())
-                || items.size() > page.size();
+                || (cursePage != null && cursePage.hasNext());
         return new ModSearchPage(page, query.pageIndex(), query.pageSize(), total, hasNext);
     }
 }

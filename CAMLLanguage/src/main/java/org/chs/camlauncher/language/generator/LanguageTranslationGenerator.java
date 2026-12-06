@@ -51,6 +51,12 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("launch.warning.java.stop", "Stop");
         translations.putIfAbsent("launch.warning.java.force", "Force launch");
         translations.putIfAbsent("launch.warning.java.forceInstall", "Force install");
+        translations.putIfAbsent("launch.placeholderUnresolved",
+                "Unresolved launch placeholder: ${%s}");
+        translations.putIfAbsent("metadata.versionJsonSha1Missing",
+                "Version JSON has no SHA-1: %s");
+        translations.putIfAbsent("mod.error.hashMissing",
+                "Download has no SHA-1 or MD5 checksum: %s");
         translations.putIfAbsent("log.gameProcess.exit.normal",
                 "Game process exited normally (code %d)");
         translations.putIfAbsent("log.gameProcess.exit.userStopped",

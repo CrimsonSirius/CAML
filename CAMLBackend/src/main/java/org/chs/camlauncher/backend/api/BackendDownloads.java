@@ -214,6 +214,10 @@ public final class BackendDownloads {
         loaderVersionCache.invalidateAll();
     }
 
+    public boolean isValidCustomDownloadApi(String customApi) {
+        return DownloadSourceFactory.isValidCustomApi(customApi);
+    }
+
     public VersionManifest fetchVersionManifest() throws IOException, InterruptedException {
         CachedVersionManifest cached = cachedVersionManifest;
         if (cached != null && Instant.now().isBefore(cached.expiresAt())) {

@@ -213,7 +213,7 @@ public final class GameLaunchService {
         List<Path> classpath = classpathBuilder.build(plan);
         GameProcess process = processLauncher.launch(plan, classpath, processListener);
 
-        return new GameLaunch(installed, auth, java, plan, classpath, process);
+        return new GameLaunch(installed, plan, java, classpath, process);
     }
 
     public JavaCompatibilityCheck inspectJava(InstalledVersion installed) throws LaunchException {
