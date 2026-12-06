@@ -257,7 +257,7 @@ public final class ExternalLoaderInstaller {
     private JavaRuntime findInstallerJava(InstalledVersion base) throws IOException {
         JavaRequirement requirement = JavaRequirement.from(base.manifest());
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
-        return JavaVersionAdvisor.selectBest(javaLocator.discover(), requirement, assessment)
+        return JavaVersionAdvisor.selectBest(javaLocator.discoverForTools(), requirement, assessment)
                 .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> new BackendException(BackendError.of(
                         "launch.javaRequirementNotFound",
