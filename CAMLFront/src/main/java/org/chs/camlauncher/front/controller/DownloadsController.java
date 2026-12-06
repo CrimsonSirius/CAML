@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
@@ -59,6 +60,10 @@ public final class DownloadsController {
 
     public ObservableList<DownloadTask> downloadTasks() {
         return downloadTasks;
+    }
+
+    public void setInstallerApproval(InstallerApproval approval) {
+        context.downloads().setInstallerApproval(approval);
     }
 
     public void registerDownloadTask(DownloadTask task) {

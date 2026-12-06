@@ -137,6 +137,13 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("launch.commandTooLong", "启动命令过长，请缩短游戏路径或减少类路径。");
         t.put("launch.commandTooLongAfterFallback", "启动命令过长，已尝试参数文件和 manifest 回退，但仍无法启动。请缩短游戏路径或减少类路径。");
         t.put("launch.placeholderUnresolved", "启动参数包含无法替换的占位符：${%s}");
+        t.put("loader.installer.unverified.title", "安装器无法验证");
+        t.put("loader.installer.unverified.message",
+                "无法获取 %s 安装器的可信哈希。继续将执行来自 %s 的第三方代码。");
+        t.put("loader.installer.unverified.stop", "停止安装");
+        t.put("loader.installer.unverified.continue", "继续安装");
+        t.put("loader.installer.unverifiedRejected",
+                "因安装器无法验证，已停止 %s 安装");
         t.put("launch.processStartFailed", "启动游戏进程失败，请查看日志了解详情。");
         t.put("launch.manualJavaNotConfigured", "已启用手动 Java 选择，但没有选择 Java 路径。");
         t.put("launch.manualJavaUnavailable", "手动选择的 Java 不可用：%s");

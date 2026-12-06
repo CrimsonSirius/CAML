@@ -175,6 +175,22 @@ public abstract class LanguageTranslationGenerator {
                 "Enter valid limits. Total size must be at least the entry limit.");
         translations.putIfAbsent("loader.libraries.downloadFailed",
                 "Failed to download %s installer libraries after %s retry rounds");
+        translations.putIfAbsent("loader.installer.unverified.title",
+                "Installer cannot be verified");
+        translations.putIfAbsent("loader.installer.unverified.message",
+                "No trusted hash is available for the %s installer. Continuing will execute third-party code from %s.");
+        translations.putIfAbsent("loader.installer.unverified.stop", "Stop installation");
+        translations.putIfAbsent("loader.installer.unverified.continue", "Continue installation");
+        translations.putIfAbsent("loader.installer.unverifiedRejected",
+                "%s installation was stopped because the installer could not be verified");
+        translations.putIfAbsent("loader.installer.unverified.title",
+                "Installer cannot be verified");
+        translations.putIfAbsent("loader.installer.unverified.message",
+                "No trusted hash is available for the %s installer. Continuing will execute third-party code from %s.");
+        translations.putIfAbsent("loader.installer.unverified.stop", "Stop installation");
+        translations.putIfAbsent("loader.installer.unverified.continue", "Continue installation");
+        translations.putIfAbsent("loader.installer.unverifiedRejected",
+                "%s installation was stopped because the installer could not be verified");
         translations.putIfAbsent("tasks.title", "Tasks");
         translations.putIfAbsent("tasks.subtitle", "Downloads and installations");
         translations.putIfAbsent("tasks.empty", "No tasks yet");

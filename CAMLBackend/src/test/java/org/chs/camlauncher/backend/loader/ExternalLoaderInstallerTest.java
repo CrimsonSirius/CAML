@@ -10,6 +10,8 @@ import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
+import org.chs.camlauncher.backend.loader.InstallerApprovalService;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -33,6 +35,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.CompletableFuture;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -85,7 +88,8 @@ class ExternalLoaderInstallerTest {
                     new FileDownloader(),
                     new MetadataService(),
                     URI.create("https://example.invalid/version_manifest_v2.json"),
-                    gameDirectory.resolve("cache/version_manifest_v2.json")
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    autoApprove()
             );
 
             InstalledVersion installed = installer.install(
@@ -108,6 +112,44 @@ class ExternalLoaderInstallerTest {
             try (var entries = Files.list(gameDirectory)) {
                 assertFalse(entries.anyMatch(path ->
                         path.getFileName().toString().startsWith(".caml-forge-install-")));
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void rejectedUnverifiedInstallerLeavesNoInstallationOrStaging() throws Exception {
+        Path installerJar = gameDirectory.resolve("fake-installer.jar");
+        createFakeInstallerJar(installerJar);
+        HttpServer server = installerServer(installerJar);
+        try {
+            ExternalLoaderInstaller installer = new ExternalLoaderInstaller(
+                    new VersionInstaller(
+                            new MetadataService(),
+                            new VersionManifestService(),
+                            new DownloadPlanner(),
+                            new AssetDownloadPlanner(),
+                            new FileDownloader()
+                    ),
+                    new JavaLocator(),
+                    new FileDownloader(),
+                    new MetadataService(),
+                    URI.create("https://example.invalid/version_manifest_v2.json"),
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    neverApprove()
+            );
+
+            BackendException error = assertThrows(BackendException.class, () -> installer.install(
+                    "Forge", "1.20.1", "rejected-forge",
+                    installerUri(server), gameDirectory, DownloadListener.NONE));
+
+            assertEquals("loader.installer.unverifiedRejected", error.error().code());
+            assertFalse(Files.exists(gameDirectory.resolve("versions/1.20.1")));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/rejected-forge")));
+            try (var entries = Files.list(gameDirectory)) {
+                assertFalse(entries.anyMatch(path -> path.getFileName().toString()
+                        .startsWith(".caml-forge-install-")));
             }
         } finally {
             server.stop(0);
@@ -205,7 +247,8 @@ class ExternalLoaderInstallerTest {
                     new FileDownloader(),
                     new MetadataService(),
                     URI.create("https://example.invalid/version_manifest_v2.json"),
-                    gameDirectory.resolve("cache/version_manifest_v2.json")
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    autoApprove()
             );
             installer.install(
                     "Forge",
@@ -318,6 +361,7 @@ class ExternalLoaderInstallerTest {
                     new MetadataService(),
                     URI.create("https://example.invalid/version_manifest_v2.json"),
                     gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    autoApprove(),
                     java.time.Duration.ofMillis(5)
             );
 
@@ -471,8 +515,21 @@ class ExternalLoaderInstallerTest {
                 new FileDownloader(),
                 new MetadataService(),
                 URI.create("https://example.invalid/version_manifest_v2.json"),
-                gameDirectory.resolve("cache/version_manifest_v2.json")
+                gameDirectory.resolve("cache/version_manifest_v2.json"),
+                autoApprove()
         );
+    }
+
+    private static InstallerApprovalService autoApprove() {
+        InstallerApprovalService service = new InstallerApprovalService();
+        service.setApproval(installer -> CompletableFuture.completedFuture(true));
+        return service;
+    }
+
+    private static InstallerApprovalService neverApprove() {
+        InstallerApprovalService service = new InstallerApprovalService();
+        service.setApproval(installer -> CompletableFuture.completedFuture(false));
+        return service;
     }
 
     private static HttpServer installerServer(Path installerJar) throws Exception {

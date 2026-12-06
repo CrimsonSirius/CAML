@@ -52,7 +52,7 @@
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| Forge/NeoForge 缺失 `.sha1` 失败关闭 | 未开始 | 当前退化为 ZIP 结构校验 |
+| Forge/NeoForge 缺失 `.sha1` 失败关闭 | 部分 | 已加用户确认；继续后仍是 ZIP 结构校验 |
 | OptiFine installer 可信哈希 | 未开始 | 当前无 SHA-1 |
 | 符号链接逃逸防护 | 未开始 | `SafePaths` 只做词法边界 |
 | journal 断电一致性 | 部分 | 有 journal，未强制 force |

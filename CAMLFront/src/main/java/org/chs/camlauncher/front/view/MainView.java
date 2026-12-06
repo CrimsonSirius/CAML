@@ -1,5 +1,6 @@
 package org.chs.camlauncher.front.view;
 
+import javafx.application.Platform;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContentDisplay;
@@ -9,6 +10,7 @@ import javafx.scene.effect.GaussianBlur;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
+import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
@@ -35,6 +37,7 @@ import org.chs.camlauncher.ui.theme.CamlMetrics;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -65,6 +68,7 @@ public final class MainView extends StackPane {
     private final boolean extendedWindow;
     private final List<GameLocation> gameLocations;
     private Node overlayFocusOwner;
+    private CompletableFuture<Boolean> pendingInstallerApproval;
     private CamlTopNav navigation;
     private CamlTopNavItem homeNavItem;
     private CamlTopNavItem downloadsNavItem;
@@ -80,6 +84,7 @@ public final class MainView extends StackPane {
     private LanguageFallbackMode languageFallbackMode;
     private String languageFallbackLocale;
     private double appliedFontPx = -1;
+    private boolean disposed;
 
     public MainView(Stage stage, MainController controller, int initialMaxMemoryMb,
                     SystemMemoryInfo systemMemory, Path initialGameDirectory,
@@ -176,6 +181,7 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings,
                 this::showOverlay, this::hideOverlay);
+        downloadsController.setInstallerApproval(this::requestInstallerApproval);
         tasksView = new TasksView(downloadsController);
         instancesView = new InstancesView(settingsController, controller.homeController(),
                 controller.accountController(), launchSettings, gameLocations,
@@ -407,6 +413,8 @@ public final class MainView extends StackPane {
     }
 
     public void dispose() {
+        disposed = true;
+        cancelInstallerApproval();
         if (activeBackPage != null) {
             activeBackPage.setBackStateListener(null);
             activeBackPage = null;
@@ -430,6 +438,79 @@ public final class MainView extends StackPane {
         shell.setEffect(overlayBlur);
         overlayLayer.setVisible(true);
         overlayLayer.setManaged(true);
+    }
+
+    private CompletableFuture<Boolean> requestInstallerApproval(UnverifiedInstaller installer) {
+        CompletableFuture<Boolean> decision = new CompletableFuture<>();
+        Platform.runLater(() -> {
+            if (disposed) {
+                decision.complete(false);
+                return;
+            }
+            showInstallerApprovalDialog(installer, decision);
+        });
+        return decision;
+    }
+
+    private void showInstallerApprovalDialog(UnverifiedInstaller installer,
+                                             CompletableFuture<Boolean> decision) {
+        synchronized (this) {
+            if (pendingInstallerApproval != null && !pendingInstallerApproval.isDone()) {
+                pendingInstallerApproval.complete(false);
+            }
+            pendingInstallerApproval = decision;
+        }
+
+        Label title = new Label(UiText.tr("loader.installer.unverified.title"));
+        title.getStyleClass().add("app-launch-warning-title");
+
+        Label message = new Label(UiText.tr("loader.installer.unverified.message",
+                installer.loaderName(), installer.installerUri()));
+        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
+        message.setWrapText(true);
+
+        Label source = new Label(installer.installerUri().toString());
+        source.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
+        source.setWrapText(true);
+
+        CamlButton stop = CamlButton.outlined(
+                UiText.tr("loader.installer.unverified.stop"));
+        stop.setOnAction(event -> finishInstallerApproval(decision, false));
+        CamlButton proceed = CamlButton.filled(
+                UiText.tr("loader.installer.unverified.continue"));
+        proceed.setOnAction(event -> finishInstallerApproval(decision, true));
+
+        HBox actions = new HBox(stop, proceed);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("app-launch-warning-actions");
+
+        VBox content = new VBox(title, message, source, actions);
+        content.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
+        content.setMaxHeight(Region.USE_PREF_SIZE);
+        showOverlay(content);
+        Platform.runLater(stop::requestFocus);
+    }
+
+    private void finishInstallerApproval(CompletableFuture<Boolean> decision, boolean approved) {
+        synchronized (this) {
+            if (pendingInstallerApproval != decision) {
+                return;
+            }
+            pendingInstallerApproval = null;
+        }
+        hideOverlay();
+        decision.complete(approved);
+    }
+
+    private void cancelInstallerApproval() {
+        CompletableFuture<Boolean> decision;
+        synchronized (this) {
+            decision = pendingInstallerApproval;
+            pendingInstallerApproval = null;
+        }
+        if (decision != null) {
+            decision.complete(false);
+        }
     }
 
     private void hideOverlay() {

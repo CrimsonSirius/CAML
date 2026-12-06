@@ -142,6 +142,13 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("launch.commandTooLong", "啟動命令過長，請縮短遊戲路徑或減少類別路徑。");
         t.put("launch.commandTooLongAfterFallback", "啟動命令過長，已嘗試參數檔案與 manifest 備援，但仍無法啟動。請縮短遊戲路徑或減少類別路徑。");
         t.put("launch.placeholderUnresolved", "啟動參數包含無法替換的佔位符：${%s}");
+        t.put("loader.installer.unverified.title", "安裝器無法驗證");
+        t.put("loader.installer.unverified.message",
+                "無法取得 %s 安裝器的可信雜湊。繼續將執行來自 %s 的第三方程式碼。");
+        t.put("loader.installer.unverified.stop", "停止安裝");
+        t.put("loader.installer.unverified.continue", "繼續安裝");
+        t.put("loader.installer.unverifiedRejected",
+                "因安裝器無法驗證，已停止 %s 安裝");
         t.put("launch.processStartFailed", "啟動遊戲程序失敗，請查看日誌了解詳情。");
         t.put("launch.manualJavaNotConfigured", "已啟用手動 Java 選擇，但沒有選擇 Java 路徑。");
         t.put("launch.manualJavaUnavailable", "手動選擇的 Java 無法使用：%s");

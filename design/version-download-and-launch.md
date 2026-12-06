@@ -42,6 +42,10 @@
 - OptiFine：Forge 安装 → OptiFine installer → staging JSON 合并 → 替换。
 - Modpack：隐藏 staging → loader/overrides/文件 → 标记 → 发布。
 
+外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
+`InstallerApprovalService` 请求前端确认。前端显示带高斯模糊遮罩的“停止安装/继续安装”
+卡片；停止会终止操作，不创建版本、staging 或安装器文件。
+
 新实例先写 staging；失败清理 staging；实例扫描忽略 staging 前缀。
 共享库事务按内容比较，保留 journal 和备份；强杀/断电残留恢复仍不完整。
 

@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
@@ -20,6 +21,8 @@ import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
+import org.chs.camlauncher.backend.loader.InstallerApprovalService;
+import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.runtime.JavaLocator;
@@ -68,6 +71,7 @@ public final class OptiFineInstaller {
     private final URI manifestUri;
     private final Path manifestCacheFile;
     private final OptiFineService optiFineService;
+    private final InstallerApprovalService approvalService;
     private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
 
     public OptiFineInstaller(
@@ -76,10 +80,11 @@ public final class OptiFineInstaller {
             JavaLocator javaLocator,
             FileDownloader fileDownloader,
             URI manifestUri,
-            Path manifestCacheFile
+            Path manifestCacheFile,
+            InstallerApprovalService approvalService
     ) {
         this(versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
-                manifestUri, manifestCacheFile, new OptiFineService());
+                manifestUri, manifestCacheFile, new OptiFineService(), approvalService);
     }
 
     public OptiFineInstaller(
@@ -89,7 +94,8 @@ public final class OptiFineInstaller {
             FileDownloader fileDownloader,
             URI manifestUri,
             Path manifestCacheFile,
-            OptiFineService optiFineService
+            OptiFineService optiFineService,
+            InstallerApprovalService approvalService
     ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.externalLoaderInstaller = Objects.requireNonNull(
@@ -99,6 +105,7 @@ public final class OptiFineInstaller {
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
         this.optiFineService = Objects.requireNonNull(optiFineService, "optiFineService");
+        this.approvalService = Objects.requireNonNull(approvalService, "approvalService");
     }
 
     private static void prepareStaging(Path staging, String gameVersion, InstalledVersion base)
@@ -429,14 +436,22 @@ public final class OptiFineInstaller {
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(forgeVersion, "forgeVersion");
+        Objects.requireNonNull(optiFineVersion, "optiFineVersion");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
+        if (!approvalService.requireApproval(
+                new UnverifiedInstaller("OptiFine", installerUri), token)) {
+            throw new BackendException(BackendError.of(
+                    "loader.installer.unverifiedRejected", "OptiFine"));
+        }
         try (SharedLibraryTransaction libraryTransaction = SharedLibraryTransaction.begin(
                 gameDirectory.resolve("libraries"));
              InstanceInstallLock ignored = InstanceInstallLock.acquire(
                      gameDirectory, normalizedInstanceId)) {
             InstalledVersion installed = install(
                     gameVersion, normalizedInstanceId, forgeVersion, optiFineVersion,
-                    gameDirectory, listener, token, libraryTransaction);
+                    installerUri, gameDirectory, listener, token, libraryTransaction);
             libraryTransaction.commit();
             return installed;
         }
@@ -447,6 +462,7 @@ public final class OptiFineInstaller {
             String instanceId,
             ForgeVersion forgeVersion,
             OptiFineVersion optiFineVersion,
+            URI installerUri,
             Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token,
@@ -462,8 +478,8 @@ public final class OptiFineInstaller {
         AtomicBoolean instanceCreated = new AtomicBoolean();
         try {
             return installInternal(
-                    gameVersion, instanceId, forgeVersion, optiFineVersion, gameDirectory,
-                    listener, token, libraryTransaction, instanceCreated);
+                    gameVersion, instanceId, forgeVersion, optiFineVersion, installerUri,
+                    gameDirectory, listener, token, libraryTransaction, instanceCreated);
         } catch (IOException | RuntimeException | InterruptedException e) {
             if (instanceCreated.get()) {
                 deleteRecursively(targetVersionDirectory);
@@ -477,6 +493,7 @@ public final class OptiFineInstaller {
             String instanceId,
             ForgeVersion forgeVersion,
             OptiFineVersion optiFineVersion,
+            URI installerUri,
             Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token,
@@ -492,15 +509,6 @@ public final class OptiFineInstaller {
                     OptiFineCompatibility.incompatibleError(forgeVersion, optiFineVersion));
         }
 
-        InstalledVersion base = versionInstaller.install(
-                gameVersion,
-                gameVersion,
-                gameDirectory,
-                manifestUri,
-                manifestCacheFile,
-                listener,
-                token
-        );
         InstalledVersion forge = externalLoaderInstaller.install(
                 "Forge",
                 gameVersion,
@@ -512,6 +520,15 @@ public final class OptiFineInstaller {
                 libraryTransaction
         );
         instanceCreated.set(true);
+        InstalledVersion base = versionInstaller.install(
+                gameVersion,
+                gameVersion,
+                gameDirectory,
+                manifestUri,
+                manifestCacheFile,
+                listener,
+                token
+        );
 
         JavaRequirement requirement = JavaRequirement.from(base.manifest());
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
@@ -525,7 +542,6 @@ public final class OptiFineInstaller {
         Path staging = null;
         Path versionStaging = null;
         try {
-            URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.installer.download"));
             token.throwIfCancelled();
             DownloadExecutor.downloadSingle(new DownloadItem(

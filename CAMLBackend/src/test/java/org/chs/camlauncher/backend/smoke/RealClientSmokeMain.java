@@ -27,6 +27,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -79,6 +80,8 @@ public final class RealClientSmokeMain {
 
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(dataDirectory, gameDirectory))) {
             backend.start();
+            backend.downloads().setInstallerApproval(
+                    installer -> CompletableFuture.completedFuture(true));
             configureDownloadSource(backend.downloads());
             int downloadConcurrency = intEnv("CAML_REAL_CLIENT_DOWNLOAD_CONCURRENCY",
                     DEFAULT_DOWNLOAD_CONCURRENCY);

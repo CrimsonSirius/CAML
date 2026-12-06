@@ -50,6 +50,7 @@ public final class ExternalLoaderInstaller {
     private final MetadataService metadata;
     private final URI manifestUri;
     private final Path manifestCacheFile;
+    private final InstallerApprovalService approvalService;
     private final Duration installerLibraryRetryDelay;
     private final SourceAwareHttpClient shaClient = new SourceAwareHttpClient(defaultClient());
     private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
@@ -61,10 +62,11 @@ public final class ExternalLoaderInstaller {
             FileDownloader fileDownloader,
             MetadataService metadata,
             URI manifestUri,
-            Path manifestCacheFile
+            Path manifestCacheFile,
+            InstallerApprovalService approvalService
     ) {
         this(versionInstaller, javaLocator, fileDownloader, metadata, manifestUri,
-                manifestCacheFile, INSTALLER_LIBRARY_RETRY_DELAY);
+                manifestCacheFile, approvalService, INSTALLER_LIBRARY_RETRY_DELAY);
     }
 
     ExternalLoaderInstaller(
@@ -74,6 +76,7 @@ public final class ExternalLoaderInstaller {
             MetadataService metadata,
             URI manifestUri,
             Path manifestCacheFile,
+            InstallerApprovalService approvalService,
             Duration installerLibraryRetryDelay
     ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
@@ -82,6 +85,7 @@ public final class ExternalLoaderInstaller {
         this.metadata = Objects.requireNonNull(metadata, "metadata");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
+        this.approvalService = Objects.requireNonNull(approvalService, "approvalService");
         this.installerLibraryRetryDelay = Objects.requireNonNull(
                 installerLibraryRetryDelay, "installerLibraryRetryDelay");
         if (installerLibraryRetryDelay.isZero() || installerLibraryRetryDelay.isNegative()) {
@@ -171,6 +175,12 @@ public final class ExternalLoaderInstaller {
             throw new IllegalArgumentException(
                     "安装 " + loaderName + " 时实例名不能与游戏版本号相同");
         }
+        String installerSha1 = resolveSha1(installerUri);
+        if (installerSha1 == null && !approvalService.requireApproval(
+                new UnverifiedInstaller(loaderName, installerUri), token)) {
+            throw new BackendException(BackendError.of(
+                    "loader.installer.unverifiedRejected", loaderName));
+        }
 
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 gameDirectory, normalizedInstanceId)) {
@@ -201,7 +211,8 @@ public final class ExternalLoaderInstaller {
             try {
                 LoaderInstallFiles.prepareStaging(preparedStaging, gameVersion, base);
                 Path installerJar = preparedStaging.resolve("installer.jar");
-                downloadInstaller(loaderName, installerUri, installerJar, listener, token);
+                downloadInstaller(loaderName, installerUri, installerJar, installerSha1,
+                        listener, token);
 
                 token.throwIfCancelled();
                 String installedVersionId;
@@ -269,10 +280,10 @@ public final class ExternalLoaderInstaller {
             String loaderName,
             URI installerUri,
             Path installerJar,
+            String installerSha1,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
-        String installerSha1 = resolveSha1(installerUri);
         DownloadListener.notifyStage(listener,
                 DownloadStage.of("loader.installer.download", loaderName));
         token.throwIfCancelled();
@@ -353,9 +364,9 @@ public final class ExternalLoaderInstaller {
             if (sha1.isPresent()) {
                 return sha1.get();
             }
-            LOGGER.warn("{} 的 .sha1 内容无效，改由 ZIP 结构校验", installerUri);
+            LOGGER.warn("{} 的 .sha1 内容无效，需要用户确认后继续", installerUri);
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("无法获取 {} 的 .sha1，改由 ZIP 结构校验", installerUri, e);
+            LOGGER.warn("无法获取 {} 的 .sha1，需要用户确认后继续", installerUri, e);
         }
         return null;
     }
