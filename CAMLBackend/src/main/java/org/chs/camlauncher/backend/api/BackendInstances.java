@@ -51,6 +51,16 @@ public final class BackendInstances {
                 || name.startsWith(".caml-modpack-stage-");
     }
 
+    private VersionIsolationMode isolationFor(Path gameDirectory, String instanceId)
+            throws IOException {
+        String instance = InstanceNameRules.validate(instanceId);
+        Path versionDirectory = gameDirectory.toAbsolutePath().normalize()
+                .resolve("versions").resolve(instance);
+        return ModpackLayout.isModpack(versionDirectory)
+                ? VersionIsolationMode.FULL
+                : settingsService.versionIsolationMode();
+    }
+
     private static String displayVersion(String version) {
         return version == null || version.isBlank() ? "?" : version;
     }
@@ -209,7 +219,7 @@ public final class BackendInstances {
 
     public InstanceDetails inspectInstance(Path gameDirectory, String instanceId) throws IOException {
         return inspectInstance(gameDirectory, instanceId,
-                settingsService.versionIsolationMode());
+                isolationFor(gameDirectory, instanceId));
     }
 
     private InstanceDetails inspectInstance(Path gameDirectory, String instanceId,
@@ -221,14 +231,14 @@ public final class BackendInstances {
 
     public void openInstanceFolder(Path gameDirectory, String instanceId) throws IOException {
         DirectoryOpener.open(InstanceInspector.dataDirectory(
-                gameDirectory, instanceId, settingsService.versionIsolationMode()));
+                gameDirectory, instanceId, isolationFor(gameDirectory, instanceId)));
     }
 
     public void openInstanceContentFolder(Path gameDirectory, String instanceId,
                                           String directoryName) throws IOException {
         Path directory = InstanceInspector.contentDirectory(
                 gameDirectory, instanceId, directoryName,
-                settingsService.versionIsolationMode());
+                isolationFor(gameDirectory, instanceId));
         Files.createDirectories(directory);
         DirectoryOpener.open(directory);
     }
@@ -238,11 +248,7 @@ public final class BackendInstances {
                 .toAbsolutePath()
                 .normalize();
         String instance = InstanceNameRules.validate(instanceId);
-        Path versionDirectory = SafePaths.resolveChild(
-                normalizedGameDirectory.resolve("versions"), instance, "instance id");
-        VersionIsolationMode isolationMode = ModpackLayout.isModpack(versionDirectory)
-                ? VersionIsolationMode.FULL
-                : settingsService.versionIsolationMode();
+        VersionIsolationMode isolationMode = isolationFor(gameDirectory, instanceId);
         Path logsDirectory = InstanceInspector.logsDirectory(
                 normalizedGameDirectory, instance, isolationMode);
         Files.createDirectories(logsDirectory);
@@ -257,7 +263,7 @@ public final class BackendInstances {
         String instance = InstanceNameRules.validate(instanceId);
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = settingsService.versionIsolationMode();
+            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
             String baseName = normalizeModFileName(fileName);
             Path modsDirectory = InstanceInspector.dataDirectory(
                             normalizedGameDirectory, instance, isolationMode)
@@ -303,7 +309,7 @@ public final class BackendInstances {
         String instance = InstanceNameRules.validate(instanceId);
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = settingsService.versionIsolationMode();
+            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
             String baseName = normalizeResourcePackFileName(fileName);
             Path resourcePacksDirectory = InstanceInspector.dataDirectory(
                     normalizedGameDirectory, instance, isolationMode).resolve("resourcepacks");
@@ -330,12 +336,12 @@ public final class BackendInstances {
     public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName)
             throws IOException {
         return InstanceModIconService.load(gameDirectory, instanceId, fileName,
-                settingsService.versionIsolationMode());
+                isolationFor(gameDirectory, instanceId));
     }
 
     public List<InstanceModUpdate> checkInstanceModUpdates(
             Path gameDirectory, String instanceId) throws IOException, InterruptedException {
-        VersionIsolationMode isolationMode = settingsService.versionIsolationMode();
+        VersionIsolationMode isolationMode = isolationFor(gameDirectory, instanceId);
         InstanceDetails details = inspectInstance(gameDirectory, instanceId, isolationMode);
         InstanceEnvironment environment = InstanceEnvironmentResolver.resolve(
                 gameDirectory, instanceId, metadata);
@@ -426,7 +432,7 @@ public final class BackendInstances {
 
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = settingsService.versionIsolationMode();
+            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
             Path modsDirectory = InstanceInspector.dataDirectory(
                     normalizedGameDirectory, instance, isolationMode).resolve("mods");
             Path oldEnabled = SafePaths.resolveChild(modsDirectory, oldBase, "mod file");

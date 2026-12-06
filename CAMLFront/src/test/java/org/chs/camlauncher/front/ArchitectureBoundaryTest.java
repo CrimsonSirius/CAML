@@ -91,11 +91,27 @@ class ArchitectureBoundaryTest {
 
     @Test
     void frontDoesNotUseProcessesOrHttpDirectly() {
-        ArchRule rule = noClasses()
-                .that().resideInAPackage("org.chs.camlauncher.front..")
-                .should().dependOnClassesThat().haveFullyQualifiedName(
-                        "java.lang.ProcessBuilder")
-                .because("进程启动必须留在后端");
+        noClasses().that().resideInAPackage("org.chs.camlauncher.front..")
+                .should().dependOnClassesThat().haveFullyQualifiedName("java.lang.ProcessBuilder")
+                .because("进程启动必须留在后端").check(classes);
+        noClasses().that().resideInAPackage("org.chs.camlauncher.front..")
+                .should().dependOnClassesThat().haveFullyQualifiedName("java.lang.Runtime")
+                .because("进程启动必须留在后端").check(classes);
+        noClasses().that().resideInAPackage("org.chs.camlauncher.front..")
+                .should().dependOnClassesThat().haveFullyQualifiedName("java.nio.file.Files")
+                .because("文件读写必须留在后端").check(classes);
+        noClasses().that().resideInAPackage("org.chs.camlauncher.front..")
+                .should().dependOnClassesThat().resideInAnyPackage("java.net.http..")
+                .because("HTTP 必须留在后端").check(classes);
+    }
+
+    @Test
+    void versionModuleHasNoThirdPartyDependencies() {
+        ArchRule rule = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
+                .that().resideInAPackage("org.chs.camlauncher.version..")
+                .should().onlyDependOnClassesThat().resideInAnyPackage(
+                        "java..", "javax..", "org.chs.camlauncher.version..")
+                .because("CAMLVersion 是零第三方依赖 leaf 模块");
 
         rule.check(classes);
     }

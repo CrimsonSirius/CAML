@@ -5,7 +5,7 @@
  */
 
 .caml-root {
-    -caml-accent: #3574f0;
+    -caml-accent: #2f6fe0;
     -caml-on-accent: #ffffff;
     -caml-accent-text: #6a9cff;
     -caml-accent-container: #214283;
@@ -18,7 +18,7 @@
 
     -caml-danger: #ff6b68;
     -caml-on-danger: #111214;
-    -caml-on-danger-strong: #ffffff;
+    -caml-on-danger-strong: #111214;
     -caml-danger-container: #4d2525;
     -caml-on-danger-container: #ffd6d6;
 
@@ -34,10 +34,10 @@
     -caml-surface-high: #2d3034;
     -caml-surface-highest: #33363a;
 
-    -caml-border: #52565d;
+    -caml-border: #7a7f88;
     -caml-border-subtle: #292c30;
     -caml-nav-border: transparent;
-    -caml-nav-focus-border: transparent;
+    -caml-nav-focus-border: -caml-accent-text;
     -caml-nav-divider: #4a4d53;
     -caml-inverse-surface: #d7d9dd;
     -caml-inverse-on-surface: #111214;

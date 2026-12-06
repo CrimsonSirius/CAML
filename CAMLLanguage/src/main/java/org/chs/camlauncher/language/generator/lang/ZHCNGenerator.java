@@ -131,10 +131,12 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("metadata.manifestEmpty", "版本清单为空");
         t.put("metadata.versionJsonEmpty", "版本 JSON 为空");
         t.put("metadata.versionJsonHashMismatch", "版本 JSON SHA-1 校验失败：%s");
+        t.put("metadata.versionJsonSha1Missing", "版本 JSON 缺少 SHA-1：%s");
         t.put("launch.permissionDenied", "没有权限执行 Java 或访问游戏目录，请检查文件权限。");
         t.put("launch.executableNotFound", "找不到 Java 可执行文件，请重新选择 Java。");
         t.put("launch.commandTooLong", "启动命令过长，请缩短游戏路径或减少类路径。");
         t.put("launch.commandTooLongAfterFallback", "启动命令过长，已尝试参数文件和 manifest 回退，但仍无法启动。请缩短游戏路径或减少类路径。");
+        t.put("launch.placeholderUnresolved", "启动参数包含无法替换的占位符：${%s}");
         t.put("launch.processStartFailed", "启动游戏进程失败，请查看日志了解详情。");
         t.put("launch.manualJavaNotConfigured", "已启用手动 Java 选择，但没有选择 Java 路径。");
         t.put("launch.manualJavaUnavailable", "手动选择的 Java 不可用：%s");
@@ -649,6 +651,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("mods.dependency.unknown", "未知");
         t.put("mod.error.curseforgeKeyMissing", "未配置 CurseForge API Key，请设置 CURSEFORGE_API_KEY 或 -Dcaml.curseforge.apiKey。");
         t.put("mod.error.downloadUrlMissing", "该 Mod 版本没有可用的官方下载地址：%s");
+        t.put("mod.error.hashMissing", "下载内容缺少 SHA-1 或 MD5 校验值：%s");
         t.put("mod.error.projectNotFound", "找不到 Mod 项目：%s");
         t.put("mod.error.iconUrlInvalid", "Mod 图标地址无效：%s");
         t.put("mod.error.iconEmpty", "Mod 图标文件为空：%s");

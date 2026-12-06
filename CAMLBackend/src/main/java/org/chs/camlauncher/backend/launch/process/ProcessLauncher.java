@@ -65,11 +65,15 @@ public final class ProcessLauncher {
     }
 
     private static boolean isClasspathOption(String argument) {
-        return "-cp".equals(argument) || "-classpath".equals(argument);
+        return "-cp".equals(argument)
+                || "-classpath".equals(argument)
+                || "--class-path".equals(argument);
     }
 
     private static boolean isInlineClasspathOption(String argument) {
-        return argument.startsWith("-cp=") || argument.startsWith("--class-path=");
+        return argument.startsWith("-cp=")
+                || argument.startsWith("-classpath=")
+                || argument.startsWith("--class-path=");
     }
 
     static List<String> withoutClasspathOptions(List<String> jvmArguments) {

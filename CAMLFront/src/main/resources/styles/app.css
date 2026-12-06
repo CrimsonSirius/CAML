@@ -1330,7 +1330,7 @@
 
 .app-instance-mod-toggle:selected {
     -fx-background-color: -caml-danger;
-    -fx-text-fill: -caml-on-accent;
+    -fx-text-fill: -caml-on-danger-strong;
     -fx-border-color: -caml-danger;
 }
 

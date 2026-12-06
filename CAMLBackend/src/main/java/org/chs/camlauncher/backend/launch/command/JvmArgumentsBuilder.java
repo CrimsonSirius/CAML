@@ -66,11 +66,20 @@ public final class JvmArgumentsBuilder {
         if (result.stream().noneMatch(argument -> argument.startsWith("-Djava.library.path="))) {
             result.add("-Djava.library.path=" + plan.nativesDirectory());
         }
-        if (result.stream().noneMatch(argument -> argument.equals("-cp") || argument.equals("-classpath"))) {
+        if (result.stream().noneMatch(JvmArgumentsBuilder::isClasspathOption)) {
             result.add("-cp");
             result.add(placeholders.get("classpath"));
         }
 
         return result.stream().filter(argument -> !argument.isBlank()).toList();
+    }
+
+    private static boolean isClasspathOption(String argument) {
+        return "-cp".equals(argument)
+                || "-classpath".equals(argument)
+                || "--class-path".equals(argument)
+                || argument.startsWith("-cp=")
+                || argument.startsWith("-classpath=")
+                || argument.startsWith("--class-path=");
     }
 }

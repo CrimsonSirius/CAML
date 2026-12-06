@@ -37,4 +37,12 @@ public record LaunchCommand(
         command.addAll(arguments());
         return List.copyOf(command);
     }
+
+    @Override
+    public String toString() {
+        return "LaunchCommand[javaExecutable=" + javaExecutable
+                + ", mainClass=" + mainClass
+                + ", workingDirectory=" + workingDirectory
+                + ", arguments=<redacted>]";
+    }
 }

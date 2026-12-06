@@ -14,6 +14,6 @@ public record AssetIndexFile(
     }
 
     public boolean isVirtual() {
-        return virtual || mapToResources;
+        return virtual;
     }
 }

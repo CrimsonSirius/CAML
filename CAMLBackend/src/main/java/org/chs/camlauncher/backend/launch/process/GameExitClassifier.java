@@ -71,6 +71,9 @@ public final class GameExitClassifier {
         if (userStopped) {
             return result(exitCode, GameExitType.USER_STOPPED, recentLines);
         }
+        if (exitCode == 0 && !containsAny(normalize(recentLines), CRASH_MARKERS)) {
+            return result(exitCode, GameExitType.NORMAL, recentLines);
+        }
 
         String output = normalize(recentLines);
         if (containsAny(output, PERMISSION_MARKERS)) {
@@ -84,9 +87,6 @@ public final class GameExitClassifier {
         }
         if (containsAny(output, CRASH_MARKERS) || (exitCode != 0 && startupObserved)) {
             return result(exitCode, GameExitType.GAME_CRASHED, recentLines);
-        }
-        if (exitCode == 0) {
-            return result(exitCode, GameExitType.NORMAL, recentLines);
         }
         return result(exitCode, GameExitType.UNKNOWN, recentLines);
     }

@@ -109,8 +109,7 @@ public final class CAMLBackend implements AutoCloseable {
         launch = new BackendLaunch(
                 launchStack.gameLaunchService(), accountStack.accountService(),
                 downloadCore.versionInstaller(), launchStack.launchCompatibilityService(),
-                launchStack.launchPlanner(), core.settingsService(), settings,
-                config.dataDirectory());
+                core.settingsService(), settings, config.dataDirectory());
         update = new BackendUpdate(new UpdateService(
                 config.dataDirectory().resolve("cache").resolve("update.json"), core.json()));
     }
@@ -196,8 +195,7 @@ public final class CAMLBackend implements AutoCloseable {
                 VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config),
                 downloadCore.versionInstaller(), core.javaLocator(), launchPlanner,
                 classpathBuilder, nativeExtractor, virtualAssetInstaller, processLauncher);
-        return new LaunchStack(
-                launchCompatibilityService, launchPlanner, gameLaunchService);
+        return new LaunchStack(launchCompatibilityService, gameLaunchService);
     }
 
     private static AccountStack createAccounts(BackendConfig config, Core core) {
@@ -366,7 +364,6 @@ public final class CAMLBackend implements AutoCloseable {
      */
     private record LaunchStack(
             LaunchCompatibilityService launchCompatibilityService,
-            LaunchPlanner launchPlanner,
             GameLaunchService gameLaunchService
     ) {
     }

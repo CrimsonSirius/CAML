@@ -29,6 +29,22 @@ import java.util.Optional;
 public final class BackendSettings {
     private static final Logger LOGGER = LogManager.getLogger(BackendSettings.class);
     private static final String PROJECT_WEBSITE = "https://github.com/CrimsonSirius/CAML";
+    public static final int DEFAULT_MAX_MEMORY_MB = SettingsService.DEFAULT_MAX_MEMORY_MB;
+    public static final VersionIsolationMode DEFAULT_VERSION_ISOLATION =
+            SettingsService.DEFAULT_VERSION_ISOLATION;
+    public static final String DEFAULT_JVM_ARGUMENTS = SettingsService.DEFAULT_JVM_ARGUMENTS;
+    public static final int MIN_DOWNLOAD_CONCURRENCY = SettingsService.MIN_DOWNLOAD_CONCURRENCY;
+    public static final int MAX_DOWNLOAD_CONCURRENCY = SettingsService.MAX_DOWNLOAD_CONCURRENCY;
+    public static final int DEFAULT_ARCHIVE_MAX_ENTRIES =
+            SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES;
+    public static final long DEFAULT_ARCHIVE_MAX_ENTRY_MIB =
+            SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB;
+    public static final long DEFAULT_ARCHIVE_MAX_TOTAL_MIB =
+            SettingsService.DEFAULT_ARCHIVE_MAX_TOTAL_MIB;
+    public static final int MIN_ARCHIVE_MAX_ENTRIES = SettingsService.MIN_ARCHIVE_MAX_ENTRIES;
+    public static final int MAX_ARCHIVE_MAX_ENTRIES = SettingsService.MAX_ARCHIVE_MAX_ENTRIES;
+    public static final long MIN_ARCHIVE_SIZE_MIB = SettingsService.MIN_ARCHIVE_SIZE_MIB;
+    public static final long MAX_ARCHIVE_SIZE_MIB = SettingsService.MAX_ARCHIVE_SIZE_MIB;
 
     private final ThemeService themeService;
     private final SettingsService settingsService;

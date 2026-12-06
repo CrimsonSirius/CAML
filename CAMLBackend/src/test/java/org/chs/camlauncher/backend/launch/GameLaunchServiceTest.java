@@ -51,18 +51,6 @@ class GameLaunchServiceTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         int port = server.getAddress().getPort();
         String baseUrl = "http://127.0.0.1:" + port;
-        String manifestJson = """
-                {
-                  "latest": {"release": "test-version", "snapshot": "test-version"},
-                  "versions": [
-                    {
-                      "id": "test-version",
-                      "type": "release",
-                      "url": "%s/version.json"
-                    }
-                  ]
-                }
-                """.formatted(baseUrl);
         // 假客户端用 Java 25 编译，必须显式要求 Java 25，避免 CI 上选中旧 JDK。
         String versionJson = """
                 {
@@ -79,6 +67,19 @@ class GameLaunchServiceTest {
                   }
                 }
                 """.formatted(clientSha1, clientSize, baseUrl);
+        String manifestJson = """
+                {
+                  "latest": {"release": "test-version", "snapshot": "test-version"},
+                  "versions": [
+                    {
+                      "id": "test-version",
+                      "type": "release",
+                      "sha1": "%s",
+                      "url": "%s/version.json"
+                    }
+                  ]
+                }
+                """.formatted(HashVerifier.sha1(versionJson.getBytes(StandardCharsets.UTF_8)), baseUrl);
 
         server.createContext("/manifest.json",
                 exchange -> respond(exchange, manifestJson.getBytes(StandardCharsets.UTF_8)));

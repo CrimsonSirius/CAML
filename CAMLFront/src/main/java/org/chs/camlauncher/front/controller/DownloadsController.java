@@ -6,7 +6,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -78,7 +77,7 @@ public final class DownloadsController {
         return switch (mode) {
             case MIRROR -> UiText.tr("download.source.mirror");
             case OFFICIAL -> UiText.tr("download.source.official");
-            case CUSTOM -> DownloadSourceFactory.isValidCustomApi(
+            case CUSTOM -> context.downloads().isValidCustomDownloadApi(
                     context.downloads().customDownloadApi())
                     ? UiText.tr("download.source.custom")
                     : UiText.tr("download.source.official");

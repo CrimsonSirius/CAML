@@ -110,11 +110,12 @@ class VersionInstallerTest {
                     {
                       "id": "1.21.5",
                       "type": "release",
+                      "sha1": "%s",
                       "url": "http://127.0.0.1:%d/1.21.5.json"
                     }
                   ]
                 }
-                """.formatted(port);
+                """.formatted(sha1(versionJson.getBytes(StandardCharsets.UTF_8)), port);
 
         server.createContext("/version_manifest_v2.json",
                 exchange -> respond(exchange, manifestJson.getBytes(StandardCharsets.UTF_8)));

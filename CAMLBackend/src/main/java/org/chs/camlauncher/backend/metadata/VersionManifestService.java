@@ -78,7 +78,8 @@ public final class VersionManifestService {
     private static void verifyVersionJsonSha1(VersionManifest.Version version, byte[] body)
             throws IOException {
         if (version.sha1() == null || version.sha1().isBlank()) {
-            return;
+            throw new BackendException(BackendError.of(
+                    "metadata.versionJsonSha1Missing", version.id()));
         }
         String actual = HashVerifier.sha1(body);
         if (!actual.equalsIgnoreCase(version.sha1())) {

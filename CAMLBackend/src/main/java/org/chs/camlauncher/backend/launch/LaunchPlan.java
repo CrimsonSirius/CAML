@@ -77,4 +77,12 @@ public record LaunchPlan(
                 injector
         );
     }
+
+    @Override
+    public String toString() {
+        return "LaunchPlan[instance=" + instance.id()
+                + ", java=" + java.majorVersion()
+                + ", gameDirectory=" + gameDirectory
+                + ", auth=<redacted>]";
+    }
 }

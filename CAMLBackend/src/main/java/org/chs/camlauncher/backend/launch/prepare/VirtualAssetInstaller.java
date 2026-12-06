@@ -39,7 +39,7 @@ public final class VirtualAssetInstaller {
         }
 
         AssetIndexFile index = metadata.readAssetIndex(indexFile);
-        if (!index.isVirtual()) {
+        if (!index.isVirtual() && !index.mapToResources()) {
             return plan;
         }
 
@@ -51,7 +51,9 @@ public final class VirtualAssetInstaller {
         }
 
         Path assetsRoot = plan.instance().assetsDirectory();
-        Path virtualRoot = SafePaths.resolveChild(assetsRoot.resolve("virtual"), assetId, "asset id");
+        Path virtualRoot = index.isVirtual()
+                ? SafePaths.resolveChild(assetsRoot.resolve("virtual"), assetId, "asset id")
+                : null;
         for (Map.Entry<String, AssetObject> entry : index.objects().entrySet()) {
             AssetObject object = entry.getValue();
             if (object.hash() == null || object.hash().length() < 2) {
@@ -62,12 +64,14 @@ public final class VirtualAssetInstaller {
                     assetsRoot.resolve("objects"),
                     object.hash().substring(0, 2) + "/" + object.hash(),
                     "asset object");
-            copy(source, SafePaths.resolveUnder(virtualRoot, entry.getKey(), "virtual asset"));
+            if (virtualRoot != null) {
+                copy(source, SafePaths.resolveUnder(virtualRoot, entry.getKey(), "virtual asset"));
+            }
             if (index.mapToResources()) {
                 copy(source, SafePaths.resolveUnder(
                         plan.gameDirectory().resolve("resources"), entry.getKey(), "legacy asset"));
             }
         }
-        return plan.withAssetsDirectory(virtualRoot);
+        return virtualRoot == null ? plan : plan.withAssetsDirectory(virtualRoot);
     }
 }

@@ -211,11 +211,10 @@ public final class HomeController {
     }
 
     private void saveLastLaunchedInstance(String version) {
-        try {
-            context.settings().setLastLaunchedInstanceId(version);
-        } catch (IOException | RuntimeException e) {
-            context.reportError(UiText.tr("operation.saveLastInstance"), e, null);
-        }
+        context.executeSettings(
+                UiText.tr("operation.saveLastInstance"),
+                () -> context.settings().setLastLaunchedInstanceId(version)
+        );
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory) {

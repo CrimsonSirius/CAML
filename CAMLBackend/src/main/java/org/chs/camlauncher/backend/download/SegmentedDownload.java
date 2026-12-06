@@ -80,6 +80,9 @@ final class SegmentedDownload {
 
     private static IOException unwrap(ExecutionException exception) {
         Throwable cause = exception.getCause() == null ? exception : exception.getCause();
+        if (cause instanceof Error error) {
+            throw error;
+        }
         if (cause instanceof IOException ioException) {
             return ioException;
         }
@@ -210,54 +213,56 @@ final class SegmentedDownload {
                     request.GET().build(),
                     HttpResponse.BodyHandlers.ofInputStream()
             );
-            if (response.statusCode() == 200) {
-                throw new DownloadAttempt.RangeUnsupportedException(
-                        "服务器忽略 Range: " + uri);
-            }
-            if (response.statusCode() != 206) {
-                throw new IOException("HTTP " + response.statusCode() + " for " + uri);
-            }
-            verifySegmentValidators(response, meta);
+            try (InputStream body = response.body()) {
+                if (response.statusCode() == 200) {
+                    throw new DownloadAttempt.RangeUnsupportedException(
+                            "服务器忽略 Range: " + uri);
+                }
+                if (response.statusCode() != 206) {
+                    throw new IOException("HTTP " + response.statusCode() + " for " + uri);
+                }
+                verifySegmentValidators(response, meta);
 
-            String contentRange = response.headers().firstValue("Content-Range").orElse("");
-            Matcher matcher = DownloadIo.CONTENT_RANGE.matcher(contentRange);
-            if (!matcher.matches()
-                    || Long.parseLong(matcher.group(1)) != start
-                    || Long.parseLong(matcher.group(3)) != meta.total()) {
-                throw new DownloadAttempt.RangeUnsupportedException(
-                        "无效的 Content-Range: " + contentRange);
-            }
+                String contentRange = response.headers().firstValue("Content-Range").orElse("");
+                Matcher matcher = DownloadIo.CONTENT_RANGE.matcher(contentRange);
+                if (!matcher.matches()
+                        || Long.parseLong(matcher.group(1)) != start
+                        || Long.parseLong(matcher.group(3)) != meta.total()) {
+                    throw new DownloadAttempt.RangeUnsupportedException(
+                            "无效的 Content-Range: " + contentRange);
+                }
 
-            try (InputStream input = new ReadTimeoutInputStream(response.body(), readTimeout);
-                 FileChannel channel = FileChannel.open(part, StandardOpenOption.WRITE)) {
-                byte[] buffer = new byte[8192];
-                long position = start;
-                while (position <= end) {
-                    token.throwIfCancelled();
-                    int want = (int) Math.min(buffer.length, end - position + 1);
-                    int read = input.read(buffer, 0, want);
-                    if (read < 0) {
-                        throw new IOException("分片响应提前结束: " + uri);
-                    }
-                    int written = 0;
-                    while (written < read) {
-                        int count = channel.write(
-                                ByteBuffer.wrap(buffer, written, read - written), position + written);
-                        if (count <= 0) {
-                            throw new IOException("分片写入没有进展: " + part);
+                try (InputStream input = new ReadTimeoutInputStream(body, readTimeout);
+                     FileChannel channel = FileChannel.open(part, StandardOpenOption.WRITE)) {
+                    byte[] buffer = new byte[8192];
+                    long position = start;
+                    while (position <= end) {
+                        token.throwIfCancelled();
+                        int want = (int) Math.min(buffer.length, end - position + 1);
+                        int read = input.read(buffer, 0, want);
+                        if (read < 0) {
+                            throw new IOException("分片响应提前结束: " + uri);
                         }
-                        written += count;
-                    }
-                    position += read;
-                    synchronized (meta) {
-                        segment.addDownloaded(read);
-                        long now = System.nanoTime();
-                        if (meta.checkpointDue(segment, now)) {
-                            meta.persist(metaPath);
-                            segment.markPersisted(now);
+                        int written = 0;
+                        while (written < read) {
+                            int count = channel.write(
+                                    ByteBuffer.wrap(buffer, written, read - written), position + written);
+                            if (count <= 0) {
+                                throw new IOException("分片写入没有进展: " + part);
+                            }
+                            written += count;
                         }
+                        position += read;
+                        synchronized (meta) {
+                            segment.addDownloaded(read);
+                            long now = System.nanoTime();
+                            if (meta.checkpointDue(segment, now)) {
+                                meta.persist(metaPath);
+                                segment.markPersisted(now);
+                            }
+                        }
+                        reporter.add(read);
                     }
-                    reporter.add(read);
                 }
             }
             synchronized (meta) {
@@ -267,7 +272,11 @@ final class SegmentedDownload {
             }
         } catch (IOException | RuntimeException | InterruptedException e) {
             synchronized (meta) {
-                meta.persist(metaPath);
+                try {
+                    meta.persist(metaPath);
+                } catch (IOException persistFailure) {
+                    e.addSuppressed(persistFailure);
+                }
             }
             throw e;
         }

@@ -10,7 +10,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
@@ -57,13 +57,13 @@ public final class DownloadSettingsView extends VBox {
         this.onSourceChanged = onSourceChanged;
         this.onArchiveLimitsChanged = onArchiveLimitsChanged;
         int initial = Math.max(
-                SettingsService.MIN_DOWNLOAD_CONCURRENCY,
-                Math.min(SettingsService.MAX_DOWNLOAD_CONCURRENCY, initialConcurrency)
+                BackendSettings.MIN_DOWNLOAD_CONCURRENCY,
+                Math.min(BackendSettings.MAX_DOWNLOAD_CONCURRENCY, initialConcurrency)
         );
 
         concurrencySlider = new CamlSlider(
-                SettingsService.MIN_DOWNLOAD_CONCURRENCY,
-                SettingsService.MAX_DOWNLOAD_CONCURRENCY,
+                BackendSettings.MIN_DOWNLOAD_CONCURRENCY,
+                BackendSettings.MAX_DOWNLOAD_CONCURRENCY,
                 initial
         );
         concurrencySlider.setMaxWidth(Double.MAX_VALUE);
@@ -218,13 +218,13 @@ public final class DownloadSettingsView extends VBox {
                 description,
                 archiveRow(UiText.tr("download.settings.archive.entries"),
                         archiveEntriesField, "archive-max-entries",
-                        SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES),
+                        BackendSettings.DEFAULT_ARCHIVE_MAX_ENTRIES),
                 archiveRow(UiText.tr("download.settings.archive.entrySize"),
                         archiveEntrySizeField, "archive-max-entry-mib",
-                        SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB),
+                        BackendSettings.DEFAULT_ARCHIVE_MAX_ENTRY_MIB),
                 archiveRow(UiText.tr("download.settings.archive.totalSize"),
                         archiveTotalSizeField, "archive-max-total-mib",
-                        SettingsService.DEFAULT_ARCHIVE_MAX_TOTAL_MIB)
+                        BackendSettings.DEFAULT_ARCHIVE_MAX_TOTAL_MIB)
         );
         archiveStatus.setId("archive-limits-status");
         archiveStatus.getStyleClass().addAll("caml-body-small", "field-hint");
@@ -267,12 +267,12 @@ public final class DownloadSettingsView extends VBox {
             int entries = Integer.parseInt(archiveEntriesField.getText().trim());
             long entryMiB = Long.parseLong(archiveEntrySizeField.getText().trim());
             long totalMiB = Long.parseLong(archiveTotalSizeField.getText().trim());
-            if (entries < SettingsService.MIN_ARCHIVE_MAX_ENTRIES
-                    || entries > SettingsService.MAX_ARCHIVE_MAX_ENTRIES
-                    || entryMiB < SettingsService.MIN_ARCHIVE_SIZE_MIB
-                    || entryMiB > SettingsService.MAX_ARCHIVE_SIZE_MIB
+            if (entries < BackendSettings.MIN_ARCHIVE_MAX_ENTRIES
+                    || entries > BackendSettings.MAX_ARCHIVE_MAX_ENTRIES
+                    || entryMiB < BackendSettings.MIN_ARCHIVE_SIZE_MIB
+                    || entryMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB
                     || totalMiB < entryMiB
-                    || totalMiB > SettingsService.MAX_ARCHIVE_SIZE_MIB) {
+                    || totalMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB) {
                 throw new NumberFormatException();
             }
             onArchiveLimitsChanged.accept(entries, entryMiB, totalMiB);
