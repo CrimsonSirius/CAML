@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-07；基线：`9947abf`。
+> 最后核对：2026-12-07；基线：`8ce78e1`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -62,7 +62,14 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 | `settings` | `settings.properties` 持久化 |
 | `system` | 系统/设备/内存/依赖信息、目录/链接打开 |
 | `theme` | CSS 主题扫描、默认主题复制、选择持久化 |
-| `update` | GitHub latest release、版本比较、24 小时缓存 |
+
+### 3.1 CAMLVersion 与 build-logic
+
+| 位置 | 职责 |
+|---|---|
+| `org.chs.camlauncher.version` | `VersionInfo`、`Version`、`BuildProperties` |
+| `org.chs.camlauncher.version.update` | GitHub latest release、版本比较、24 小时缓存、更新结果与错误 |
+| `CAMLVersion/build-logic` | `caml.version`、`caml.build-properties`、`caml.packaging.*` convention plugin 与打包 Task |
 
 ## 4. 生命周期
 
@@ -228,7 +235,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 141 个测试类、637 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、Language 99.4%、CAMLVersion 85.7%。
+- 142 个测试类、637 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖约 Backend 75.1%、Front 14.6%、Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
