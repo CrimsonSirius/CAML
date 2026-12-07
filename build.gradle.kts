@@ -58,6 +58,7 @@ listOf(
     "cleanWindowsPackages",
     "generateWindowsIcon",
     "packageLinuxAppImage",
+    "packageLinuxArchive",
     "packageLinux",
     "packageWindowsAppImage",
     "packageWindowsPortable",

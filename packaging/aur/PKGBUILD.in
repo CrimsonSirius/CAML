@@ -1,0 +1,29 @@
+# Maintainer: CrimsonSirius <227993016@qq.com>
+# SPDX-License-Identifier: 0BSD
+pkgname=caml-launcher-bin
+pkgver=@PKGVER@
+pkgrel=1
+pkgdesc="CAML Minecraft Launcher"
+arch=('x86_64')
+url="https://github.com/CrimsonSirius/CAML"
+license=('GPL-3.0-only')
+depends=('gtk3' 'libx11' 'libxext' 'libxrender' 'libxtst' 'libxi'
+         'libxxf86vm' 'mesa' 'fontconfig' 'freetype2' 'alsa-lib'
+         'xorg-xrandr' 'desktop-file-utils')
+provides=("caml-launcher=$pkgver")
+conflicts=('caml-launcher')
+options=('!strip' '!debug')
+install=caml-launcher-bin.install
+
+source=("caml-launcher-$pkgver-linux-x64.tar.gz::$url/releases/download/v$pkgver/caml-launcher-$pkgver-linux-x64.tar.gz")
+sha256sums=('@SHA256@')
+
+package() {
+  install -d "$pkgdir"
+  cp -a "$srcdir/caml-launcher-$pkgver/." "$pkgdir/"
+
+  # 包名是 caml-launcher-bin，许可证目录按 Arch 约定跟随 pkgname。
+  if [ -d "$pkgdir/usr/share/licenses/caml-launcher" ]; then
+    mv "$pkgdir/usr/share/licenses/caml-launcher" "$pkgdir/usr/share/licenses/$pkgname"
+  fi
+}

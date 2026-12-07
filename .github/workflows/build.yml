@@ -242,12 +242,81 @@ jobs:
       version: ${{ needs.identity.outputs.version }}
     secrets: inherit
 
+  aur-package:
+    # 用实际 Release 会分发的 app-image 压缩包在 Arch 容器里执行 makepkg，
+    # 只产出可审查的 AUR 文件，不自动推送 AUR。
+    needs:
+      - linux-packages
+    if: needs['linux-packages'].result == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - name: Download Linux packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: caml-linux-packages*
+          path: aur-input
+          merge-multiple: true
+      - name: Resolve app-image archive
+        id: archive
+        run: |
+          set -euo pipefail
+          archive=$(find aur-input -type f -name 'caml-launcher-*-linux-x64.tar.gz' -print -quit)
+          test -n "$archive"
+          version=$(basename "$archive" | sed -E 's/^caml-launcher-(.+)-linux-x64\.tar\.gz$/\1/')
+          sha256=$(sha256sum "$archive" | awk '{print $1}')
+          echo "archive=$archive" >> "$GITHUB_OUTPUT"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
+          {
+            echo '### AUR app-image'
+            echo '```text'
+            echo "version=$version"
+            echo "sha256=$sha256"
+            echo "archive=$archive"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Render AUR files
+        run: |
+          packaging/aur/update-aur.sh \
+            "${{ steps.archive.outputs.version }}" \
+            "${{ steps.archive.outputs.archive }}" \
+            build/aur
+      - name: Build AUR package in Arch container
+        run: |
+          set -euo pipefail
+          docker run --rm \
+            -v "$PWD/build/aur:/work" \
+            -w /work \
+            archlinux:base-devel \
+            bash -c '
+              set -euo pipefail
+              pacman -Sy --noconfirm --needed zstd >/dev/null
+              id -u builder >/dev/null 2>&1 || useradd -m -s /bin/bash builder
+              chown -R builder /work
+              su builder -c "cd /work && makepkg --nodeps --noconfirm --cleanbuild"
+              su builder -c "cd /work && makepkg --printsrcinfo > .SRCINFO"
+            '
+      - name: Upload AUR package
+        uses: actions/upload-artifact@v4
+        with:
+          name: caml-aur-package
+          path: |
+            build/aur/PKGBUILD
+            build/aur/.SRCINFO
+            build/aur/caml-launcher-bin.install
+            build/aur/*.pkg.tar.zst
+          include-hidden-files: true
+          if-no-files-found: error
+
   release:
-    # 只有在两个平台都已通过测试并成功产出安装包后才进入发布。
+    # 只有在两个平台和 AUR 包都构建成功后才进入发布。
     if: startsWith(github.ref, 'refs/tags/v')
     needs:
       - linux-packages
       - windows-packages
+      - aur-package
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -326,7 +395,8 @@ jobs:
               mismatched=1
             fi
           done < <(find release-assets -maxdepth 2 -type f \
-            \( -name '*.deb' -o -name '*.rpm' -o -name '*.exe' -o -name '*.zip' \) | sort)
+            \( -name '*.deb' -o -name '*.rpm' -o -name '*.tar.gz' \
+               -o -name '*.exe' -o -name '*.zip' \) | sort)
           if [ "$mismatched" -ne 0 ]; then
             exit 1
           fi

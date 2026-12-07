@@ -89,12 +89,14 @@ Windows：
 ```
 
 产物位于 `build/packages/linux/` 与 `build/packages/windows/`，并带 `SHA256SUMS.txt`。
+Linux 还会生成 `caml-launcher-<版本>-linux-x64.tar.gz`，供 AUR `caml-launcher-bin` 使用。
 打包任务由 `CAMLVersion/build-logic` 的 convention plugin 提供，根项目保留同名别名；
 Linux 已验证 `packageLinux --configuration-cache`。
 
 Linux deb/rpm 通过 GitHub Releases 分发，没有 apt/rpm 软件源；启动器只检查新版本，
 用户仍需手动下载并安装新包。详细任务图、许可证、签名和冒烟检查见
 [design/package.md](design/package.md)。
+AUR 发布步骤见 [packaging/aur/README.md](packaging/aur/README.md)。
 
 ## 运行时目录
 
