@@ -84,6 +84,7 @@ val packageLinuxAppImage = project.tasks.register<JpackageTask>("packageLinuxApp
     description = "生成包含 Zulu JDK 25 和 JavaFX 的 Linux app-image。"
     dependsOn(stageLinuxInput, cleanLinuxAppImage)
     onlyIf("Linux host") { PackagingSupport.isLinuxHost() }
+    cleanDestination.set(false)
     jdkHome.set(if (PackagingSupport.isLinuxHost()) resolvePackageJdkHome(false) else File(""))
     toolName.set("jpackage")
     arguments.set(providers.provider {

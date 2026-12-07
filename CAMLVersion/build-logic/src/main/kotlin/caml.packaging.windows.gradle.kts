@@ -170,6 +170,8 @@ val packageWindowsExeJpackage = tasks.register<JpackageTask>("packageWindowsExeJ
         verifyWix
     )
     onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    // EXE 的 --dest 是共享父目录，不能由 JpackageTask 整体删除。
+    cleanDestination.set(false)
     jdkHome.set(packaging.jdkHomeProvider(true))
     toolName.set("jpackage.exe")
     arguments.set(providers.provider {
