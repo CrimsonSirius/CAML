@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 最后核对：2026-12-07；基线：`88ed554`。
+> 最后核对：2026-12-07；基线：`d3ac54d`。
 
 ## 1. 边界
 
@@ -8,10 +8,23 @@
 2. `CAMLVersion/build-logic/src/main/kotlin/caml.packaging*.gradle.kts`：预编译 convention plugin，
    注册 Linux/Windows 打包任务。
 3. `CAMLVersion` 应用 `caml.packaging`，继续作为版本、更新和打包入口。
-4. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
-5. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
-6. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
-7. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
+4. 打包上下文拆成类型化实现，都在
+   `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：
+
+   | 文件 | 职责 |
+   |---|---|
+   | `CamlPackagingExtension.kt` | `camlPackaging` 扩展：版本、release、JDK、运行时模块、目录、app 项目 |
+   | `PackagingLayout.kt` | 产物路径布局（`layout.linux` / `layout.windows`），命名规则只写一次 |
+   | `JdkLocator.kt` | 打包 JDK 的候选发现、Zulu 25 校验与错误提示 |
+   | `PackagingJdkValueSource.kt` | 把 JDK 解析推迟到任务执行期，配置阶段不再因本机环境失败 |
+   | `PackagingSupport.kt` | 主机判断、版本/架构校验、文件复制、摘要、ICO 编码 |
+
+   平台脚本只注册任务并读扩展，不再用 `extra["caml…"]` 传值/传函数，也不再有「脚本版 +
+   对象版」两份同名实现。
+5. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
+6. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
+7. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
+8. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
 
 发布包不包含 Minecraft 客户端 jar、assets、libraries 或游戏资源。
 
@@ -19,15 +32,22 @@
 
 - `-PcamlVersion`：默认 `dev`；打包任务在未显式传入时失败。
 - `-PcamlRelease`：默认 `1`，用于 deb/rpm/EXE 的 release 段。
-- `-PcamlJdkHome`：Zulu 25 JDK 根目录；打包必需。
+- `-PcamlJdkHome`：Zulu 25 JDK 根目录；显式指定时必须合格，否则打包失败。
 - Gradle 不读取 Git tag；`v*` tag 只由 CI 解析为 `-PcamlVersion`。
+- 三个参数只在 `camlPackaging` 扩展里解析一次；构建期 `caml-version.properties` 与包名同源，
+  `caml.version` 插件不再另读一遍 `-PcamlVersion`。
+- PowerShell 5.1 会把不带引号的 `-PcamlVersion=1.2.3` 拆成 `-PcamlVersion` 与 `.2.3`，
+  报 `Task '.2.3' not found`；Windows 上统一写成 `"-PcamlVersion=1.2.3"`。
 
 ## 3. JDK 与运行时
 
 - 构建 JDK 必须是可再分发的 Azul Zulu 25。
 - 打包脚本校验 `release` 文件、`java.version` 和平台。
+- JDK 解析放在 `PackagingJdkValueSource`，只在 `jpackage` / 许可证 staging 读取 `jdkHome` 时执行，
+  因此配置阶段不会被本机 JDK 环境挡住。
 - app-image 使用 `--strip-native-commands`。
-- 运行时模块集由 `packagedRuntimeModules` 维护；新增依赖时同步更新。
+- 运行时模块集由 `camlPackaging.runtimeModules` 维护；新增依赖时同步更新，
+  `smokeTestPackagedApp` 会校验裁剪运行时的 `release` 是否覆盖它。
 - 许可证 staging：CAML、JDK legal、JavaFX GPL-2.0 CE、GPL-3.0、Apache-2.0、BSD-3-Clause、
   Log4j NOTICE、第三方通知。
 
@@ -93,7 +113,8 @@ packageWindows
 EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScreen 可能提示。
 
 以上任务定义在 `:CAMLVersion`，根项目只提供同名别名；本地可执行例如
-`./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3`。
+`./gradlew packageLinux --configuration-cache "-PcamlVersion=1.2.3"`（PowerShell 必须加引号：
+`.\gradlew.bat packageWindows "-PcamlVersion=1.2.3"`）。
 
 ## 6. 汇总
 
@@ -156,9 +177,10 @@ CI 从 Secret 导入私钥后没有断言其指纹等于 `packaging/keys/caml-re
 
 ## 8. 常见故障
 
-- `camlVersion` 未传入：打包任务失败。
-- JDK 不是 Zulu 25：版本/许可证检查失败。
-- WiX 缺失：Windows EXE 构建失败。
+- `camlVersion` 未传入：打包任务失败，提示里给出可直接复制的命令（已带引号）。
+- JDK 不是 Zulu 25：`jpackage` 任务在读取 `jdkHome` 时报错，并列出已检查的候选。
+- WiX 缺失：只有 `packageWindowsExe` 失败（`verifyWix` 任务），`test` 与便携包不受影响。
+- 缺少 `dpkg-deb` / `rpmbuild`：只有 `packageDeb` / `packageRpm` 失败，配置阶段不报错。
 - 包内版本与 `-PcamlVersion` 不一致：`smokeTestPackagedApp` 失败。
 - 非 tag 构建 Linux/Windows release 段可能不同：待统一。
 - AUR 注册关闭：无法创建账号或推送；官方没有手动开户流程，需等待恢复或由现有维护者协作。

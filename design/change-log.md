@@ -3,6 +3,37 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-07 打包上下文类型化
+
+基线：`d3ac54d`。
+
+- 新增 `CamlPackagingExtension`（`camlPackaging` 扩展），集中版本、release、JDK、运行时模块、
+  目录布局、被分发项目与应用任务路径；`CAMLVersion/build.gradle.kts` 只在需要换项目时配置。
+- 新增 `PackagingLayout`：Linux/Windows 产物路径与命名规则只写一次（deb 下划线、rpm 连字符等）。
+- 新增 `JdkLocator` 与 `PackagingJdkValueSource`：打包 JDK 的候选发现与 Zulu 25 校验，
+  并把解析推迟到任务执行期——没有 Zulu 25 的机器不再连 `./gradlew test` 都无法配置。
+- 删除 `caml.packaging.gradle.kts` 里 29 个顶层函数与 54 个 `extra` 键：与 `PackagingSupport`
+  重复的 14 个函数（`writeIco`、`copyTree`、`digest`、`appendStepSummary` 等）只保留对象版，
+  平台脚本改为 `extensions.getByType` 取用，不再 `extra["caml…"] as T` 强转。
+- `validatePackageVersion` 归并到 `PackagingSupport`：失败提示改为可复制的带引号命令，
+  并说明 PowerShell 5.1 会把 `-PcamlVersion=1.2.3` 拆成两段。
+- `requireWix`、`dpkg-deb`、`rpmbuild` 的检查从配置阶段移到任务执行期（`verifyWix`、`doFirst`）。
+- `copyExecutable` 统一为「所有用户可执行」（deb 的 `postinst`/`postrm`、`usr/bin/caml` 需要 0755）；
+  `deleteReadOnly` 统一为「删不掉就报错」，不再静默失败。
+- `caml-version.properties` 与包版本号同源：`caml.version` 不再单独读 `-PcamlVersion`，
+  统一取 `camlPackaging.version`。
+- ArchUnit 规则 `versionModuleIsALeaf` 更名为 `versionModuleDoesNotDependOnApplicationModules`。
+
+验证：`./gradlew test` 通过（142 类 / 637 方法，0 failure/error/skipped）；
+`packageWindowsPortable "-PcamlVersion=1.0.2"` 与 `smokeTestPackagedApp` 通过并产出
+`caml-launcher-1.0.2-1-windows-x64-portable.zip`；无 `-P` 时 `packageWindowsAppImage` 报
+`camlVersion 必须是数字和点…当前值：dev`；`-PcamlVersion=1.0.0-beta` 被拒绝；
+`stageWindowsZuluNotices`、`printPackagingJdk`、`generateWindowsIcon` 在 `--configuration-cache` 下
+命中缓存并可复用。
+
+当时未实施：把打包任务迁到 `:CAMLFront`（插件里仍靠 `appProjectPath` 关联）、
+`UpdateService` 是否回迁后端、CI 覆盖率 artifact 补 `CAMLVersion`。
+
 ## 2026-12-07 AUR 预发布适配
 
 基线：`88ed554`。

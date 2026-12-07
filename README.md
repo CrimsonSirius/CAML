@@ -86,14 +86,16 @@ Windows：
 打包使用 Zulu 25 和 jpackage。版本号只认 `-PcamlVersion`，未传入时打包失败；Gradle 不读取 Git tag。
 
 ```bash
-./gradlew packageLinux -PcamlJdkHome=/path/to/zulu-25 -PcamlVersion=1.2.3
+./gradlew packageLinux "-PcamlJdkHome=/path/to/zulu-25" "-PcamlVersion=1.2.3"
 .\gradlew.bat packageWindows "-PcamlJdkHome=C:\path\to\zulu-25" "-PcamlVersion=1.2.3"
 ```
 
 产物位于 `build/packages/linux/` 与 `build/packages/windows/`，并带 `SHA256SUMS.txt`。
 Linux 还会生成 `caml-launcher-<版本>-linux-x64.tar.gz`，供 AUR `caml-launcher-bin` 使用。
-打包任务由 `CAMLVersion/build-logic` 的 convention plugin 提供，根项目保留同名别名；
-Linux 已验证 `packageLinux --configuration-cache`。
+打包任务由 `CAMLVersion/build-logic` 的 convention plugin 提供，打包上下文（版本、目录、JDK、
+运行时模块、被分发项目）由 `camlPackaging` 扩展统一提供，根项目保留同名别名；
+已在本机验证 `packageWindowsPortable` + `smokeTestPackagedApp`，Linux 验证
+`packageLinux --configuration-cache`。
 
 Linux deb/rpm 通过 GitHub Releases 分发，没有 apt/rpm 软件源；启动器只检查新版本，
 用户仍需手动下载并安装新包。AUR `caml-launcher-bin` 的 PKGBUILD 和 CI `makepkg` 校验已准备，

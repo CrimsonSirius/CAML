@@ -1,30 +1,28 @@
+import org.chs.camlauncher.gradle.CamlPackagingExtension
+import org.chs.camlauncher.gradle.PackagingLayout
 import org.chs.camlauncher.gradle.PackagingSupport
 import org.chs.camlauncher.gradle.SmokeTestTask
-import org.gradle.api.provider.Provider
-
 import java.io.File
 
-@Suppress("UNCHECKED_CAST")
-private fun <T> caml(key: String): T = extra[key] as T
+val packaging = extensions.getByType(CamlPackagingExtension::class.java)
+val layout = extensions.getByType(PackagingLayout::class.java)
 
-private val packageVersion = caml<Provider<String>>("camlPackageVersion")
-private val packagingDirectory = caml<File>("camlPackagingDirectory")
-private val windowsAppImage = caml<File>("camlWindowsAppImage")
-private val linuxAppImage = caml<File>("camlLinuxAppImage")
-private val packagedRuntimeModules = caml<String>("camlPackagedRuntimeModules")
-private val resolvePackageJdkHome = caml<(Boolean) -> File>("camlResolvePackageJdkHome")
-
-val smokeTestPackagedApp = project.tasks.register<SmokeTestTask>("smokeTestPackagedApp") {
+val smokeTestPackagedApp = tasks.register<SmokeTestTask>("smokeTestPackagedApp") {
     group = "caml"
     description = "用 app-image 自身的启动参数启动后端，校验模块布局与裁剪运行时。"
-    appImage.set(if (PackagingSupport.isWindowsHost()) windowsAppImage else linuxAppImage)
-    expectedVersion.set(packageVersion)
-    runtimeModules.set(packagedRuntimeModules)
-    smokeSource.set(File(packagingDirectory, "smoke/BackendSmoke.java"))
+    val forWindows = PackagingSupport.isWindowsHost()
+    // app-image 是 jpackage 的产物：显式声明依赖，避免同一构建里先打包再冒烟时
+    // Gradle 报「读取了其他任务的输出」。
+    dependsOn(if (forWindows) "packageWindowsAppImage" else "packageLinuxAppImage")
+    appImage.set(if (forWindows) layout.windows.appImage else layout.linux.appImage)
+    expectedVersion.set(packaging.version)
+    runtimeModules.set(packaging.runtimeModules)
+    smokeSource.set(layout.smokeSource)
+    // 冒烟只需要能编译和运行，本机 JDK 即可；打包 JDK 解析失败时也不要连带失败。
     jdkHome.set(
-        runCatching { resolvePackageJdkHome(PackagingSupport.isWindowsHost()) }
-            .getOrElse { File(System.getProperty("java.home")) }
+        packaging.jdkHomeProvider(forWindows, optional = true)
+            .orElse(File(System.getProperty("java.home")))
     )
-    workingDirectory.set(project.rootProject.projectDir)
-    smokeDirectory.set(project.rootProject.layout.buildDirectory.dir("smoke").get().asFile)
+    workingDirectory.set(rootProject.projectDir)
+    smokeDirectory.set(rootProject.layout.buildDirectory.dir("smoke").get().asFile)
 }
