@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -13,7 +13,7 @@ CAML 已覆盖一条可运行的完整链路：
 ```
 
 同时具备：实例内容管理、Mod/光影/资源包/地图、Modpack、主题、11 种语言、任务中心、
-更新检查、Linux/Windows 打包。
+更新检查、Linux/Windows 打包，以及 AUR `caml-launcher-bin` 的预发布文件与 CI 构建校验。
 
 ## 2. 工程结构
 
@@ -42,7 +42,7 @@ CAML 已覆盖一条可运行的完整链路：
 | 主题 | `coffee`/`night`、外部 CSS、迁移、默认 `night` |
 | 语言 | 11 种、生成器、四种回退模式、后端 `LanguageService` |
 | 日志 | `latest.log`、失败归档 |
-| 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩；无更新包下载/自更新 |
+| 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩；无更新包下载/自更新；AUR 发布后由用户通过 AUR helper 更新 |
 
 ## 4. 前端能力
 
@@ -76,22 +76,28 @@ CAML 已覆盖一条可运行的完整链路：
 ./gradlew :CAMLVersion:test
 ./gradlew :CAMLBackend:realClientSmoke
 ./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3
+./gradlew packageLinuxArchive -PcamlVersion=1.2.3
 ```
 
 已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、共享库事务、loader 重试、
 账号恢复、Java 建议、退出分类、崩溃规则、前端布局/焦点/任务、语言一致性。
 
 缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、Java 下载取消/解压上限、
-更新包校验/自更新、Linux 包管理器更新、前端设置回滚、真实客户端矩阵。
+更新包校验/自更新、Linux 包管理器更新、AUR 实际上传（注册关闭）、前端设置回滚、
+真实客户端矩阵。
 
 ## 7. 构建与运行
 
 ```bash
 ./gradlew :CAMLFront:run
 ./gradlew packageLinux -PcamlJdkHome=/path/to/zulu-25 -PcamlVersion=1.2.3
+./gradlew packageLinuxArchive -PcamlJdkHome=/path/to/zulu-25 -PcamlVersion=1.2.3
 ./gradlew :CAMLLanguage:generateTranslation
 ./gradlew :CAMLVersion:generateVersionProperties
 ```
+
+AUR 文件由 `packaging/aur/update-aur.sh` 渲染，CI 在 Arch 容器中执行 `makepkg` 并上传
+`caml-aur-package` artifact；AUR 注册关闭期间不会实际上传。
 
 ## 8. 文档索引
 

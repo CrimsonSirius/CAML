@@ -1,6 +1,6 @@
 # CAML 设计文档
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 
 | 文档 | 内容 |
 |---|---|
@@ -9,7 +9,7 @@
 | [auth.md](auth.md) | 离线、Microsoft、Yggdrasil、凭据存储 |
 | [runtime.md](runtime.md) | 游戏 Java 检测、建议、托管下载 |
 | [ui.md](ui.md) | 页面、主题令牌、焦点与无障碍 |
-| [package.md](package.md) | jpackage、Linux/Windows、CI、签名 |
+| [package.md](package.md) | jpackage、Linux/Windows、AUR、CI、签名 |
 | [version.md](version.md) | 启动器版本号与更新检查 |
 | [Implement.md](Implement.md) | 当前实现能力矩阵 |
 | [change-log.md](change-log.md) | 已落地改动记录 |

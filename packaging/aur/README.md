@@ -4,6 +4,9 @@
 Zulu 25 或执行 Gradle 构建。AUR 只托管 `PKGBUILD`、`.SRCINFO` 和安装脚本，不托管二进制包。
 `PKGBUILD` 与安装脚本使用 0BSD；CAML 本体仍为 GPL-3.0-only。
 
+> 当前状态（2026-12-07）：AUR 新账号注册关闭，官方没有手动开户流程和恢复时间表；
+> 包文件已准备，但尚未创建 AUR 包或推送。恢复注册后再执行下面的发布步骤。
+
 ## 生成本地 AUR 文件
 
 先构建与 Release 相同的压缩包：
@@ -29,7 +32,7 @@ makepkg --printsrcinfo > .SRCINFO
 
 ## 推送到 AUR
 
-首次发布需要先在 AUR 网页创建 `caml-launcher-bin` 仓库，然后：
+注册恢复后首次发布需要先在 AUR 网页创建 `caml-launcher-bin` 仓库，然后：
 
 ```bash
 git clone ssh://aur@aur.archlinux.org/caml-launcher-bin.git

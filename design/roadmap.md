@@ -1,6 +1,6 @@
 # CAML 未实现能力清单
 
-> 唯一未来能力清单；最后核对：2026-12-07；基线：`8ce78e1`。
+> 唯一未来能力清单；最后核对：2026-12-07；基线：`88ed554`。
 > 执行优先级与验收状态见 [../TODO.md](../TODO.md)。当前风险见 [../DANGER.md](../DANGER.md)。
 
 状态：**未开始**＝尚未动手；**部分**＝已有基础但缺关键环节；**不做**＝有意取舍。
@@ -83,13 +83,20 @@
 |---|---|---|
 | Windows 签名 | 未开始 | SmartScreen 可能提示 |
 | macOS/ARM64 正式包 | 未开始 | 无正式包 |
+| AUR `caml-launcher-bin` 发布 | 部分 | tar.gz、PKGBUILD、0BSD、CI `makepkg` 已准备；AUR 注册关闭，尚未实际上传 |
+| Arch 官方仓库 `caml-launcher` | 未开始 | 需源码包、系统 Java/JavaFX 依赖和 Package Maintainer 赞助 |
 | Linux apt/rpm 软件源或包管理器更新 | 未开始 | 目前只能手动下载 deb/rpm |
-| Linux xrandr 依赖声明 | 未开始 | 只有启动提示 |
+| Linux xrandr 依赖声明 | 部分 | deb/rpm 未声明；AUR PKGBUILD 已声明 `xorg-xrandr` |
 | 许可证元数据一致性检查 | 未开始 | copyright/spec 需修正 |
 | 禁止游戏资源打包断言 | 未开始 | 缺自动检查 |
 | GPG 指纹一致性校验 | 未开始 | CI 未比对仓库公钥 |
 | CAMLVersion 测试/覆盖率 artifact | 未开始 | workflow 漏传 |
 | 依赖源供应链加固 | 未开始 | 阿里云镜像优先 |
+
+AUR 状态核对：2026-12-07。新账号注册自 2026-06-15 关闭；2026-07-13 短暂恢复后再次关闭，
+截至 2026-12-03 仍无手动开户流程和恢复时间表。`caml-launcher-bin` 的 Release tar.gz、
+PKGBUILD 模板、0BSD 许可声明、安装脚本和 CI `makepkg` 校验已准备，但受注册关闭影响，
+尚未创建 AUR 包或推送。后续进入 Arch 官方仓库仍需单独的源码包和 Package Maintainer 赞助。
 
 ## 8. 真实客户端矩阵
 

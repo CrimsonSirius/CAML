@@ -1,6 +1,6 @@
 # CAML 启动器版本与更新
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 > L2/L3 与剩余更新能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 当前状态
@@ -57,6 +57,8 @@
 - 默认查询 GitHub latest release。
 - 更新检查跨平台统一，Linux 与 Windows 走同一套逻辑。
 - Linux 没有 apt/rpm 软件源；检查到新版本后不会下载或安装 deb/rpm。
+- AUR `caml-launcher-bin` 也不由启动器调用 pacman/AUR helper 更新；AUR 更新由用户通过
+  AUR helper 完成。当前 AUR 包尚未发布。
 - 24 小时成功缓存，缓存文件 `<data>/cache/update.json`。
 - 超时 15 秒，连接超时 10 秒。
 - 404 → `update.error.noRelease`。
@@ -84,7 +86,8 @@
 - tag 先跑测试。
 - 单一 release job。
 - 幂等/单调性/tag 指向校验。
-- Linux SHA-256 + GPG detached 签名。
+- Linux SHA-256 + GPG detached 签名，覆盖 deb/rpm 和 app-image tar.gz。
+- CI 在 Arch 容器中构建 AUR 包并上传 artifact，不自动推送 AUR。
 - 重复 release 默认失败。
 - latest 在后置步骤设置。
 
@@ -95,6 +98,7 @@
 - 更新包下载、SHA-256/签名校验。
 - 自更新、替换、回滚。
 - Linux apt/rpm 仓库或包管理器更新委托。
+- AUR 实际上传和 Arch 官方仓库源码包（AUR 注册关闭，官方仓库需 Package Maintainer 赞助）。
 - Windows 签名、macOS 正式包。
 - 系统 keychain。
 
