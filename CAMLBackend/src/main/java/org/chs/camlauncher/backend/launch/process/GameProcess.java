@@ -7,16 +7,12 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 public final class GameProcess implements AutoCloseable {
-    private static final int MAX_RECENT_LINES = 200;
     private static final long STOP_GRACE_SECONDS = 3L;
 
     private final Process process;
@@ -24,8 +20,7 @@ public final class GameProcess implements AutoCloseable {
     private final Thread stdoutPump;
     private final Thread stderrPump;
     private final Thread exitWatcher;
-    private final Deque<String> recentLines = new ArrayDeque<>();
-    private final AtomicBoolean startupObserved = new AtomicBoolean();
+    private final GameOutputSignals signals = new GameOutputSignals();
     private volatile boolean userStopRequested;
 
     GameProcess(Process process, List<String> command, ProcessListener listener, Path cleanupFile) {
@@ -39,8 +34,11 @@ public final class GameProcess implements AutoCloseable {
                 int exitCode = process.waitFor();
                 stdoutPump.join();
                 stderrPump.join();
-                actualListener.onExit(GameExitClassifier.classify(
-                        exitCode, userStopRequested, startupObserved.get(), recentLines()));
+                GameExit exit;
+                synchronized (signals) {
+                    exit = GameExitClassifier.classify(exitCode, userStopRequested, signals);
+                }
+                actualListener.onExit(exit);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -127,20 +125,8 @@ public final class GameProcess implements AutoCloseable {
         if (line == null || line.isBlank()) {
             return;
         }
-        if (!startupObserved.get() && GameExitClassifier.looksStarted(line)) {
-            startupObserved.set(true);
-        }
-        synchronized (recentLines) {
-            recentLines.addLast(line);
-            while (recentLines.size() > MAX_RECENT_LINES) {
-                recentLines.removeFirst();
-            }
-        }
-    }
-
-    private List<String> recentLines() {
-        synchronized (recentLines) {
-            return List.copyOf(recentLines);
+        synchronized (signals) {
+            signals.accept(line);
         }
     }
 

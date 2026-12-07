@@ -4,13 +4,13 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * 根据退出码、用户停止标记和最近日志判断游戏退出类型。
+ * 根据退出码、用户停止标记和整段游戏输出判断游戏退出类型。
  *
  * <p>规则按启动阶段、异常退出码、崩溃报告和明确的关闭日志分类；这里不依赖窗口句柄，
  * 保持后端纯 Java。</p>
  */
 public final class GameExitClassifier {
-    private static final List<String> PERMISSION_MARKERS = List.of(
+    static final List<String> PERMISSION_MARKERS = List.of(
             "accessdeniedexception",
             "permission denied",
             "access is denied",
@@ -19,7 +19,7 @@ public final class GameExitClassifier {
             "权限不足"
     );
 
-    private static final List<String> JVM_START_MARKERS = List.of(
+    static final List<String> JVM_START_MARKERS = List.of(
             "error occurred during initialization of vm",
             "could not create the java virtual machine",
             "unrecognized option:",
@@ -35,12 +35,12 @@ public final class GameExitClassifier {
             "java.lang.noclassdeffounderror: net.minecraft"
     );
 
-    private static final List<String> NORMAL_EXIT_MARKERS = List.of(
+    static final List<String> NORMAL_EXIT_MARKERS = List.of(
             "someone is closing me!",
             "restarting minecraft with command"
     );
 
-    private static final List<String> CRASH_MARKERS = List.of(
+    static final List<String> CRASH_MARKERS = List.of(
             "crash report saved to",
             "this crash report has been saved to:",
             "could not save crash report to",
@@ -67,32 +67,21 @@ public final class GameExitClassifier {
     }
 
     public static GameExit classify(int exitCode, boolean userStopped,
-                                    boolean startupObserved, List<String> recentLines) {
-        if (userStopped) {
-            return result(exitCode, GameExitType.USER_STOPPED, recentLines);
+                                    boolean startupObserved, List<String> outputLines) {
+        GameOutputSignals signals = new GameOutputSignals();
+        if (outputLines != null) {
+            for (String line : outputLines) {
+                signals.accept(line);
+            }
         }
-        if (exitCode == 0 && !containsAny(normalize(recentLines), CRASH_MARKERS)) {
-            return result(exitCode, GameExitType.NORMAL, recentLines);
+        if (startupObserved) {
+            signals.markStartupObserved();
         }
-
-        String output = normalize(recentLines);
-        if (containsAny(output, PERMISSION_MARKERS)) {
-            return result(exitCode, GameExitType.PERMISSION_DENIED, recentLines);
-        }
-        if (containsAny(output, JVM_START_MARKERS)) {
-            return result(exitCode, GameExitType.JVM_START_FAILED, recentLines);
-        }
-        if (containsAny(output, NORMAL_EXIT_MARKERS)) {
-            return result(exitCode, GameExitType.NORMAL, recentLines);
-        }
-        if (containsAny(output, CRASH_MARKERS) || (exitCode != 0 && startupObserved)) {
-            return result(exitCode, GameExitType.GAME_CRASHED, recentLines);
-        }
-        return result(exitCode, GameExitType.UNKNOWN, recentLines);
+        return classify(exitCode, userStopped, signals);
     }
 
-    private static GameExit result(int exitCode, GameExitType type, List<String> recentLines) {
-        return new GameExit(exitCode, type, CrashAnalyzer.analyze(type, recentLines));
+    static GameExit classify(int exitCode, boolean userStopped, GameOutputSignals signals) {
+        return signals.toExit(exitCode, userStopped);
     }
 
     static boolean looksStarted(String line) {
@@ -106,19 +95,6 @@ public final class GameExitClassifier {
         return normalized.contains("created")
                 && normalized.contains("textures")
                 && normalized.contains("-atlas");
-    }
-
-    private static String normalize(List<String> lines) {
-        if (lines == null || lines.isEmpty()) {
-            return "";
-        }
-        StringBuilder output = new StringBuilder();
-        for (String line : lines) {
-            if (line != null && !line.isBlank()) {
-                output.append(line.toLowerCase(Locale.ROOT)).append('\n');
-            }
-        }
-        return output.toString();
     }
 
     private static boolean containsAny(String text, List<String> markers) {
