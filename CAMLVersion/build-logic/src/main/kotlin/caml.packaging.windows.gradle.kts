@@ -42,7 +42,7 @@ val cleanWindowsInput = tasks.register<Delete>("cleanWindowsInput") {
 }
 
 val cleanWindowsExe = tasks.register<Delete>("cleanWindowsExe") {
-    delete(windows.builtExe)
+    delete(windows.exeJpackageDirectory)
 }
 
 val generateWindowsIcon = tasks.register<GenerateIcoTask>("generateWindowsIcon") {
@@ -188,7 +188,7 @@ val packageWindowsExeJpackage = tasks.register<JpackageTask>("packageWindowsExeJ
             "--copyright", "Copyright (C) 2026 CAML Contributors",
             "--icon", windows.iconFile.absolutePath,
             "--input", windows.inputDirectory.absolutePath,
-            "--dest", windows.packageDirectory.absolutePath,
+            "--dest", windows.exeJpackageDirectory.absolutePath,
             "--main-jar", mainJarName,
             "--main-class", mainClass,
             "--java-options", "--module-path=\$APPDIR",
@@ -217,7 +217,7 @@ val packageWindowsExeJpackage = tasks.register<JpackageTask>("packageWindowsExeJ
         windows.licensesDirectory,
         layout.licenseFile
     )
-    destination.set(windows.packageDirectory)
+    destination.set(windows.exeJpackageDirectory)
 }
 
 val packageWindowsExe = tasks.register<MoveFileTask>("packageWindowsExe") {
