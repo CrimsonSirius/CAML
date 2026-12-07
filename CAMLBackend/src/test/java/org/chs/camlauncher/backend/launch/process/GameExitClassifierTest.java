@@ -83,6 +83,15 @@ class GameExitClassifierTest {
     }
 
     @Test
+    void crashMarkerWinsOverNormalExitMarker() {
+        assertEquals(GameExitType.GAME_CRASHED,
+                GameExitClassifier.classify(1, false, true, List.of(
+                        "Someone is closing me!",
+                        "Crash report saved to: crash-reports/crash.txt"
+                )).type());
+    }
+
+    @Test
     void recognizesStartupMarkers() {
         assertTrue(GameExitClassifier.looksStarted("Setting user: Steve"));
         assertTrue(GameExitClassifier.looksStarted(

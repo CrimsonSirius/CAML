@@ -188,7 +188,8 @@ BackendLaunch
       → GameExitClassifier + CrashAnalyzer → GameExit
 ```
 
-`GameProcess` 保留最近 200 行输出。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
+`GameProcess` 用 `GameOutputSignals` 流式累计整段输出的退出分类和崩溃信号，不保留全部日志
+文本。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
 超时强制终止。`GameLaunch` 只公开实例、Java、classpath 和进程句柄。
 
 ### 7.4 账号

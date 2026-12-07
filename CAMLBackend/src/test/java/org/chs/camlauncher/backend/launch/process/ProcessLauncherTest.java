@@ -57,6 +57,19 @@ class ProcessLauncherTest {
     }
 
     @Test
+    void analyzesSignalsOlderThanTwoHundredLines() throws Exception {
+        RecordingListener listener = new RecordingListener();
+
+        try (GameProcess process = new ProcessLauncher().launch(
+                plan(javaExecutable(), CrashBeforeNoiseMain.class), realClasspath(), listener)) {
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
+            assertEquals(GameExitType.GAME_CRASHED, listener.exit.type());
+            assertTrue(listener.exit.crashAnalysis().contains("crash.rule.crashReport"));
+        }
+    }
+
+    @Test
     void classifiesUserStopFromGameProcess() throws Exception {
         RecordingListener listener = new RecordingListener();
 
@@ -225,6 +238,19 @@ class ProcessLauncherTest {
 
         public static void main(String[] args) {
             System.out.println("Crash report saved to: crash-reports/crash.txt");
+            System.exit(1);
+        }
+    }
+
+    public static final class CrashBeforeNoiseMain {
+        private CrashBeforeNoiseMain() {
+        }
+
+        public static void main(String[] args) {
+            System.out.println("Crash report saved to: crash-reports/crash.txt");
+            for (int index = 0; index < 300; index++) {
+                System.out.println("noise-" + index);
+            }
             System.exit(1);
         }
     }
