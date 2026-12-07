@@ -14,12 +14,17 @@
   并把解析推迟到任务执行期——没有 Zulu 25 的机器不再连 `./gradlew test` 都无法配置。
 - 删除 `caml.packaging.gradle.kts` 里 29 个顶层函数与 54 个 `extra` 键：与 `PackagingSupport`
   重复的 14 个函数（`writeIco`、`copyTree`、`digest`、`appendStepSummary` 等）只保留对象版，
-  平台脚本改为 `extensions.getByType` 取用，不再 `extra["caml…"] as T` 强转。
+  Windows/冒烟/汇总脚本改为 `extensions.getByType` 取用。
+- **Linux 平台脚本保持原样**：`caml.packaging.linux.gradle.kts` 与 `d3ac54d` 逐字节一致，
+  `caml.packaging.gradle.kts` 末尾新增「兼容桥」把类型化上下文映射回它读取的 `extra` 键；
+  Linux 打包逻辑（任务图、clean 依赖、`dpkg-deb`/`rpmbuild` 配置期检查）由 Linux 负责人维护，
+  本轮未改动，`copyExecutable`/`copyTree` 的权限处理也恢复原实现。
 - `validatePackageVersion` 归并到 `PackagingSupport`：失败提示改为可复制的带引号命令，
   并说明 PowerShell 5.1 会把 `-PcamlVersion=1.2.3` 拆成两段。
-- `requireWix`、`dpkg-deb`、`rpmbuild` 的检查从配置阶段移到任务执行期（`verifyWix`、`doFirst`）。
-- `copyExecutable` 统一为「所有用户可执行」（deb 的 `postinst`/`postrm`、`usr/bin/caml` 需要 0755）；
-  `deleteReadOnly` 统一为「删不掉就报错」，不再静默失败。
+- Windows 侧 `requireWix` 从配置阶段移到 `verifyWix` 任务。
+- `deleteReadOnly` 目录树逐层恢复写权限，删不掉即报错。
+- `JpackageTask` 增加 `cleanDestination`；Windows app-image 在任务内清空目标，任务因此可增量。
+- Windows 的 `smokeTestPackagedApp` 显式依赖 `packageWindowsAppImage`，且 JDK 解析失败时回退系统 JDK。
 - `caml-version.properties` 与包版本号同源：`caml.version` 不再单独读 `-PcamlVersion`，
   统一取 `camlPackaging.version`。
 - ArchUnit 规则 `versionModuleIsALeaf` 更名为 `versionModuleDoesNotDependOnApplicationModules`。

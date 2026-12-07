@@ -1,6 +1,7 @@
 import org.chs.camlauncher.gradle.CamlPackagingExtension
 import org.chs.camlauncher.gradle.GenerateVersionPropertiesTask
 import org.chs.camlauncher.gradle.PackagingLayout
+import org.chs.camlauncher.gradle.PackagingSupport
 import org.gradle.api.plugins.JavaApplication
 import org.gradle.jvm.toolchain.JavaLanguageVersion
 import org.gradle.jvm.toolchain.JavaToolchainService
@@ -78,8 +79,41 @@ tasks.withType(GenerateVersionPropertiesTask::class.java).configureEach {
     version.set(packaging.version)
 }
 
+/*
+ * ---- 兼容桥：供尚未迁移的 Linux 打包脚本使用 ----
+ *
+ * `caml.packaging.linux.gradle.kts` 目前仍由 Linux 负责人按旧约定维护（读取 extra 中的
+ * 路径与辅助函数）。这里只做「把类型化上下文映射成旧键」的转换，不承载任何平台逻辑；
+ * Linux 脚本迁移到 camlPackaging 扩展后，整块可以删除。
+ */
+extra["camlPackageVersion"] = packaging.version
+extra["camlPackageRelease"] = packaging.release
+extra["camlPackagingDirectory"] = layout.packagingDirectory
+extra["camlPackagedRuntimeModules"] = packaging.runtimeModules.get()
+extra["camlFrontMainJarName"] = packaging.mainJarName.get()
+extra["camlFrontMainClass"] = packaging.mainClass.get()
+extra["camlFrontInstallLibDirectory"] = packaging.appInstallLibDirectory.get().asFile
+
+extra["camlLinuxPackageDirectory"] = layout.linux.packageDirectory
+extra["camlLinuxInputDirectory"] = layout.linux.inputDirectory
+extra["camlLinuxAppImageParent"] = layout.linux.appImageParent
+extra["camlLinuxAppImage"] = layout.linux.appImage
+extra["camlLinuxRoot"] = layout.linux.rootDirectory
+extra["camlDebRoot"] = layout.linux.debRoot
+extra["camlLinuxZuluNoticesDirectory"] = layout.linux.zuluNoticesDirectory
+extra["camlDebOutput"] = layout.linux.debOutput
+extra["camlRpmTopDirectory"] = layout.linux.rpmTopDirectory
+extra["camlRpmOutput"] = layout.linux.rpmOutput
+
+extra["camlResolvePackageJdkHome"] = { forWindows: Boolean ->
+    packaging.resolveJdk(forWindows) { message -> project.logger.lifecycle(message) }
+}
+extra["camlValidatePackageVersion"] = { version: String ->
+    PackagingSupport.validatePackageVersion(version)
+}
+extra["camlValidateLinuxArchitecture"] = { PackagingSupport.validateLinuxArchitecture() }
+
 pluginManager.apply("caml.packaging.linux")
 pluginManager.apply("caml.packaging.windows")
 pluginManager.apply("caml.packaging.reporting")
 pluginManager.apply("caml.packaging.smoke")
-

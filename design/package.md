@@ -19,8 +19,10 @@
    | `PackagingJdkValueSource.kt` | 把 JDK 解析推迟到任务执行期，配置阶段不再因本机环境失败 |
    | `PackagingSupport.kt` | 主机判断、版本/架构校验、文件复制、摘要、ICO 编码 |
 
-   平台脚本只注册任务并读扩展，不再用 `extra["caml…"]` 传值/传函数，也不再有「脚本版 +
-   对象版」两份同名实现。
+   平台脚本只注册任务并读扩展；Windows 与冒烟、汇总脚本已不再使用 `extra`。
+   **Linux 平台脚本（`caml.packaging.linux.gradle.kts`）由 Linux 负责人维护，本轮未改动**，
+   仍按旧约定从 `extra` 读取路径与辅助函数，由 `caml.packaging.gradle.kts` 末尾的
+   「兼容桥」把类型化上下文映射成旧键；Linux 脚本迁移到扩展后该块可整段删除。
 5. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
 6. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
 7. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
@@ -180,10 +182,7 @@ CI 从 Secret 导入私钥后没有断言其指纹等于 `packaging/keys/caml-re
 - `camlVersion` 未传入：打包任务失败，提示里给出可直接复制的命令（已带引号）。
 - JDK 不是 Zulu 25：`jpackage` 任务在读取 `jdkHome` 时报错，并列出已检查的候选。
 - WiX 缺失：只有 `packageWindowsExe` 失败（`verifyWix` 任务），`test` 与便携包不受影响。
-- 缺少 `dpkg-deb` / `rpmbuild`：只有 `packageDeb` / `packageRpm` 失败，配置阶段不报错。
-- 包内版本与 `-PcamlVersion` 不一致：`smokeTestPackagedApp` 失败。
-- 非 tag 构建 Linux/Windows release 段可能不同：待统一。
-- AUR 注册关闭：无法创建账号或推送；官方没有手动开户流程，需等待恢复或由现有维护者协作。
+- 缺少 `dpkg-deb` / `rpmbuild`：Linux 脚本仍在配置阶段检查并直接失败（原实现，未改动）。
 
 ## 9. 维护规则
 

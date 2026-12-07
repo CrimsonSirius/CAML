@@ -112,17 +112,11 @@ object PackagingSupport {
         return (bytes + 1023) / 1024
     }
 
-    /**
-     * 复制可执行文件，并给所有用户加上执行位。
-     *
-     * <p>deb 的 `DEBIAN/postinst`、`postrm` 与 `usr/bin/caml` 都需要 0755；只给属主加执行位
-     * 会让普通用户启动失败。</p>
-     */
+    /** 复制可执行文件并保留执行位（deb 的 `postinst`/`postrm` 需要）。 */
     fun copyExecutable(source: File, target: File) {
         target.parentFile.mkdirs()
         Files.copy(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
-        target.setExecutable(true, false)
-        target.setReadable(true, false)
+        target.setExecutable(true)
     }
 
     /**
@@ -160,7 +154,7 @@ object PackagingSupport {
                     StandardCopyOption.COPY_ATTRIBUTES
                 )
                 if (file.canExecute()) {
-                    destination.setExecutable(true, false)
+                    destination.setExecutable(true)
                 }
             }
         }

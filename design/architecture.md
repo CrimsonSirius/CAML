@@ -78,6 +78,9 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 打包任务注册在 `:CAMLVersion`，被分发的应用是 `:CAMLFront`；两者通过扩展的
 `appProjectPath` 与 `appTask("installDist")` 关联，插件里不再出现 `:CAMLFront` 字面量。
 
+Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护，本轮未改动；它仍按旧约定
+从 `extra` 取路径与辅助函数，由 `caml.packaging.gradle.kts` 末尾的兼容桥供给，迁移后可整段删除。
+
 ## 4. 生命周期
 
 `CAMLApplication.init()` 创建 `CAMLBackend(BackendConfig.defaults())` 并调用 `start()`。

@@ -11,9 +11,12 @@ val smokeTestPackagedApp = tasks.register<SmokeTestTask>("smokeTestPackagedApp")
     group = "caml"
     description = "用 app-image 自身的启动参数启动后端，校验模块布局与裁剪运行时。"
     val forWindows = PackagingSupport.isWindowsHost()
-    // app-image 是 jpackage 的产物：显式声明依赖，避免同一构建里先打包再冒烟时
-    // Gradle 报「读取了其他任务的输出」。
-    dependsOn(if (forWindows) "packageWindowsAppImage" else "packageLinuxAppImage")
+    // Windows app-image 由本模块的打包任务产出，显式声明依赖，避免同一构建里先打包再冒烟时
+    // Gradle 报「读取了其他任务的输出」。Linux 侧任务图由 Linux 负责人维护，这里不隐式触发。
+    if (forWindows) {
+        dependsOn("packageWindowsAppImage")
+    }
+
     appImage.set(if (forWindows) layout.windows.appImage else layout.linux.appImage)
     expectedVersion.set(packaging.version)
     runtimeModules.set(packaging.runtimeModules)
