@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -29,7 +29,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言标识、文本契约、生成器、11 套 JSON | Gson |
-| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排 | Gson、Log4j API；打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 插件实现 |
+| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排、AUR 预发布包 | Gson、Log4j API；打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 插件实现 |
 | `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新入口 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
 | `CAMLFront` | 应用入口、页面、控制器、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
@@ -70,6 +70,9 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 | `org.chs.camlauncher.version` | `VersionInfo`、`Version`、`BuildProperties` |
 | `org.chs.camlauncher.version.update` | GitHub latest release、版本比较、24 小时缓存、更新结果与错误 |
 | `CAMLVersion/build-logic` | `caml.version`、`caml.build-properties`、`caml.packaging.*` convention plugin 与打包 Task |
+
+AUR 包文件位于 `packaging/aur`，使用 `packageLinuxArchive` 生成的 app-image tar.gz；
+CI 在 Arch 容器中执行 `makepkg`，只上传 `caml-aur-package` artifact，不自动推送 AUR。
 
 ## 4. 生命周期
 

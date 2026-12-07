@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：`8ce78e1`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：`88ed554`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
@@ -37,7 +37,9 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 - 启动计划、classpath、JVM / 游戏参数、占位符替换、natives、virtual assets、进程日志、
   退出分类和崩溃规则分析。
 - 自定义窗口、外部 CSS 主题（内置 `coffee` / `night`，默认 `night`）、11 种语言和任务中心。
-- Linux deb/rpm、Windows EXE/portable ZIP 打包；Linux 发布包含 SHA-256 与 GPG detached 签名。
+- Linux deb/rpm、AUR 用 app-image tar.gz、Windows EXE/portable ZIP 打包；Linux 发布包含
+  SHA-256 与 GPG detached 签名。AUR `caml-launcher-bin` 包文件已准备，受 AUR 注册关闭影响
+  尚未发布。
 
 ## 构建与运行
 
@@ -94,7 +96,8 @@ Linux 还会生成 `caml-launcher-<版本>-linux-x64.tar.gz`，供 AUR `caml-lau
 Linux 已验证 `packageLinux --configuration-cache`。
 
 Linux deb/rpm 通过 GitHub Releases 分发，没有 apt/rpm 软件源；启动器只检查新版本，
-用户仍需手动下载并安装新包。详细任务图、许可证、签名和冒烟检查见
+用户仍需手动下载并安装新包。AUR `caml-launcher-bin` 的 PKGBUILD 和 CI `makepkg` 校验已准备，
+但 AUR 新账号注册仍关闭，尚未实际上传。详细任务图、许可证、签名和冒烟检查见
 [design/package.md](design/package.md)。
 AUR 发布步骤见 [packaging/aur/README.md](packaging/aur/README.md)。
 

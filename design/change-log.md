@@ -3,6 +3,27 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-07 AUR 预发布适配
+
+基线：`88ed554`。
+
+- 新增 `packageLinuxArchive`，生成 `caml-launcher-<版本>-linux-x64.tar.gz`，保留 app-image
+  可执行位，并纳入 `packageLinux` 的 `SHA256SUMS.txt`。
+- 新增 `packaging/aur/PKGBUILD.in`、`caml-launcher-bin.install`、`update-aur.sh` 和 AUR
+  发布说明；PKGBUILD 与安装脚本使用 0BSD。
+- `Build` workflow 新增 `aur-package` job，在 Arch 容器中执行 `makepkg` 并上传
+  `caml-aur-package` artifact；`release` 依赖该 job，但不自动推送 AUR。
+- 更新 README、architecture、package、version、Implement、runtime、roadmap、TODO、DANGER、
+  HANDOFF 和文档索引。
+
+验证：`./gradlew test` 通过；`./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3`
+通过；`sha256sum -c` 通过；本机 `makepkg --nodeps --noconfirm --cleanbuild` 生成
+`caml-launcher-bin-1.2.3-1-x86_64.pkg.tar.zst`。
+
+当时未实施：AUR 实际上传（注册自 2026-06-15 起多次关闭，2026-07-13 短暂恢复后再次关闭；
+截至 2026-12-03 仍无手动开户流程和恢复时间表）；Arch 官方仓库源码包仍需 Package Maintainer
+赞助。
+
 ## 2026-12-07 更新与打包迁入 CAMLVersion / build-logic
 
 基线：`8ce78e1`。

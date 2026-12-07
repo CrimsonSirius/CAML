@@ -1,6 +1,6 @@
 # CAML 游戏 Java 运行时
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 
 ## 1. 范围
 
@@ -109,7 +109,7 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 ## 11. Linux 启动提示
 
 旧版 LWJGL 2 可能需要 `xrandr`；缺少时前端显示提示，不阻止启动。
-Linux 包当前未声明 xrandr 系统依赖。
+deb/rpm 当前未声明 xrandr 系统依赖；AUR PKGBUILD 已声明 `xorg-xrandr`。
 
 ## 12. 测试
 

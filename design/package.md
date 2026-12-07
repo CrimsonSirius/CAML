@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 最后核对：2026-12-07；基线：`8ce78e1`。
+> 最后核对：2026-12-07；基线：`88ed554`。
 
 ## 1. 边界
 
@@ -57,16 +57,21 @@ packageLinux
 - `caml.desktop`；
 - copyright、licenses、JDK legal。
 
-当前未声明 xrandr 系统依赖。Debian copyright 的宽泛规则可能覆盖 JavaFX/CAML jar 的许可证，
-属于待修复合规项。
+deb/rpm 当前未声明 xrandr 系统依赖；AUR PKGBUILD 已声明 `xorg-xrandr`。Debian copyright 的
+宽泛规则可能覆盖 JavaFX/CAML jar 的许可证，属于待修复合规项。
 
 `caml-launcher-<版本>-linux-x64.tar.gz` 包含与 deb/rpm 相同的 Linux 根文件系统，顶层目录为
 `caml-launcher-<版本>/`。AUR 的 `caml-launcher-bin` 从 GitHub Releases 下载该压缩包，使用
 `packaging/aur/PKGBUILD.in` 渲染 `PKGBUILD`，不要求用户本机安装 Zulu 25。AUR 发布步骤见
 `packaging/aur/README.md`。
 
+AUR 预发布文件已准备：PKGBUILD 模板、0BSD 许可声明、安装脚本、版本渲染脚本和 CI `makepkg`
+校验。AUR 新账号注册自 2026-06-15 关闭，2026-07-13 短暂恢复后再次关闭；截至 2026-12-03
+仍无手动开户流程和恢复时间表，因此尚未创建 AUR 包或推送。
+
 Linux 包通过 GitHub Releases 分发，没有 apt/rpm 软件源；包管理器不会自动发现或升级新版本。
-启动器的更新检查只能提示新版本，deb/rpm 用户仍需手动下载并安装新包。
+启动器的更新检查只能提示新版本，deb/rpm 用户仍需手动下载并安装新包。AUR 包尚未发布，
+不能通过 AUR helper 安装或升级。
 
 ## 5. Windows
 
@@ -117,7 +122,8 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - 解析版本和 release。
 - 构建系统包。
 - 运行 `smokeTestPackagedApp`。
-- 在 Arch 容器中用 AUR PKGBUILD 执行 `makepkg`，上传 `caml-aur-package` artifact。
+- 在 Arch 容器中用 AUR PKGBUILD 执行 `makepkg`，上传 `caml-aur-package` artifact；CI 只构建
+  校验，不自动推送 AUR。
 - 上传 artifact。
 - 打包任务由 `CAMLVersion/build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
   Linux 已验证 `packageLinux`、`smokeTestPackagedApp` 和 `collectPackages`。
@@ -128,7 +134,7 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 
 - tag 先跑测试。
 - 单一 release job，幂等/单调性/tag 指向校验。
-- Linux 校验和 GPG detached 签名，上传公钥与指纹。
+- Linux 校验和（含 deb/rpm/app-image tar.gz）GPG detached 签名，上传公钥与指纹。
 - 重复 release 默认失败；`force_release` 可覆盖资产。
 - `--latest=false` 后置设置。
 
@@ -155,6 +161,7 @@ CI 从 Secret 导入私钥后没有断言其指纹等于 `packaging/keys/caml-re
 - WiX 缺失：Windows EXE 构建失败。
 - 包内版本与 `-PcamlVersion` 不一致：`smokeTestPackagedApp` 失败。
 - 非 tag 构建 Linux/Windows release 段可能不同：待统一。
+- AUR 注册关闭：无法创建账号或推送；官方没有手动开户流程，需等待恢复或由现有维护者协作。
 
 ## 9. 维护规则
 
@@ -162,3 +169,5 @@ CI 从 Secret 导入私钥后没有断言其指纹等于 `packaging/keys/caml-re
 - 不把游戏资源打入包。
 - 修改任务名/产物路径同步 workflow、README 和本文。
 - 发布前检查签名、校验和、许可证和 app-image 冒烟。
+- AUR 发布前用 `packaging/aur/update-aur.sh` 重新生成 `PKGBUILD`/`.SRCINFO`，确认 tar.gz
+  已在 GitHub Release 可下载；只提交 `PKGBUILD`、`.SRCINFO` 和安装脚本。
