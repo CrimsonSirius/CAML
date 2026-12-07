@@ -102,9 +102,13 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("crash.exit.title", "遊戲異常結束");
         t.put("crash.exit.instance", "實例：%s");
         t.put("crash.exit.analysisTitle", "崩潰分析");
-        t.put("crash.exit.openLogs", "開啟日誌");
+        t.put("crash.exit.openLogs", "開啟遊戲日誌");
+        t.put("crash.exit.openCrashReports", "開啟崩潰報告目錄");
+        t.put("crash.exit.openLauncherLog", "開啟啟動器日誌");
         t.put("crash.exit.noFindings", "未辨識出已知原因。");
-        t.put("crash.exit.openLogsFailed", "無法開啟日誌資料夾：%s");
+        t.put("crash.exit.openLogsFailed", "無法開啟遊戲日誌：%s");
+        t.put("crash.exit.openCrashReportsFailed", "無法開啟崩潰報告目錄：%s");
+        t.put("crash.exit.openLauncherLogFailed", "無法開啟啟動器日誌：%s");
         t.put("crash.rule.outOfMemory", "可能原因：遊戲記憶體不足。");
         t.put("crash.rule.javaIncompatible", "可能原因：Java 版本與遊戲或 Mod 不相容。");
         t.put("crash.rule.jvmStartFailed", "可能原因：JVM 初始化或主類別載入失敗。");
@@ -117,6 +121,8 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("crash.rule.crashReport", "已產生 Minecraft 崩潰報告，請查看 crash-reports 目錄。");
         t.put("crash.rule.unknown", "現有日誌無法判定已知原因。");
         t.put("operation.openInstanceLogsFolder", "開啟實例日誌資料夾");
+        t.put("operation.openInstanceCrashReportsFolder", "開啟崩潰報告目錄");
+        t.put("operation.openLauncherLog", "開啟啟動器日誌");
         t.put("log.error.operationFailed", "[%s] 失敗: %s");
 
         // 啟動狀態

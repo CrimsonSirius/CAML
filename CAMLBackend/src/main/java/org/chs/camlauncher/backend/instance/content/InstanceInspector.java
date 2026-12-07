@@ -22,7 +22,7 @@ public final class InstanceInspector {
     private static final String DISABLED_SUFFIX = ".jar.disabled";
     private static final String RESOURCE_PACK_DISABLED_SUFFIX = ".disabled";
     private static final Set<String> CONTENT_DIRECTORIES =
-            Set.of("mods", "resourcepacks", "saves");
+            Set.of("mods", "resourcepacks", "saves", "crash-reports");
 
     private InstanceInspector() {
     }

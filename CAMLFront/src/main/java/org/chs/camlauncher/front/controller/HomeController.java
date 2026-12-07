@@ -291,6 +291,35 @@ public final class HomeController {
         }, onError);
     }
 
+    public AsyncTaskHandle<Void> openInstanceCrashReportsFolder(
+            Path gameDirectory, String instanceId,
+            Runnable onOpened, Consumer<String> onError) {
+        if (gameDirectory == null || instanceId == null || instanceId.isBlank()) {
+            return null;
+        }
+        return context.runJava(UiText.tr("operation.openInstanceCrashReportsFolder"), () -> {
+            context.instances().openInstanceContentFolder(
+                    gameDirectory, instanceId, "crash-reports");
+            return null;
+        }, ignored -> {
+            if (onOpened != null) {
+                onOpened.run();
+            }
+        }, onError);
+    }
+
+    public AsyncTaskHandle<Void> openLauncherLog(
+            Runnable onOpened, Consumer<String> onError) {
+        return context.runJava(UiText.tr("operation.openLauncherLog"), () -> {
+            context.launch().openLauncherLog();
+            return null;
+        }, ignored -> {
+            if (onOpened != null) {
+                onOpened.run();
+            }
+        }, onError);
+    }
+
     public AsyncTaskHandle<byte[]> loadInstanceModIcon(
             Path gameDirectory, String instanceId, String fileName,
             Consumer<byte[]> onLoaded, Consumer<String> onError) {

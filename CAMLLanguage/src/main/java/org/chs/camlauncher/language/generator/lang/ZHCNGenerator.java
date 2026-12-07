@@ -97,9 +97,13 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("crash.exit.title", "游戏异常退出");
         t.put("crash.exit.instance", "实例：%s");
         t.put("crash.exit.analysisTitle", "崩溃分析");
-        t.put("crash.exit.openLogs", "打开日志");
+        t.put("crash.exit.openLogs", "打开游戏日志");
+        t.put("crash.exit.openCrashReports", "打开崩溃报告目录");
+        t.put("crash.exit.openLauncherLog", "打开启动器日志");
         t.put("crash.exit.noFindings", "未识别出已知原因。");
-        t.put("crash.exit.openLogsFailed", "无法打开日志文件夹：%s");
+        t.put("crash.exit.openLogsFailed", "无法打开游戏日志：%s");
+        t.put("crash.exit.openCrashReportsFailed", "无法打开崩溃报告目录：%s");
+        t.put("crash.exit.openLauncherLogFailed", "无法打开启动器日志：%s");
         t.put("crash.rule.outOfMemory", "可能原因：游戏内存不足。");
         t.put("crash.rule.javaIncompatible", "可能原因：Java 版本与游戏或 Mod 不兼容。");
         t.put("crash.rule.jvmStartFailed", "可能原因：JVM 初始化或主类加载失败。");
@@ -112,6 +116,8 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("crash.rule.crashReport", "已生成 Minecraft 崩溃报告，请查看 crash-reports 目录。");
         t.put("crash.rule.unknown", "现有日志无法确定已知原因。");
         t.put("operation.openInstanceLogsFolder", "打开实例日志文件夹");
+        t.put("operation.openInstanceCrashReportsFolder", "打开崩溃报告目录");
+        t.put("operation.openLauncherLog", "打开启动器日志");
         t.put("log.error.operationFailed", "[%s] 失败: %s");
 
         // 启动状态
