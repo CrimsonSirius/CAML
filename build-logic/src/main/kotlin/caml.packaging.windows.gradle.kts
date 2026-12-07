@@ -1,14 +1,15 @@
+import org.chs.camlauncher.gradle.CopyZuluNoticesTask
+import org.chs.camlauncher.gradle.GenerateIcoTask
+import org.chs.camlauncher.gradle.JpackageTask
+import org.chs.camlauncher.gradle.MoveFileTask
+import org.chs.camlauncher.gradle.PackagingSupport
+import org.chs.camlauncher.gradle.WriteChecksumsTask
 import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Delete
-import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Sync
 import org.gradle.api.tasks.bundling.Zip
 
-import java.awt.image.BufferedImage
 import java.io.File
-import java.nio.file.Files
-import java.nio.file.StandardCopyOption
-import javax.imageio.ImageIO
 
 @Suppress("UNCHECKED_CAST")
 private fun <T> caml(key: String): T = extra[key] as T
@@ -29,15 +30,13 @@ private val frontInstallLibDirectory = caml<File>("camlFrontInstallLibDirectory"
 private val frontMainJarName = caml<String>("camlFrontMainJarName")
 private val frontMainClass = caml<String>("camlFrontMainClass")
 private val packagedRuntimeModules = caml<String>("camlPackagedRuntimeModules")
-private val isWindowsHost = caml<() -> Boolean>("camlIsWindowsHost")
+private val resolvePackageJdkHome = caml<(Boolean) -> File>("camlResolvePackageJdkHome")
 private val validatePackageVersion = caml<(String) -> Unit>("camlValidatePackageVersion")
 private val validateWindowsVersion = caml<(String) -> Unit>("camlValidateWindowsVersion")
 private val validateWindowsArchitecture = caml<() -> Unit>("camlValidateWindowsArchitecture")
-private val resolvePackageJdkHome = caml<(Boolean) -> File>("camlResolvePackageJdkHome")
 private val requireWix = caml<() -> Unit>("camlRequireWix")
-private val deleteReadOnly = caml<(File) -> Unit>("camlDeleteReadOnly")
-private val digest = caml<(File, String) -> String>("camlDigest")
-private val writeIco = caml<(File, BufferedImage, List<Int>) -> Unit>("camlWriteIco")
+
+val licenseFile = project.rootProject.file("LICENSE")
 
 val cleanWindowsPackages = project.tasks.register<Delete>("cleanWindowsPackages") {
     group = "caml"
@@ -45,55 +44,43 @@ val cleanWindowsPackages = project.tasks.register<Delete>("cleanWindowsPackages"
     delete(windowsPackageDirectory)
 }
 
-val generateWindowsIcon = project.tasks.register("generateWindowsIcon") {
-    group = "caml"
-    description = "由 caml-512.png 生成 Windows 安装包所需的多尺寸 caml.ico。"
-    val source = File(packagingDirectory, "icons/caml-512.png")
-    inputs.file(source)
-    outputs.file(windowsIcon)
-
-    doLast {
-        val image = ImageIO.read(source)
-            ?: throw GradleException("无法读取图标源文件：${source.absolutePath}")
-        if (image.width < 256 || image.height < 256) {
-            throw GradleException("图标源文件至少需要 256x256：${source.absolutePath}")
-        }
-        writeIco(windowsIcon, image, listOf(16, 24, 32, 48, 64, 128, 256))
-    }
+val cleanWindowsAppImage = project.tasks.register<Delete>("cleanWindowsAppImage") {
+    delete(windowsAppImageParent)
 }
 
-val stageWindowsZuluNotices = project.tasks.register("stageWindowsZuluNotices") {
+val cleanWindowsLicenses = project.tasks.register<Delete>("cleanWindowsLicenses") {
+    delete(windowsLicensesDirectory)
+}
+
+val cleanWindowsInput = project.tasks.register<Delete>("cleanWindowsInput") {
+    delete(windowsInputDirectory)
+}
+
+val cleanWindowsExe = project.tasks.register<Delete>("cleanWindowsExe") {
+    delete(File(windowsPackageDirectory, "CAML-${packageVersion.get()}.exe"))
+}
+
+val generateWindowsIcon = project.tasks.register<GenerateIcoTask>("generateWindowsIcon") {
+    group = "caml"
+    description = "由 caml-512.png 生成 Windows 安装包所需的多尺寸 caml.ico。"
+    source.set(File(packagingDirectory, "icons/caml-512.png"))
+    target.set(windowsIcon)
+}
+
+val stageWindowsZuluNotices = project.tasks.register<CopyZuluNoticesTask>("stageWindowsZuluNotices") {
     group = "caml"
     description = "收集 Zulu JDK 的 DISCLAIMER 和 readme.txt。"
-    onlyIf { isWindowsHost() }
-
-    doLast {
-        val jdkHome = resolvePackageJdkHome(true)
-        windowsZuluNoticesDirectory.deleteRecursively()
-        windowsZuluNoticesDirectory.mkdirs()
-        listOf("DISCLAIMER", "readme.txt").forEach { name ->
-            val source = File(jdkHome, name)
-            if (!source.isFile) {
-                throw GradleException("Zulu JDK 缺少许可证文件：${source.absolutePath}")
-            }
-            Files.copy(
-                source.toPath(),
-                File(windowsZuluNoticesDirectory, name).toPath(),
-                StandardCopyOption.REPLACE_EXISTING
-            )
-        }
-    }
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    jdkHome.set(if (PackagingSupport.isWindowsHost()) resolvePackageJdkHome(true) else File(""))
+    outputDirectory.set(windowsZuluNoticesDirectory)
 }
 
 val stageWindowsLicenses = project.tasks.register<Sync>("stageWindowsLicenses") {
     group = "caml"
     description = "生成 Windows 安装包使用的许可目录，并加入 Zulu 通知。"
-    dependsOn(stageWindowsZuluNotices)
-    onlyIf { isWindowsHost() }
+    dependsOn(stageWindowsZuluNotices, cleanWindowsLicenses)
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
     into(windowsLicensesDirectory)
-    doFirst {
-        project.delete(windowsLicensesDirectory)
-    }
     from(File(packagingDirectory, "licenses"))
     from(windowsZuluNoticesDirectory) {
         into("Zulu")
@@ -104,33 +91,27 @@ val stageWindowsInput = project.tasks.register<Sync>("stageWindowsInput") {
     group = "caml"
     description = "收集 CAMLFront 运行时 jar，作为 Windows jpackage 的输入。"
     dependsOn(":CAMLFront:installDist")
-    onlyIf { isWindowsHost() }
+    dependsOn(cleanWindowsInput)
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
     into(windowsInputDirectory)
-    doFirst {
-        project.delete(windowsInputDirectory)
-    }
     from(frontInstallLibDirectory) {
         include("*.jar")
     }
 }
 
-val packageWindowsAppImage = project.tasks.register<Exec>("packageWindowsAppImage") {
+val packageWindowsAppImage = project.tasks.register<JpackageTask>("packageWindowsAppImage") {
     group = "caml"
     description = "生成包含 Zulu JDK 25 和 JavaFX 的 Windows app-image。"
-    dependsOn(stageWindowsInput, generateWindowsIcon, stageWindowsLicenses)
-    onlyIf { isWindowsHost() }
-
-    doFirst {
+    dependsOn(stageWindowsInput, generateWindowsIcon, stageWindowsLicenses, cleanWindowsAppImage)
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    jdkHome.set(if (PackagingSupport.isWindowsHost()) resolvePackageJdkHome(true) else File(""))
+    toolName.set("jpackage.exe")
+    arguments.set(providers.provider {
         val version = packageVersion.get()
         validatePackageVersion(version)
         validateWindowsVersion(version)
         validateWindowsArchitecture()
-        val jdkHome = resolvePackageJdkHome(true)
-        project.delete(windowsAppImageParent)
-        windowsAppImageParent.mkdirs()
-
-        executable = File(jdkHome, "bin/jpackage.exe").absolutePath
-        args = listOf(
+        listOf(
             "--type", "app-image",
             "--name", "CAML",
             "--app-version", version,
@@ -147,27 +128,22 @@ val packageWindowsAppImage = project.tasks.register<Exec>("packageWindowsAppImag
             "--java-options", "--enable-native-access=ALL-UNNAMED,javafx.graphics",
             "--java-options", "-Djavafx.enablePreview=true",
             "--java-options", "-Djavafx.suppressPreviewWarning=true",
-            "--add-modules",
-            packagedRuntimeModules,
+            "--add-modules", packagedRuntimeModules,
             "--jlink-options", "--strip-native-commands --strip-debug --no-man-pages --no-header-files",
             "--app-content", windowsLicensesDirectory.absolutePath,
-            "--app-content", project.rootProject.file("LICENSE").absolutePath,
+            "--app-content", licenseFile.absolutePath,
             "--verbose"
         )
-    }
+    })
+    inputFiles.from(windowsInputDirectory, windowsIcon, windowsLicensesDirectory, licenseFile)
+    destination.set(windowsAppImageParent)
 }
 
-/**
- * 免安装便携包：直接打包 app-image，不需要 WiX。
- *
- * <p>没有安装 WiX、或只想就地试用时用它；安装式发布仍以 EXE 为准。
- */
 val packageWindowsPortable = project.tasks.register<Zip>("packageWindowsPortable") {
     group = "caml"
     description = "生成 Windows 免安装便携包（zip，不需要 WiX）。"
     dependsOn(packageWindowsAppImage)
-    onlyIf { isWindowsHost() }
-
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
     archiveFileName.set(windowsPortableOutput.name)
     destinationDirectory.set(windowsPackageDirectory)
     isPreserveFileTimestamps = false
@@ -176,32 +152,29 @@ val packageWindowsPortable = project.tasks.register<Zip>("packageWindowsPortable
     from(windowsAppImage) {
         into("CAML")
     }
-    from(project.rootProject.file("LICENSE")) {
+    from(licenseFile) {
         into("CAML")
         rename { "CAML-GPL-3.0-only.txt" }
     }
 }
 
-val packageWindowsExe = project.tasks.register<Exec>("packageWindowsExe") {
-    group = "caml"
-    description = "生成 caml-launcher Windows EXE 安装包（per-machine，含桌面快捷方式选项）。"
-    dependsOn(stageWindowsInput, generateWindowsIcon, stageWindowsLicenses)
-    onlyIf { isWindowsHost() }
+if (PackagingSupport.isWindowsHost()) {
+    requireWix()
+}
 
-    doFirst {
+val packageWindowsExeJpackage = project.tasks.register<JpackageTask>("packageWindowsExeJpackage") {
+    group = "caml"
+    description = "调用 jpackage 生成 Windows EXE 安装包。"
+    dependsOn(stageWindowsInput, generateWindowsIcon, stageWindowsLicenses, cleanWindowsExe)
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    jdkHome.set(if (PackagingSupport.isWindowsHost()) resolvePackageJdkHome(true) else File(""))
+    toolName.set("jpackage.exe")
+    arguments.set(providers.provider {
         val version = packageVersion.get()
         validatePackageVersion(version)
         validateWindowsVersion(version)
         validateWindowsArchitecture()
-        requireWix()
-        val jdkHome = resolvePackageJdkHome(true)
-        windowsPackageDirectory.mkdirs()
-        // 旧产物带只读属性，jpackage 无法覆盖，先清掉本次要重新生成的 exe。
-        deleteReadOnly(File(windowsPackageDirectory, "CAML-$version.exe"))
-        deleteReadOnly(windowsExeOutput)
-
-        executable = File(jdkHome, "bin/jpackage.exe").absolutePath
-        args = listOf(
+        listOf(
             "--type", "exe",
             "--name", "CAML",
             "--app-version", version,
@@ -221,49 +194,37 @@ val packageWindowsExe = project.tasks.register<Exec>("packageWindowsExe") {
             "--add-modules", packagedRuntimeModules,
             "--jlink-options", "--strip-native-commands --strip-debug --no-man-pages --no-header-files",
             "--app-content", windowsLicensesDirectory.absolutePath,
-            "--app-content", project.rootProject.file("LICENSE").absolutePath,
-            "--license-file", project.rootProject.file("LICENSE").absolutePath,
+            "--app-content", licenseFile.absolutePath,
+            "--license-file", licenseFile.absolutePath,
             "--win-menu",
             "--win-menu-group", "CAML",
             "--win-shortcut",
-            // 安装时询问是否创建快捷方式；复选框默认勾选，用户可取消。
             "--win-shortcut-prompt",
             "--win-dir-chooser",
             "--win-upgrade-uuid", windowsUpgradeUuid,
             "--win-help-url", "https://github.com/CrimsonSirius/CAML",
             "--verbose"
         )
-    }
-
-    doLast {
-        val builtExe = File(windowsPackageDirectory, "CAML-${packageVersion.get()}.exe")
-        if (!builtExe.isFile) {
-            throw GradleException("jpackage 未生成预期文件：${builtExe.absolutePath}")
-        }
-        // jpackage 产出的 exe 带只读属性，Windows 上不能直接覆盖，先删掉旧产物再移动。
-        deleteReadOnly(windowsExeOutput)
-        Files.move(
-            builtExe.toPath(),
-            windowsExeOutput.toPath(),
-            StandardCopyOption.REPLACE_EXISTING
-        )
-    }
+    })
+    inputFiles.from(windowsInputDirectory, windowsIcon, windowsLicensesDirectory, licenseFile)
+    destination.set(windowsPackageDirectory)
 }
 
-val packageWindows = project.tasks.register("packageWindows") {
+val builtExe = File(windowsPackageDirectory, "CAML-${packageVersion.get()}.exe")
+val packageWindowsExe = project.tasks.register<MoveFileTask>("packageWindowsExe") {
+    group = "caml"
+    description = "生成 caml-launcher Windows EXE 安装包（per-machine，含桌面快捷方式选项）。"
+    dependsOn(packageWindowsExeJpackage)
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    source.set(builtExe)
+    target.set(windowsExeOutput)
+}
+
+val packageWindows = project.tasks.register<WriteChecksumsTask>("packageWindows") {
     group = "caml"
     description = "生成 Windows EXE 安装包、免安装便携包和 SHA256SUMS.txt。"
     dependsOn(packageWindowsExe, packageWindowsPortable)
-    onlyIf { isWindowsHost() }
-
-    doLast {
-        val artifacts = listOf(windowsExeOutput, windowsPortableOutput).filter { it.isFile }
-        if (artifacts.size != 2) {
-            throw GradleException("Windows 打包未生成完整的 exe/zip 产物。")
-        }
-        File(windowsPackageDirectory, "SHA256SUMS.txt").writeText(
-            artifacts.joinToString("\n") { "${digest(it, "SHA-256")}  ${it.name}" } + "\n"
-        )
-    }
+    onlyIf("Windows host") { PackagingSupport.isWindowsHost() }
+    artifacts.from(windowsExeOutput, windowsPortableOutput)
+    outputFile.set(File(windowsPackageDirectory, "SHA256SUMS.txt"))
 }
-
