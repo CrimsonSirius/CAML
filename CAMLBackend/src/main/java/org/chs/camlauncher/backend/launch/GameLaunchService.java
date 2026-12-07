@@ -17,7 +17,9 @@ import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
-import org.chs.camlauncher.backend.runtime.*;
+import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.*;
 import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;

@@ -1,5 +1,7 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.locator;
 
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

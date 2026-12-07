@@ -4,7 +4,7 @@ import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.backend.metadata.model.*;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
-import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 
 import java.io.IOException;
 import java.io.InputStream;

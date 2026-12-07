@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.install;
 
 import java.io.EOFException;
 import java.io.IOException;

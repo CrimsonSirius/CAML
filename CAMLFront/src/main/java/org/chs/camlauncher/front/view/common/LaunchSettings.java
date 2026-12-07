@@ -1,7 +1,7 @@
 package org.chs.camlauncher.front.view.common;
 
 import javafx.beans.property.*;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.text.AccountChoice;
 
 import java.nio.file.Path;

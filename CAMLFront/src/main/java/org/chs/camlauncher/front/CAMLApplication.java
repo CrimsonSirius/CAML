@@ -21,7 +21,7 @@ import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;

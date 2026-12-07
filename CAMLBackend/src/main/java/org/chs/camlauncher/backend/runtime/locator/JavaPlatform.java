@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.locator;
+
+import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 
 import java.util.Locale;
 

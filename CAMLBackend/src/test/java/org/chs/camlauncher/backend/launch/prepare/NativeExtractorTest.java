@@ -11,7 +11,7 @@ import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.metadata.model.StringArgument;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

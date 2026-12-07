@@ -25,7 +25,7 @@ import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

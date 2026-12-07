@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.model;
 
 import java.util.List;
 import java.util.Objects;

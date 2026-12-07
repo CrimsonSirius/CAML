@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.loader;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.BufferedReader;
 import java.io.IOException;

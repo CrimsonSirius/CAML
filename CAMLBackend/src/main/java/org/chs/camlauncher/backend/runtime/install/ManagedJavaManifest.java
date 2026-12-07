@@ -1,4 +1,6 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.install;
+
+import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
 
 import java.time.Instant;
 

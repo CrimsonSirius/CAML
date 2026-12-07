@@ -25,10 +25,10 @@ import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
-import org.chs.camlauncher.backend.runtime.JavaRequirement;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
-import org.chs.camlauncher.backend.runtime.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.BufferedReader;
 import java.io.IOException;
