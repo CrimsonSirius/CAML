@@ -37,6 +37,7 @@
 
 ```text
 packageLinux
+  → packageLinuxArchive
   → packageDeb
   → copyRpm
       → packageRpm
@@ -46,6 +47,7 @@ packageLinux
 
 - `build/packages/linux/*.deb`
 - `build/packages/linux/*.rpm`
+- `build/packages/linux/caml-launcher-<版本>-linux-x64.tar.gz`
 - `build/packages/linux/SHA256SUMS.txt`
 
 安装内容：
@@ -57,6 +59,11 @@ packageLinux
 
 当前未声明 xrandr 系统依赖。Debian copyright 的宽泛规则可能覆盖 JavaFX/CAML jar 的许可证，
 属于待修复合规项。
+
+`caml-launcher-<版本>-linux-x64.tar.gz` 包含与 deb/rpm 相同的 Linux 根文件系统，顶层目录为
+`caml-launcher-<版本>/`。AUR 的 `caml-launcher-bin` 从 GitHub Releases 下载该压缩包，使用
+`packaging/aur/PKGBUILD.in` 渲染 `PKGBUILD`，不要求用户本机安装 Zulu 25。AUR 发布步骤见
+`packaging/aur/README.md`。
 
 Linux 包通过 GitHub Releases 分发，没有 apt/rpm 软件源；包管理器不会自动发现或升级新版本。
 启动器的更新检查只能提示新版本，deb/rpm 用户仍需手动下载并安装新包。
@@ -110,6 +117,7 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - 解析版本和 release。
 - 构建系统包。
 - 运行 `smokeTestPackagedApp`。
+- 在 Arch 容器中用 AUR PKGBUILD 执行 `makepkg`，上传 `caml-aur-package` artifact。
 - 上传 artifact。
 - 打包任务由 `CAMLVersion/build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
   Linux 已验证 `packageLinux`、`smokeTestPackagedApp` 和 `collectPackages`。

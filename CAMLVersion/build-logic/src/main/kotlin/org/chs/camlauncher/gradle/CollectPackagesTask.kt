@@ -25,7 +25,9 @@ abstract class CollectPackagesTask : DefaultTask() {
         val base = output.parentFile
         val artifacts = buildList {
             linuxDirectory.get().asFile.listFiles().orEmpty()
-                .filter { it.isFile && it.extension in setOf("deb", "rpm") }
+                .filter {
+                    it.isFile && (it.extension in setOf("deb", "rpm") || it.name.endsWith(".tar.gz"))
+                }
                 .let(::addAll)
             windowsDirectory.get().asFile.listFiles().orEmpty()
                 .filter { it.isFile && it.extension in setOf("exe", "zip") }

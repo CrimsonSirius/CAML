@@ -9,6 +9,8 @@ import org.gradle.api.provider.Provider
 import org.gradle.api.tasks.Delete
 import org.gradle.api.tasks.Exec
 import org.gradle.api.tasks.Sync
+import org.gradle.api.tasks.bundling.Compression
+import org.gradle.api.tasks.bundling.Tar
 
 import java.io.File
 
@@ -28,6 +30,9 @@ private val linuxZuluNoticesDirectory = caml<File>("camlLinuxZuluNoticesDirector
 private val debOutput = caml<File>("camlDebOutput")
 private val rpmTopDirectory = caml<File>("camlRpmTopDirectory")
 private val rpmOutput = caml<File>("camlRpmOutput")
+private val linuxArchiveOutput = linuxPackageDirectory.resolve(
+    "caml-launcher-${packageVersion.get()}-linux-x64.tar.gz"
+)
 private val frontInstallLibDirectory = caml<File>("camlFrontInstallLibDirectory")
 private val frontMainJarName = caml<String>("camlFrontMainJarName")
 private val frontMainClass = caml<String>("camlFrontMainClass")
@@ -186,6 +191,26 @@ val stageDebRoot = project.tasks.register<Sync>("stageDebRoot") {
     from(linuxRoot)
 }
 
+val packageLinuxArchive = project.tasks.register<Tar>("packageLinuxArchive") {
+    group = "caml"
+    description = "生成 AUR/Copr 使用的 Linux app-image 压缩包。"
+    dependsOn(stageLinuxRoot)
+    onlyIf("Linux host") { PackagingSupport.isLinuxHost() }
+    archiveFileName.set(linuxArchiveOutput.name)
+    destinationDirectory.set(linuxPackageDirectory)
+    compression = Compression.GZIP
+    isPreserveFileTimestamps = false
+    isReproducibleFileOrder = true
+    from(linuxRoot) {
+        into("caml-launcher-${packageVersion.get()}")
+        eachFile {
+            permissions {
+                unix(if (file.canExecute()) "0755" else "0644")
+            }
+        }
+    }
+}
+
 val prepareDeb = project.tasks.register<PrepareDebTask>("prepareDeb") {
     group = "caml"
     description = "生成 Debian control、postinst、postrm 和 md5sums。"
@@ -266,9 +291,9 @@ val copyRpm = project.tasks.register<MoveFileTask>("copyRpm") {
 
 val packageLinux = project.tasks.register<WriteChecksumsTask>("packageLinux") {
     group = "caml"
-    description = "生成 Linux deb、rpm 和 SHA256SUMS.txt。"
-    dependsOn(packageDeb, copyRpm)
+    description = "生成 Linux deb、rpm、app-image 压缩包和 SHA256SUMS.txt。"
+    dependsOn(packageDeb, copyRpm, packageLinuxArchive)
     onlyIf("Linux host") { PackagingSupport.isLinuxHost() }
-    artifacts.from(debOutput, rpmOutput)
+    artifacts.from(debOutput, rpmOutput, linuxArchiveOutput)
     outputFile.set(File(linuxPackageDirectory, "SHA256SUMS.txt"))
 }
