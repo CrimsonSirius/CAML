@@ -67,12 +67,13 @@ class WindowsLayout(
     val appImageParent = File(packageDirectory, "app-image")
     val appImage = File(appImageParent, appName)
     val iconFile = File(packageDirectory, "caml.ico")
+    val exeJpackageDirectory = File(packageDirectory, "exe-jpackage")
     val exeOutput = File(packageDirectory, "caml-launcher-$version-$release-windows-x64.exe")
     val portableOutput =
         File(packageDirectory, "caml-launcher-$version-$release-windows-x64-portable.zip")
 
     /** jpackage 直接产出的文件名，之后由 `packageWindowsExe` 改名到 [exeOutput]。 */
-    val builtExe = File(packageDirectory, "$appName-$version.exe")
+    val builtExe = File(exeJpackageDirectory, "$appName-$version.exe")
     val checksumsFile = File(packageDirectory, "SHA256SUMS.txt")
 }
 
