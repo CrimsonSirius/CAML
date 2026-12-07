@@ -29,7 +29,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言标识、文本契约、生成器、11 套 JSON | Gson |
-| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排 | Gson、Log4j API；打包脚本读取 CAMLFront 配置 |
+| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排 | Gson、Log4j API；打包由 build-logic 的 `caml.packaging.*` 插件实现 |
 | `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新入口 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
 | `CAMLFront` | 应用入口、页面、控制器、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |

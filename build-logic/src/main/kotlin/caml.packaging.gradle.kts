@@ -566,8 +566,8 @@ extra["camlWriteIco"] = { target: File, source: BufferedImage, sizes: List<Int> 
     writeIco(target, source, sizes)
 }
 
-apply(from = "packaging/linux.gradle.kts")
-apply(from = "packaging/windows.gradle.kts")
-apply(from = "packaging/reporting.gradle.kts")
-apply(from = "packaging/smoke.gradle.kts")
+pluginManager.apply("caml.packaging.linux")
+pluginManager.apply("caml.packaging.windows")
+pluginManager.apply("caml.packaging.reporting")
+pluginManager.apply("caml.packaging.smoke")
 
