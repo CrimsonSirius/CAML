@@ -1,6 +1,6 @@
 package org.chs.camlauncher.front.view.common;
 
-import org.chs.camlauncher.backend.runtime.JavaSelectionMode;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.junit.jupiter.api.Test;
 

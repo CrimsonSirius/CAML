@@ -1,6 +1,11 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.install;
 
 import org.chs.camlauncher.backend.json.JsonService;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.JavaPlatform;
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;

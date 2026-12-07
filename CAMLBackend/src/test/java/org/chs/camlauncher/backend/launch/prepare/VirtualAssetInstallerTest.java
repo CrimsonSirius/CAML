@@ -7,7 +7,7 @@ import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.backend.metadata.model.AssetIndex;
 import org.chs.camlauncher.backend.metadata.model.JavaVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

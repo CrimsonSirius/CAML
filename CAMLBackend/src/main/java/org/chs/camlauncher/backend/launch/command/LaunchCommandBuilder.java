@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.launch.command;
 
 import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 
 import java.nio.file.Path;
 import java.util.List;

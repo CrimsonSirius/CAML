@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.model;
 
 import java.nio.file.Path;
 import java.util.List;

@@ -1,6 +1,10 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.locator;
 
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;

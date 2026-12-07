@@ -5,7 +5,15 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.launch.GameLaunchService;
-import org.chs.camlauncher.backend.runtime.*;
+import org.chs.camlauncher.backend.runtime.install.JavaDownloadService;
+import org.chs.camlauncher.backend.runtime.install.ManagedJavaRepository;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaDistributionOption;
+import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
+import org.chs.camlauncher.backend.runtime.model.JavaPackageType;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DirectoryOpener;
 

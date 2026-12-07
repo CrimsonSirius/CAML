@@ -16,7 +16,7 @@ import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

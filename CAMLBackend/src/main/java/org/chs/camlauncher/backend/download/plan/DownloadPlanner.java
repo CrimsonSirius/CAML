@@ -8,7 +8,7 @@ import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.*;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
-import org.chs.camlauncher.backend.runtime.JavaRuntimeParser;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 
 import java.nio.file.Path;
 import java.util.LinkedHashMap;

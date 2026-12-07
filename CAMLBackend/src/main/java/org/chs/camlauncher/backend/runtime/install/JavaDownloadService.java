@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.install;
 
 import com.google.gson.Gson;
 import com.google.gson.annotations.SerializedName;
@@ -8,6 +8,11 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.backend.runtime.locator.JavaPlatform;
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaDistributionOption;
+import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
+import org.chs.camlauncher.backend.runtime.model.JavaPackageType;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;

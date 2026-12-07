@@ -17,7 +17,7 @@ import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
-import org.chs.camlauncher.backend.runtime.JavaCandidate;
+import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -331,7 +331,7 @@ public final class RealClientSmokeMain {
                 .orElseThrow(() -> new IOException("找不到 Java " + major
                         + "；请设置 CAML_REAL_CLIENT_JAVA_" + major
                         + " 或把对应 JDK 加入 PATH"));
-        javaApi.setJavaSelection(org.chs.camlauncher.backend.runtime.JavaSelectionMode.MANUAL,
+        javaApi.setJavaSelection(org.chs.camlauncher.backend.runtime.model.JavaSelectionMode.MANUAL,
                 candidate.executable());
         System.out.println("游戏 Java: " + candidate.executable());
     }

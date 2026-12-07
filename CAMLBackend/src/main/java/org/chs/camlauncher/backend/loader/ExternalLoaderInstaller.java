@@ -17,10 +17,10 @@ import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.metadata.MetadataService;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
-import org.chs.camlauncher.backend.runtime.JavaRequirement;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
-import org.chs.camlauncher.backend.runtime.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.IOException;
 import java.net.URI;

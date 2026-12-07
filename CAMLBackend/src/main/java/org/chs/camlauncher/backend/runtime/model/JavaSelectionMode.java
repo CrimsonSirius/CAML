@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.model;
 
 /**
  * 游戏 Java 的选择方式。

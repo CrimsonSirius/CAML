@@ -1,8 +1,10 @@
-package org.chs.camlauncher.backend.runtime;
+package org.chs.camlauncher.backend.runtime.advisor;
 
 import org.chs.camlauncher.backend.metadata.model.JavaVersion;
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
+import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.junit.jupiter.api.Test;
 
 import java.nio.file.Path;

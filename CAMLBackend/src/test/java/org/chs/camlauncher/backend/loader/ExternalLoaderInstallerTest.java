@@ -12,7 +12,7 @@ import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.runtime.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;

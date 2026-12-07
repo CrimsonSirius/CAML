@@ -2,7 +2,7 @@ package org.chs.camlauncher.backend.launch;
 
 import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.nio.file.Path;
 import java.util.Objects;

@@ -4,7 +4,7 @@ import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
-import org.chs.camlauncher.backend.runtime.JavaRuntime;
+import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.nio.file.Path;
 import java.util.Objects;

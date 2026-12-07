@@ -12,7 +12,7 @@ import javafx.scene.layout.*;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.runtime.*;
+import org.chs.camlauncher.backend.runtime.model.*;
 import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;

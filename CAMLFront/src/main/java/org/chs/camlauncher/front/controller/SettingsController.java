@@ -7,7 +7,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.language.LanguageSnapshot;
-import org.chs.camlauncher.backend.runtime.*;
+import org.chs.camlauncher.backend.runtime.model.*;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.backend.settings.WindowState;
