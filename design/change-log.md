@@ -3,6 +3,42 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-07 打包上下文类型化
+
+基线：`d3ac54d`。
+
+- 新增 `CamlPackagingExtension`（`camlPackaging` 扩展），集中版本、release、JDK、运行时模块、
+  目录布局、被分发项目与应用任务路径；`CAMLVersion/build.gradle.kts` 只在需要换项目时配置。
+- 新增 `PackagingLayout`：Linux/Windows 产物路径与命名规则只写一次（deb 下划线、rpm 连字符等）。
+- 新增 `JdkLocator` 与 `PackagingJdkValueSource`：打包 JDK 的候选发现与 Zulu 25 校验，
+  并把解析推迟到任务执行期——没有 Zulu 25 的机器不再连 `./gradlew test` 都无法配置。
+- 删除 `caml.packaging.gradle.kts` 里 29 个顶层函数与 54 个 `extra` 键：与 `PackagingSupport`
+  重复的 14 个函数（`writeIco`、`copyTree`、`digest`、`appendStepSummary` 等）只保留对象版，
+  Windows/冒烟/汇总脚本改为 `extensions.getByType` 取用。
+- **Linux 平台脚本保持原样**：`caml.packaging.linux.gradle.kts` 与 `d3ac54d` 逐字节一致，
+  `caml.packaging.gradle.kts` 末尾新增「兼容桥」把类型化上下文映射回它读取的 `extra` 键；
+  Linux 打包逻辑（任务图、clean 依赖、`dpkg-deb`/`rpmbuild` 配置期检查）由 Linux 负责人维护，
+  本轮未改动，`copyExecutable`/`copyTree` 的权限处理也恢复原实现。
+- `validatePackageVersion` 归并到 `PackagingSupport`：失败提示改为可复制的带引号命令，
+  并说明 PowerShell 5.1 会把 `-PcamlVersion=1.2.3` 拆成两段。
+- Windows 侧 `requireWix` 从配置阶段移到 `verifyWix` 任务。
+- `deleteReadOnly` 目录树逐层恢复写权限，删不掉即报错。
+- `JpackageTask` 增加 `cleanDestination`；Windows app-image 在任务内清空目标，任务因此可增量。
+- Windows 的 `smokeTestPackagedApp` 显式依赖 `packageWindowsAppImage`，且 JDK 解析失败时回退系统 JDK。
+- `caml-version.properties` 与包版本号同源：`caml.version` 不再单独读 `-PcamlVersion`，
+  统一取 `camlPackaging.version`。
+- ArchUnit 规则 `versionModuleIsALeaf` 更名为 `versionModuleDoesNotDependOnApplicationModules`。
+
+验证：`./gradlew test` 通过（142 类 / 637 方法，0 failure/error/skipped）；
+`packageWindowsPortable "-PcamlVersion=1.0.2"` 与 `smokeTestPackagedApp` 通过并产出
+`caml-launcher-1.0.2-1-windows-x64-portable.zip`；无 `-P` 时 `packageWindowsAppImage` 报
+`camlVersion 必须是数字和点…当前值：dev`；`-PcamlVersion=1.0.0-beta` 被拒绝；
+`stageWindowsZuluNotices`、`printPackagingJdk`、`generateWindowsIcon` 在 `--configuration-cache` 下
+命中缓存并可复用。
+
+当时未实施：把打包任务迁到 `:CAMLFront`（插件里仍靠 `appProjectPath` 关联）、
+`UpdateService` 是否回迁后端、CI 覆盖率 artifact 补 `CAMLVersion`。
+
 ## 2026-12-07 AUR 预发布适配
 
 基线：`88ed554`。

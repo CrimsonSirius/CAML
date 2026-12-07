@@ -13,9 +13,8 @@ CAML 把协议、下载、安装、认证、Java、实例和进程启动集中�
 - `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端。
 - `CAMLLanguage` 只包含语言契约、生成器和 JSON，运行时语言逻辑在 `LanguageService`。
 - `CAMLVersion` 负责版本、更新检查与发布打包编排；其 Java 代码不依赖应用模块，
-  更新服务使用 Gson 与 Log4j API。
-- 安装与启动不依赖第三方 Minecraft 启动库。
-- 前后端通过 facade、DTO、事件和前端异步任务交互；后端不把认证会话或完整启动计划暴露给前端。
+  更新服务使用 Gson 与 Log4j API；打包上下文（版本、目录、JDK、运行时模块）由
+  `camlPackaging` 扩展统一提供。
 
 ## 2. 模块与依赖
 
@@ -69,10 +68,18 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 |---|---|
 | `org.chs.camlauncher.version` | `VersionInfo`、`Version`、`BuildProperties` |
 | `org.chs.camlauncher.version.update` | GitHub latest release、版本比较、24 小时缓存、更新结果与错误 |
-| `CAMLVersion/build-logic` | `caml.version`、`caml.build-properties`、`caml.packaging.*` convention plugin 与打包 Task |
+| `CAMLVersion/build-logic` 的 `caml.version` / `caml.build-properties` | 构建期写入 `caml-version.properties` / `caml.properties` |
+| `CAMLVersion/build-logic` 的 `caml.packaging.*` | Linux/Windows/AUR/冒烟任务与打包上下文 |
+| `CamlPackagingExtension` | `camlPackaging` 扩展：版本、release、JDK、运行时模块、目录、app 项目 |
+| `PackagingLayout` | 产物路径（`linux` / `windows`），命名规则只在一处 |
+| `JdkLocator` / `PackagingJdkValueSource` | 打包 JDK 的候选发现、Zulu 25 校验与执行期延迟解析 |
+| `PackagingSupport` | 主机判断、版本/架构校验、复制、摘要、ICO 编码 |
 
-AUR 包文件位于 `packaging/aur`，使用 `packageLinuxArchive` 生成的 app-image tar.gz；
-CI 在 Arch 容器中执行 `makepkg`，只上传 `caml-aur-package` artifact，不自动推送 AUR。
+打包任务注册在 `:CAMLVersion`，被分发的应用是 `:CAMLFront`；两者通过扩展的
+`appProjectPath` 与 `appTask("installDist")` 关联，插件里不再出现 `:CAMLFront` 字面量。
+
+Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护，本轮未改动；它仍按旧约定
+从 `extra` 取路径与辅助函数，由 `caml.packaging.gradle.kts` 末尾的兼容桥供给，迁移后可整段删除。
 
 ## 4. 生命周期
 
