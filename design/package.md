@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 最后核对：2026-12-07；基线：`9947abf`。
+> 最后核对：2026-12-07；基线：`8ce78e1`。
 
 ## 1. 边界
 
@@ -37,8 +37,9 @@
 
 ```text
 packageLinux
-  → packageLinuxDeb
-  → packageLinuxRpm
+  → packageDeb
+  → copyRpm
+      → packageRpm
 ```
 
 产物：
@@ -57,6 +58,9 @@ packageLinux
 当前未声明 xrandr 系统依赖。Debian copyright 的宽泛规则可能覆盖 JavaFX/CAML jar 的许可证，
 属于待修复合规项。
 
+Linux 包通过 GitHub Releases 分发，没有 apt/rpm 软件源；包管理器不会自动发现或升级新版本。
+启动器的更新检查只能提示新版本，deb/rpm 用户仍需手动下载并安装新包。
+
 ## 5. Windows
 
 任务图：
@@ -64,7 +68,8 @@ packageLinux
 ```text
 packageWindows
   → packageWindowsExe
-  → packageWindowsZip
+      → packageWindowsExeJpackage
+  → packageWindowsPortable
 ```
 
 产物：
@@ -74,6 +79,9 @@ packageWindows
 - `build/packages/windows/SHA256SUMS.txt`
 
 EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScreen 可能提示。
+
+以上任务定义在 `:CAMLVersion`，根项目只提供同名别名；本地可执行例如
+`./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3`。
 
 ## 6. 汇总
 

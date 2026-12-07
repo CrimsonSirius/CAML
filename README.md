@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：`9947abf`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：`8ce78e1`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
@@ -89,7 +89,12 @@ Windows：
 ```
 
 产物位于 `build/packages/linux/` 与 `build/packages/windows/`，并带 `SHA256SUMS.txt`。
-详细任务图、许可证、签名和冒烟检查见 [design/package.md](design/package.md)。
+打包任务由 `CAMLVersion/build-logic` 的 convention plugin 提供，根项目保留同名别名；
+Linux 已验证 `packageLinux --configuration-cache`。
+
+Linux deb/rpm 通过 GitHub Releases 分发，没有 apt/rpm 软件源；启动器只检查新版本，
+用户仍需手动下载并安装新包。详细任务图、许可证、签名和冒烟检查见
+[design/package.md](design/package.md)。
 
 ## 运行时目录
 

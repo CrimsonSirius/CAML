@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-07；基线：`9947abf`。
+> 最后核对：2026-12-07；基线：`8ce78e1`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -17,10 +17,11 @@ CAML 已覆盖一条可运行的完整链路：
 
 ## 2. 工程结构
 
-- 五模块：Backend、Version、UI、Language、Front。
+- 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
+  构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 141 个测试类、637 个方法；JaCoCo 行覆盖约 Backend 75.2%、Front 14.7%、
-  Language 99.4%、CAMLVersion 85.7%。
+- 142 个测试类、637 个方法；JaCoCo 行覆盖约 Backend 75.1%、Front 14.6%、
+  Language 99.4%、CAMLVersion 82.2%。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程。
 
 ## 3. 后端能力
@@ -41,7 +42,7 @@ CAML 已覆盖一条可运行的完整链路：
 | 主题 | `coffee`/`night`、外部 CSS、迁移、默认 `night` |
 | 语言 | 11 种、生成器、四种回退模式、后端 `LanguageService` |
 | 日志 | `latest.log`、失败归档 |
-| 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩 |
+| 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩；无更新包下载/自更新 |
 
 ## 4. 前端能力
 
@@ -54,8 +55,8 @@ CAML 已覆盖一条可运行的完整链路：
 - 文本：`UiText` 只显示后端最终文案。
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
 
-已知缺口：停止按钮、设置回滚、旧视图生命周期、跨页崩溃提示、内容下载详情页、
-日志/遥测上限、部分无障碍。
+已知缺口：停止按钮、设置回滚、旧视图生命周期、更新按钮动作、跨页崩溃提示、
+内容下载详情页、日志/遥测上限、部分无障碍。
 
 ## 5. 多语言
 
@@ -74,13 +75,14 @@ CAML 已覆盖一条可运行的完整链路：
 ./gradlew :CAMLLanguage:test
 ./gradlew :CAMLVersion:test
 ./gradlew :CAMLBackend:realClientSmoke
+./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3
 ```
 
 已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、共享库事务、loader 重试、
 账号恢复、Java 建议、退出分类、崩溃规则、前端布局/焦点/任务、语言一致性。
 
 缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、Java 下载取消/解压上限、
-前端设置回滚、真实客户端矩阵。
+更新包校验/自更新、Linux 包管理器更新、前端设置回滚、真实客户端矩阵。
 
 ## 7. 构建与运行
 

@@ -3,6 +3,27 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-07 更新与打包迁入 CAMLVersion / build-logic
+
+基线：`8ce78e1`。
+
+- 将 `UpdateService`、`UpdateCheckResult` 和更新错误迁入 `CAMLVersion.version.update`；
+  `BackendUpdate` 只负责转换为后端稳定错误码。
+- 将打包实现迁入 `CAMLVersion/build-logic`，提供 `caml.version`、`caml.build-properties`
+  和 `caml.packaging.*` convention plugins。
+- 用自定义 Task 替换打包脚本中的 `Exec`/`Sync`/`DefaultTask` 闭包，移除任务执行期
+  `Project` 访问；Linux 打包、冒烟、汇总支持 configuration cache。
+- 根项目保留 `packageLinux`、`packageWindows`、`collectPackages`、
+  `smokeTestPackagedApp` 等同名别名。
+- 更新 README、AGENTS、architecture、package、version、Implement、roadmap、TODO、
+  HANDOFF、DANGER 文档。
+
+验证：`./gradlew test` 通过；142 个测试类、637 个方法、0 failure/error/skipped；
+`packageLinux --configuration-cache`、`smokeTestPackagedApp --configuration-cache`、
+`collectPackages --configuration-cache` 通过；`packageWindows --dry-run` 通过。
+
+当时未实施：新版本遮罩按钮动作、更新包下载/签名校验、自更新/回滚、Linux apt/rpm 软件源。
+
 ## 2026-12-06 审计修复与文档重写
 
 基线：`7deedcf`。
