@@ -1,12 +1,11 @@
-package org.chs.camlauncher.backend.update;
+package org.chs.camlauncher.version.update;
 
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.json.JsonService;
 import org.chs.camlauncher.version.Version;
 import org.chs.camlauncher.version.VersionInfo;
 
@@ -15,6 +14,7 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -35,34 +35,33 @@ public final class UpdateService {
     public static final URI DEFAULT_LATEST_RELEASE_URI =
             URI.create("https://api.github.com/repos/CrimsonSirius/CAML/releases/latest");
     private static final Logger LOGGER = LogManager.getLogger(UpdateService.class);
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
     private static final Duration CACHE_TTL = Duration.ofHours(24);
     private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(15);
 
     private final URI latestReleaseUri;
     private final Path cacheFile;
-    private final JsonService jsonService;
     private final HttpClient httpClient;
     private final Clock clock;
     private final String currentVersion;
     private final boolean diagnosticOverride;
 
-    public UpdateService(Path cacheFile, JsonService jsonService) {
-        this(DEFAULT_LATEST_RELEASE_URI, cacheFile, jsonService, defaultHttpClient(),
+    public UpdateService(Path cacheFile) {
+        this(DEFAULT_LATEST_RELEASE_URI, cacheFile, defaultHttpClient(),
                 Clock.systemUTC(), VersionInfo.version(),
                 VersionInfo.source() == VersionInfo.Source.SYSTEM_PROPERTY);
     }
 
-    UpdateService(URI latestReleaseUri, Path cacheFile, JsonService jsonService,
+    UpdateService(URI latestReleaseUri, Path cacheFile,
                   HttpClient httpClient, Clock clock, String currentVersion) {
-        this(latestReleaseUri, cacheFile, jsonService, httpClient, clock, currentVersion, false);
+        this(latestReleaseUri, cacheFile, httpClient, clock, currentVersion, false);
     }
 
-    UpdateService(URI latestReleaseUri, Path cacheFile, JsonService jsonService,
+    UpdateService(URI latestReleaseUri, Path cacheFile,
                   HttpClient httpClient, Clock clock, String currentVersion,
                   boolean diagnosticOverride) {
         this.latestReleaseUri = Objects.requireNonNull(latestReleaseUri, "latestReleaseUri");
         this.cacheFile = Objects.requireNonNull(cacheFile, "cacheFile");
-        this.jsonService = Objects.requireNonNull(jsonService, "jsonService");
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.currentVersion = Objects.requireNonNull(currentVersion, "currentVersion");
@@ -101,11 +100,11 @@ public final class UpdateService {
         HttpResponse<String> response = httpClient.send(
                 request, HttpResponse.BodyHandlers.ofString());
         if (response.statusCode() == 404) {
-            throw new BackendException(BackendError.of("update.error.noRelease"));
+            throw new VersionUpdateException("update.error.noRelease");
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new BackendException(BackendError.of(
-                    "network.httpError", response.statusCode(), latestReleaseUri));
+            throw new VersionUpdateException(
+                    "network.httpError", response.statusCode(), latestReleaseUri);
         }
         String latestVersion = parseLatestVersion(response.body());
         writeCache(latestVersion);
@@ -120,15 +119,15 @@ public final class UpdateService {
                     : "";
             String normalized = Version.parse(tag).map(Version::toString).orElse(null);
             if (normalized == null) {
-                throw new BackendException(BackendError.of(
-                        "network.responseInvalid", latestReleaseUri));
+                throw new VersionUpdateException(
+                        "network.responseInvalid", latestReleaseUri);
             }
             return normalized;
-        } catch (BackendException e) {
+        } catch (VersionUpdateException e) {
             throw e;
         } catch (RuntimeException e) {
-            throw new BackendException(BackendError.of(
-                    "network.responseInvalid", latestReleaseUri), e);
+            throw new VersionUpdateException(
+                    "network.responseInvalid", e, latestReleaseUri);
         }
     }
 
@@ -137,7 +136,8 @@ public final class UpdateService {
             return Optional.empty();
         }
         try {
-            CacheEntry entry = jsonService.read(cacheFile, CacheEntry.class);
+            CacheEntry entry = GSON.fromJson(
+                    Files.readString(cacheFile, StandardCharsets.UTF_8), CacheEntry.class);
             if (entry == null) {
                 return Optional.empty();
             }
@@ -162,7 +162,10 @@ public final class UpdateService {
                 Files.createDirectories(parent);
             }
             Path temporary = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp");
-            jsonService.write(temporary, new CacheEntry(clock.instant().getEpochSecond(), latestVersion));
+            Files.writeString(temporary,
+                    GSON.toJson(new CacheEntry(clock.instant().getEpochSecond(), latestVersion))
+                            + System.lineSeparator(),
+                    StandardCharsets.UTF_8);
             try {
                 Files.move(temporary, cacheFile, StandardCopyOption.ATOMIC_MOVE,
                         StandardCopyOption.REPLACE_EXISTING);

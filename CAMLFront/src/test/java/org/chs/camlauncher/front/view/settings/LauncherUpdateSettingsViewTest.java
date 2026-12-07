@@ -9,7 +9,7 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.settings.UpdateCheckMode;
-import org.chs.camlauncher.backend.update.UpdateCheckResult;
+import org.chs.camlauncher.version.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;

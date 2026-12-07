@@ -52,4 +52,24 @@ subprojects {
     }
 }
 
-apply(from = "gradle/packaging.gradle.kts")
+// 打包任务定义在 CAMLVersion；根项目提供同名别名，保持 README 与 CI 命令不变。
+listOf(
+    "cleanLinuxPackages",
+    "cleanWindowsPackages",
+    "generateWindowsIcon",
+    "packageLinuxAppImage",
+    "packageLinux",
+    "packageWindowsAppImage",
+    "packageWindowsPortable",
+    "packageWindowsExe",
+    "packageWindows",
+    "collectPackages",
+    "printPackagingJdk",
+    "smokeTestPackagedApp"
+).forEach { name ->
+    tasks.register(name) {
+        group = "caml"
+        description = "别名：:CAMLVersion:$name"
+        dependsOn(":CAMLVersion:$name")
+    }
+}

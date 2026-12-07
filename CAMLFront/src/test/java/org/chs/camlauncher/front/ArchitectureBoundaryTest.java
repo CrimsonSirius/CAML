@@ -84,7 +84,7 @@ class ArchitectureBoundaryTest {
                         "org.chs.camlauncher.front..",
                         "org.chs.camlauncher.ui..",
                         "org.chs.camlauncher.language..")
-                .because("CAMLVersion 是零依赖 leaf 模块，只能被其它模块依赖");
+                .because("CAMLVersion 的 Java 版本代码只能被其它模块依赖");
 
         rule.check(classes);
     }
@@ -106,12 +106,13 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
-    void versionModuleHasNoThirdPartyDependencies() {
+    void versionModuleOnlyUsesJdkAndGson() {
         ArchRule rule = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
                 .that().resideInAPackage("org.chs.camlauncher.version..")
                 .should().onlyDependOnClassesThat().resideInAnyPackage(
-                        "java..", "javax..", "org.chs.camlauncher.version..")
-                .because("CAMLVersion 是零第三方依赖 leaf 模块");
+                        "java..", "javax..", "org.chs.camlauncher.version..",
+                        "com.google.gson..", "org.apache.logging.log4j..")
+                .because("CAMLVersion 的更新服务只允许额外依赖 Gson 与 Log4j API");
 
         rule.check(classes);
     }

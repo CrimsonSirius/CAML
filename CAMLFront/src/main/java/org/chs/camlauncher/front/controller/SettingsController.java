@@ -15,7 +15,7 @@ import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.backend.update.UpdateCheckResult;
+import org.chs.camlauncher.version.update.UpdateCheckResult;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;

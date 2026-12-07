@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.update;
+package org.chs.camlauncher.version.update;
 
 /**
  * 启动器更新检查结果。
