@@ -22,7 +22,7 @@
   → dev
 ```
 
-- 发布打包由 `build-logic` 的 `caml.packaging.*` 预编译插件实现，`CAMLVersion` 负责应用；
+- 发布打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 预编译插件实现，`CAMLVersion` 负责应用；
   根项目保留同名任务别名。
 - 更新检查与结果模型位于 `CAMLVersion.version.update`；缓存读写使用 Gson。
 - `VersionInfo.version()` 返回最终版本。
