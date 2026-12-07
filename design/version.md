@@ -22,6 +22,8 @@
   → dev
 ```
 
+- 发布打包脚本位于 `CAMLVersion/packaging.gradle.kts`；根项目保留同名任务别名。
+- 更新检查与结果模型位于 `CAMLVersion.version.update`；缓存读写使用 Gson。
 - `VersionInfo.version()` 返回最终版本。
 - `VersionInfo.source()` 返回 SYSTEM_PROPERTY/BUNDLED/FALLBACK。
 - `VersionInfo.userAgent()` 统一为 `CAML/<version>`。

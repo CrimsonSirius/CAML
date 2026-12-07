@@ -1,8 +1,6 @@
-package org.chs.camlauncher.backend.update;
+package org.chs.camlauncher.version.update;
 
 import com.sun.net.httpserver.HttpServer;
-import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.json.JsonService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -77,10 +75,10 @@ class UpdateServiceTest {
         HttpServer server = server(404, new AtomicReference<>("{}"), requests);
         try {
             Path cache = tempDirectory.resolve("cache/update.json");
-            BackendException failure = assertThrows(BackendException.class,
+            VersionUpdateException failure = assertThrows(VersionUpdateException.class,
                     () -> service(server, cache, NOW, "1.0.0").checkForUpdate());
 
-            assertEquals("update.error.noRelease", failure.error().code());
+            assertEquals("update.error.noRelease", failure.code());
             assertFalse(Files.exists(cache));
             assertEquals(1, requests.get());
         } finally {
@@ -93,10 +91,10 @@ class UpdateServiceTest {
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = server(200, new AtomicReference<>("{}"), requests);
         try {
-            BackendException failure = assertThrows(BackendException.class,
+            VersionUpdateException failure = assertThrows(VersionUpdateException.class,
                     () -> service(server, tempDirectory.resolve("update.json"), NOW, "1.0.0")
                             .checkForUpdate());
-            assertEquals("network.responseInvalid", failure.error().code());
+            assertEquals("network.responseInvalid", failure.code());
         } finally {
             server.stop(0);
         }
@@ -123,7 +121,7 @@ class UpdateServiceTest {
         try {
             Path cache = tempDirectory.resolve("cache/update.json");
             UpdateCheckResult result = new UpdateService(
-                    uri(server), cache, new JsonService(), HttpClient.newHttpClient(),
+                    uri(server), cache, HttpClient.newHttpClient(),
                     Clock.fixed(NOW, ZoneOffset.UTC), "9.9.9", true).checkForUpdate();
 
             assertEquals(UpdateCheckResult.Status.SKIPPED, result.status());
@@ -139,7 +137,7 @@ class UpdateServiceTest {
     private static UpdateService service(HttpServer server, Path cache, Instant now,
                                          String currentVersion) {
         return new UpdateService(
-                uri(server), cache, new JsonService(), HttpClient.newHttpClient(),
+                uri(server), cache, HttpClient.newHttpClient(),
                 Clock.fixed(now, ZoneOffset.UTC), currentVersion);
     }
 

@@ -12,7 +12,8 @@ CAML 把协议、下载、安装、认证、Java、实例和进程启动集中�
 - `CAMLFront` 不直接读写文件、不直接发 HTTP、不直接启动进程。
 - `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端。
 - `CAMLLanguage` 只包含语言契约、生成器和 JSON，运行时语言逻辑在 `LanguageService`。
-- `CAMLVersion` 是零第三方依赖 leaf 模块。
+- `CAMLVersion` 负责版本、更新检查与发布打包编排；其 Java 代码不依赖应用模块，
+  更新服务使用 Gson 与 Log4j API。
 - 安装与启动不依赖第三方 Minecraft 启动库。
 - 前后端通过 facade、DTO、事件和前端异步任务交互；后端不把认证会话或完整启动计划暴露给前端。
 
@@ -28,13 +29,14 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言标识、文本契约、生成器、11 套 JSON | Gson |
-| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较 | 无第三方依赖 |
-| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
+| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排 | Gson、Log4j API；打包脚本读取 CAMLFront 配置 |
+| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新入口 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
 | `CAMLFront` | 应用入口、页面、控制器、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
 
 `CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
-Language 不依赖 JavaFX/后端/前端/UI、Version 不依赖第三方包、前端不直接使用文件/HTTP/进程。
+Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应用模块和 Gson/Log4j 以外的
+第三方包、前端不直接使用文件/HTTP/进程。
 
 ## 3. 后端包结构
 

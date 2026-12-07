@@ -12,8 +12,8 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 | 模块 | 职责 |
 |---|---|
-| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、退出与更新检查；纯 Java，不依赖 JavaFX |
-| `CAMLVersion` | 版本号读取、回退、User-Agent 和数字点版本比较；零第三方依赖 leaf 模块 |
+| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、退出与更新检查入口；纯 Java，不依赖 JavaFX |
+| `CAMLVersion` | 版本号、更新检查、数字点版本比较和 Linux/Windows 打包编排；Java 代码不依赖应用模块，更新服务使用 Gson 与 Log4j API |
 | `CAMLUI` | JavaFX 控件、布局、页面宿主和结构 CSS；不依赖后端 |
 | `CAMLLanguage` | 语言契约、生成器和 11 套语言 JSON；运行时语言逻辑不在本模块 |
 | `CAMLFront` | JavaFX 页面、控制器、状态绑定和异步任务；不直接读写文件、发 HTTP 或启动进程 |

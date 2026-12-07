@@ -52,7 +52,12 @@ tasks.processResources {
 }
 
 dependencies {
+    implementation(libs.gson)
+    implementation(libs.log4j.api)
     testImplementation(libs.junit.jupiter)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
+
+// 版本、更新与发布打包由 CAMLVersion 统一负责；根项目保留同名任务别名。
+apply(from = "packaging.gradle.kts")
 

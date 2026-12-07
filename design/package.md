@@ -5,8 +5,14 @@
 ## 1. 边界
 
 1. `:CAMLFront:assemble` / `installDist`：普通 Java 应用和运行时 jar。
-2. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
-3. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
+2. `CAMLVersion/packaging.gradle.kts`：共享路径、辅助函数和任务入口。
+3. `CAMLVersion/packaging/linux.gradle.kts`：Linux app-image、deb、rpm。
+4. `CAMLVersion/packaging/windows.gradle.kts`：Windows 图标、app-image、EXE、portable ZIP。
+5. `CAMLVersion/packaging/smoke.gradle.kts`：打包后冒烟校验。
+6. `CAMLVersion/packaging/reporting.gradle.kts`：收集产物和 JDK 诊断任务。
+7. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
+8. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
+9. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
 
 发布包不包含 Minecraft 客户端 jar、assets、libraries 或游戏资源。
 
