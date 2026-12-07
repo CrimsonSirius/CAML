@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.settings.SettingsService;
+import org.chs.camlauncher.backend.system.FileOpener;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -60,6 +61,10 @@ public final class BackendLaunch {
             LOGGER.debug("无法完成 Linux 启动环境预检: {}", versionId, e);
             return false;
         }
+    }
+
+    public void openLauncherLog() throws IOException {
+        FileOpener.open(dataDirectory.resolve("logs").resolve("latest.log"));
     }
 
     public GameLaunch launchGame(

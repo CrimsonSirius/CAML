@@ -73,9 +73,15 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("crash.exit.title", "Game exited unexpectedly");
         translations.putIfAbsent("crash.exit.instance", "Instance: %s");
         translations.putIfAbsent("crash.exit.analysisTitle", "Crash analysis");
-        translations.putIfAbsent("crash.exit.openLogs", "Open logs");
+        translations.putIfAbsent("crash.exit.openLogs", "Open game logs");
+        translations.putIfAbsent("crash.exit.openCrashReports", "Open crash reports folder");
+        translations.putIfAbsent("crash.exit.openLauncherLog", "Open launcher log");
         translations.putIfAbsent("crash.exit.noFindings", "No known cause was identified.");
-        translations.putIfAbsent("crash.exit.openLogsFailed", "Failed to open logs folder: %s");
+        translations.putIfAbsent("crash.exit.openLogsFailed", "Failed to open game logs: %s");
+        translations.putIfAbsent("crash.exit.openCrashReportsFailed",
+                "Failed to open crash reports folder: %s");
+        translations.putIfAbsent("crash.exit.openLauncherLogFailed",
+                "Failed to open launcher log: %s");
         translations.putIfAbsent("crash.rule.outOfMemory",
                 "Possible cause: the game ran out of memory.");
         translations.putIfAbsent("crash.rule.javaIncompatible",
@@ -100,6 +106,9 @@ public abstract class LanguageTranslationGenerator {
                 "The available log does not identify a known cause.");
         translations.putIfAbsent("operation.openInstanceLogsFolder",
                 "Open instance logs folder");
+        translations.putIfAbsent("operation.openInstanceCrashReportsFolder",
+                "Open crash reports folder");
+        translations.putIfAbsent("operation.openLauncherLog", "Open launcher log");
         translations.putIfAbsent("launch.javaAdvice.minimum",
                 "Recommended: use Java %s or newer.");
         translations.putIfAbsent("launch.javaAdvice.maximum",
