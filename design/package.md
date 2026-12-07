@@ -5,10 +5,10 @@
 ## 1. 边界
 
 1. `:CAMLFront:assemble` / `installDist`：普通 Java 应用和运行时 jar。
-2. `build-logic/src/main/kotlin/caml.packaging*.gradle.kts`：预编译 convention plugin，
+2. `CAMLVersion/build-logic/src/main/kotlin/caml.packaging*.gradle.kts`：预编译 convention plugin，
    注册 Linux/Windows 打包任务。
 3. `CAMLVersion` 应用 `caml.packaging`，继续作为版本、更新和打包入口。
-4. `build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
+4. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
 5. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
 6. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
 7. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
@@ -103,7 +103,7 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - 构建系统包。
 - 运行 `smokeTestPackagedApp`。
 - 上传 artifact。
-- 打包任务由 `build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
+- 打包任务由 `CAMLVersion/build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
   Linux 已验证 `packageLinux`、`smokeTestPackagedApp` 和 `collectPackages`。
 
 本地冒烟必须同时传 `-PcamlVersion`，与打包版本一致。
