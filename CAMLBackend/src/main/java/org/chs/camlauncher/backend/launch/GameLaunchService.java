@@ -15,7 +15,7 @@ import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.GameExit;
-import org.chs.camlauncher.backend.launch.process.CrashReportDetector;
+import org.chs.camlauncher.backend.launch.process.GameDiskEvidenceAnalyzer;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
@@ -237,7 +237,7 @@ public final class GameLaunchService {
             @Override
             public void onExit(GameExit exit) {
                 actual.onExit(
-                        CrashReportDetector.apply(exit, gameDataDirectory, startedAt),
+                        GameDiskEvidenceAnalyzer.apply(exit, gameDataDirectory, startedAt),
                         gameDataDirectory);
             }
         };
