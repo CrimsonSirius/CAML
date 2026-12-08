@@ -1,5 +1,6 @@
 package org.chs.camlauncher.backend.launch.process;
 
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -11,6 +12,12 @@ import java.util.Set;
  * <p>只保存布尔标记，不保存原始日志行；因此可以分析全部输出，而不随日志长度增长内存。</p>
  */
 final class GameOutputSignals {
+    private static final int WINDOWS_ACCESS_VIOLATION = 0xC0000005;
+    private static final int WINDOWS_ILLEGAL_INSTRUCTION = 0xC000001D;
+    private static final int WINDOWS_INTEGER_DIVIDE_BY_ZERO = 0xC0000094;
+    private static final int WINDOWS_STACK_OVERFLOW = 0xC00000FD;
+    private static final int WINDOWS_HEAP_CORRUPTION = 0xC0000374;
+    private static final int WINDOWS_STACK_BUFFER_OVERRUN = 0xC0000409;
     private boolean outOfMemory;
     private boolean javaIncompatible;
     private boolean jvmStartFailed;
@@ -60,6 +67,7 @@ final class GameOutputSignals {
     }
 
     GameExit toExit(int exitCode, boolean userStopped) {
+        boolean nativeCrash = nativeCrashExit(exitCode);
         GameExitType type;
         if (userStopped) {
             type = GameExitType.USER_STOPPED;
@@ -71,6 +79,8 @@ final class GameOutputSignals {
             type = GameExitType.JVM_START_FAILED;
         } else if (crashMarker) {
             type = GameExitType.GAME_CRASHED;
+        } else if (nativeCrash) {
+            type = GameExitType.GAME_CRASHED;
         } else if (normalExit) {
             type = GameExitType.NORMAL;
         } else if (exitCode != 0 && startupObserved) {
@@ -78,7 +88,11 @@ final class GameOutputSignals {
         } else {
             type = GameExitType.UNKNOWN;
         }
-        return new GameExit(exitCode, type, analysis(type));
+        CrashAnalysis analysis = analysis(type);
+        if (nativeCrash && type == GameExitType.GAME_CRASHED) {
+            analysis = withFinding(analysis, "crash.rule.nativeCrash");
+        }
+        return new GameExit(exitCode, type, analysis);
     }
 
     CrashAnalysis analysis(GameExitType type) {
@@ -113,6 +127,28 @@ final class GameOutputSignals {
         if (matched) {
             findings.add(CrashFinding.of(code));
         }
+    }
+
+    private static CrashAnalysis withFinding(CrashAnalysis analysis, String code) {
+        List<CrashFinding> findings = new ArrayList<>(analysis.findings());
+        findings.removeIf(finding -> finding.code().equals("crash.rule.unknown"));
+        if (findings.stream().noneMatch(finding -> finding.code().equals(code))) {
+            findings.add(CrashFinding.of(code));
+        }
+        return new CrashAnalysis(findings);
+    }
+
+    private static boolean nativeCrashExit(int exitCode) {
+        return switch (exitCode) {
+            case WINDOWS_ACCESS_VIOLATION,
+                 WINDOWS_ILLEGAL_INSTRUCTION,
+                 WINDOWS_INTEGER_DIVIDE_BY_ZERO,
+                 WINDOWS_STACK_OVERFLOW,
+                 WINDOWS_HEAP_CORRUPTION,
+                 WINDOWS_STACK_BUFFER_OVERRUN,
+                 132, 133, 134, 135, 136, 137, 139 -> true;
+            default -> false;
+        };
     }
 
     private static boolean containsAny(String text, List<String> markers) {

@@ -204,7 +204,7 @@ public final class HomeController {
                 sendStatus(message, exit.isFailure());
                 if (exit.isFailure()) {
                     notifyGameExited(new GameExitNotice(
-                            exit, version, gameDirectory, gameDataDirectory, message));
+                            exit, version, gameDataDirectory, message));
                 }
                 notifyLaunchFinished();
             }
@@ -415,8 +415,11 @@ public final class HomeController {
         }
     }
 
-    public record GameExitNotice(GameExit exit, String instanceId, Path gameDirectory,
-                                 Path gameDataDirectory, String message) {
+    /**
+     * @param gameDataDirectory 本次启动实际使用的数据目录；不要用当前隔离设置重新解析。
+     */
+    public record GameExitNotice(GameExit exit, String instanceId, Path gameDataDirectory,
+                                 String message) {
     }
 
     /**

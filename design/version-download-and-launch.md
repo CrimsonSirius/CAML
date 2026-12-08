@@ -159,6 +159,8 @@ JVM：
   不保留全部文本，顺序与进程写入一致。
 - 退出后按启动时间读取实际游戏数据目录下的 `logs/latest.log`、`logs/debug.log`、
   `crash-reports/*.txt` 和 `hs_err_pid*.log`，补充崩溃 finding。
+- 常见 Windows 原生异常码和 Unix 信号码映射为 `GAME_CRASHED`，并补充
+  `crash.rule.nativeCrash`。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
 - `CrashAnalyzer` 识别 OOM、Java/JVM、Mod、加载器/Mixin、图形、权限、路径和未知原因。

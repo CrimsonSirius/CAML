@@ -92,6 +92,46 @@ class GameExitClassifierTest {
     }
 
     @Test
+    void crashMarkerWinsOverNormalExitMarkerAtZeroExit() {
+        assertEquals(GameExitType.GAME_CRASHED,
+                GameExitClassifier.classify(0, false, true, List.of(
+                        "Someone is closing me!",
+                        "Crash report saved to: crash-reports/crash.txt"
+                )).type());
+    }
+
+    @Test
+    void mapsWindowsAccessViolationToNativeCrash() {
+        GameExit exit = GameExitClassifier.classify(
+                0xC0000005, false, true, List.of());
+
+        assertEquals(GameExitType.GAME_CRASHED, exit.type());
+        assertTrue(exit.crashAnalysis().contains("crash.rule.nativeCrash"));
+    }
+
+    @Test
+    void mapsUnixSegmentationFaultToNativeCrash() {
+        GameExit exit = GameExitClassifier.classify(139, false, true, List.of());
+
+        assertEquals(GameExitType.GAME_CRASHED, exit.type());
+        assertTrue(exit.crashAnalysis().contains("crash.rule.nativeCrash"));
+    }
+
+    @Test
+    void mapsSigkillToNativeCrash() {
+        GameExit exit = GameExitClassifier.classify(137, false, false, List.of());
+
+        assertEquals(GameExitType.GAME_CRASHED, exit.type());
+        assertTrue(exit.crashAnalysis().contains("crash.rule.nativeCrash"));
+    }
+
+    @Test
+    void leavesSigtermUnclassified() {
+        assertEquals(GameExitType.UNKNOWN,
+                GameExitClassifier.classify(143, false, false, List.of()).type());
+    }
+
+    @Test
     void recognizesStartupMarkers() {
         assertTrue(GameExitClassifier.looksStarted("Setting user: Steve"));
         assertTrue(GameExitClassifier.looksStarted(

@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
+import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
@@ -31,6 +32,7 @@ import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -99,6 +101,7 @@ class GameLaunchServiceTest {
         Path gameDirectory = rootDirectory.resolve("game");
         StringBuffer output = new StringBuffer();
         CountDownLatch exited = new CountDownLatch(1);
+        AtomicReference<Path> exitGameDataDirectory = new AtomicReference<>();
         ProcessListener listener = new ProcessListener() {
             @Override
             public void onLog(String line, boolean error) {
@@ -106,7 +109,8 @@ class GameLaunchServiceTest {
             }
 
             @Override
-            public void onExit(int exitCode) {
+            public void onExit(GameExit exit, Path gameDataDirectory) {
+                exitGameDataDirectory.set(gameDataDirectory);
                 exited.countDown();
             }
         };
@@ -152,6 +156,10 @@ class GameLaunchServiceTest {
             assertTrue(output.toString().contains(
                     "fake-game-user-dir=" + gameDirectory.resolve("versions/test-version")));
             assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertEquals(
+                    gameDirectory.resolve("versions").resolve("test-version"),
+                    exitGameDataDirectory.get()
+            );
             assertTrue(output.toString().contains("fake-game-hello"));
             assertEquals("lang:zh_cn", Files.readString(
                     gameDirectory.resolve("versions/test-version/options.txt")).trim());

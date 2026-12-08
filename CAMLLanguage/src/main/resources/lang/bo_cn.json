@@ -113,6 +113,7 @@
   "crash.rule.loaderError": "Possible cause: the mod loader or Mixin initialization failed.",
   "crash.rule.modConflict": "Possible cause: duplicate or conflicting mods.",
   "crash.rule.modMissing": "Possible cause: a required mod or dependency is missing.",
+  "crash.rule.nativeCrash": "The game process was terminated by the operating system or crashed natively.",
   "crash.rule.outOfMemory": "Possible cause: the game ran out of memory.",
   "crash.rule.path": "Possible cause: an invalid or missing game path.",
   "crash.rule.permission": "Possible cause: the game could not access a required file or directory.",
