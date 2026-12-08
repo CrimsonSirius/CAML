@@ -21,12 +21,16 @@ public final class CrashReportDetector {
     }
 
     public static Optional<Path> findSince(Path gameDataDirectory, Instant since) {
+        return findRecent(gameDataDirectory, since).stream().findFirst();
+    }
+
+    public static List<Path> findRecent(Path gameDataDirectory, Instant since) {
         if (gameDataDirectory == null || since == null) {
-            return Optional.empty();
+            return List.of();
         }
         Path directory = gameDataDirectory.resolve(CRASH_REPORTS_DIRECTORY);
         if (!Files.isDirectory(directory)) {
-            return Optional.empty();
+            return List.of();
         }
 
         Instant threshold = since.minusSeconds(2);
@@ -35,9 +39,9 @@ public final class CrashReportDetector {
                     .filter(Files::isRegularFile)
                     .filter(CrashReportDetector::isTextReport)
                     .filter(path -> modifiedAtOrAfter(path, threshold))
-                    .findFirst();
+                    .toList();
         } catch (IOException e) {
-            return Optional.empty();
+            return List.of();
         }
     }
 
