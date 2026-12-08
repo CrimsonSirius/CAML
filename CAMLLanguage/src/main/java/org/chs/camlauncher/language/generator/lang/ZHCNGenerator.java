@@ -111,6 +111,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("crash.rule.modConflict", "可能原因：Mod 重复或冲突。");
         t.put("crash.rule.loaderError", "可能原因：Mod 加载器或 Mixin 初始化失败。");
         t.put("crash.rule.graphics", "可能原因：OpenGL 驱动或图形初始化错误。");
+        t.put("crash.rule.nativeCrash", "游戏进程被操作系统终止，或发生了原生崩溃。");
         t.put("crash.rule.permission", "可能原因：游戏无法访问所需文件或目录（权限错误）。");
         t.put("crash.rule.path", "可能原因：游戏路径无效或不存在。");
         t.put("crash.rule.crashReport", "已生成 Minecraft 崩溃报告，请查看 crash-reports 目录。");

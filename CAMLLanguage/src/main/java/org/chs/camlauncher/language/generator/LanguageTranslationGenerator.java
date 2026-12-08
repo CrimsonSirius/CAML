@@ -96,6 +96,8 @@ public abstract class LanguageTranslationGenerator {
                 "Possible cause: the mod loader or Mixin initialization failed.");
         translations.putIfAbsent("crash.rule.graphics",
                 "Possible cause: an OpenGL driver or graphics initialization error.");
+        translations.putIfAbsent("crash.rule.nativeCrash",
+                "The game process was terminated by the operating system or crashed natively.");
         translations.putIfAbsent("crash.rule.permission",
                 "Possible cause: the game could not access a required file or directory.");
         translations.putIfAbsent("crash.rule.path",

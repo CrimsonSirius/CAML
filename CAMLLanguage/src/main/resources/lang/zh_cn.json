@@ -113,6 +113,7 @@
   "crash.rule.loaderError": "可能原因：Mod 加载器或 Mixin 初始化失败。",
   "crash.rule.modConflict": "可能原因：Mod 重复或冲突。",
   "crash.rule.modMissing": "可能原因：缺少必需的前置 Mod 或依赖。",
+  "crash.rule.nativeCrash": "游戏进程被操作系统终止，或发生了原生崩溃。",
   "crash.rule.outOfMemory": "可能原因：游戏内存不足。",
   "crash.rule.path": "可能原因：游戏路径无效或不存在。",
   "crash.rule.permission": "可能原因：游戏无法访问所需文件或目录（权限错误）。",

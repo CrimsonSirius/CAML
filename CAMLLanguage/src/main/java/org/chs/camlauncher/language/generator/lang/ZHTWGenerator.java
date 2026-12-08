@@ -116,6 +116,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("crash.rule.modConflict", "可能原因：Mod 重複或衝突。");
         t.put("crash.rule.loaderError", "可能原因：Mod 載入器或 Mixin 初始化失敗。");
         t.put("crash.rule.graphics", "可能原因：OpenGL 驅動或圖形初始化錯誤。");
+        t.put("crash.rule.nativeCrash", "遊戲程序被作業系統終止，或發生了原生崩潰。");
         t.put("crash.rule.permission", "可能原因：遊戲無法存取所需檔案或目錄（權限錯誤）。");
         t.put("crash.rule.path", "可能原因：遊戲路徑無效或不存在。");
         t.put("crash.rule.crashReport", "已產生 Minecraft 崩潰報告，請查看 crash-reports 目錄。");
