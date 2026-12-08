@@ -17,8 +17,7 @@ public final class GameProcess implements AutoCloseable {
 
     private final Process process;
     private final List<String> command;
-    private final Thread stdoutPump;
-    private final Thread stderrPump;
+    private final Thread outputPump;
     private final Thread exitWatcher;
     private final GameOutputSignals signals = new GameOutputSignals();
     private volatile boolean userStopRequested;
@@ -27,13 +26,11 @@ public final class GameProcess implements AutoCloseable {
         this.process = process;
         this.command = redactCommand(command);
         ProcessListener actualListener = listener == null ? ProcessListener.NONE : listener;
-        this.stdoutPump = pump(process.getInputStream(), false, actualListener, "caml-game-stdout");
-        this.stderrPump = pump(process.getErrorStream(), true, actualListener, "caml-game-stderr");
+        this.outputPump = pump(process.getInputStream(), actualListener, "caml-game-output");
         this.exitWatcher = new Thread(() -> {
             try {
                 int exitCode = process.waitFor();
-                stdoutPump.join();
-                stderrPump.join();
+                outputPump.join();
                 GameExit exit;
                 synchronized (signals) {
                     exit = GameExitClassifier.classify(exitCode, userStopRequested, signals);
@@ -96,7 +93,7 @@ public final class GameProcess implements AutoCloseable {
         stop();
     }
 
-    private Thread pump(InputStream input, boolean error, ProcessListener listener, String name) {
+    private Thread pump(InputStream input, ProcessListener listener, String name) {
         Thread thread = new Thread(() -> {
             try (BufferedReader reader = new BufferedReader(
                     new InputStreamReader(input, StandardCharsets.UTF_8))) {
@@ -105,12 +102,12 @@ public final class GameProcess implements AutoCloseable {
                 while ((line = reader.readLine()) != null) {
                     for (String formatted : formatter.accept(line)) {
                         recordLine(formatted);
-                        listener.onLog(formatted, error);
+                        listener.onLog(formatted, isErrorLine(formatted));
                     }
                 }
                 for (String formatted : formatter.flush()) {
                     recordLine(formatted);
-                    listener.onLog(formatted, error);
+                    listener.onLog(formatted, isErrorLine(formatted));
                 }
             } catch (IOException e) {
                 listener.onLog("Failed to read process output: " + e.getMessage(), true);
@@ -119,6 +116,17 @@ public final class GameProcess implements AutoCloseable {
         thread.setDaemon(true);
         thread.start();
         return thread;
+    }
+
+    private static boolean isErrorLine(String line) {
+        String lower = line.toLowerCase(Locale.ROOT);
+        return lower.contains("/error]")
+                || lower.contains("/fatal]")
+                || lower.contains("[err]")
+                || lower.contains("exception")
+                || lower.contains("error:")
+                || lower.contains("error occurred")
+                || lower.contains("fatal error");
     }
 
     private void recordLine(String line) {

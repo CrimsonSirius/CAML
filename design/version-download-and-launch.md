@@ -155,7 +155,8 @@ JVM：
 ## 14. 进程
 
 - 命令使用 `List<String>`；工作目录、环境变量、stdout/stderr 明确设置。
-- stdout/stderr 独立读取线程；每行流式累计退出分类和崩溃信号，覆盖整段输出，不保留全部文本。
+- stdout/stderr 在进程层合并为单一输出流；每行流式累计退出分类和崩溃信号，覆盖整段输出，
+  不保留全部文本，顺序与进程写入一致。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
 - `CrashAnalyzer` 识别 OOM、Java/JVM、Mod、加载器/Mixin、图形、权限、路径和未知原因。

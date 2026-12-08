@@ -35,6 +35,8 @@ public final class ProcessLauncher {
     ) throws IOException {
         ProcessBuilder builder = new ProcessBuilder(commandLine);
         builder.directory(workingDirectory.toFile());
+        // stdout/stderr 在进程层合并，避免两个读取线程造成输出顺序不确定。
+        builder.redirectErrorStream(true);
         builder.environment().putAll(environment);
         addUserLocalBin(builder.environment());
         return new GameProcess(builder.start(), commandLine, listener, cleanupFile);
