@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.GameExit;
+import org.chs.camlauncher.backend.launch.process.CrashReportDetector;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
@@ -26,6 +27,7 @@ import org.chs.camlauncher.language.contract.LanguageConstants;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.file.Path;
+import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
@@ -214,14 +216,17 @@ public final class GameLaunchService {
         plan = virtualAssetInstaller.prepare(plan);
         nativeExtractor.extract(plan);
         List<Path> classpath = classpathBuilder.build(plan);
+        Instant startedAt = Instant.now();
         GameProcess process = processLauncher.launch(
-                plan, classpath, withGameDataDirectory(processListener, plan.gameDirectory()));
+                plan, classpath,
+                withGameDataDirectory(processListener, plan.gameDirectory(), startedAt));
 
         return new GameLaunch(installed, plan, java, classpath, process);
     }
 
     private static ProcessListener withGameDataDirectory(ProcessListener listener,
-                                                         Path gameDataDirectory) {
+                                                         Path gameDataDirectory,
+                                                         Instant startedAt) {
         ProcessListener actual = listener == null ? ProcessListener.NONE : listener;
         return new ProcessListener() {
             @Override
@@ -231,7 +236,9 @@ public final class GameLaunchService {
 
             @Override
             public void onExit(GameExit exit) {
-                actual.onExit(exit, gameDataDirectory);
+                actual.onExit(
+                        CrashReportDetector.apply(exit, gameDataDirectory, startedAt),
+                        gameDataDirectory);
             }
         };
     }
