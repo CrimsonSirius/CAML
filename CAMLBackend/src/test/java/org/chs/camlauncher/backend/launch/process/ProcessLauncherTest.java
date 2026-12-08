@@ -18,6 +18,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
@@ -53,6 +54,18 @@ class ProcessLauncherTest {
             assertTrue(process.waitFor(10, TimeUnit.SECONDS));
             assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
             assertEquals(GameExitType.GAME_CRASHED, listener.exit.type());
+        }
+    }
+
+    @Test
+    void preservesStdoutAndStderrOrder() throws Exception {
+        RecordingListener listener = new RecordingListener();
+
+        try (GameProcess process = new ProcessLauncher().launch(
+                plan(javaExecutable(), InterleavedMain.class), realClasspath(), listener)) {
+            assertTrue(process.waitFor(10, TimeUnit.SECONDS));
+            assertTrue(listener.exited.await(5, TimeUnit.SECONDS));
+            assertEquals(List.of("out-1", "err-1", "out-2", "err-2"), listener.lines);
         }
     }
 
@@ -206,12 +219,14 @@ class ProcessLauncherTest {
 
     private static final class RecordingListener implements ProcessListener {
         private final StringBuffer output = new StringBuffer();
+        private final List<String> lines = new CopyOnWriteArrayList<>();
         private final CountDownLatch exited = new CountDownLatch(1);
         private volatile GameExit exit;
 
         @Override
         public void onLog(String line, boolean error) {
             output.append(line).append('\n');
+            lines.add(line);
         }
 
         @Override
@@ -252,6 +267,22 @@ class ProcessLauncherTest {
                 System.out.println("noise-" + index);
             }
             System.exit(1);
+        }
+    }
+
+    public static final class InterleavedMain {
+        private InterleavedMain() {
+        }
+
+        public static void main(String[] args) {
+            System.out.println("out-1");
+            System.out.flush();
+            System.err.println("err-1");
+            System.err.flush();
+            System.out.println("out-2");
+            System.out.flush();
+            System.err.println("err-2");
+            System.err.flush();
         }
     }
 
