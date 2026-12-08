@@ -190,7 +190,7 @@ public final class HomeController {
             }
 
             @Override
-            public void onExit(GameExit exit) {
+            public void onExit(GameExit exit, Path gameDataDirectory) {
                 launchActive.set(false);
                 String message = UiText.tr(exitMessageKey(exit), exit.exitCode());
                 if (exit.isFailure()) {
@@ -203,7 +203,8 @@ public final class HomeController {
                 }
                 sendStatus(message, exit.isFailure());
                 if (exit.isFailure()) {
-                    notifyGameExited(new GameExitNotice(exit, version, gameDirectory, message));
+                    notifyGameExited(new GameExitNotice(
+                            exit, version, gameDirectory, gameDataDirectory, message));
                 }
                 notifyLaunchFinished();
             }
@@ -275,14 +276,14 @@ public final class HomeController {
         }, onError);
     }
 
-    public AsyncTaskHandle<Void> openInstanceLogsFolder(
-            Path gameDirectory, String instanceId,
+    public AsyncTaskHandle<Void> openGameDataLogsFolder(
+            Path gameDataDirectory,
             Runnable onOpened, Consumer<String> onError) {
-        if (gameDirectory == null || instanceId == null || instanceId.isBlank()) {
+        if (gameDataDirectory == null) {
             return null;
         }
         return context.runJava(UiText.tr("operation.openInstanceLogsFolder"), () -> {
-            context.instances().openInstanceLogsFolder(gameDirectory, instanceId);
+            context.instances().openGameDataLogsFolder(gameDataDirectory);
             return null;
         }, ignored -> {
             if (onOpened != null) {
@@ -291,15 +292,14 @@ public final class HomeController {
         }, onError);
     }
 
-    public AsyncTaskHandle<Void> openInstanceCrashReportsFolder(
-            Path gameDirectory, String instanceId,
+    public AsyncTaskHandle<Void> openGameDataCrashReportsFolder(
+            Path gameDataDirectory,
             Runnable onOpened, Consumer<String> onError) {
-        if (gameDirectory == null || instanceId == null || instanceId.isBlank()) {
+        if (gameDataDirectory == null) {
             return null;
         }
         return context.runJava(UiText.tr("operation.openInstanceCrashReportsFolder"), () -> {
-            context.instances().openInstanceContentFolder(
-                    gameDirectory, instanceId, "crash-reports");
+            context.instances().openGameDataCrashReportsFolder(gameDataDirectory);
             return null;
         }, ignored -> {
             if (onOpened != null) {
@@ -416,7 +416,7 @@ public final class HomeController {
     }
 
     public record GameExitNotice(GameExit exit, String instanceId, Path gameDirectory,
-                                 String message) {
+                                 Path gameDataDirectory, String message) {
     }
 
     /**

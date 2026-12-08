@@ -477,8 +477,8 @@ public final class MainView extends StackPane {
         openGameLogs.setOnAction(event -> {
             openGameLogs.setDisable(true);
             status.setText("");
-            homeController.openInstanceLogsFolder(
-                    notice.gameDirectory(), notice.instanceId(),
+            homeController.openGameDataLogsFolder(
+                    notice.gameDataDirectory(),
                     () -> openGameLogs.setDisable(false), failure -> {
                         openGameLogs.setDisable(false);
                         status.setText(UiText.tr("crash.exit.openLogsFailed", failure));
@@ -490,8 +490,8 @@ public final class MainView extends StackPane {
         openCrashReports.setOnAction(event -> {
             openCrashReports.setDisable(true);
             status.setText("");
-            homeController.openInstanceCrashReportsFolder(
-                    notice.gameDirectory(), notice.instanceId(),
+            homeController.openGameDataCrashReportsFolder(
+                    notice.gameDataDirectory(),
                     () -> openCrashReports.setDisable(false), failure -> {
                         openCrashReports.setDisable(false);
                         status.setText(UiText.tr(

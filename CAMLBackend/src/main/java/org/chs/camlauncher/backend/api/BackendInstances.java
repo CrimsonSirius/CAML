@@ -243,16 +243,22 @@ public final class BackendInstances {
         DirectoryOpener.open(directory);
     }
 
-    public void openInstanceLogsFolder(Path gameDirectory, String instanceId) throws IOException {
-        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
+    public void openGameDataLogsFolder(Path gameDataDirectory) throws IOException {
+        openGameDataChild(gameDataDirectory, "logs", "game logs directory");
+    }
+
+    public void openGameDataCrashReportsFolder(Path gameDataDirectory) throws IOException {
+        openGameDataChild(gameDataDirectory, "crash-reports", "crash reports directory");
+    }
+
+    private static void openGameDataChild(Path gameDataDirectory, String child,
+                                          String label) throws IOException {
+        Path normalized = Objects.requireNonNull(gameDataDirectory, "gameDataDirectory")
                 .toAbsolutePath()
                 .normalize();
-        String instance = InstanceNameRules.validate(instanceId);
-        VersionIsolationMode isolationMode = isolationFor(gameDirectory, instanceId);
-        Path logsDirectory = InstanceInspector.logsDirectory(
-                normalizedGameDirectory, instance, isolationMode);
-        Files.createDirectories(logsDirectory);
-        DirectoryOpener.open(logsDirectory);
+        Path directory = SafePaths.resolveChild(normalized, child, label);
+        Files.createDirectories(directory);
+        DirectoryOpener.open(directory);
     }
 
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,

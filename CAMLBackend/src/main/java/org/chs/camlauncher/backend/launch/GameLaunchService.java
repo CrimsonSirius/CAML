@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.launch.patch.NeoForge262VulkanFix;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
+import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
@@ -213,9 +214,26 @@ public final class GameLaunchService {
         plan = virtualAssetInstaller.prepare(plan);
         nativeExtractor.extract(plan);
         List<Path> classpath = classpathBuilder.build(plan);
-        GameProcess process = processLauncher.launch(plan, classpath, processListener);
+        GameProcess process = processLauncher.launch(
+                plan, classpath, withGameDataDirectory(processListener, plan.gameDirectory()));
 
         return new GameLaunch(installed, plan, java, classpath, process);
+    }
+
+    private static ProcessListener withGameDataDirectory(ProcessListener listener,
+                                                         Path gameDataDirectory) {
+        ProcessListener actual = listener == null ? ProcessListener.NONE : listener;
+        return new ProcessListener() {
+            @Override
+            public void onLog(String line, boolean error) {
+                actual.onLog(line, error);
+            }
+
+            @Override
+            public void onExit(GameExit exit) {
+                actual.onExit(exit, gameDataDirectory);
+            }
+        };
     }
 
     public JavaCompatibilityCheck inspectJava(InstalledVersion installed) throws LaunchException {
