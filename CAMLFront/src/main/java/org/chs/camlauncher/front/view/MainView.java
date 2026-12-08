@@ -179,6 +179,7 @@ public final class MainView extends StackPane {
         );
         homeView = new HomeView(homeController, controller.accountController(), launchSettings,
                 this::showOverlay, this::hideOverlay);
+        homeController.setOnGameExited(this::showGameExitOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings,
                 this::showOverlay, this::hideOverlay);
         downloadsController.setInstallerApproval(this::requestInstallerApproval);
@@ -438,6 +439,92 @@ public final class MainView extends StackPane {
         shell.setEffect(overlayBlur);
         overlayLayer.setVisible(true);
         overlayLayer.setManaged(true);
+    }
+
+    private void showGameExitOverlay(HomeController.GameExitNotice notice) {
+        if (disposed) {
+            return;
+        }
+        HomeController homeController = controller.homeController();
+
+        Label title = new Label(UiText.tr("crash.exit.title"));
+        title.getStyleClass().add("app-launch-warning-title");
+
+        Label instance = new Label(UiText.tr("crash.exit.instance", notice.instanceId()));
+        instance.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
+
+        Label message = new Label(notice.message());
+        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
+        message.setWrapText(true);
+
+        Label analysisTitle = new Label(UiText.tr("crash.exit.analysisTitle"));
+        analysisTitle.getStyleClass().add("caml-title-small");
+
+        String findingsText = notice.exit().crashAnalysis().findings().stream()
+                .map(finding -> UiText.tr(finding.code(), finding.args().toArray()))
+                .collect(java.util.stream.Collectors.joining("\n"));
+        Label findings = new Label(findingsText.isBlank()
+                ? UiText.tr("crash.exit.noFindings")
+                : findingsText);
+        findings.getStyleClass().addAll("caml-body-medium", "caml-on-surface");
+        findings.setWrapText(true);
+
+        Label status = new Label();
+        status.getStyleClass().addAll("caml-body-small", "field-hint-error");
+        status.setWrapText(true);
+
+        CamlButton openGameLogs = CamlButton.filled(UiText.tr("crash.exit.openLogs"));
+        openGameLogs.setOnAction(event -> {
+            openGameLogs.setDisable(true);
+            status.setText("");
+            homeController.openInstanceLogsFolder(
+                    notice.gameDirectory(), notice.instanceId(),
+                    () -> openGameLogs.setDisable(false), failure -> {
+                        openGameLogs.setDisable(false);
+                        status.setText(UiText.tr("crash.exit.openLogsFailed", failure));
+                    });
+        });
+
+        CamlButton openCrashReports = CamlButton.outlined(
+                UiText.tr("crash.exit.openCrashReports"));
+        openCrashReports.setOnAction(event -> {
+            openCrashReports.setDisable(true);
+            status.setText("");
+            homeController.openInstanceCrashReportsFolder(
+                    notice.gameDirectory(), notice.instanceId(),
+                    () -> openCrashReports.setDisable(false), failure -> {
+                        openCrashReports.setDisable(false);
+                        status.setText(UiText.tr(
+                                "crash.exit.openCrashReportsFailed", failure));
+                    });
+        });
+
+        CamlButton openLauncherLog = CamlButton.outlined(
+                UiText.tr("crash.exit.openLauncherLog"));
+        openLauncherLog.setOnAction(event -> {
+            openLauncherLog.setDisable(true);
+            status.setText("");
+            homeController.openLauncherLog(() -> openLauncherLog.setDisable(false), failure -> {
+                openLauncherLog.setDisable(false);
+                status.setText(UiText.tr("crash.exit.openLauncherLogFailed", failure));
+            });
+        });
+
+        CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
+        close.setOnAction(event -> hideOverlay());
+
+        FlowPane actions = new FlowPane();
+        actions.setHgap(8);
+        actions.setVgap(8);
+        actions.setAlignment(Pos.CENTER_RIGHT);
+        actions.getStyleClass().add("app-launch-warning-actions");
+        actions.getChildren().addAll(openGameLogs, openCrashReports, openLauncherLog, close);
+
+        VBox dialog = new VBox(title, instance, message, analysisTitle, findings, status, actions);
+        dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
+        dialog.setMaxHeight(Region.USE_PREF_SIZE);
+        showOverlay(dialog);
+        Platform.runLater(close::requestFocus);
     }
 
     private CompletableFuture<Boolean> requestInstallerApproval(UnverifiedInstaller installer) {
