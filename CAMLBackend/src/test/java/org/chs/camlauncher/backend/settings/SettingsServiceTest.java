@@ -8,6 +8,7 @@ import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -509,6 +510,47 @@ class SettingsServiceTest {
                 "windowX=bad\nwindowY=80\nwindowWidth=1280\nwindowHeight=720\n");
 
         assertTrue(new SettingsService(dataDirectory).windowState().isEmpty());
+    }
+
+    @Test
+    void quarantinesCorruptSettingsInsteadOfReusingPartialContent() throws Exception {
+        Path settings = dataDirectory.resolve("settings.properties");
+        // 前两行合法、第三行是非法 Unicode 转义：Properties.load 会抛 IllegalArgumentException，
+        // 且此时前两个键已经写进 Properties 实例。
+        Files.writeString(settings,
+                "maxMemoryMb=8192\njvmArguments=-Xmx2G\nbroken=\\u12\n");
+
+        SettingsService service = new SettingsService(dataDirectory);
+
+        // 必须整体回退为默认值：不得复用解析到一半的 maxMemoryMb/jvmArguments。
+        assertEquals(SettingsService.DEFAULT_MAX_MEMORY_MB, service.maxMemoryMb());
+        assertEquals(SettingsService.DEFAULT_JVM_ARGUMENTS, service.jvmArguments());
+
+        assertFalse(Files.exists(settings), "损坏文件应被移走");
+        try (var files = Files.list(dataDirectory)) {
+            assertTrue(files.anyMatch(path ->
+                            path.getFileName().toString().startsWith("settings.properties.corrupt-")),
+                    "应生成 settings.properties.corrupt-* 备份");
+        }
+    }
+
+    @Test
+    void doesNotQuarantineWhenSettingsPathCannotBeRead() throws Exception {
+        Path settings = dataDirectory.resolve("settings.properties");
+        // 把 settings.properties 建成非空目录：读取会失败，但内容并非“损坏”，不能隔离也不能覆盖。
+        Files.createDirectory(settings);
+        Path marker = Files.writeString(settings.resolve("keep.txt"), "keep");
+
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertThrows(IOException.class, () -> service.setMaxMemoryMb(8192));
+        assertTrue(Files.isDirectory(settings), "读取失败时不得移走原路径");
+        assertEquals("keep", Files.readString(marker), "读取失败不得触碰原有内容");
+        try (var files = Files.list(dataDirectory)) {
+            assertFalse(files.anyMatch(path ->
+                            path.getFileName().toString().startsWith("settings.properties.corrupt-")),
+                    "读取失败不应产生隔离文件");
+        }
     }
 
     @Test
