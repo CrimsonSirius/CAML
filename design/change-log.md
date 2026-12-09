@@ -3,6 +3,25 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-09 崩溃诊断链路补强
+
+基线：`127fc68`。
+
+- 合并 stdout/stderr，统一读取整段输出；`GameOutputSignals` 流式累计分类和崩溃信号，
+  不再只保留最后 200 行。
+- 退出后扫描实际游戏数据目录的 `logs/latest.log`、`logs/debug.log`、本次
+  `crash-reports/*.txt` 和 `hs_err_pid*.log`，并处理退出码 0 + 磁盘崩溃报告。
+- 映射常见 Windows 原生异常码和 Unix 信号码为 `GAME_CRASHED`，新增
+  `crash.rule.nativeCrash`；崩溃标记优先于正常退出标记。
+- `GameExitNotice` 携带本次启动实际使用的 `gameDataDirectory`；崩溃卡片提升到
+  `MainView`，跨页面显示，并提供打开游戏日志、崩溃报告目录和启动器日志。
+- 重新生成 11 份语言 JSON；补充输出顺序、磁盘证据、原生信号、实际数据目录等测试。
+
+验证：`./gradlew test` 通过（144 类 / 657 方法，0 failure/error/skipped）。
+
+当时未实施：脱敏诊断 ZIP、崩溃报告结构化解析（Description/Caused by/Mod 列表）、
+修复建议和重试、启动器 Log4j 文件落盘、跨语言重建保留未决崩溃卡片。
+
 ## 2026-12-07 打包上下文类型化
 
 基线：`d3ac54d`。

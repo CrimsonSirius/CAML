@@ -1,6 +1,6 @@
 # CAML 设计文档
 
-> 最后核对：2026-12-09；基线：`798a9e9`。
+> 最后核对：2026-12-09；基线：`11fc1e3`。
 >
 > 注意：`TODO.md`、`DANGER.md`、`DIFFER.md`、`HANDOFF.md`、`AGENTS.md`、`CRASH_ANALYSIS.md`
 > 是本地工作文档，列在 `.gitignore` 中、不随仓库分发，因此**刻意不出现在本导航里**，
