@@ -20,8 +20,8 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 144 个测��类、655 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 75.0%、Front 14.5%、
-  Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-09、基线 `798a9e9` + 设置读取修复。
+- 144 个测试类、657 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 75.1%、Front 14.5%、
+  Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-09。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程。
 
 ## 3. 后端能力
