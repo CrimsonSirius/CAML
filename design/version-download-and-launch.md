@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-09；基线：`798a9e9`。
+> 最后核对：2026-12-09；基线：`11fc1e3`。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -161,6 +161,8 @@ JVM：
   `crash-reports/*.txt` 和 `hs_err_pid*.log`，补充崩溃 finding。
 - 常见 Windows 原生异常码和 Unix 信号码映射为 `GAME_CRASHED`，并补充
   `crash.rule.nativeCrash`。
+- 退出通知携带启动时实际使用的 `gameDataDirectory`；崩溃日志和报告入口不再按当前隔离设置
+  重新解析。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
 - `CrashAnalyzer` 识别 OOM、Java/JVM、Mod、加载器/Mixin、图形、权限、路径和未知原因。

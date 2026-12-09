@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-09；基线：`798a9e9`。
+> 最后核对：2026-12-09；基线：`11fc1e3`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -33,7 +33,7 @@ CAML 已覆盖一条可运行的完整链路：
 | 下载 | 候选源、重试、单流/分片、Range、续传、取消、并发、SHA-1/MD5、临时文件 |
 | 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、共享库事务、无哈希 installer 写盘前确认 |
 | 启动 | LaunchPlan、classpath、JVM/游戏参数、占位符、natives、virtual assets、argfile/manifest 回退 |
-| 进程 | 工作目录、环境变量、stdout/stderr、退出分类、崩溃规则、3 秒强杀 |
+| 进程 | 工作目录、环境变量、合并 stdout/stderr、整段输出流式分析、退出码/信号映射、崩溃规则、3 秒强杀 |
 | 账号 | 离线、Microsoft、Yggdrasil、authlib-injector、多角色、实例账号、加密存储、损坏恢复 |
 | Java | 扫描缓存、手动/禁用、托管下载、版本建议、最接近运行时；游戏自动选择排除启动器 JDK |
 | 实例 | 游戏位置、实例列表/详情、Mod/资源包/存档、实例账号、内容锁 |
@@ -41,7 +41,7 @@ CAML 已覆盖一条可运行的完整链路：
 | 设置 | properties、窗口状态、游戏位置、并发、解压限制、语言、主题、Java |
 | 主题 | `coffee`/`night`、外部 CSS、迁移、默认 `night` |
 | 语言 | 11 种、生成器、四种回退模式、后端 `LanguageService` |
-| 日志 | `latest.log`、失败归档 |
+| 日志 | 启动器 `latest.log`、失败归档；游戏 `latest.log`/`debug.log`、崩溃报告和 `hs_err_pid` 作为诊断证据 |
 | 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩；无更新包下载/自更新；AUR 发布后由用户通过 AUR helper 更新 |
 
 ## 4. 前端能力
@@ -54,9 +54,11 @@ CAML 已覆盖一条可运行的完整链路：
 - 任务：`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`。
 - 文本：`UiText` 只显示后端最终文案。
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
+- 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示；提供打开游戏日志、崩溃报告目录、
+  启动器日志，使用退出通知中的实际游戏数据目录。
 
 已知缺口：停止按钮、设置回滚、旧视图生命周期、更新按钮动作、跨页启动失败提示、
-内容下载详情页、日志/遥测上限、部分无障碍。
+崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、内容下载详情页、日志/遥测上限、部分无障碍。
 
 ## 5. 多语言
 
@@ -80,7 +82,8 @@ CAML 已覆盖一条可运行的完整链路：
 ```
 
 已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、共享库事务、loader 重试、
-账号恢复、Java 建议、退出分类、崩溃规则、前端布局/焦点/任务、语言一致性。
+账号恢复、Java 建议、退出分类、原生信号映射、磁盘证据、崩溃规则、前端布局/焦点/任务、
+语言一致性。
 
 缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、Java 下载取消/解压上限、
 更新包校验/自更新、Linux 包管理器更新、AUR 实际上传（注册关闭）、前端设置回滚、

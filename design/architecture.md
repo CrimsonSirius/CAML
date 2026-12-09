@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-09；基线：`798a9e9`。
+> 最后核对：2026-12-09；基线：`11fc1e3`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -195,6 +195,10 @@ BackendLaunch
 文本。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
 超时强制终止。`GameLaunch` 只公开实例、Java、classpath 和进程句柄。
 
+退出后 `GameDiskEvidenceAnalyzer` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、
+`crash-reports` 和 `hs_err_pid`；常见 Windows 原生异常码和 Unix 信号码映射为崩溃。
+`GameExitNotice` 携带该实际数据目录，前端不再按当前隔离设置重新解析。
+
 ### 7.4 账号
 
 - 离线账号使用 `UUID.nameUUIDFromBytes("OfflinePlayer:" + username)`。
@@ -226,7 +230,7 @@ BackendLaunch
 `CAMLApplication` 负责后端初始化、主题/语言、窗口几何、场景根切换和关闭清理。
 `MainView` 是壳层：主导航为主页/下载/任务/实例/设置；`CamlPageHost` 负责页面与侧栏过渡；
 全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示、崩溃卡片和无哈希 installer
-的停止/继续确认。
+的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
