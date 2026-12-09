@@ -6,6 +6,7 @@ import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -22,7 +23,6 @@ import org.chs.camlauncher.backend.modpack.ModpackLayout;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.*;
-import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
 import java.net.URI;
@@ -42,10 +42,6 @@ public final class GameLaunchService {
     private final NativeExtractor nativeExtractor;
     private final VirtualAssetInstaller virtualAssetInstaller;
     private final ProcessLauncher processLauncher;
-    private volatile JavaSelectionMode javaSelectionMode = JavaSelectionMode.AUTO;
-    private volatile Path selectedJavaPath;
-    private volatile boolean autoGameLanguage;
-    private volatile String launcherLocale = LanguageConstants.DEFAULT_LOCALE;
 
     public GameLaunchService(
             URI manifestUri,
@@ -77,20 +73,6 @@ public final class GameLaunchService {
         );
     }
 
-    public void setJavaSelection(JavaSelectionMode mode, Path selectedJavaPath) {
-        this.javaSelectionMode = Objects.requireNonNull(mode, "mode");
-        this.selectedJavaPath = selectedJavaPath == null
-                ? null
-                : selectedJavaPath.toAbsolutePath().normalize();
-    }
-
-    public void configureGameLanguage(boolean autoGameLanguage, String launcherLocale) {
-        this.autoGameLanguage = autoGameLanguage;
-        this.launcherLocale = launcherLocale == null || launcherLocale.isBlank()
-                ? LanguageConstants.DEFAULT_LOCALE
-                : launcherLocale;
-    }
-
     /**
      * 使用指定游戏目录启动游戏。
      *
@@ -104,7 +86,21 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
+        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+                VersionIsolationMode.FULL, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
         return launch(
+                context,
                 versionId,
                 gameDirectory,
                 username,
@@ -127,9 +123,22 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(versionId, gameDirectory, new OfflineAccount(username).login(),
-                Optional.empty(), options, isolationMode, false,
-                downloadListener, processListener);
+        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+                isolationMode, false, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launch(context, versionId, gameDirectory, username, options, isolationMode,
+                false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
@@ -142,7 +151,22 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(versionId, gameDirectory, new OfflineAccount(username).login(),
+        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+                isolationMode, allowIncompatibleJava, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launch(context, versionId, gameDirectory, new OfflineAccount(username).login(),
                 Optional.empty(), options, isolationMode, allowIncompatibleJava,
                 downloadListener, processListener);
     }
@@ -163,8 +187,23 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(versionId, gameDirectory, auth, injector, options, isolationMode, false,
-                downloadListener, processListener);
+        return launch(LaunchContext.defaults(), versionId, gameDirectory, auth, injector,
+                options, isolationMode, false, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            AuthSession auth,
+            Optional<AuthlibInjector> injector,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launch(context, versionId, gameDirectory, auth, injector, options, isolationMode,
+                false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
@@ -178,9 +217,54 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
+        return launch(LaunchContext.defaults(), versionId, gameDirectory, auth, injector,
+                options, isolationMode, allowIncompatibleJava, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            AuthSession auth,
+            Optional<AuthlibInjector> injector,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(context, "context");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(auth, "auth");
         Objects.requireNonNull(isolationMode, "isolationMode");
+        return InstallationCoordinator.withInstance(gameDirectory, versionId, () ->
+                launchLocked(
+                        context,
+                        versionId,
+                        gameDirectory,
+                        auth,
+                        injector,
+                        options,
+                        isolationMode,
+                        allowIncompatibleJava,
+                        downloadListener,
+                        processListener
+                ));
+    }
+
+    private GameLaunch launchLocked(
+            LaunchContext context,
+            String versionId,
+            Path gameDirectory,
+            AuthSession auth,
+            Optional<AuthlibInjector> injector,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        InstallationCoordinator.recoverLibraries(gameDirectory);
         InstalledVersion installed = versionInstaller.install(
                 versionId,
                 gameDirectory,
@@ -189,7 +273,7 @@ public final class GameLaunchService {
                 downloadListener
         );
 
-        JavaRuntime java = selectJava(installed);
+        JavaRuntime java = selectJava(installed, context);
 
         VersionIsolationMode effectiveIsolation = ModpackLayout.isModpack(installed.versionDirectory())
                 ? VersionIsolationMode.FULL
@@ -199,8 +283,8 @@ public final class GameLaunchService {
                 installed.versionDirectory(),
                 effectiveIsolation
         );
-        if (autoGameLanguage) {
-            GameLanguageInitializer.apply(gameDataDirectory, launcherLocale);
+        if (context.autoGameLanguage()) {
+            GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale());
         }
         NeoForge262VulkanFix.apply(installed.manifest(), gameDataDirectory);
 
@@ -219,24 +303,27 @@ public final class GameLaunchService {
         Instant startedAt = Instant.now();
         GameProcess process = processLauncher.launch(
                 plan, classpath,
-                withGameDataDirectory(processListener, plan.gameDirectory(), startedAt));
+                withSessionAndGameDataDirectory(
+                        context.sessionId(), processListener, plan.gameDirectory(), startedAt));
 
-        return new GameLaunch(installed, plan, java, classpath, process);
+        return new GameLaunch(context.sessionId(), installed, plan, java, classpath, process);
     }
 
-    private static ProcessListener withGameDataDirectory(ProcessListener listener,
-                                                         Path gameDataDirectory,
-                                                         Instant startedAt) {
+    private static ProcessListener withSessionAndGameDataDirectory(String sessionId,
+                                                                   ProcessListener listener,
+                                                                   Path gameDataDirectory,
+                                                                   Instant startedAt) {
         ProcessListener actual = listener == null ? ProcessListener.NONE : listener;
         return new ProcessListener() {
             @Override
             public void onLog(String line, boolean error) {
-                actual.onLog(line, error);
+                actual.onLog(sessionId, line, error);
             }
 
             @Override
             public void onExit(GameExit exit) {
                 actual.onExit(
+                        sessionId,
                         GameDiskEvidenceAnalyzer.apply(exit, gameDataDirectory, startedAt),
                         gameDataDirectory);
             }
@@ -244,21 +331,32 @@ public final class GameLaunchService {
     }
 
     public JavaCompatibilityCheck inspectJava(InstalledVersion installed) throws LaunchException {
+        return inspectJava(installed, LaunchContext.defaults());
+    }
+
+    public JavaCompatibilityCheck inspectJava(InstalledVersion installed, LaunchContext context)
+            throws LaunchException {
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
-        return inspectJava(JavaRequirement.from(installed.manifest()), assessment);
+        return inspectJava(JavaRequirement.from(installed.manifest()), assessment, context);
     }
 
     public JavaCompatibilityCheck inspectJavaForLoaderInstall(String gameVersion, boolean forgeLike)
             throws LaunchException {
+        return inspectJavaForLoaderInstall(gameVersion, forgeLike, LaunchContext.defaults());
+    }
+
+    public JavaCompatibilityCheck inspectJavaForLoaderInstall(
+            String gameVersion, boolean forgeLike, LaunchContext context) throws LaunchException {
         JavaVersionAdvisor.Assessment assessment =
                 JavaVersionAdvisor.assess(gameVersion, forgeLike);
-        return inspectJava(JavaVersionAdvisor.requirementFor(assessment), assessment);
+        return inspectJava(JavaVersionAdvisor.requirementFor(assessment), assessment, context);
     }
 
     private JavaCompatibilityCheck inspectJava(JavaRequirement requirement,
-                                               JavaVersionAdvisor.Assessment assessment)
+                                               JavaVersionAdvisor.Assessment assessment,
+                                               LaunchContext context)
             throws LaunchException {
-        JavaRuntime runtime = resolveJava(requirement, assessment);
+        JavaRuntime runtime = resolveJava(requirement, assessment, context);
         List<JavaVersionAdvice> advice = JavaVersionAdvisor.evaluate(
                 assessment, runtime);
         return new JavaCompatibilityCheck(
@@ -270,17 +368,18 @@ public final class GameLaunchService {
         );
     }
 
-    private JavaRuntime selectJava(InstalledVersion installed)
+    private JavaRuntime selectJava(InstalledVersion installed, LaunchContext context)
             throws LaunchException {
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(installed.manifest());
-        return resolveJava(JavaRequirement.from(installed.manifest()), assessment);
+        return resolveJava(JavaRequirement.from(installed.manifest()), assessment, context);
     }
 
     private JavaRuntime resolveJava(JavaRequirement requirement,
-                                    JavaVersionAdvisor.Assessment assessment)
+                                    JavaVersionAdvisor.Assessment assessment,
+                                    LaunchContext context)
             throws LaunchException {
-        if (javaSelectionMode == JavaSelectionMode.MANUAL) {
-            Path path = selectedJavaPath;
+        if (context.javaSelectionMode() == JavaSelectionMode.MANUAL) {
+            Path path = context.selectedJavaPath();
             if (path == null) {
                 throw new LaunchException(
                         LaunchFailure.EXECUTABLE_NOT_FOUND,

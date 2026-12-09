@@ -206,25 +206,27 @@ public final class VersionInstaller {
         token.throwIfCancelled();
         Objects.requireNonNull(versionId, "versionId");
         instanceId = validateInstanceId(instanceId);
-        DownloadListener.notifyStage(listener, DownloadStage.of("version.fetch"));
-        Path localVersionFile = versionFile(instanceId, gameDirectory);
+        String normalizedInstanceId = instanceId;
+        Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
+        boolean ownsTransaction = SharedLibraryTransaction.current(librariesRoot) == null;
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, normalizedInstanceId, libraryTransaction -> {
+            DownloadListener.notifyStage(listener, DownloadStage.of("version.fetch"));
+            Path localVersionFile = versionFile(normalizedInstanceId, gameDirectory);
 
-        // 1. 本地已安装：直接读取本地版本 JSON。
-        if (Files.isRegularFile(localVersionFile)) {
-            DownloadListener.notifyStage(listener, DownloadStage.of("version.checkLocal"));
-            String localJson = Files.readString(localVersionFile, StandardCharsets.UTF_8);
-            return complete(instanceId, gameDirectory, localJson, listener, token, false,
-                    null, null);
-        }
-
-        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(gameDirectory, instanceId)) {
+            // 1. 本地已安装：仍然必须持实例锁并参与共享库事务，避免绕过写协调。
             if (Files.isRegularFile(localVersionFile)) {
                 DownloadListener.notifyStage(listener, DownloadStage.of("version.checkLocal"));
                 String localJson = Files.readString(localVersionFile, StandardCharsets.UTF_8);
-                return complete(instanceId, gameDirectory, localJson, listener, token, false,
-                        null, null);
+                InstalledVersion installed = complete(
+                        normalizedInstanceId, gameDirectory, localJson, listener, token, false,
+                        libraryTransaction, null);
+                if (ownsTransaction) {
+                    libraryTransaction.commit();
+                }
+                return installed;
             }
-            InstanceNameRules.ensureNewInstance(gameDirectory, instanceId);
+            InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
 
             // 2. 本地没有该版本，才需要访问官方版本清单。
             VersionManifest manifest = manifestService.fetchManifestOrCache(
@@ -237,9 +239,9 @@ public final class VersionInstaller {
                                     + " (本地未安装，官方版本清单中也不存在该版本 ID)"));
 
             String versionJson = manifestService.fetchVersionJson(remoteVersion);
-            return completeNewInstance(instanceId, gameDirectory, versionJson, listener, token,
-                    null);
-        }
+            return completeNewInstance(normalizedInstanceId, gameDirectory, versionJson,
+                    listener, token, libraryTransaction, ownsTransaction);
+        });
     }
 
     /**
@@ -280,11 +282,19 @@ public final class VersionInstaller {
         token.throwIfCancelled();
         instanceId = validateInstanceId(instanceId);
         Objects.requireNonNull(versionJson, "versionJson");
-        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(gameDirectory, instanceId)) {
-            InstanceNameRules.ensureNewInstance(gameDirectory, instanceId);
-            return completeNewInstance(
-                    instanceId, gameDirectory, versionJson, listener, token, libraryTransaction);
+        String normalizedInstanceId = instanceId;
+        Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
+        if (libraryTransaction != null
+                && SharedLibraryTransaction.current(librariesRoot) != libraryTransaction) {
+            throw new IllegalStateException("installProfile 必须持有传入的共享库事务");
         }
+        boolean ownsTransaction = SharedLibraryTransaction.current(librariesRoot) == null;
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, normalizedInstanceId, transaction -> {
+            InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
+            return completeNewInstance(normalizedInstanceId, gameDirectory, versionJson,
+                    listener, token, transaction, ownsTransaction);
+        });
     }
 
     /**
@@ -306,11 +316,18 @@ public final class VersionInstaller {
         token.throwIfCancelled();
         instanceId = validateInstanceId(instanceId);
         Objects.requireNonNull(versionJson, "versionJson");
+        Objects.requireNonNull(libraryTransaction, "libraryTransaction");
         Path stagedDirectory = validateStagedVersionDirectory(gameDirectory, versionDirectory);
-        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(gameDirectory, instanceId)) {
-            return complete(instanceId, gameDirectory, versionJson, listener, token, true,
-                    libraryTransaction, stagedDirectory);
+        String normalizedInstanceId = instanceId;
+        if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, normalizedInstanceId)) {
+            throw new IllegalStateException("installProfileInto 必须持有实例安装锁");
         }
+        Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
+        if (SharedLibraryTransaction.current(librariesRoot) != libraryTransaction) {
+            throw new IllegalStateException("installProfileInto 必须持有共享库事务");
+        }
+        return complete(normalizedInstanceId, gameDirectory, versionJson, listener, token,
+                true, libraryTransaction, stagedDirectory);
     }
 
     private InstalledVersion completeNewInstance(
@@ -319,7 +336,8 @@ public final class VersionInstaller {
             String versionJson,
             DownloadListener listener,
             DownloadCancellationToken token,
-            SharedLibraryTransaction libraryTransaction
+            SharedLibraryTransaction libraryTransaction,
+            boolean commitLibraryTransaction
     ) throws IOException, InterruptedException {
         try (VersionDirectoryStage stage = VersionDirectoryStage.create(gameDirectory, instanceId)) {
             InstalledVersion installed = complete(
@@ -332,6 +350,9 @@ public final class VersionInstaller {
                     libraryTransaction,
                     stage.directory()
             );
+            if (commitLibraryTransaction) {
+                libraryTransaction.commit();
+            }
             return stage.commit(installed);
         }
     }

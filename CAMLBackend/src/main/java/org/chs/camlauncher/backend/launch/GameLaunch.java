@@ -13,6 +13,7 @@ import java.util.Objects;
  * 前端只能读取实例、Java、classpath 和进程句柄。
  */
 public final class GameLaunch {
+    private final String sessionId;
     private final InstalledVersion installed;
     private final LaunchPlan plan;
     private final JavaRuntime java;
@@ -20,17 +21,23 @@ public final class GameLaunch {
     private final GameProcess process;
 
     public GameLaunch(
+            String sessionId,
             InstalledVersion installed,
             LaunchPlan plan,
             JavaRuntime java,
             List<Path> classpath,
             GameProcess process
     ) {
+        this.sessionId = Objects.requireNonNull(sessionId, "sessionId");
         this.installed = Objects.requireNonNull(installed, "installed");
         this.plan = Objects.requireNonNull(plan, "plan");
         this.java = Objects.requireNonNull(java, "java");
         this.classpath = List.copyOf(classpath);
         this.process = Objects.requireNonNull(process, "process");
+    }
+
+    public String sessionId() {
+        return sessionId;
     }
 
     public InstalledVersion installed() {
@@ -55,7 +62,8 @@ public final class GameLaunch {
 
     @Override
     public String toString() {
-        return "GameLaunch[instance=" + installed.id()
+        return "GameLaunch[session=" + sessionId
+                + ", instance=" + installed.id()
                 + ", java=" + java.majorVersion()
                 + ", classpathEntries=" + classpath.size() + "]";
     }

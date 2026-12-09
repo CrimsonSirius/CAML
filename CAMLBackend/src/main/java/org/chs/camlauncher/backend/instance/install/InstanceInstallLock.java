@@ -9,6 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
@@ -40,6 +41,12 @@ public final class InstanceInstallLock implements AutoCloseable {
 
     public static InstanceInstallLock acquire(Path gameDirectory, String instanceId)
             throws IOException, InterruptedException {
+        return acquire(gameDirectory, instanceId, InstallationLockSupport.DEFAULT_TIMEOUT);
+    }
+
+    public static InstanceInstallLock acquire(Path gameDirectory, String instanceId,
+                                              Duration timeout)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         String instance = Objects.requireNonNull(instanceId, "instanceId").trim();
         Path lockDirectory = gameDirectory.toAbsolutePath().normalize()
@@ -47,10 +54,11 @@ public final class InstanceInstallLock implements AutoCloseable {
         Files.createDirectories(lockDirectory);
 
         Path identity = gameDirectory.toAbsolutePath().normalize().resolve(instance);
-        String key = sha256(identity.toString());
+        String key = key(identity);
         ReentrantLock processLock = PROCESS_LOCKS.computeIfAbsent(
                 key, ignored -> new ReentrantLock());
-        processLock.lockInterruptibly();
+        InstallationLockSupport.acquireProcessLock(
+                processLock, timeout, "实例安装锁", identity.toString());
 
         Map<String, Integer> holds = HOLD_COUNTS.get();
         int holdCount = holds.getOrDefault(key, 0);
@@ -66,10 +74,11 @@ public final class InstanceInstallLock implements AutoCloseable {
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE
             );
-            FileLock fileLock = channel.lock();
+            FileLock fileLock = InstallationLockSupport.acquireFileLock(
+                    channel, timeout, "实例安装锁文件", identity.toString());
             holds.put(key, 1);
             return new InstanceInstallLock(key, processLock, channel, fileLock);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | InterruptedException e) {
             if (channel != null) {
                 try {
                     channel.close();
@@ -80,6 +89,17 @@ public final class InstanceInstallLock implements AutoCloseable {
             processLock.unlock();
             throw e;
         }
+    }
+
+    public static boolean isHeldByCurrentThread(Path gameDirectory, String instanceId) {
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        String instance = Objects.requireNonNull(instanceId, "instanceId").trim();
+        Path identity = gameDirectory.toAbsolutePath().normalize().resolve(instance);
+        return HOLD_COUNTS.get().containsKey(key(identity));
+    }
+
+    private static String key(Path identity) {
+        return sha256(identity.toString());
     }
 
     private static String sha256(String value) {

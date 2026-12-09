@@ -13,8 +13,14 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -75,6 +81,64 @@ class LocalVersionInstallerTest {
         assertTrue(Files.isRegularFile(installed.versionJson()));
         // The local JSON file must not be rewritten or replaced.
         assertEquals(customJson, Files.readString(customFile, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void localFastPathWaitsForInstanceLock() throws Exception {
+        writeVersionJson("local-lock", """
+                {
+                  "id": "local-lock",
+                  "mainClass": "local.Main"
+                }
+                """);
+        VersionInstaller installer = new VersionInstaller();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
+                gameDirectory, "local-lock")) {
+            Future<InstalledVersion> install = executor.submit(() -> installer.install(
+                    "local-lock",
+                    gameDirectory,
+                    URI.create("http://127.0.0.1:1/version_manifest_v2.json"),
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    DownloadListener.NONE
+            ));
+
+            assertThrows(TimeoutException.class, () -> install.get(200, TimeUnit.MILLISECONDS));
+            ignored.close();
+            assertEquals("local-lock", install.get(5, TimeUnit.SECONDS).id());
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void localFastPathRecoversStaleSharedLibraryTransaction() throws Exception {
+        writeVersionJson("local-recovery", """
+                {
+                  "id": "local-recovery",
+                  "mainClass": "local.Main"
+                }
+                """);
+        Path libraries = gameDirectory.resolve("libraries");
+        Path target = libraries.resolve("org/example/old/1.0/old-1.0.jar");
+        Files.createDirectories(target.getParent());
+        Files.writeString(target, "old", StandardCharsets.UTF_8);
+
+        SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries);
+        transaction.track(target);
+        Files.writeString(target, "new", StandardCharsets.UTF_8);
+        transaction.abandonWithoutCleanupForTest();
+        assertEquals("new", Files.readString(target));
+
+        new VersionInstaller().install(
+                "local-recovery",
+                gameDirectory,
+                URI.create("http://127.0.0.1:1/version_manifest_v2.json"),
+                gameDirectory.resolve("cache/version_manifest_v2.json"),
+                DownloadListener.NONE
+        );
+
+        assertEquals("old", Files.readString(target));
     }
 
     private Path writeVersionJson(String versionId, String content) throws Exception {

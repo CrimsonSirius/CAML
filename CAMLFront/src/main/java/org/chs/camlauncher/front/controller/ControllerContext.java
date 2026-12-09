@@ -62,7 +62,7 @@ final class ControllerContext {
         thread.setDaemon(true);
         return thread;
     });
-    private final ExecutorService launchExecutor = Executors.newSingleThreadExecutor(runnable -> {
+    private final ExecutorService launchExecutor = Executors.newCachedThreadPool(runnable -> {
         Thread thread = new Thread(runnable, "caml-launch-worker");
         thread.setDaemon(true);
         return thread;
@@ -247,6 +247,12 @@ final class ControllerContext {
                                      Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, launchExecutor, supplier, onSuccess, onError,
                 true, FailureMode.REPORT);
+    }
+
+    <T> AsyncTaskHandle<T> runLaunchCheck(String operation, IoSupplier<T> supplier,
+                                          Consumer<T> onSuccess, Consumer<String> onError) {
+        return submit(operation, launchExecutor, supplier, onSuccess, onError,
+                false, FailureMode.REPORT);
     }
 
     private <T> AsyncTaskHandle<T> submit(String operation, ExecutorService executor,

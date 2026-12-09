@@ -7,6 +7,7 @@ import java.io.IOException;
 import java.nio.channels.FileChannel;
 import java.nio.channels.FileLock;
 import java.nio.file.*;
+import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
@@ -26,6 +27,8 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     private static final String JOURNAL_FILE = "journal.txt";
     private static final String COMMITTED_FILE = "committed";
     private static final Map<Path, ReentrantLock> PROCESS_LOCKS = new ConcurrentHashMap<>();
+    private static final ThreadLocal<Map<Path, SharedLibraryTransaction>> ACTIVE =
+            new ThreadLocal<>();
 
     private final Path librariesRoot;
     private final Path backupRoot;
@@ -51,13 +54,22 @@ public final class SharedLibraryTransaction implements AutoCloseable {
 
     public static SharedLibraryTransaction begin(Path librariesRoot)
             throws IOException, InterruptedException {
+        return begin(librariesRoot, InstallationLockSupport.DEFAULT_TIMEOUT);
+    }
+
+    public static SharedLibraryTransaction begin(Path librariesRoot, Duration timeout)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(librariesRoot, "librariesRoot");
         Path normalizedRoot = librariesRoot.toAbsolutePath().normalize();
         Files.createDirectories(normalizedRoot);
+        if (current(normalizedRoot) != null) {
+            throw new IllegalStateException("同一线程已有共享库事务: " + normalizedRoot);
+        }
 
         ReentrantLock processLock = PROCESS_LOCKS.computeIfAbsent(
                 normalizedRoot, ignored -> new ReentrantLock());
-        processLock.lockInterruptibly();
+        InstallationLockSupport.acquireProcessLock(
+                processLock, timeout, "共享库事务锁", normalizedRoot.toString());
         FileChannel channel = null;
         try {
             channel = FileChannel.open(
@@ -65,10 +77,19 @@ public final class SharedLibraryTransaction implements AutoCloseable {
                     StandardOpenOption.CREATE,
                     StandardOpenOption.WRITE
             );
-            FileLock lock = channel.lock();
+            FileLock lock = InstallationLockSupport.acquireFileLock(
+                    channel, timeout, "共享库事务文件锁", normalizedRoot.toString());
             recoverStaleTransactions(normalizedRoot);
-            return new SharedLibraryTransaction(normalizedRoot, processLock, channel, lock);
-        } catch (IOException | RuntimeException e) {
+            SharedLibraryTransaction transaction = new SharedLibraryTransaction(
+                    normalizedRoot, processLock, channel, lock);
+            Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
+            if (active == null) {
+                active = new HashMap<>();
+                ACTIVE.set(active);
+            }
+            active.put(normalizedRoot, transaction);
+            return transaction;
+        } catch (IOException | RuntimeException | InterruptedException e) {
             if (channel != null) {
                 try {
                     channel.close();
@@ -79,6 +100,22 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             processLock.unlock();
             throw e;
         }
+    }
+
+    /**
+     * 返回当前线程已持有的同一 libraries 事务，没有则为 {@code null}。
+     */
+    public static SharedLibraryTransaction current(Path librariesRoot) {
+        Objects.requireNonNull(librariesRoot, "librariesRoot");
+        Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
+        if (active == null) {
+            return null;
+        }
+        SharedLibraryTransaction transaction = active.get(librariesRoot.toAbsolutePath().normalize());
+        if (active.isEmpty()) {
+            ACTIVE.remove();
+        }
+        return transaction;
     }
 
     private static void recoverStaleTransactions(Path librariesRoot) throws IOException {
@@ -291,8 +328,22 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             failure = recordReleaseFailure(failure, e);
         }
         processLock.unlock();
+        removeActive();
         if (failure != null) {
             throw failure;
+        }
+    }
+
+    private void removeActive() {
+        Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
+        if (active == null) {
+            return;
+        }
+        if (active.get(librariesRoot) == this) {
+            active.remove(librariesRoot);
+            if (active.isEmpty()) {
+                ACTIVE.remove();
+            }
         }
     }
 
@@ -363,6 +414,7 @@ public final class SharedLibraryTransaction implements AutoCloseable {
         } finally {
             lockChannel.close();
             processLock.unlock();
+            removeActive();
         }
     }
 

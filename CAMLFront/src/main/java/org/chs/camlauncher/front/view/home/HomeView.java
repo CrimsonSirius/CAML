@@ -171,6 +171,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     @Override
     public void dispose() {
         disposed = true;
+        formPane.dispose();
         if (activeSubPage != null) {
             activeSubPage.onHide();
             activeSubPage.dispose();
