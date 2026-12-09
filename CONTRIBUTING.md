@@ -68,7 +68,8 @@ PR 描述建议包含：
   领域能力应通过 facade/DTO 暴露。
 - `CAMLUI` 不依赖后端，结构 CSS 只使用 `-caml-*` 颜色令牌。
 - `CAMLLanguage` 的语言 JSON 由生成器生成，不直接手改 JSON。
-- `CAMLVersion` 不引入第三方依赖。
+- `CAMLVersion` 的 Java 代码只允许依赖 JDK、Gson 与 Log4j API，不引入其他第三方包
+  （`ArchitectureBoundaryTest#versionModuleOnlyUsesJdkAndGson` 固化该边界）。
 - 不引入第三方 Minecraft 启动库，不提交 Minecraft 客户端、assets、libraries 或游戏资源。
 
 ## 文档规则

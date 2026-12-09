@@ -956,12 +956,21 @@ public final class SettingsService {
     private Properties load() throws IOException {
         synchronized (writeLock) {
             Properties properties = new Properties();
-            if (Files.isRegularFile(settingsFile)) {
-                try (InputStream input = Files.newInputStream(settingsFile)) {
-                    properties.load(input);
-                } catch (IOException | RuntimeException e) {
-                    quarantineCorruptFile(e);
+            try (InputStream input = Files.newInputStream(settingsFile)) {
+                properties.load(input);
+            } catch (NoSuchFileException missing) {
+                // 文件确实不存在（或上级路径不可用）：视为首次启动，使用默认值。
+                return properties;
+            } catch (IllegalArgumentException corrupt) {
+                // 只有内容无法解析才隔离；读取失败必须上抛，避免瞬时故障清空设置。
+                try {
+                    quarantineCorruptFile(corrupt);
+                } catch (IOException quarantineFailure) {
+                    quarantineFailure.addSuppressed(corrupt);
+                    throw quarantineFailure;
                 }
+                // 已隔离：返回空属性，绝不复用 load() 中途写入的部分键值。
+                return new Properties();
             }
             return properties;
         }
