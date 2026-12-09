@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-07；基线：`88ed554`。
+> 最后核对：2026-12-09；基线：`798a9e9`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -209,7 +209,9 @@ BackendLaunch
 
 ### 7.6 设置、主题、语言、日志
 
-- 设置写入由写锁串行化，使用临时文件 + 移动；损坏 properties 隔离后恢复。
+- 设置写入由写锁串行化，使用临时文件 + 移动。只有 `settings.properties` 内容无法解析
+  （`IllegalArgumentException`）时才隔离为 `.corrupt-*` 并回退默认值；读取失败（占用、权限、
+  路径不可用）直接上抛 `IOException`，绝不隔离或覆盖原文件，也不复用解析到一半的键值。
 - 设置读取-修改-写入不是整体事务，`gameLocations`/`clientToken` 并发路径仍需补强。
 - 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。
 - 11 种内置语言由生成器产出；新增语言需要登记生成器列表、`BUNDLED_LOCALES`、
@@ -246,7 +248,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 142 个测试类、637 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖约 Backend 75.1%、Front 14.6%、Language 99.4%、CAMLVersion 82.2%。
+- 144 个测试类、655 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖（2026-12-09，`798a9e9`+工作区，四舍五入到 0.1%）：Backend 75.0%、Front 14.5%、Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
