@@ -230,16 +230,22 @@ public final class CAMLBackend implements AutoCloseable {
             settings.ensureThemes();
             latestLogService.start();
             settings.initializeLanguage();
+            settings.initializeAutoGameLanguage();
+            settings.initializeUpdateCheckMode();
+            downloads.initialize();
+            java.initialize();
+            accounts.initialize();
         } catch (IOException e) {
             closeInstanceLock();
-            LOGGER.error("后端初始化失败，无法准备目录、主题、日志或语言系统", e);
+            LOGGER.error("后端初始化失败，无法准备目录、主题、日志、语言或设置", e);
             throw new UncheckedIOException("Failed to prepare CAML directories", e);
+        } catch (RuntimeException e) {
+            // 任何 RuntimeException 也必须归还单实例锁：否则 started 仍是 false，
+            // 而锁还握着，同一实例或下一个实例重试时会误报“CAML 已在运行”。
+            closeInstanceLock();
+            LOGGER.error("后端初始化失败，无法准备目录、主题、日志、语言或设置", e);
+            throw e;
         }
-        settings.initializeAutoGameLanguage();
-        settings.initializeUpdateCheckMode();
-        downloads.initialize();
-        java.initialize();
-        accounts.initialize();
 
         started = true;
         LOGGER.info("CAML backend {} started", VersionInfo.version());
