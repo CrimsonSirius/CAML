@@ -40,7 +40,7 @@ class BackendSingleInstanceTest {
 
         try (CAMLBackend backend = new CAMLBackend(config)) {
             assertThrows(UncheckedIOException.class, backend::start);
-            assertFalse(backend.status().started());
+            assertFalse(backend.status().ready());
 
             // 锁必须已归还：否则这里会得到"CAML 已在运行"的失败。
             assertDoesNotThrow(() -> SingleInstanceLock.tryAcquire(data).orElseThrow().close());
@@ -62,7 +62,7 @@ class BackendSingleInstanceTest {
             Files.delete(lang);
             backend.start();
 
-            assertTrue(backend.status().started());
+            assertTrue(backend.status().ready());
         }
     }
 }

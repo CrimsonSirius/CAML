@@ -979,11 +979,9 @@ public final class SettingsService {
     private void quarantineCorruptFile(Throwable cause) throws IOException {
         Path backup = settingsFile.resolveSibling(
                 "settings.properties.corrupt-" + System.currentTimeMillis());
-        try {
-            Files.move(settingsFile, backup);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(settingsFile, backup);
-        }
+        // 同目录重命名，不需要 ATOMIC_MOVE 语义；失败就让 IOException 上抛，
+        // 由调用方保留原文件（见 load()）。
+        Files.move(settingsFile, backup);
         LOGGER.warn("设置文件损坏，已备份到 {} 并使用默认值", backup, cause);
     }
 
