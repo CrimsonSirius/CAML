@@ -115,9 +115,9 @@ public final class ThemeService {
             if (input == null) {
                 throw new IOException("缺少内置主题: " + resource);
             }
+            // copyAtomically 内部用 REPLACE_EXISTING 移动，不会抛 FileAlreadyExistsException，
+            // 因此这里不吞任何异常：复制失败必须让调用方看到。
             copyAtomically(input, target);
-        } catch (FileAlreadyExistsException ignored) {
-            // 另一个启动实例已经完成了首次复制。
         }
     }
 
