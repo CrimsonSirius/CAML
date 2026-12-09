@@ -79,6 +79,7 @@ public final class MainView extends StackPane {
     private CamlButton backButton;
     private BackNavigable activeBackPage;
     private PageLifecycle activePage;
+    private HomeController.GameExitNotice gameExitNotice;
     private LanguageSelectionMode languageMode;
     private String language;
     private LanguageFallbackMode languageFallbackMode;
@@ -370,12 +371,13 @@ public final class MainView extends StackPane {
                 : selected == instancesNavItem ? Page.INSTANCES
                 : selected == settingsNavItem ? Page.SETTINGS : Page.HOME;
         return new State(page, settingsView.currentSection(), downloadsView.currentCategory(),
-                tasksView.currentTask());
+                tasksView.currentTask(), gameExitNotice);
     }
 
     public void restoreState(State state) {
         State target = state == null
-                ? new State(Page.HOME, SettingsView.Section.GAME, VersionCategory.RELEASE, null)
+                ? new State(Page.HOME, SettingsView.Section.GAME, VersionCategory.RELEASE,
+                        null, null)
                 : state;
         navigation.select(switch (target.page) {
             case HOME -> homeNavItem;
@@ -390,6 +392,9 @@ public final class MainView extends StackPane {
             tasksView.showTask(target.task);
         } else {
             tasksView.showList();
+        }
+        if (target.gameExitNotice != null) {
+            showGameExitOverlay(target.gameExitNotice);
         }
     }
 
@@ -441,10 +446,11 @@ public final class MainView extends StackPane {
         overlayLayer.setManaged(true);
     }
 
-    private void showGameExitOverlay(HomeController.GameExitNotice notice) {
+    void showGameExitOverlay(HomeController.GameExitNotice notice) {
         if (disposed) {
             return;
         }
+        gameExitNotice = notice;
         HomeController homeController = controller.homeController();
 
         Label title = new Label(UiText.tr("crash.exit.title"));
@@ -511,7 +517,10 @@ public final class MainView extends StackPane {
         });
 
         CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
-        close.setOnAction(event -> hideOverlay());
+        close.setOnAction(event -> {
+            gameExitNotice = null;
+            hideOverlay();
+        });
 
         FlowPane actions = new FlowPane();
         actions.setHgap(8);
@@ -651,13 +660,16 @@ public final class MainView extends StackPane {
         private final SettingsView.Section settingsSection;
         private final VersionCategory downloadCategory;
         private final DownloadTask task;
+        private final HomeController.GameExitNotice gameExitNotice;
 
         private State(Page page, SettingsView.Section settingsSection,
-                      VersionCategory downloadCategory, DownloadTask task) {
+                      VersionCategory downloadCategory, DownloadTask task,
+                      HomeController.GameExitNotice gameExitNotice) {
             this.page = page;
             this.settingsSection = settingsSection;
             this.downloadCategory = downloadCategory;
             this.task = task;
+            this.gameExitNotice = gameExitNotice;
         }
     }
 
