@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：`88ed554`（2026-12-07）。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：`798a9e9`（2026-12-09）。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
