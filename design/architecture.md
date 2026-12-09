@@ -97,7 +97,10 @@ Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护�
 8. `BackendJava.initialize()` 应用 Java 选择并恢复禁用路径。
 9. `BackendAccounts.initialize()` 恢复账号状态。
 
-`close()` 关闭日志、释放单实例锁。后端启动失败时保留可诊断日志；组合根构造器仍会读取
+`close()` 关闭日志、释放单实例锁。`start()` 的任何失败（`IOException` 或
+`RuntimeException`）都会先归还单实例锁再抛出，且 `started` 保持 `false`，
+因此修好环境后同一实例可以重新 `start()`，不会误报"CAML 已在运行"。
+后端启动失败时保留可诊断日志；组合根构造器仍会读取
 系统/设备信息，这是当前实现事实，后续应改为惰性 provider。
 
 ## 5. 七个领域 facade
@@ -248,7 +251,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 144 个测试类、655 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖（2026-12-09，`798a9e9`+工作区，四舍五入到 0.1%）：Backend 75.0%、Front 14.5%、Language 99.4%、CAMLVersion 82.2%。
+- 144 个测试类、657 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖（2026-12-09，四舍五入到 0.1%）：Backend 75.1%、Front 14.5%、Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
