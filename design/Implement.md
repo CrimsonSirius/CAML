@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-09；基线：`11fc1e3`。
+> 最后核对：2026-12-09；基线：`7c7ca06`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -20,7 +20,7 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 144 个测试类、657 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 75.1%、Front 14.5%、
+- 144 个测试类、658 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 75.1%、Front 34.0%、
   Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-09。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程。
 
@@ -54,8 +54,8 @@ CAML 已覆盖一条可运行的完整链路：
 - 任务：`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`。
 - 文本：`UiText` 只显示后端最终文案。
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
-- 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示；提供打开游戏日志、崩溃报告目录、
-  启动器日志，使用退出通知中的实际游戏数据目录。
+- 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示并在语言重建后恢复；提供打开游戏日志、
+  崩溃报告目录、启动器日志，使用退出通知中的实际游戏数据目录。
 
 已知缺口：停止按钮、设置回滚、旧视图生命周期、更新按钮动作、跨页启动失败提示、
 崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、内容下载详情页、日志/遥测上限、部分无障碍。

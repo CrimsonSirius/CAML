@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-09；基线：`11fc1e3`。
+> 最后核对：2026-12-09；基线：`7c7ca06`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -230,7 +230,8 @@ BackendLaunch
 `CAMLApplication` 负责后端初始化、主题/语言、窗口几何、场景根切换和关闭清理。
 `MainView` 是壳层：主导航为主页/下载/任务/实例/设置；`CamlPageHost` 负责页面与侧栏过渡；
 全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示、崩溃卡片和无哈希 installer
-的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示。
+的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示；
+未关闭的崩溃通知进入 `MainView` 状态快照，语言重建后重新挂载，关闭后则从快照中清除。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
@@ -255,7 +256,8 @@ BackendLaunch
 
 ## 11. 测试
 
-- 144 个测试类、657 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖（2026-12-09，四舍五入到 0.1%）：Backend 75.1%、Front 14.5%、Language 99.4%、CAMLVersion 82.2%。
+- 144 个测试类、658 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖（2026-12-09，四舍五入到 0.1%）：Backend 75.1%、Front 34.0%、
+  Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
