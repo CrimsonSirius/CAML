@@ -13,9 +13,12 @@ import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
+import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
@@ -139,15 +142,20 @@ public final class ExternalLoaderInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
-        Objects.requireNonNull(gameDirectory, "gameDirectory");
-        try (SharedLibraryTransaction libraryTransaction = SharedLibraryTransaction.begin(
-                gameDirectory.resolve("libraries"))) {
-            InstalledVersion installed = install(
-                    loaderName, gameVersion, instanceId, installerUri, gameDirectory,
-                    listener, token, libraryTransaction);
-            libraryTransaction.commit();
-            return installed;
-        }
+        PreparedInstall prepared = prepareInstall(
+                loaderName, gameVersion, instanceId, installerUri, gameDirectory, token);
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, List.of(prepared.instanceId(), prepared.gameVersion()),
+                libraryTransaction -> {
+                    try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                            gameDirectory, prepared.instanceId())) {
+                        InstalledVersion installed = installIntoLocked(
+                                prepared, gameDirectory, stage, listener, token,
+                                libraryTransaction);
+                        libraryTransaction.commit();
+                        return stage.commit(installed);
+                    }
+                });
     }
 
     /**
@@ -163,8 +171,72 @@ public final class ExternalLoaderInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
-        Objects.requireNonNull(token, "token");
+        PreparedInstall prepared = prepareInstall(
+                loaderName, gameVersion, instanceId, installerUri, gameDirectory, token);
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
+        requireActiveTransaction(gameDirectory, libraryTransaction);
+        requireOrderedLocks(gameDirectory, prepared.instanceId(), prepared.gameVersion());
+        return InstallationCoordinator.withInstance(gameDirectory, prepared.instanceId(), () -> {
+            try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                    gameDirectory, prepared.instanceId())) {
+                InstalledVersion installed = installIntoLocked(
+                        prepared, gameDirectory, stage, listener, token, libraryTransaction);
+                return stage.commit(installed);
+            }
+        });
+    }
+
+    /**
+     * 在调用方已持有的实例锁/共享库事务中安装到给定 staging，不发布最终版本目录。
+     */
+    public InstalledVersion installInto(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
+            VersionDirectoryStage versionStage,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(token, "token");
+        Objects.requireNonNull(versionStage, "versionStage");
+        Objects.requireNonNull(libraryTransaction, "libraryTransaction");
+        token.throwIfCancelled();
+        Objects.requireNonNull(loaderName, "loaderName");
+        Objects.requireNonNull(gameVersion, "gameVersion");
+        Objects.requireNonNull(installerUri, "installerUri");
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        if (normalizedInstanceId.equals(gameVersion)) {
+            throw new IllegalArgumentException(
+                    "安装 " + loaderName + " 时实例名不能与游戏版本号相同");
+        }
+        requireActiveTransaction(gameDirectory, libraryTransaction);
+        requireOrderedLocks(gameDirectory, normalizedInstanceId, gameVersion);
+        InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
+        String installerSha1 = resolveSha1(installerUri);
+        if (installerSha1 == null && !approvalService.requireApproval(
+                new UnverifiedInstaller(loaderName, installerUri), token)) {
+            throw new BackendException(BackendError.of(
+                    "loader.installer.unverifiedRejected", loaderName));
+        }
+        PreparedInstall prepared = new PreparedInstall(
+                loaderName, gameVersion, normalizedInstanceId, installerUri, installerSha1);
+        return installIntoLocked(prepared, gameDirectory, versionStage, listener, token,
+                libraryTransaction);
+    }
+
+    private PreparedInstall prepareInstall(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         Objects.requireNonNull(loaderName, "loaderName");
         Objects.requireNonNull(gameVersion, "gameVersion");
@@ -181,88 +253,133 @@ public final class ExternalLoaderInstaller {
             throw new BackendException(BackendError.of(
                     "loader.installer.unverifiedRejected", loaderName));
         }
+        return new PreparedInstall(loaderName, gameVersion, normalizedInstanceId,
+                installerUri, installerSha1);
+    }
 
-        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
-                gameDirectory, normalizedInstanceId)) {
-            InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
-            Path targetVersionDirectory = gameDirectory
-                    .resolve("versions")
-                    .resolve(normalizedInstanceId)
-                    .normalize();
+    private static void requireActiveTransaction(
+            Path gameDirectory, SharedLibraryTransaction libraryTransaction) {
+        Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
+        if (SharedLibraryTransaction.current(librariesRoot) != libraryTransaction) {
+            throw new IllegalStateException("外部 installer 安装必须持有共享库事务");
+        }
+    }
 
-            InstalledVersion base = versionInstaller.install(
-                    gameVersion,
-                    gameVersion,
+    private static void requireOrderedLocks(Path gameDirectory, String instanceId,
+                                            String gameVersion) {
+        if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, instanceId)
+                || !InstanceInstallLock.isHeldByCurrentThread(gameDirectory, gameVersion)) {
+            throw new IllegalStateException("外部 installer 安装必须按协调器顺序持有实例锁");
+        }
+    }
+
+    private InstalledVersion installIntoLocked(
+            PreparedInstall prepared,
+            Path gameDirectory,
+            VersionDirectoryStage versionStage,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        token.throwIfCancelled();
+        InstanceNameRules.ensureNewInstance(gameDirectory, prepared.instanceId());
+        InstalledVersion base = versionInstaller.install(
+                prepared.gameVersion(),
+                prepared.gameVersion(),
+                gameDirectory,
+                manifestUri,
+                manifestCacheFile,
+                listener,
+                token
+        );
+        DownloadListener.notifyStage(listener,
+                DownloadStage.of("loader.installer.prepare", prepared.loaderName()));
+        JavaRuntime java = findInstallerJava(base);
+
+        Path preparedStaging = Files.createTempDirectory(
+                gameDirectory,
+                ".caml-" + prepared.loaderName().toLowerCase() + "-install-prepare-"
+        );
+        Path attemptStaging = null;
+        try {
+            LoaderInstallFiles.prepareStaging(preparedStaging, prepared.gameVersion(), base);
+            Path installerJar = preparedStaging.resolve("installer.jar");
+            downloadInstaller(prepared.loaderName(), prepared.installerUri(), installerJar,
+                    prepared.installerSha1(), listener, token);
+
+            token.throwIfCancelled();
+            String installedVersionId;
+            try (InstallerArchive archive = new InstallerArchive(installerJar, metadata)) {
+                installedVersionId = archive.versionId();
+                new InstallerLibraryDownloader(
+                        fileDownloader,
+                        installerLibraryRetryDelay,
+                        downloadConcurrency,
+                        sources,
+                        archive
+                ).download(prepared.loaderName(), preparedStaging, listener, token);
+            }
+
+            DownloadListener.notifyStage(listener,
+                    DownloadStage.of("loader.installer.run", prepared.loaderName()));
+            attemptStaging = runInstallerAttempts(
+                    prepared.loaderName(), gameDirectory, java, preparedStaging,
+                    installedVersionId, token);
+
+            DownloadListener.notifyStage(listener,
+                    DownloadStage.of("loader.files.merge", prepared.loaderName()));
+            token.throwIfCancelled();
+            libraryTransaction.merge(attemptStaging.resolve("libraries"));
+            clearEmptyStage(versionStage.directory());
+            LoaderInstallFiles.moveVersionDirectory(
+                    attemptStaging.resolve("versions").resolve(installedVersionId),
+                    versionStage.directory(),
+                    installedVersionId,
+                    prepared.instanceId()
+            );
+
+            Path versionJsonFile = SafePaths.resolveChild(
+                    versionStage.directory(), prepared.instanceId() + ".json", "version json");
+            String versionJson = Files.readString(versionJsonFile);
+            InstalledVersion installed = versionInstaller.installProfileInto(
+                    prepared.instanceId(),
                     gameDirectory,
-                    manifestUri,
-                    manifestCacheFile,
+                    versionStage.directory(),
+                    versionJson,
                     listener,
-                    token
+                    token,
+                    libraryTransaction
             );
             DownloadListener.notifyStage(listener,
-                    DownloadStage.of("loader.installer.prepare", loaderName));
-            JavaRuntime java = findInstallerJava(base);
+                    DownloadStage.of("loader.verify", prepared.loaderName()));
+            InstalledLoaderVerifier.verifyInstalledLibraries(prepared.loaderName(), installed);
+            token.throwIfCancelled();
+            return installed;
+        } finally {
+            LoaderInstallFiles.deleteRecursively(attemptStaging);
+            LoaderInstallFiles.deleteRecursively(preparedStaging);
+        }
+    }
 
-            Path preparedStaging = Files.createTempDirectory(
-                    gameDirectory,
-                    ".caml-" + loaderName.toLowerCase() + "-install-prepare-"
-            );
-            Path attemptStaging = null;
-            try {
-                LoaderInstallFiles.prepareStaging(preparedStaging, gameVersion, base);
-                Path installerJar = preparedStaging.resolve("installer.jar");
-                downloadInstaller(loaderName, installerUri, installerJar, installerSha1,
-                        listener, token);
-
-                token.throwIfCancelled();
-                String installedVersionId;
-                try (InstallerArchive archive = new InstallerArchive(installerJar, metadata)) {
-                    installedVersionId = archive.versionId();
-                    new InstallerLibraryDownloader(
-                            fileDownloader,
-                            installerLibraryRetryDelay,
-                            downloadConcurrency,
-                            sources,
-                            archive
-                    ).download(loaderName, preparedStaging, listener, token);
-                }
-
-                DownloadListener.notifyStage(listener,
-                        DownloadStage.of("loader.installer.run", loaderName));
-                attemptStaging = runInstallerAttempts(
-                        loaderName, gameDirectory, java, preparedStaging, installedVersionId, token);
-
-                DownloadListener.notifyStage(listener,
-                        DownloadStage.of("loader.files.merge", loaderName));
-                token.throwIfCancelled();
-                libraryTransaction.merge(attemptStaging.resolve("libraries"));
-                LoaderInstallFiles.moveVersionDirectory(
-                        attemptStaging.resolve("versions").resolve(installedVersionId),
-                        targetVersionDirectory,
-                        installedVersionId,
-                        normalizedInstanceId
-                );
-
-                DownloadListener.notifyStage(listener,
-                        DownloadStage.of("loader.verify", loaderName));
-                InstalledVersion installed = versionInstaller.install(
-                        normalizedInstanceId,
-                        gameDirectory,
-                        manifestUri,
-                        manifestCacheFile,
-                        listener,
-                        token
-                );
-                InstalledLoaderVerifier.verifyInstalledLibraries(loaderName, installed);
-                return installed;
-            } catch (IOException | RuntimeException | InterruptedException e) {
-                LoaderInstallFiles.deleteRecursively(targetVersionDirectory);
-                throw e;
-            } finally {
-                LoaderInstallFiles.deleteRecursively(attemptStaging);
-                LoaderInstallFiles.deleteRecursively(preparedStaging);
+    private static void clearEmptyStage(Path stageDirectory) throws IOException {
+        if (!Files.exists(stageDirectory)) {
+            return;
+        }
+        try (var entries = Files.list(stageDirectory)) {
+            if (entries.findAny().isPresent()) {
+                throw new IOException("版本 staging 目录不是空的: " + stageDirectory);
             }
         }
+        Files.delete(stageDirectory);
+    }
+
+    private record PreparedInstall(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            String installerSha1
+    ) {
     }
 
     private JavaRuntime findInstallerJava(InstalledVersion base) throws IOException {

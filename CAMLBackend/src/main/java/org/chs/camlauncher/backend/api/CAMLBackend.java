@@ -92,8 +92,7 @@ public final class CAMLBackend implements AutoCloseable {
                 core.projectDependencies());
         java = new BackendJava(
                 core.javaLocator(), downloadCore.managedJavaRepository(),
-                downloadCore.javaDownloadService(), core.settingsService(),
-                launchStack.gameLaunchService());
+                downloadCore.javaDownloadService(), core.settingsService());
         accounts = new BackendAccounts(
                 accountStack.accountService(), accountStack.authlibInjectorService(),
                 core.settingsService());

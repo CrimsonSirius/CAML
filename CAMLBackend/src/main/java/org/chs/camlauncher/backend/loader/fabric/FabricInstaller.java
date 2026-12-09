@@ -109,13 +109,12 @@ public final class FabricInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
-        try (SharedLibraryTransaction libraryTransaction = SharedLibraryTransaction.begin(
-                gameDirectory.resolve("libraries"))) {
-            InstalledVersion installed = install(gameVersion, instanceId, loaderVersion, apiVersion,
-                    gameDirectory, listener, token, libraryTransaction);
-            libraryTransaction.commit();
-            return installed;
-        }
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction ->
+                        installLocked(
+                        gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
+                        gameDirectory, listener, token, libraryTransaction, true));
     }
 
     /**
@@ -131,22 +130,46 @@ public final class FabricInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
+        Objects.requireNonNull(libraryTransaction, "libraryTransaction");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        requireOrderedLocks(gameDirectory, normalizedInstanceId, gameVersion);
+        return InstallationCoordinator.withInstance(gameDirectory, normalizedInstanceId,
+                () -> installLocked(gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
+                        gameDirectory, listener, token, libraryTransaction, false));
+    }
+
+    private static void requireOrderedLocks(Path gameDirectory, String instanceId,
+                                            String gameVersion) {
+        if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, instanceId)
+                || !InstanceInstallLock.isHeldByCurrentThread(gameDirectory, gameVersion)) {
+            throw new IllegalStateException("Fabric 安装必须按协调器顺序持有实例锁");
+        }
+    }
+
+    private InstalledVersion installLocked(
+            String gameVersion,
+            String normalizedInstanceId,
+            String loaderVersion,
+            FabricApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction,
+            boolean commitLibraryTransaction
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
         token.throwIfCancelled();
         Objects.requireNonNull(gameVersion, "gameVersion");
-        Objects.requireNonNull(instanceId, "instanceId");
         Objects.requireNonNull(loaderVersion, "loaderVersion");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
-        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
         if (normalizedInstanceId.equals(gameVersion)) {
             throw new IllegalArgumentException("安装 Fabric 时实例名不能与游戏版本号相同");
         }
         Path targetVersionDirectory = SafePaths.resolveChild(
                 gameDirectory.resolve("versions"), normalizedInstanceId, "version id");
         boolean versionCommitted = false;
-        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
-                gameDirectory, normalizedInstanceId)) {
+        try {
             InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
             versionInstaller.install(
                     gameVersion,
@@ -184,6 +207,9 @@ public final class FabricInstaller {
                 DownloadListener.notifyStage(listener, DownloadStage.of("fabric.verify"));
                 ExternalLoaderInstaller.verifyInstalledLibraries("Fabric", installed);
                 token.throwIfCancelled();
+                if (commitLibraryTransaction) {
+                    libraryTransaction.commit();
+                }
                 installed = stage.commit(installed);
                 versionCommitted = true;
 

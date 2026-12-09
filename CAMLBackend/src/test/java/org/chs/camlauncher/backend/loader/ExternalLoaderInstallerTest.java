@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.metadata.MetadataService;
@@ -35,6 +36,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.CompletableFuture;
 import java.util.Map;
 
@@ -422,6 +424,39 @@ class ExternalLoaderInstallerTest {
                 assertFalse(entries.anyMatch(path ->
                         path.getFileName().toString().startsWith(".caml-forge-install-")));
             }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void verifiesBeforePublishingFinalVersionDirectory() throws Exception {
+        prepareBaseVersion();
+        Path installerJar = gameDirectory.resolve("fake-installer.jar");
+        createFakeInstallerJar(installerJar);
+        HttpServer server = installerServer(installerJar);
+        Path finalDirectory = gameDirectory.resolve("versions/verify-stage-instance");
+        AtomicBoolean verified = new AtomicBoolean();
+        DownloadListener listener = new DownloadListener() {
+            @Override
+            public void onProgress(DownloadProgress progress) {
+            }
+
+            @Override
+            public void onStage(DownloadStage stage) {
+                if ("loader.verify".equals(stage.key())) {
+                    assertFalse(Files.exists(finalDirectory));
+                    verified.set(true);
+                }
+            }
+        };
+        try {
+            newInstaller().install(
+                    "Forge", "1.20.1", "verify-stage-instance",
+                    installerUri(server), gameDirectory, listener);
+
+            assertTrue(verified.get());
+            assertTrue(Files.isRegularFile(finalDirectory.resolve("verify-stage-instance.json")));
         } finally {
             server.stop(0);
         }

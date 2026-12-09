@@ -180,7 +180,6 @@ public final class MainView extends StackPane {
         );
         homeView = new HomeView(homeController, controller.accountController(), launchSettings,
                 this::showOverlay, this::hideOverlay);
-        homeController.setOnGameExited(this::showGameExitOverlay);
         downloadsView = new DownloadsView(downloadsController, launchSettings,
                 this::showOverlay, this::hideOverlay);
         downloadsController.setInstallerApproval(this::requestInstallerApproval);
@@ -210,6 +209,7 @@ public final class MainView extends StackPane {
         overlayLayer.setVisible(false);
         overlayLayer.setManaged(false);
         getChildren().addAll(shell, overlayLayer);
+        homeController.setOnGameExited(this::showGameExitOverlay);
 
         // 根节点字号决定整个界面的缩放：CSS 中的 em 全部按根字号换算，
         // 需要代码计算的几何（模组页、工作区分栏）读取同一个 UiScale 因子。
@@ -456,7 +456,8 @@ public final class MainView extends StackPane {
         Label title = new Label(UiText.tr("crash.exit.title"));
         title.getStyleClass().add("app-launch-warning-title");
 
-        Label instance = new Label(UiText.tr("crash.exit.instance", notice.instanceId()));
+        Label instance = new Label(UiText.tr("crash.exit.instance", notice.instanceId())
+                + " · " + notice.sessionId());
         instance.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
 
         Label message = new Label(notice.message());
@@ -519,6 +520,7 @@ public final class MainView extends StackPane {
         CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
         close.setOnAction(event -> {
             gameExitNotice = null;
+            homeController.dismissGameExit(notice.sessionId());
             hideOverlay();
         });
 

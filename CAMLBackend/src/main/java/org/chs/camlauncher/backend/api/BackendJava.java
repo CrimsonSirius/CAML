@@ -4,7 +4,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.launch.GameLaunchService;
 import org.chs.camlauncher.backend.runtime.install.JavaDownloadService;
 import org.chs.camlauncher.backend.runtime.install.ManagedJavaRepository;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
@@ -31,14 +30,12 @@ public final class BackendJava {
     private final ManagedJavaRepository managedJavaRepository;
     private final JavaDownloadService javaDownloadService;
     private final SettingsService settingsService;
-    private final GameLaunchService gameLaunchService;
 
     BackendJava(
             JavaLocator javaLocator,
             ManagedJavaRepository managedJavaRepository,
             JavaDownloadService javaDownloadService,
-            SettingsService settingsService,
-            GameLaunchService gameLaunchService
+            SettingsService settingsService
     ) {
         this.javaLocator = Objects.requireNonNull(javaLocator, "javaLocator");
         this.managedJavaRepository = Objects.requireNonNull(
@@ -46,7 +43,6 @@ public final class BackendJava {
         this.javaDownloadService = Objects.requireNonNull(
                 javaDownloadService, "javaDownloadService");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
-        this.gameLaunchService = Objects.requireNonNull(gameLaunchService, "gameLaunchService");
     }
 
     private static boolean isDisabled(JavaCandidate candidate, List<Path> disabledPaths) {
@@ -60,13 +56,8 @@ public final class BackendJava {
         try {
             javaLocator.setManualPaths(settingsService.manualJavaPaths());
             javaLocator.setDisabledPaths(settingsService.disabledJavaPaths());
-            gameLaunchService.setJavaSelection(
-                    settingsService.javaSelectionMode(),
-                    settingsService.selectedJavaPath().orElse(null)
-            );
         } catch (IOException e) {
             LOGGER.warn("无法读取 Java 选择设置，使用自动选择", e);
-            gameLaunchService.setJavaSelection(JavaSelectionMode.AUTO, null);
         }
     }
 
@@ -144,7 +135,6 @@ public final class BackendJava {
             Path selected = settingsService.selectedJavaPath().orElse(null);
             if (selected != null && selected.equals(normalized)) {
                 settingsService.setJavaSelection(JavaSelectionMode.AUTO, null);
-                gameLaunchService.setJavaSelection(JavaSelectionMode.AUTO, null);
             }
         }
     }
@@ -167,7 +157,6 @@ public final class BackendJava {
                 ? null
                 : selectedJavaPath.toAbsolutePath().normalize();
         settingsService.setJavaSelection(mode, normalized);
-        gameLaunchService.setJavaSelection(mode, normalized);
     }
 
     public void openJavaFolder(Path executable) throws IOException {

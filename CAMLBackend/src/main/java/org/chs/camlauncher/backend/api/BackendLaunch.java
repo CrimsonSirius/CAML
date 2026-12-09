@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.launch.*;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.FileOpener;
 
@@ -75,7 +76,20 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(versionId, gameDirectory, username, options,
+        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+                settingsService.versionIsolationMode(), downloadListener, processListener);
+    }
+
+    public GameLaunch launchGame(
+            String sessionId,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launchGame(sessionId, versionId, gameDirectory, username, options,
                 settingsService.versionIsolationMode(), downloadListener, processListener);
     }
 
@@ -88,8 +102,22 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(versionId, gameDirectory, username, options, isolationMode, false,
-                downloadListener, processListener);
+        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+                isolationMode, false, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGame(
+            String sessionId,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launchGame(sessionId, versionId, gameDirectory, username, options, isolationMode,
+                false, downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
@@ -102,18 +130,30 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        gameLaunchService.configureGameLanguage(
-                settings.autoGameLanguageValue(), settings.languageService().activeLocale());
+        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+                isolationMode, allowIncompatibleJava, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGame(
+            String sessionId,
+            String versionId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
         return gameLaunchService.launch(
+                launchContext(sessionId),
                 versionId,
                 gameDirectory,
                 username,
                 options,
                 isolationMode,
                 allowIncompatibleJava,
-                downloadListener,
-                processListener
-        );
+                downloadListener, processListener);
     }
 
     public GameLaunch launchGameWithAccount(
@@ -125,8 +165,22 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGameWithAccount(versionId, gameDirectory, accountId, options, isolationMode,
-                false, downloadListener, processListener);
+        return launchGameWithAccount(LaunchContext.newSessionId(), versionId, gameDirectory,
+                accountId, options, isolationMode, false, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGameWithAccount(
+            String sessionId,
+            String versionId,
+            Path gameDirectory,
+            String accountId,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launchGameWithAccount(sessionId, versionId, gameDirectory, accountId, options,
+                isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launchGameWithAccount(
@@ -139,8 +193,22 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        gameLaunchService.configureGameLanguage(
-                settings.autoGameLanguageValue(), settings.languageService().activeLocale());
+        return launchGameWithAccount(LaunchContext.newSessionId(), versionId, gameDirectory,
+                accountId, options, isolationMode, allowIncompatibleJava,
+                downloadListener, processListener);
+    }
+
+    public GameLaunch launchGameWithAccount(
+            String sessionId,
+            String versionId,
+            Path gameDirectory,
+            String accountId,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
         AccountService.ResolvedAccount resolved = accountId == null
                 ? accountService.resolve(gameDirectory, versionId)
                 : accountService.resolveById(accountId);
@@ -148,6 +216,7 @@ public final class BackendLaunch {
             throw new BackendException(BackendError.of("auth.error.noAccount"));
         }
         return gameLaunchService.launch(
+                launchContext(sessionId),
                 versionId,
                 gameDirectory,
                 resolved.session(),
@@ -170,11 +239,34 @@ public final class BackendLaunch {
                 DownloadListener.NONE,
                 new DownloadCancellationToken()
         );
-        return gameLaunchService.inspectJava(installed);
+        return gameLaunchService.inspectJava(
+                installed, launchContext(LaunchContext.newSessionId()));
     }
 
     public JavaCompatibilityCheck inspectJavaForLoaderInstall(String gameVersion, boolean forgeLike)
             throws IOException {
-        return gameLaunchService.inspectJavaForLoaderInstall(gameVersion, forgeLike);
+        return gameLaunchService.inspectJavaForLoaderInstall(
+                gameVersion, forgeLike, launchContext(LaunchContext.newSessionId()));
+    }
+
+    private LaunchContext launchContext(String sessionId) {
+        try {
+            return new LaunchContext(
+                    sessionId,
+                    settingsService.javaSelectionMode(),
+                    settingsService.selectedJavaPath().orElse(null),
+                    settings.autoGameLanguageValue(),
+                    settings.languageService().activeLocale()
+            );
+        } catch (IOException e) {
+            LOGGER.warn("无法读取启动 Java 选择设置，本次请求使用自动选择", e);
+            return new LaunchContext(
+                    sessionId,
+                    JavaSelectionMode.AUTO,
+                    null,
+                    settings.autoGameLanguageValue(),
+                    settings.languageService().activeLocale()
+            );
+        }
     }
 }

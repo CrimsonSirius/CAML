@@ -9,7 +9,7 @@ import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
@@ -247,16 +247,21 @@ public final class ModpackInstaller {
         ArchiveExtractionGuard extractionGuard = new ArchiveExtractionGuard(
                 archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalBytes);
         try {
-            try (InstanceInstallLock ignored = InstanceInstallLock.acquire(gameDirectory, instance)) {
+            InstanceNameRules.ensureNewInstance(gameDirectory, instance);
+            downloadArchive(file, archive, listener, token);
+            token.throwIfCancelled();
+            ModpackArchive archiveInfo = readArchive(
+                    archive, file.fileName(), extractionGuard, token);
+            String minecraft = archiveInfo.dependencies().get("minecraft");
+            if (minecraft == null || minecraft.isBlank()) {
+                throw new BackendException(BackendError.of("modpack.error.missingMinecraft"));
+            }
+            token.throwIfCancelled();
+            return InstallationCoordinator.withInstallLocks(
+                    gameDirectory, List.of(instance, minecraft, stagedInstance),
+                    libraryTransaction -> {
                 InstanceNameRules.ensureNewInstance(gameDirectory, instance);
-                downloadArchive(file, archive, listener, token);
-                token.throwIfCancelled();
-                ModpackArchive archiveInfo = readArchive(
-                        archive, file.fileName(), extractionGuard, token);
-                token.throwIfCancelled();
-                try (SharedLibraryTransaction libraryTransaction = SharedLibraryTransaction.begin(
-                        gameDirectory.resolve("libraries"));
-                     VersionDirectoryStage stage = VersionDirectoryStage.adopt(
+                try (VersionDirectoryStage stage = VersionDirectoryStage.adopt(
                              gameDirectory, instance, stagedDirectory)) {
                     installLoader(archiveInfo.dependencies(), stagedInstance, gameDirectory,
                             listener, token,
@@ -271,7 +276,7 @@ public final class ModpackInstaller {
                     Path finalDirectory = stage.commitDirectory();
                     return new ModDownloadResult(finalDirectory, file);
                 }
-            }
+            });
         } finally {
             Files.deleteIfExists(archive);
         }

@@ -58,6 +58,7 @@ class MainViewOverlayTest {
                 MainView previous = createMainView(controller, gameDirectory);
                 Scene scene = new Scene(previous, 1280, 800);
                 previous.showGameExitOverlay(new HomeController.GameExitNotice(
+                        "session-1",
                         new GameExit(1, GameExitType.GAME_CRASHED),
                         "1.21.4", gameDirectory, "游戏崩溃"));
                 MainView.State state = previous.snapshotState();

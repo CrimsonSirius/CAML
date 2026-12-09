@@ -18,6 +18,7 @@ import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -99,17 +100,24 @@ class GameLaunchServiceTest {
         server.start();
 
         Path gameDirectory = rootDirectory.resolve("game");
+        String sessionId = "test-session";
         StringBuffer output = new StringBuffer();
         CountDownLatch exited = new CountDownLatch(1);
         AtomicReference<Path> exitGameDataDirectory = new AtomicReference<>();
+        AtomicReference<String> exitSessionId = new AtomicReference<>();
         ProcessListener listener = new ProcessListener() {
             @Override
             public void onLog(String line, boolean error) {
+            }
+
+            @Override
+            public void onLog(String callbackSessionId, String line, boolean error) {
                 output.append(line).append('\n');
             }
 
             @Override
-            public void onExit(GameExit exit, Path gameDataDirectory) {
+            public void onExit(String callbackSessionId, GameExit exit, Path gameDataDirectory) {
+                exitSessionId.set(callbackSessionId);
                 exitGameDataDirectory.set(gameDataDirectory);
                 exited.countDown();
             }
@@ -135,9 +143,11 @@ class GameLaunchServiceTest {
                     new VirtualAssetInstaller(),
                     new ProcessLauncher()
             );
-            service.configureGameLanguage(true, "fn_cn");
+            LaunchContext context = new LaunchContext(
+                    sessionId, JavaSelectionMode.AUTO, null, true, "fn_cn");
 
             GameLaunch launch = service.launch(
+                    context,
                     "test-version",
                     gameDirectory,
                     "Steve",
@@ -147,6 +157,7 @@ class GameLaunchServiceTest {
                     listener
             );
 
+            assertEquals(sessionId, launch.sessionId());
             assertTrue(launch.process().waitFor(15, TimeUnit.SECONDS));
             assertEquals(5, launch.process().exitValue());
             assertEquals(
@@ -156,6 +167,7 @@ class GameLaunchServiceTest {
             assertTrue(output.toString().contains(
                     "fake-game-user-dir=" + gameDirectory.resolve("versions/test-version")));
             assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertEquals(sessionId, exitSessionId.get());
             assertEquals(
                     gameDirectory.resolve("versions").resolve("test-version"),
                     exitGameDataDirectory.get()
