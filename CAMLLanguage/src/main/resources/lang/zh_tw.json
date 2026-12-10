@@ -369,6 +369,7 @@
   "launch.permissionDenied": "沒有權限執行 Java 或存取遊戲目錄，請檢查檔案權限。",
   "launch.placeholderUnresolved": "啟動參數包含無法替換的佔位符：${%s}",
   "launch.processStartFailed": "啟動遊戲程序失敗，請查看日誌了解詳情。",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "強制啟動",
   "launch.warning.java.forceInstall": "強制安裝",
   "launch.warning.java.message": "此遊戲需要 Java %s，目前選擇的是 Java %s。強制啟動可能導致遊戲崩潰。",

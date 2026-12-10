@@ -369,6 +369,7 @@
   "launch.permissionDenied": "没有通行证处决爪哇或拜访比赛名录，请检查公文通行证。",
   "launch.placeholderUnresolved": "Unresolved launch placeholder: ${%s}",
   "launch.processStartFailed": "发射比赛过程仆街，请去翻阅原木了解内幕。",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "硬上",
   "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "这比赛要爪哇 %s，眼下揪的是爪哇 %s。硬上八成要栽。",

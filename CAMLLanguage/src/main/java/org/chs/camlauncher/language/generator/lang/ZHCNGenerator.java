@@ -161,6 +161,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("loader.installer.unverifiedRejected",
                 "因安装器无法验证，已停止 %s 安装");
         t.put("launch.processStartFailed", "启动游戏进程失败，请查看日志了解详情。");
+        t.put("launch.sessionAlreadyActive", "实例 %s 已有正在启动或运行的游戏会话。");
         t.put("launch.manualJavaNotConfigured", "已启用手动 Java 选择，但没有选择 Java 路径。");
         t.put("launch.manualJavaUnavailable", "手动选择的 Java 不可用：%s");
         t.put("launch.javaRequirementNotFound", "找不到满足版本要求的 Java %s，请安装或选择 Java。");

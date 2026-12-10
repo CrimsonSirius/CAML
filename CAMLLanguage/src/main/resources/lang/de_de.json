@@ -369,6 +369,7 @@
   "launch.permissionDenied": "Keine Berechtigung zum Ausführen von Java oder zum Zugriff auf das Spielverzeichnis. Prüfe die Dateiberechtigungen.",
   "launch.placeholderUnresolved": "Unresolved launch placeholder: ${%s}",
   "launch.processStartFailed": "Der Spielprozess konnte nicht gestartet werden. Details findest du im Protokoll.",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "Trotzdem starten",
   "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Dieses Spiel benötigt Java %s, ausgewählt ist jedoch Java %s. Ein erzwungener Start kann fehlschlagen.",

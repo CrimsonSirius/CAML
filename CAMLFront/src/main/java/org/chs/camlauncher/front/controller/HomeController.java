@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.GameLaunch;
+import org.chs.camlauncher.backend.launch.GameSessionManager;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
@@ -33,7 +34,6 @@ import java.util.function.Consumer;
  */
 public final class HomeController {
     private final ControllerContext context;
-    private final GameSessionManager gameSessions = new GameSessionManager();
     private final Map<String, AsyncTaskHandle<?>> sessionTasks = new ConcurrentHashMap<>();
     private final Map<GameSessionManager.InstanceKey, SessionStatus> sessionStatuses =
             new ConcurrentHashMap<>();
@@ -144,7 +144,7 @@ public final class HomeController {
         }
         Optional<GameSessionManager.Session> session;
         synchronized (sessionStateLock) {
-            session = gameSessions.begin(version, gameDirectory);
+            session = context.launch().beginSession(version, gameDirectory);
             session.ifPresent(value -> setSessionStatus(
                     value.instance(), UiText.tr("status.starting", version), false));
         }
@@ -158,11 +158,11 @@ public final class HomeController {
         if (version == null || version.isBlank() || gameDirectory == null) {
             return Optional.empty();
         }
-        return gameSessions.current(version, gameDirectory);
+        return context.launch().currentSession(version, gameDirectory);
     }
 
     public boolean isSessionActive(String sessionId) {
-        return gameSessions.active(sessionId).isPresent();
+        return context.launch().activeSession(sessionId).isPresent();
     }
 
     public Optional<SessionStatus> statusFor(String version, Path gameDirectory) {
@@ -195,8 +195,9 @@ public final class HomeController {
                                                  String jvmArguments,
                                                  boolean allowIncompatibleJava) {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
-        Optional<GameSessionManager.Session> active = gameSessions.active(sessionId);
+        Optional<GameSessionManager.Session> active = context.launch().activeSession(sessionId);
         if (active.isEmpty()
+                || active.get().state() != GameSessionManager.State.STARTING
                 || !active.get().instance().instanceId().equals(version)
                 || !active.get().instance().gameDirectory().equals(
                 gameDirectory.toAbsolutePath().normalize())) {
@@ -286,7 +287,9 @@ public final class HomeController {
     private void handleLaunchSuccess(GameSessionManager.Session session, GameLaunch launch) {
         synchronized (sessionStateLock) {
             if (!session.sessionId().equals(launch.sessionId())
-                    || !gameSessions.markRunning(session.sessionId())) {
+                    || context.launch().activeSession(session.sessionId())
+                    .filter(current -> current.state() == GameSessionManager.State.RUNNING)
+                    .isEmpty()) {
                 return;
             }
             setSessionStatus(session.instance(), UiText.tr("status.started"), false);
@@ -300,7 +303,7 @@ public final class HomeController {
                                    Path gameDataDirectory) {
         Optional<GameSessionManager.Session> finished;
         synchronized (sessionStateLock) {
-            finished = gameSessions.finish(session.sessionId());
+            finished = latestTerminal(session, GameSessionManager.State.EXITED);
             if (finished.isPresent()) {
                 setSessionStatus(session.instance(),
                         UiText.tr(exitMessageKey(exit), exit.exitCode()), exit.isFailure());
@@ -331,7 +334,8 @@ public final class HomeController {
     public void failSession(String sessionId, String message) {
         Optional<GameSessionManager.Session> finished;
         synchronized (sessionStateLock) {
-            finished = gameSessions.finish(sessionId);
+            finished = context.launch().failSession(sessionId)
+                    .filter(session -> isLatest(session));
             finished.ifPresent(session -> setSessionStatus(session.instance(), message, true));
         }
         if (finished.isEmpty()) {
@@ -353,7 +357,7 @@ public final class HomeController {
     public void cancelSession(String sessionId) {
         Optional<GameSessionManager.Session> finished;
         synchronized (sessionStateLock) {
-            finished = gameSessions.finish(sessionId);
+            finished = context.launch().cancelSession(sessionId);
         }
         if (finished.isEmpty()) {
             return;
@@ -364,6 +368,20 @@ public final class HomeController {
             task.cancel();
         }
         notifySessionsChanged();
+    }
+
+    private Optional<GameSessionManager.Session> latestTerminal(
+            GameSessionManager.Session session, GameSessionManager.State state) {
+        return context.launch().session(session.sessionId())
+                .filter(current -> current.state() == state)
+                .filter(this::isLatest);
+    }
+
+    private boolean isLatest(GameSessionManager.Session session) {
+        return context.launch().latestSession(
+                        session.instance().instanceId(), session.instance().gameDirectory())
+                .map(latest -> latest.sessionId().equals(session.sessionId()))
+                .orElse(false);
     }
 
     private void setSessionStatus(GameSessionManager.InstanceKey instance,

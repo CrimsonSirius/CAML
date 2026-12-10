@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-10；基线：`9ceb271`。
+> 最后核对：2026-12-10；基线：`90b2948`。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -56,7 +56,12 @@ base 版本。
 暂存库并获取短时写锁。共享库读取使用 `SharedLibraryReadLease`，多个读取可以并发，写事务等待
 读取结束。journal、备份、committed 标记和库文件替换执行 `force`；目录 fsync 为平台相关的
 best-effort。
-版本、Modpack 和 Mod 更新的强杀/断电 staging 清理仍未统一，属于后续恢复入口工作。
+原版、外部 loader 和 Modpack 当前都先提交共享库事务，再提交 `VersionDirectoryStage`；该顺序
+避免“版本已发布但共享库未提交”，但不构成跨资源原子事务。`VersionDirectoryStage` 创建时写入
+`.caml-install` 恢复记录，发布或普通失败后清理。后端启动时只读枚举默认、当前和历史游戏目录并执行
+恢复：目标目录已存在则保留，否则删除未发布 staging；两类已知的无主版本/Modpack staging 也会清理。
+已提交共享库按 additive 缓存保留，不回滚或删除，后续安装可以复用。版本目录移动仍是尽力原子。
+Mod 更新和系统临时目录的强杀/断电清理不属于这套恢复记录，仍待统一。
 
 ## 6. 下载计划
 
@@ -170,7 +175,8 @@ JVM：
 - 退出通知携带启动时实际使用的 `gameDataDirectory`；崩溃日志和报告入口不再按当前隔离设置
   重新解析。
 - 前端 `MainView` 把未关闭的崩溃卡片纳入视图快照，语言重建后恢复；关闭后不会重复弹出。
-- 启动会话由 `GameSessionManager` 维护；不同实例可并行，`sessionId` 贯穿进程日志、退出和崩溃归属；
+- 启动会话由后端 `GameSessionManager` 维护；不同实例可并行，直接 backend API 同样拒绝同实例
+  重复启动；`sessionId` 贯穿进程日志、退出和崩溃归属，失败、取消和退出均写入后端终态；
   版本安装完成后的 classpath/natives/进程启动持有共享库读租约。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
@@ -186,5 +192,7 @@ JVM：
 ## 16. 测试
 
 已覆盖：规则、继承、参数、classpath、SHA-1/MD5、Range/续传、取消、staging、安装锁顺序、
-共享库短事务/读租约/恢复、Forge/NeoForge 重试、退出分类、崩溃规则、假客户端端到端。
-缺口：installer 缺失哈希、symlink、断电故障注入、Linux 五加载器之外矩阵、前端停止/回滚。
+共享库短事务/读租约/恢复、跨资源发布失败与启动恢复、Forge/NeoForge 重试、退出分类、崩溃规则、
+假客户端端到端。
+缺口：installer 缺失哈希、symlink、真实断电故障注入、下载配置切换并发、
+Linux 五加载器之外矩阵、前端停止/回滚。

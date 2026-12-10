@@ -369,6 +369,7 @@
   "launch.permissionDenied": "Нет разрешения на запуск Java или доступ к каталогу игры. Проверьте права доступа к файлам.",
   "launch.placeholderUnresolved": "Unresolved launch placeholder: ${%s}",
   "launch.processStartFailed": "Не удалось запустить процесс игры. Подробности смотрите в журнале.",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "Всё равно запустить",
   "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Для этой игры требуется Java %s, но выбрана Java %s. Принудительный запуск может не удаться.",

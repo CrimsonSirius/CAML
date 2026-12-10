@@ -9,6 +9,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
@@ -38,6 +39,7 @@ import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class GameLaunchServiceTest {
@@ -49,6 +51,80 @@ class GameLaunchServiceTest {
                 ? "java.exe"
                 : "java";
         return Path.of(System.getProperty("java.home"), "bin", name);
+    }
+
+    private GameLaunchService newService(URI manifestUri) {
+        JavaLocator javaLocator = new JavaLocator();
+        javaLocator.setManualPaths(List.of(currentJavaExecutable()));
+        return new GameLaunchService(
+                manifestUri,
+                rootDirectory.resolve("cache/version_manifest_v2.json"),
+                new VersionInstaller(
+                        new MetadataService(),
+                        new VersionManifestService(),
+                        new DownloadPlanner(),
+                        new AssetDownloadPlanner(),
+                        new FileDownloader()
+                ),
+                javaLocator,
+                new LaunchPlanner(),
+                new ClasspathBuilder(),
+                new NativeExtractor(),
+                new VirtualAssetInstaller(),
+                new ProcessLauncher()
+        );
+    }
+
+    @Test
+    void rejectsDuplicateBackendLaunchWithoutTouchingExistingSession() {
+        GameLaunchService service = newService(URI.create("http://127.0.0.1:1/manifest.json"));
+        GameSessionManager.Session existing = service.beginSession(
+                "test-version", gameDirectory()).orElseThrow();
+
+        BackendException exception = assertThrows(BackendException.class, () -> service.launch(
+                LaunchContext.defaults(),
+                "test-version",
+                gameDirectory(),
+                "Steve",
+                LaunchOptions.defaults(),
+                VersionIsolationMode.FULL,
+                DownloadListener.NONE,
+                ProcessListener.NONE
+        ));
+
+        assertEquals("launch.sessionAlreadyActive", exception.error().code());
+        assertEquals(List.of("test-version"), exception.error().args());
+        assertEquals(GameSessionManager.State.STARTING,
+                service.activeSession(existing.sessionId()).orElseThrow().state());
+    }
+
+    @Test
+    void failedBackendLaunchReleasesInstanceForRetry() {
+        GameLaunchService service = newService(URI.create("http://127.0.0.1:1/manifest.json"));
+        String sessionId = "failed-session";
+        LaunchContext context = new LaunchContext(
+                sessionId, JavaSelectionMode.AUTO, null, false, "zh_cn");
+
+        assertThrows(IOException.class, () -> service.launch(
+                context,
+                "test-version",
+                gameDirectory(),
+                "Steve",
+                LaunchOptions.defaults(),
+                VersionIsolationMode.FULL,
+                DownloadListener.NONE,
+                ProcessListener.NONE
+        ));
+
+        assertEquals(GameSessionManager.State.FAILED,
+                service.session(sessionId).orElseThrow().state());
+        assertTrue(service.activeSession(sessionId).isEmpty());
+        assertTrue(service.currentSession("test-version", gameDirectory()).isEmpty());
+        assertTrue(service.beginSession("test-version", gameDirectory()).isPresent());
+    }
+
+    private Path gameDirectory() {
+        return rootDirectory.resolve("game");
     }
 
     @Test
@@ -99,7 +175,7 @@ class GameLaunchServiceTest {
                 exchange -> respond(exchange, Files.readAllBytes(clientJar)));
         server.start();
 
-        Path gameDirectory = rootDirectory.resolve("game");
+        Path gameDirectory = gameDirectory();
         String sessionId = "test-session";
         StringBuffer output = new StringBuffer();
         CountDownLatch exited = new CountDownLatch(1);
@@ -124,25 +200,7 @@ class GameLaunchServiceTest {
         };
 
         try {
-            JavaLocator javaLocator = new JavaLocator();
-            javaLocator.setManualPaths(List.of(currentJavaExecutable()));
-            GameLaunchService service = new GameLaunchService(
-                    URI.create(baseUrl + "/manifest.json"),
-                    rootDirectory.resolve("cache/version_manifest_v2.json"),
-                    new VersionInstaller(
-                            new MetadataService(),
-                            new VersionManifestService(),
-                            new DownloadPlanner(),
-                            new AssetDownloadPlanner(),
-                            new FileDownloader()
-                    ),
-                    javaLocator,
-                    new LaunchPlanner(),
-                    new ClasspathBuilder(),
-                    new NativeExtractor(),
-                    new VirtualAssetInstaller(),
-                    new ProcessLauncher()
-            );
+            GameLaunchService service = newService(URI.create(baseUrl + "/manifest.json"));
             LaunchContext context = new LaunchContext(
                     sessionId, JavaSelectionMode.AUTO, null, true, "fn_cn");
 
@@ -168,6 +226,10 @@ class GameLaunchServiceTest {
                     "fake-game-user-dir=" + gameDirectory.resolve("versions/test-version")));
             assertTrue(exited.await(5, TimeUnit.SECONDS));
             assertEquals(sessionId, exitSessionId.get());
+            assertEquals(GameSessionManager.State.EXITED,
+                    service.session(sessionId).orElseThrow().state());
+            assertTrue(service.activeSession(sessionId).isEmpty());
+            assertTrue(service.currentSession("test-version", gameDirectory).isEmpty());
             assertEquals(
                     gameDirectory.resolve("versions").resolve("test-version"),
                     exitGameDataDirectory.get()
