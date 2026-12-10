@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-10；基线：`fcb6443`。
+> 最后核对：2026-12-10；基线：`90b2948`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -20,7 +20,7 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 147 个测试类、677 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.1%、
+- 148 个测试类、685 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.1%、
   Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-10。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程；尚未固化后端包无环或前端契约白名单。
 
@@ -31,7 +31,7 @@ CAML 已覆盖一条可运行的完整链路：
 | API | `CAMLBackend` 组合根 + 七个 facade + `BackendStatus` |
 | 元数据 | manifest 缓存、版本 JSON SHA-1、规则、继承、参数、libraries、assets、Log4j |
 | 下载 | 候选源、重试、单流/分片、Range、续传、取消、并发、SHA-1/MD5、临时文件 |
-| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、短时共享库写事务、读租约、无哈希 installer 写盘前确认 |
+| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、短时共享库写事务、读租约、安装聚合启动恢复、无哈希 installer 写盘前确认 |
 | 启动 | LaunchPlan、classpath、JVM/游戏参数、占位符、natives、virtual assets、argfile/manifest 回退 |
 | 进程 | 工作目录、环境变量、合并 stdout/stderr、整段输出流式分析、退出码/信号映射、崩溃规则、3 秒强杀 |
 | 账号 | 离线、Microsoft、Yggdrasil、authlib-injector、多角色、实例账号、加密存储、损坏恢复 |
@@ -87,10 +87,10 @@ CAML 已覆盖一条可运行的完整链路：
 ```
 
 已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、安装锁顺序、共享库短事务、
-读租约与恢复、loader 重试、账号恢复、Java 建议、退出分类、原生信号映射、磁盘证据、崩溃规则、
-前端布局/焦点/任务、语言一致性。
+读租约与恢复、跨资源发布失败与启动恢复、loader 重试、账号恢复、Java 建议、退出分类、原生信号映射、
+磁盘证据、崩溃规则、前端布局/焦点/任务、语言一致性。
 
-缺口：installer 缺失哈希、symlink、断电故障注入、跨资源发布恢复、下载配置切换并发、
+缺口：installer 缺失哈希、symlink、真实断电故障注入、下载配置切换并发、
 后端同实例互斥、并发 refresh、Java 下载取消/解压上限、
 更新包校验/自更新、Linux 包管理器更新、AUR 实际上传（注册关闭）、前端设置回滚、
 真实客户端矩阵。

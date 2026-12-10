@@ -429,6 +429,21 @@ public final class SettingsService {
     }
 
     /**
+     * 只读返回默认、当前和历史游戏目录，不合并或回写设置。
+     */
+    public List<Path> knownGameDirectories(Path defaultDirectory) throws IOException {
+        Objects.requireNonNull(defaultDirectory, "defaultDirectory");
+        Properties properties = load();
+        Set<Path> directories = new LinkedHashSet<>();
+        directories.add(defaultDirectory.toAbsolutePath().normalize());
+        parsePath(properties.getProperty(GAME_DIRECTORY_KEY)).ifPresent(directories::add);
+        for (GameLocation location : readGameLocations(properties)) {
+            directories.add(location.path());
+        }
+        return List.copyOf(directories);
+    }
+
+    /**
      * 设置游戏位置的显示名称；路径尚不存在时同时加入历史。
      */
     public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {

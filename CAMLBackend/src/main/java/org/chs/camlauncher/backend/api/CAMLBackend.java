@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.config.SingleInstanceLock;
 import org.chs.camlauncher.backend.download.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.json.JsonService;
 import org.chs.camlauncher.backend.language.LanguageService;
@@ -234,6 +235,9 @@ public final class CAMLBackend implements AutoCloseable {
             downloads.initialize();
             java.initialize();
             accounts.initialize();
+            for (var gameDirectory : settings.knownGameDirectories(config.gameDirectory())) {
+                VersionDirectoryStage.recover(gameDirectory);
+            }
         } catch (IOException e) {
             closeInstanceLock();
             LOGGER.error("后端初始化失败，无法准备目录、主题、日志、语言或设置", e);

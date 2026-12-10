@@ -174,6 +174,10 @@ public final class BackendSettings {
                 languageService.text("settings.game.location.defaultName"));
     }
 
+    List<Path> knownGameDirectories(Path defaultDirectory) throws IOException {
+        return settingsService.knownGameDirectories(defaultDirectory);
+    }
+
     public void setGameLocationDisplayName(Path directory, String displayName) throws IOException {
         settingsService.setGameLocationDisplayName(directory, displayName);
     }

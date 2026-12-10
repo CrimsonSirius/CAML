@@ -83,6 +83,79 @@ class VersionDirectoryStageTest {
         assertFalse(Files.exists(staged));
     }
 
+    @Test
+    void publishFailureKeepsCommittedLibrariesAndCleansAggregate() throws Exception {
+        Path library = commitLibrary();
+        Path target = gameDirectory.resolve("versions/demo");
+        Files.createDirectories(target);
+        Files.writeString(target.resolve("existing.txt"), "keep");
+        Path staged;
+        Path journal;
+
+        try (VersionDirectoryStage stage = VersionDirectoryStage.create(gameDirectory, "demo")) {
+            staged = stage.directory();
+            journal = stage.journalFile();
+            Files.writeString(staged.resolve("demo.json"), "{}");
+            assertThrows(IOException.class, stage::commitDirectory);
+        }
+
+        assertEquals("library", Files.readString(library));
+        assertEquals("keep", Files.readString(target.resolve("existing.txt")));
+        assertFalse(Files.exists(staged));
+        assertFalse(Files.exists(journal));
+    }
+
+    @Test
+    void startupRecoveryDropsUnpublishedStagesAndKeepsCommittedLibraries() throws Exception {
+        Path library = commitLibrary();
+        VersionDirectoryStage crashed = VersionDirectoryStage.create(gameDirectory, "demo");
+        Path staged = crashed.directory();
+        Path journal = crashed.journalFile();
+        Files.writeString(staged.resolve("demo.json"), "{}");
+        Path legacyModpackStage = gameDirectory.resolve("versions/.caml-modpack-stage-legacy");
+        Files.createDirectories(legacyModpackStage);
+        Files.writeString(legacyModpackStage.resolve("partial.txt"), "partial");
+
+        VersionDirectoryStage.recover(gameDirectory);
+
+        assertEquals("library", Files.readString(library));
+        assertFalse(Files.exists(staged));
+        assertFalse(Files.exists(journal));
+        assertFalse(Files.exists(legacyModpackStage));
+        assertFalse(Files.exists(gameDirectory.resolve("versions/demo")));
+    }
+
+    @Test
+    void startupRecoveryKeepsPublishedTargetAndCleansJournal() throws Exception {
+        Path target;
+        Path journal;
+        try (VersionDirectoryStage stage = VersionDirectoryStage.create(gameDirectory, "demo")) {
+            Files.writeString(stage.directory().resolve("demo.json"), "{}");
+            target = stage.commitDirectory();
+            journal = stage.journalFile();
+        }
+        assertFalse(Files.exists(journal));
+        Files.writeString(journal, "demo\n");
+
+        VersionDirectoryStage.recover(gameDirectory);
+
+        assertEquals("{}", Files.readString(target.resolve("demo.json")));
+        assertFalse(Files.exists(journal));
+    }
+
+    private Path commitLibrary() throws IOException, InterruptedException {
+        Path stagedLibraries = gameDirectory.resolve("staged-libraries");
+        Path source = stagedLibraries.resolve("org/example/demo/1.0/demo-1.0.jar");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "library");
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(
+                gameDirectory.resolve("libraries"))) {
+            transaction.merge(stagedLibraries);
+            transaction.commit();
+        }
+        return gameDirectory.resolve("libraries/org/example/demo/1.0/demo-1.0.jar");
+    }
+
     private InstalledVersion installedVersion(String id) {
         return new InstalledVersion(id, manifest(id), gameDirectory, null, null,
                 null, null, null, null);
