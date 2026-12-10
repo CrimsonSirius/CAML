@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-10；基线：`fcb6443`。
+> 最后核对：2026-12-10；基线：`90b2948`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -188,7 +188,9 @@ BackendDownloads
 下载、外部 installer 和 Modpack 内容操作不长期持有共享库写锁；`materialize()` 只做本地库合并
 和持久化。共享库写事务使用 journal/备份，journal、committed 标记和库文件替换执行 `force`；
 目录 fsync 在平台支持时执行，否则 best-effort。新实例先 staging，实例扫描忽略
-`.caml-version-install-*` 与 `.caml-modpack-stage-*`。
+`.caml-version-install-*` 与 `.caml-modpack-stage-*`。staging 创建时同步写入 `.caml-install`
+恢复记录，后端启动时按已知游戏目录恢复：保留已发布目标，删除未发布 staging；已提交共享库作为
+additive 缓存保留。发布顺序仍是先库后版本，不宣称跨资源绝对原子。
 
 ### 7.3 启动与退出
 
@@ -288,7 +290,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 147 个测试类、677 个测试方法，0 failure/error/skipped。
+- 148 个测试类、685 个测试方法，0 failure/error/skipped。
 - JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.1%、
   Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
