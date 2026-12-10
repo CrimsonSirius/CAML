@@ -20,7 +20,7 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 148 个测试类、685 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.1%、
+- 150 个测试类、700 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.9%、
   Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-10。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程；尚未固化后端包无环或前端契约白名单。
 
@@ -59,6 +59,9 @@ CAML 已覆盖一条可运行的完整链路：
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
 - 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示并在语言重建后恢复；提供打开游戏日志、
   崩溃报告目录、启动器日志，使用退出通知中的实际游戏数据目录。
+- 崩溃兜底窗口：`FrontendCrash` 作为 JVM 默认未捕获异常处理器去重、限流并写 `[FATAL]` 日志；
+  `init()`/`start()` 的启动期失败由 `CAMLApplication` 显式捕获并交给独立 `CrashWindow`，
+  语言表未就绪时由 `CrashText` 使用内置中英文。`init()` 阶段阻塞等窗口关闭（300 秒上限）。
 
 已知缺口：状态/退出消息仍保存预格式化文本、停止按钮、设置回滚、
 非启动页旧视图生命周期、更新按钮动作、跨页启动失败提示、崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、

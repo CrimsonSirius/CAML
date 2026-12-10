@@ -120,6 +120,15 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("operation.openInstanceCrashReportsFolder", "打开崩溃报告目录");
         t.put("operation.openLauncherLog", "打开启动器日志");
         t.put("log.error.operationFailed", "[%s] 失败: %s");
+        t.put("crash.window.title", "CAML 遇到问题");
+        t.put("crash.window.intro.runtime",
+                "启动器遇到未处理的错误。可以关闭此窗口继续使用，但相关操作可能没有完成。");
+        t.put("crash.window.intro.startup",
+                "启动器启动失败，无法继续运行。请查看下面的详细信息，或退出启动器后重试。");
+        t.put("crash.window.detailsTitle", "错误详情");
+        t.put("crash.window.copy", "复制详情");
+        t.put("crash.window.quit", "退出启动器");
+        t.put("crash.window.logPath", "日志文件：%s");
 
         // 启动状态
         t.put("status.starting", "正在启动 %s...");

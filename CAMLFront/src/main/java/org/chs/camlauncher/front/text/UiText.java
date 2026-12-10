@@ -34,6 +34,16 @@ public final class UiText {
         return requireProvider().activeLocale();
     }
 
+    /**
+     * 语言表是否已经可用。
+     *
+     * <p>崩溃界面必须在语言服务就绪之前也能工作，因此需要在不触发
+     * {@link #requireProvider()} 错误日志的前提下探测可用性。</p>
+     */
+    public static boolean isInitialized() {
+        return provider != null;
+    }
+
     public static List<String> supportedLocales() {
         return requireProvider().availableLocales();
     }

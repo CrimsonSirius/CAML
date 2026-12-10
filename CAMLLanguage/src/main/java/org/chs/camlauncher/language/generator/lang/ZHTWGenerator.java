@@ -125,6 +125,15 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("operation.openInstanceCrashReportsFolder", "開啟崩潰報告目錄");
         t.put("operation.openLauncherLog", "開啟啟動器日誌");
         t.put("log.error.operationFailed", "[%s] 失敗: %s");
+        t.put("crash.window.title", "CAML 發生問題");
+        t.put("crash.window.intro.runtime",
+                "啟動器發生未處理的錯誤。可以關閉此視窗繼續使用，但相關操作可能沒有完成。");
+        t.put("crash.window.intro.startup",
+                "啟動器啟動失敗，無法繼續執行。請查看下方的詳細資訊，或退出啟動器後重試。");
+        t.put("crash.window.detailsTitle", "錯誤詳情");
+        t.put("crash.window.copy", "複製詳情");
+        t.put("crash.window.quit", "退出啟動器");
+        t.put("crash.window.logPath", "日誌檔案：%s");
 
         // 啟動狀態
         t.put("status.starting", "正在啟動 %s...");

@@ -3,49 +3,35 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
-## 2026-12-10 安装聚合恢复闭环
+## 2026-12-10 前端崩溃兜底窗口
 
-基线：`90b2948`。
+基线：`bf2d5b6`。
 
-- `VersionDirectoryStage` 在创建 staging 时同步写入并 `force` `.caml-install` 恢复记录，版本发布、
-  普通失败和清理路径统一管理记录与目录，目录 fsync 仍为平台相关的 best-effort。
-- 后端启动时通过只读游戏位置查询恢复默认、当前和历史目录；已发布目标保留，未发布版本/Modpack
-  staging 删除，已提交共享库作为 additive 缓存保留，避免误删可复用库。
-- 补充共享库提交后版本发布失败、模拟崩溃未发布、已发布记录恢复及启动遍历游戏位置测试。
+- 新增 `FrontendCrash`：安装为 JVM 默认未捕获异常处理器，按“异常类 + 消息”去重、每次会话
+  最多弹 3 个窗口、忽略 `CancellationException`/`InterruptedException`，并写一条 `[FATAL]`
+  日志让 `LatestLogService` 归档本次日志。呈现失败只退回 stderr，绝不递归。
+- 新增 `CrashWindow`：独立 `Stage`，只用内联样式和原生 JavaFX 控件，不依赖主题、`app.css`、
+  `CAMLUI` 或 `MainView`，因此能覆盖 `init()` 阶段——那时还没有任何主舞台可替换。
+- 新增 `CrashText`：优先读后端语言表，`UiText` 未初始化或语言服务半初始化时退回内置中英文；
+  渲染器原样返回键名也算缺失。`UiText.isInitialized()` 用于无副作用探测。
+- `CAMLApplication`：`init()` 与 `start()` 分别拆出 `initializeBackendAndState()` 和
+  `startInterface()`，启动期失败显式捕获后呈现窗口——这两处抛出的异常不经过默认未捕获异常
+  处理器，`LauncherImpl` 会直接 `tkExit`，打包成 GUI 应用时就是“闪一下就没”。`init()` 阶段
+  关闭隐式退出并阻塞等窗口关闭（300 秒上限兜底），`start()` 阶段失败后窗口成为唯一出口。
+- `stop()` 拆成五段各自兜底，任何一段抛异常都不会跳过 `backend.close()`，避免“关了窗口但
+  进程还在 / 下次启动提示 CAML 已在运行”。
+- 新增 7 个 `crash.window.*` 文案键及各语言生成器条目，重新生成 11 份 JSON；简体/繁体
+  补齐正式译文，其余语言沿用英文默认值。同时修复两处历史上被写坏的汉字段
+  （`ZHCNGenerator` 的 `auth.microsoft.loginExpired`、`ZHTWGenerator` 的
+  `languageFallback.description`）。
 
-验证：`./gradlew test` 通过（148 类 / 685 方法，0 failure/error/skipped）。
+验证：`./gradlew test` 通过（150 类 / 700 方法，0 failure/error/skipped）。
+JaCoCo 行覆盖：Backend 74.9%、Front 34.9%、Language 99.4%、CAMLVersion 82.2%。
+新增 `FrontendCrashTest`（10 个用例）、`CrashWindowTest`（8 个用例）、`CrashTextTest`
+（5 个用例）。
 
-当时未实施：Mod 更新与系统临时目录统一恢复、真实断电故障注入、共享库写锁内复制/fsync 拆分。
-
-## 2026-12-10 后端多游戏会话与启动状态闭环
-
-基线：`fcb6443`。
-
-- 将 `GameSessionManager` 下沉为后端权威注册表，原子维护 STARTING、LAUNCHING、RUNNING 和
-  FAILED、CANCELLED、EXITED；同实例重复启动由 `GameLaunchService` 直接拒绝，不同实例仍可并行。
-- `sessionId` 贯穿预留、正式启动、进程退出和前端通知；启动失败释放实例，取消不被迟到回调覆盖，
-  替代会话建立后清理旧终态，避免旧事件覆盖新会话。
-- 前端删除第二份权威注册表，`HomeController`/`LaunchFormView` 改为消费后端只读投影；
-  新增重复启动稳定错误码及 11 种语言生成文案。
-- 补充同实例并发认领、不同实例并行、重复启动、失败重试、取消、退出和旧会话隔离测试。
-
-验证：`./gradlew test` 通过（147 类 / 677 方法，0 failure/error/skipped）。
-
-当时未实施：前端停止按钮、停止中状态、状态/退出消息按当前语言重新渲染。
-
-## 2026-12-10 独立架构复核与文档修正
-
-基线：`fcb6443`。
-
-- 先绕开既有文档审查代码、构建配置和测试，再对照修订架构、实现矩阵、安装/启动链路和路线图。
-- 确认同实例单飞仍只在前端生效；共享库事务已闭环，但共享库与版本目录不是跨资源原子事务。
-- 新登记请求级 `DownloadPolicy` 缺口：下载源、并发和解压限制仍通过共享 setter fan-out。
-- 新登记前端单线程 `downloadExecutor` 的跨用例队头阻塞，以及后端两个包级依赖循环簇。
-- 明确单个设置 `update()` 已串行，但 `clientToken()`/`gameLocations()` 的复合读写仍未闭合。
-
-验证：`./gradlew test` 通过；架构结论均附当前代码入口，未修改生产代码。
-
-当时未实施：后端会话下沉、下载配置快照、任务调度拆分、跨资源恢复和 ArchUnit 新规则。
+当时未实施：崩溃窗口内的“重启启动器/打开日志目录”入口、崩溃上报、`init()` 期间的真机
+GUI 冒烟（当前只有单元测试与手动验证）。
 
 ## 2026-12-10 多实例启动与共享库事务闭环
 
