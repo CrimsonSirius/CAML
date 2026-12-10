@@ -252,6 +252,14 @@ BackendLaunch
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
 `Platform.runLater` 回 UI。
 
+`FrontendCrash` 安装为 JVM 默认未捕获异常处理器：按"异常类 + 消息"去重、每次会话最多弹
+3 个窗口、忽略取消/中断，并写一条 `[FATAL]` 日志让 `LatestLogService` 归档本次日志。
+`CAMLApplication.init()` 与 `start()` 另外显式捕获启动期失败：这两处抛出的异常不会经过默认
+处理器，`LauncherImpl` 会直接 `tkExit`，打包成 GUI 应用时表现就是"闪一下就没"。`init()`
+阶段还没有任何 `Stage`，因此 `CrashWindow` 是独立 `Stage`，只用内联样式和原生 JavaFX 控件，
+不依赖主题、CSS 或 `MainView`；文案经 `CrashText` 取值，语言表未就绪时退回内置中英文。
+`init()` 中弹窗后必须阻塞到窗口关闭（有 300 秒上限兜底），否则事件循环还没起来就会退出。
+
 ## 9. 线程模型
 
 - 网络、磁盘、认证、安装、进程和更新检查在后台执行器运行。
@@ -271,8 +279,8 @@ BackendLaunch
 
 ## 11. 测试
 
-- 147 个测试类、675 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.1%、
+- 150 个测试类、700 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.9%、
   Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

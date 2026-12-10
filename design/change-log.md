@@ -3,6 +3,36 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-10 前端崩溃兜底窗口
+
+基线：`bf2d5b6`。
+
+- 新增 `FrontendCrash`：安装为 JVM 默认未捕获异常处理器，按“异常类 + 消息”去重、每次会话
+  最多弹 3 个窗口、忽略 `CancellationException`/`InterruptedException`，并写一条 `[FATAL]`
+  日志让 `LatestLogService` 归档本次日志。呈现失败只退回 stderr，绝不递归。
+- 新增 `CrashWindow`：独立 `Stage`，只用内联样式和原生 JavaFX 控件，不依赖主题、`app.css`、
+  `CAMLUI` 或 `MainView`，因此能覆盖 `init()` 阶段——那时还没有任何主舞台可替换。
+- 新增 `CrashText`：优先读后端语言表，`UiText` 未初始化或语言服务半初始化时退回内置中英文；
+  渲染器原样返回键名也算缺失。`UiText.isInitialized()` 用于无副作用探测。
+- `CAMLApplication`：`init()` 与 `start()` 分别拆出 `initializeBackendAndState()` 和
+  `startInterface()`，启动期失败显式捕获后呈现窗口——这两处抛出的异常不经过默认未捕获异常
+  处理器，`LauncherImpl` 会直接 `tkExit`，打包成 GUI 应用时就是“闪一下就没”。`init()` 阶段
+  关闭隐式退出并阻塞等窗口关闭（300 秒上限兜底），`start()` 阶段失败后窗口成为唯一出口。
+- `stop()` 拆成五段各自兜底，任何一段抛异常都不会跳过 `backend.close()`，避免“关了窗口但
+  进程还在 / 下次启动提示 CAML 已在运行”。
+- 新增 7 个 `crash.window.*` 文案键及各语言生成器条目，重新生成 11 份 JSON；简体/繁体
+  补齐正式译文，其余语言沿用英文默认值。同时修复两处历史上被写坏的汉字段
+  （`ZHCNGenerator` 的 `auth.microsoft.loginExpired`、`ZHTWGenerator` 的
+  `languageFallback.description`）。
+
+验证：`./gradlew test` 通过（150 类 / 700 方法，0 failure/error/skipped）。
+JaCoCo 行覆盖：Backend 74.9%、Front 34.9%、Language 99.4%、CAMLVersion 82.2%。
+新增 `FrontendCrashTest`（10 个用例）、`CrashWindowTest`（8 个用例）、`CrashTextTest`
+（5 个用例）。
+
+当时未实施：崩溃窗口内的“重启启动器/打开日志目录”入口、崩溃上报、`init()` 期间的真机
+GUI 冒烟（当前只有单元测试与手动验证）。
+
 ## 2026-12-10 多实例启动与共享库事务闭环
 
 基线：`7c7ca06`。
