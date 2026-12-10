@@ -34,13 +34,31 @@ public final class ThemeService {
         this.configFile = dataDirectory.resolve(CONFIG_FILE);
     }
 
-    static void copyAtomically(InputStream input, Path target) throws IOException {
+    /**
+     * 把 {@code input} 写入 {@code target}：先写同目录临时文件，再以“仅创建”方式移动。
+     *
+     * <p>移动时不带 {@link StandardCopyOption#REPLACE_EXISTING}，因此目标已存在就直接放走，
+     * 绝不覆盖。这既避免了“先 {@code exists} 再写”的 TOCTOU（两个实例同时首启时互相覆盖），
+     * 也保证用户改过的主题不会在检查与写入之间被内置版本冲掉，
+     * 与 {@link #ensureBundledThemes()} 声明的“已有主题文件不会被覆盖”一致。</p>
+     *
+     * <p>不能用 {@code ATOMIC_MOVE}：它隐含替换语义，反而会覆盖已有目标。</p>
+     *
+     * @return 本次调用是否真正创建了目标文件
+     */
+    static boolean copyAtomically(InputStream input, Path target) throws IOException {
         Path parent = target.toAbsolutePath().getParent();
         Files.createDirectories(parent);
         Path temporary = Files.createTempFile(parent, "caml-theme-", ".part");
         try {
-            Files.copy(input, temporary, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            moveAtomically(temporary, target);
+            Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING);
+            try {
+                Files.move(temporary, target);
+                return true;
+            } catch (FileAlreadyExistsException alreadyCreated) {
+                // 并发实例或并发调用已经建好了同一个文件：保留它，本次视为未创建。
+                return false;
+            }
         } finally {
             Files.deleteIfExists(temporary);
         }
@@ -49,10 +67,10 @@ public final class ThemeService {
     private static void moveAtomically(Path source, Path target) throws IOException {
         try {
             Files.move(source, target,
-                    java.nio.file.StandardCopyOption.ATOMIC_MOVE,
-                    java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
         } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -87,8 +105,15 @@ public final class ThemeService {
     private void migrateLegacyLightTheme() throws IOException {
         Path legacy = themesDirectory.resolve(LEGACY_LIGHT_THEME_ID + THEME_EXTENSION);
         Path renamed = themesDirectory.resolve(LIGHT_THEME_ID + THEME_EXTENSION);
-        if (Files.isRegularFile(legacy) && !Files.exists(renamed)) {
+        if (!Files.isRegularFile(legacy)) {
+            return;
+        }
+        try {
+            // 仅当 coffee.css 不存在时才迁移；不带 REPLACE_EXISTING，避免并发实例互相覆盖。
             Files.move(legacy, renamed);
+        } catch (FileAlreadyExistsException conflict) {
+            // 目标已被另一个实例迁移或由用户创建：保留两份，交给用户决定，不删也不覆盖。
+            return;
         }
     }
 
@@ -106,17 +131,13 @@ public final class ThemeService {
 
     private void copyBundledTheme(String id) throws IOException {
         Path target = themesDirectory.resolve(id + THEME_EXTENSION);
-        if (Files.exists(target)) {
-            return;
-        }
-
+        // 不再先判断 Files.exists：那是 TOCTOU。copyAtomically 只创建、不覆盖，
+        // 目标已存在时会自行放走，因此这里无需预检，复制失败也仍会向上抛出。
         String resource = THEME_RESOURCE_PATTERN.formatted(id);
         try (InputStream input = ThemeService.class.getResourceAsStream(resource)) {
             if (input == null) {
                 throw new IOException("缺少内置主题: " + resource);
             }
-            // copyAtomically 内部用 REPLACE_EXISTING 移动，不会抛 FileAlreadyExistsException，
-            // 因此这里不吞任何异常：复制失败必须让调用方看到。
             copyAtomically(input, target);
         }
     }
