@@ -61,7 +61,8 @@ public final class InstallationCoordinator {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(action, "action");
         Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
-        if (SharedLibraryTransaction.current(librariesRoot) != null
+        SharedLibraryTransaction existing = SharedLibraryTransaction.current(librariesRoot);
+        if (existing != null && existing.holdsWriteLock()
                 && !InstanceInstallLock.isHeldByCurrentThread(gameDirectory, instanceId)) {
             throw new IllegalStateException("共享库事务已持有时不能追加实例锁: " + instanceId);
         }
@@ -113,15 +114,30 @@ public final class InstallationCoordinator {
         Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
         SharedLibraryTransaction existing = SharedLibraryTransaction.current(librariesRoot);
         if (existing != null) {
-            for (String instanceId : orderedIds) {
-                if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, instanceId)) {
-                    throw new IllegalStateException(
-                            "共享库事务已持有时必须先在事务之前锁定实例: " + instanceId);
+            if (existing.holdsWriteLock()) {
+                for (String instanceId : orderedIds) {
+                    if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, instanceId)) {
+                        throw new IllegalStateException(
+                                "共享库事务已持有时必须先在事务之前锁定实例: " + instanceId);
+                    }
+                    observer.onInstanceAcquired(instanceId);
                 }
-                observer.onInstanceAcquired(instanceId);
+                observer.onLibrariesAcquired();
+                return action.run(existing);
             }
-            observer.onLibrariesAcquired();
-            return action.run(existing);
+            List<InstanceInstallLock> nestedLocks = new ArrayList<>(orderedIds.size());
+            try {
+                for (String instanceId : orderedIds) {
+                    nestedLocks.add(InstanceInstallLock.acquire(
+                            gameDirectory, instanceId, timeout));
+                    observer.onInstanceAcquired(instanceId);
+                }
+                observer.onLibrariesAcquired();
+                existing.recoverNow();
+                return action.run(existing);
+            } finally {
+                closeLocks(nestedLocks);
+            }
         }
 
         List<InstanceInstallLock> locks = new ArrayList<>(orderedIds.size());
@@ -134,6 +150,7 @@ public final class InstallationCoordinator {
             try (SharedLibraryTransaction libraryTransaction = SharedLibraryTransaction.begin(
                     librariesRoot, timeout)) {
                 observer.onLibrariesAcquired();
+                libraryTransaction.recoverNow();
                 return action.run(libraryTransaction);
             }
         } catch (IOException | InterruptedException | RuntimeException | Error e) {
@@ -170,17 +187,4 @@ public final class InstallationCoordinator {
         }
     }
 
-    /**
-     * 在读取共享库前恢复崩溃残留事务；同一线程已有事务时由事务本身保证已恢复。
-     */
-    public static void recoverLibraries(Path gameDirectory)
-            throws IOException, InterruptedException {
-        Path librariesRoot = gameDirectory.toAbsolutePath().normalize().resolve("libraries");
-        if (SharedLibraryTransaction.current(librariesRoot) != null) {
-            return;
-        }
-        try (SharedLibraryTransaction ignored = SharedLibraryTransaction.begin(librariesRoot)) {
-            // begin() 在持锁状态下恢复残留 journal。
-        }
-    }
 }

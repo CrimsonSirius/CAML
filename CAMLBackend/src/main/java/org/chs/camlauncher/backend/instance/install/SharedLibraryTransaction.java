@@ -5,51 +5,44 @@ import org.apache.logging.log4j.Logger;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
 
 /**
  * 共享 libraries 目录的事务式合并。
  *
- * <p>安装器生成的库先通过 {@link #merge(Path)} 写入目标目录；如果调用方在关闭前
- * 没有 {@link #commit()}，已替换的库会从备份恢复，新库会删除。事务同时持有
- * JVM 内锁和文件锁，避免多个安装器并发修改同一个 libraries 目录。</p>
+ * <p>事务先暂存待合并的库目录，不立即抢占全局写锁；只有 {@link #materialize()}
+ * 或 {@link #commit()} 才获取短时写锁并实际写入。这样下载、外部 installer
+ * 进程和内容解析都发生在锁外。事务仍使用 journal 和备份保证失败回滚。</p>
  */
 public final class SharedLibraryTransaction implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger(SharedLibraryTransaction.class);
     private static final String LOCK_FILE = ".caml-library.lock";
     private static final String TRANSACTION_PREFIX = ".caml-library-backup-";
+    private static final String PENDING_PREFIX = ".caml-library-pending-";
     private static final String JOURNAL_FILE = "journal.txt";
     private static final String COMMITTED_FILE = "committed";
-    private static final Map<Path, ReentrantLock> PROCESS_LOCKS = new ConcurrentHashMap<>();
     private static final ThreadLocal<Map<Path, SharedLibraryTransaction>> ACTIVE =
-            new ThreadLocal<>();
+            ThreadLocal.withInitial(HashMap::new);
 
     private final Path librariesRoot;
-    private final Path backupRoot;
-    private final ReentrantLock processLock;
-    private final FileChannel lockChannel;
-    private final FileLock fileLock;
-    private final Path journalFile;
-    private final Path committedFile;
+    private final SharedLibraryLock libraryLock;
+    private final Duration lockTimeout;
+    private final List<PendingMerge> pendingMerges = new ArrayList<>();
     private final Map<Path, Change> changes = new LinkedHashMap<>();
+    private SharedLibraryLock.WriteHandle writeHandle;
+    private Path backupRoot;
+    private Path journalFile;
+    private Path committedFile;
     private boolean committed;
     private boolean closed;
 
-    private SharedLibraryTransaction(Path librariesRoot, ReentrantLock processLock,
-                                     FileChannel lockChannel, FileLock fileLock) throws IOException {
+    private SharedLibraryTransaction(Path librariesRoot, Duration lockTimeout) {
         this.librariesRoot = librariesRoot;
-        this.processLock = processLock;
-        this.lockChannel = lockChannel;
-        this.fileLock = fileLock;
-        this.backupRoot = Files.createTempDirectory(librariesRoot, TRANSACTION_PREFIX);
-        this.journalFile = backupRoot.resolve(JOURNAL_FILE);
-        this.committedFile = backupRoot.resolve(COMMITTED_FILE);
+        this.libraryLock = SharedLibraryLock.forRoot(librariesRoot);
+        this.lockTimeout = lockTimeout;
     }
 
     public static SharedLibraryTransaction begin(Path librariesRoot)
@@ -60,46 +53,15 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     public static SharedLibraryTransaction begin(Path librariesRoot, Duration timeout)
             throws IOException, InterruptedException {
         Objects.requireNonNull(librariesRoot, "librariesRoot");
+        Objects.requireNonNull(timeout, "timeout");
         Path normalizedRoot = librariesRoot.toAbsolutePath().normalize();
         Files.createDirectories(normalizedRoot);
         if (current(normalizedRoot) != null) {
             throw new IllegalStateException("同一线程已有共享库事务: " + normalizedRoot);
         }
-
-        ReentrantLock processLock = PROCESS_LOCKS.computeIfAbsent(
-                normalizedRoot, ignored -> new ReentrantLock());
-        InstallationLockSupport.acquireProcessLock(
-                processLock, timeout, "共享库事务锁", normalizedRoot.toString());
-        FileChannel channel = null;
-        try {
-            channel = FileChannel.open(
-                    normalizedRoot.resolve(LOCK_FILE),
-                    StandardOpenOption.CREATE,
-                    StandardOpenOption.WRITE
-            );
-            FileLock lock = InstallationLockSupport.acquireFileLock(
-                    channel, timeout, "共享库事务文件锁", normalizedRoot.toString());
-            recoverStaleTransactions(normalizedRoot);
-            SharedLibraryTransaction transaction = new SharedLibraryTransaction(
-                    normalizedRoot, processLock, channel, lock);
-            Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
-            if (active == null) {
-                active = new HashMap<>();
-                ACTIVE.set(active);
-            }
-            active.put(normalizedRoot, transaction);
-            return transaction;
-        } catch (IOException | RuntimeException | InterruptedException e) {
-            if (channel != null) {
-                try {
-                    channel.close();
-                } catch (IOException closeFailure) {
-                    e.addSuppressed(closeFailure);
-                }
-            }
-            processLock.unlock();
-            throw e;
-        }
+        SharedLibraryTransaction transaction = new SharedLibraryTransaction(normalizedRoot, timeout);
+        ACTIVE.get().put(normalizedRoot, transaction);
+        return transaction;
     }
 
     /**
@@ -108,100 +70,208 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     public static SharedLibraryTransaction current(Path librariesRoot) {
         Objects.requireNonNull(librariesRoot, "librariesRoot");
         Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
-        if (active == null) {
-            return null;
-        }
-        SharedLibraryTransaction transaction = active.get(librariesRoot.toAbsolutePath().normalize());
+        SharedLibraryTransaction transaction = active.get(
+                librariesRoot.toAbsolutePath().normalize());
         if (active.isEmpty()) {
             ACTIVE.remove();
         }
         return transaction;
     }
 
-    private static void recoverStaleTransactions(Path librariesRoot) throws IOException {
-        List<Path> stale;
-        try (Stream<Path> paths = Files.list(librariesRoot)) {
-            stale = paths.filter(Files::isDirectory)
-                    .filter(path -> path.getFileName().toString().startsWith(TRANSACTION_PREFIX))
-                    .toList();
-        }
-        for (Path backupRoot : stale) {
-            if (Files.isRegularFile(backupRoot.resolve(COMMITTED_FILE))) {
-                deleteRecursively(backupRoot);
-                continue;
-            }
-            Path journal = backupRoot.resolve(JOURNAL_FILE);
-            if (Files.isRegularFile(journal)) {
-                List<String> lines = Files.readAllLines(journal);
-                for (int index = lines.size() - 1; index >= 0; index--) {
-                    recoverEntry(librariesRoot, backupRoot, lines.get(index));
-                }
-            }
-            deleteRecursively(backupRoot);
+    public static void recover(Path librariesRoot) throws IOException, InterruptedException {
+        recover(librariesRoot, InstallationLockSupport.DEFAULT_TIMEOUT);
+    }
+
+    static void recover(Path librariesRoot, Duration timeout)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(librariesRoot, "librariesRoot");
+        Path normalizedRoot = librariesRoot.toAbsolutePath().normalize();
+        Files.createDirectories(normalizedRoot);
+        try (SharedLibraryLock.WriteHandle ignored = SharedLibraryLock.forRoot(normalizedRoot)
+                .acquireWrite(timeout)) {
+            recoverStaleTransactions(normalizedRoot);
         }
     }
 
-    private static void recoverEntry(Path librariesRoot, Path backupRoot, String line)
-            throws IOException {
-        if (line == null || line.length() < 3 || line.charAt(1) != '\t') {
-            throw new IOException("共享库事务 journal 损坏: " + backupRoot);
-        }
-        Path relative = Path.of(line.substring(2));
-        Path destination = librariesRoot.resolve(relative).normalize();
-        if (!destination.startsWith(librariesRoot)) {
-            throw new IOException("共享库事务 journal 路径越界: " + line);
-        }
-        switch (line.charAt(0)) {
-            case 'C' -> Files.deleteIfExists(destination);
-            case 'R' -> {
-                Path backup = backupRoot.resolve(relative).normalize();
-                if (!backup.startsWith(backupRoot) || !Files.isRegularFile(backup)) {
-                    throw new IOException("共享库事务 journal 缺少备份: " + line);
-                }
-                Files.createDirectories(destination.getParent());
-                Path temporary = Files.createTempFile(
-                        destination.getParent(), ".caml-library-recover-", ".part");
-                try {
-                    Files.copy(backup, temporary, StandardCopyOption.REPLACE_EXISTING);
-                    move(temporary, destination);
-                } finally {
-                    Files.deleteIfExists(temporary);
-                }
-            }
-            default -> throw new IOException("共享库事务 journal 动作未知: " + line);
-        }
+    public boolean holdsWriteLock() {
+        return writeHandle != null;
     }
 
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private static void deleteRecursively(Path root) throws IOException {
-        if (root == null || !Files.exists(root)) {
+    /**
+     * 短时获取写锁并恢复 stale transaction，随后立即释放；不保留写锁。
+     */
+    public void recoverNow() throws IOException {
+        ensureOpen();
+        if (writeHandle != null || libraryLock.isReadHeldByCurrentThread()) {
             return;
         }
-        try (Stream<Path> paths = Files.walk(root)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                Files.deleteIfExists(path);
+        SharedLibraryLock.WriteHandle handle;
+        try {
+            handle = libraryLock.acquireWrite(lockTimeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("等待共享库恢复锁时被中断", e);
+        }
+        try {
+            recoverStaleTransactions(librariesRoot);
+        } finally {
+            handle.close();
+        }
+    }
+
+    /**
+     * 暂存一个库目录；实际写入延迟到 materialize/commit。
+     */
+    public void merge(Path stagedLibraries) throws IOException {
+        ensureOpen();
+        Path pending = copyToPending(stagedLibraries);
+        if (pending != null) {
+            pendingMerges.add(new PendingMerge(pending, true));
+        }
+    }
+
+    /**
+     * 暂存一个由事务拥有的临时库目录；materialize 或 close 后自动删除。
+     */
+    public void mergeTemporary(Path stagedLibraries) {
+        ensureOpen();
+        if (stagedLibraries != null) {
+            pendingMerges.add(new PendingMerge(
+                    stagedLibraries.toAbsolutePath().normalize(), true));
+        }
+    }
+
+    /**
+     * 获取写锁并应用所有暂存合并；供调用方在最终校验前显式调用。
+     */
+    public void materialize() throws IOException {
+        ensureOpen();
+        if (pendingMerges.isEmpty()) {
+            return;
+        }
+        ensureWriteLock();
+        List<PendingMerge> merges = new ArrayList<>(pendingMerges);
+        try {
+            for (PendingMerge merge : merges) {
+                mergeIntoLibraries(merge.path());
+            }
+            pendingMerges.clear();
+        } finally {
+            for (PendingMerge merge : merges) {
+                if (merge.deleteAfterMaterialize()) {
+                    deleteRecursively(merge.path());
+                }
             }
         }
     }
 
     /**
-     * 把 stagedLibraries 中的文件合并到目标 libraries，并按原内容记录回滚信息。
+     * 在调用方直接写入目标文件前登记回滚信息。
+     *
+     * <p>这条路径会立即获取写锁；正式安装流程应优先把文件下载到 staging 后
+     * 使用 {@link #merge(Path)}，避免下载期间占用共享库写锁。</p>
      */
-    public void merge(Path stagedLibraries) throws IOException {
+    public void track(Path destination) throws IOException {
         ensureOpen();
-        if (stagedLibraries == null || !Files.isDirectory(stagedLibraries)) {
+        Objects.requireNonNull(destination, "destination");
+        ensureWriteLock();
+        recordTrackedChange(destination);
+    }
+
+    /**
+     * 标记事务成功；会先 materialize 暂存变更，再持久化 committed 标记。
+     */
+    public void commit() throws IOException {
+        ensureOpen();
+        materialize();
+        ensureWriteLock();
+        Files.writeString(committedFile, "committed\n", StandardOpenOption.CREATE_NEW);
+        forceFile(committedFile);
+        forceDirectory(backupRoot);
+        committed = true;
+    }
+
+    @Override
+    public void close() throws IOException {
+        if (closed) {
             return;
         }
+        closed = true;
 
+        IOException failure = null;
+        boolean rolledBack = false;
+        if (writeHandle != null) {
+            if (!committed) {
+                try {
+                    rollbackChanges();
+                    rolledBack = true;
+                } catch (IOException e) {
+                    failure = e;
+                }
+            }
+            if (committed || rolledBack) {
+                try {
+                    deleteRecursively(backupRoot);
+                } catch (IOException e) {
+                    LOGGER.warn("无法清理共享库事务备份: {}", backupRoot, e);
+                }
+            } else {
+                LOGGER.warn("共享库回滚未完成，保留备份用于恢复: {}", backupRoot);
+            }
+            try {
+                writeHandle.close();
+            } catch (IOException e) {
+                if (failure == null) {
+                    failure = e;
+                } else {
+                    failure.addSuppressed(e);
+                }
+            } finally {
+                writeHandle = null;
+            }
+        }
+        cleanupPendingTemporaries();
+        removeActive();
+        if (failure != null) {
+            throw failure;
+        }
+    }
+
+    private void ensureWriteLock() throws IOException {
+        if (writeHandle != null) {
+            return;
+        }
+        if (libraryLock.isReadHeldByCurrentThread()) {
+            throw new IllegalStateException("持有共享库读租约时不能获取写锁");
+        }
+        SharedLibraryLock.WriteHandle acquired;
+        try {
+            acquired = libraryLock.acquireWrite(lockTimeout);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("等待共享库写锁时被中断", e);
+        }
+        try {
+            recoverStaleTransactions(librariesRoot);
+            Path backup = Files.createTempDirectory(librariesRoot, TRANSACTION_PREFIX);
+            writeHandle = acquired;
+            backupRoot = backup;
+            journalFile = backup.resolve(JOURNAL_FILE);
+            committedFile = backup.resolve(COMMITTED_FILE);
+        } catch (IOException | RuntimeException e) {
+            try {
+                acquired.close();
+            } catch (IOException closeFailure) {
+                e.addSuppressed(closeFailure);
+            }
+            throw e;
+        }
+    }
+
+    private void mergeIntoLibraries(Path stagedLibraries) throws IOException {
+        if (!Files.isDirectory(stagedLibraries)) {
+            return;
+        }
         Path sourceRoot = stagedLibraries.toAbsolutePath().normalize();
         List<Path> files;
         try (Stream<Path> paths = Files.walk(sourceRoot)) {
@@ -223,35 +293,27 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             if (Files.isDirectory(destination)) {
                 throw new IOException("安装器库目标不是文件: " + destination);
             }
-
-            boolean exists = Files.isRegularFile(destination);
-            if (exists && Files.mismatch(source, destination) == -1) {
+            if (Files.isRegularFile(destination) && Files.mismatch(source, destination) == -1) {
                 continue;
             }
 
             recordChange(destination);
-
             Files.createDirectories(destination.getParent());
             Path temporary = Files.createTempFile(
                     destination.getParent(), ".caml-library-", ".part");
             try {
                 Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
+                forceFile(temporary);
                 move(temporary, destination);
+                forceFile(destination);
+                forceDirectory(destination.getParent());
             } finally {
                 Files.deleteIfExists(temporary);
             }
         }
     }
 
-    /**
-     * 在调用方直接写入目标文件前登记回滚信息。
-     *
-     * <p>版本安装器会把下载计划中的库直接写到最终路径；先登记再下载，
-     * 可以让这些写入与 {@link #merge(Path)} 共用同一份 journal 和回滚语义。</p>
-     */
-    public void track(Path destination) throws IOException {
-        ensureOpen();
-        Objects.requireNonNull(destination, "destination");
+    private void recordTrackedChange(Path destination) throws IOException {
         Path normalized = destination.toAbsolutePath().normalize();
         if (!normalized.startsWith(librariesRoot)) {
             throw new IOException("共享库事务目标越界: " + destination);
@@ -277,82 +339,61 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             ensureWithinBackup(backup);
             Files.createDirectories(backup.getParent());
             Files.copy(destination, backup, StandardCopyOption.REPLACE_EXISTING);
+            forceFile(backup);
+            forceDirectory(backup.getParent());
         }
         appendJournal(exists ? "R\t" + relative : "C\t" + relative);
         changes.put(destination, new Change(destination, backup));
     }
 
-    /**
-     * 标记事务成功；实际清理和锁释放发生在 {@link #close()}。
-     */
-    public void commit() throws IOException {
-        ensureOpen();
-        Files.writeString(committedFile, "committed\n", StandardOpenOption.CREATE_NEW);
-        committed = true;
+    private void cleanupPendingTemporaries() {
+        for (PendingMerge merge : pendingMerges) {
+            if (merge.deleteAfterMaterialize()) {
+                try {
+                    deleteRecursively(merge.path());
+                } catch (IOException e) {
+                    LOGGER.warn("无法清理临时库目录: {}", merge.path(), e);
+                }
+            }
+        }
+        pendingMerges.clear();
     }
 
-    @Override
-    public void close() throws IOException {
-        if (closed) {
-            return;
+    private Path copyToPending(Path stagedLibraries) throws IOException {
+        if (stagedLibraries == null || !Files.isDirectory(stagedLibraries)) {
+            return null;
         }
-        closed = true;
-
-        IOException failure = null;
-        boolean rolledBack = false;
-        if (!committed) {
-            try {
-                rollbackChanges();
-                rolledBack = true;
-            } catch (IOException e) {
-                failure = e;
+        Path sourceRoot = stagedLibraries.toAbsolutePath().normalize();
+        Path pendingRoot = Files.createTempDirectory(PENDING_PREFIX);
+        try (Stream<Path> paths = Files.walk(sourceRoot)) {
+            for (Path source : paths.filter(Files::isRegularFile).toList()) {
+                Path relative = sourceRoot.relativize(source);
+                Path destination = pendingRoot.resolve(relative).normalize();
+                if (!destination.startsWith(pendingRoot)) {
+                    throw new IOException("库 staging 路径越界: " + source);
+                }
+                Files.createDirectories(destination.getParent());
+                Files.copy(source, destination, StandardCopyOption.REPLACE_EXISTING);
             }
-        }
-        if (committed || rolledBack) {
+        } catch (IOException | RuntimeException e) {
             try {
-                deleteRecursively(backupRoot);
-            } catch (IOException e) {
-                LOGGER.warn("无法清理共享库事务备份: {}", backupRoot, e);
+                deleteRecursively(pendingRoot);
+            } catch (IOException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
             }
-        } else {
-            LOGGER.warn("共享库回滚未完成，保留备份用于恢复: {}", backupRoot);
+            throw e;
         }
-        try {
-            fileLock.release();
-        } catch (IOException e) {
-            failure = recordReleaseFailure(failure, e);
-        }
-        try {
-            lockChannel.close();
-        } catch (IOException e) {
-            failure = recordReleaseFailure(failure, e);
-        }
-        processLock.unlock();
-        removeActive();
-        if (failure != null) {
-            throw failure;
-        }
+        return pendingRoot;
     }
 
     private void removeActive() {
         Map<Path, SharedLibraryTransaction> active = ACTIVE.get();
-        if (active == null) {
-            return;
-        }
         if (active.get(librariesRoot) == this) {
             active.remove(librariesRoot);
-            if (active.isEmpty()) {
-                ACTIVE.remove();
-            }
         }
-    }
-
-    private IOException recordReleaseFailure(IOException failure, IOException releaseFailure) {
-        if (!committed && failure == null) {
-            return releaseFailure;
+        if (active.isEmpty()) {
+            ACTIVE.remove();
         }
-        LOGGER.warn("释放共享库事务锁失败: {}", librariesRoot, releaseFailure);
-        return failure;
     }
 
     private void rollbackChanges() throws IOException {
@@ -363,12 +404,16 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             try {
                 if (change.backup() == null) {
                     Files.deleteIfExists(change.destination());
+                    forceDirectory(change.destination().getParent());
                 } else {
                     Path temporary = Files.createTempFile(
                             change.destination().getParent(), ".caml-library-restore-", ".part");
                     try {
                         Files.copy(change.backup(), temporary, StandardCopyOption.REPLACE_EXISTING);
+                        forceFile(temporary);
                         move(temporary, change.destination());
+                        forceFile(change.destination());
+                        forceDirectory(change.destination().getParent());
                     } finally {
                         Files.deleteIfExists(temporary);
                     }
@@ -402,6 +447,107 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     private void appendJournal(String line) throws IOException {
         Files.writeString(journalFile, line + "\n",
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
+        forceFile(journalFile);
+        forceDirectory(backupRoot);
+    }
+
+    private static void forceFile(Path path) throws IOException {
+        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    private static void forceDirectory(Path directory) {
+        if (directory == null) {
+            return;
+        }
+        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
+            channel.force(true);
+        } catch (IOException e) {
+            LOGGER.debug("无法 fsync 目录 {}（当前平台可能不支持）", directory, e);
+        }
+    }
+
+    private static void recoverStaleTransactions(Path librariesRoot) throws IOException {
+        List<Path> stale;
+        try (Stream<Path> paths = Files.list(librariesRoot)) {
+            stale = paths.filter(Files::isDirectory)
+                    .filter(path -> path.getFileName().toString().startsWith(TRANSACTION_PREFIX))
+                    .toList();
+        }
+        for (Path backupRoot : stale) {
+            if (Files.isRegularFile(backupRoot.resolve(COMMITTED_FILE))) {
+                deleteRecursively(backupRoot);
+                continue;
+            }
+            Path journal = backupRoot.resolve(JOURNAL_FILE);
+            if (Files.isRegularFile(journal)) {
+                List<String> lines = Files.readAllLines(journal);
+                for (int index = lines.size() - 1; index >= 0; index--) {
+                    recoverEntry(librariesRoot, backupRoot, lines.get(index));
+                }
+            }
+            deleteRecursively(backupRoot);
+        }
+        forceDirectory(librariesRoot);
+    }
+
+    private static void recoverEntry(Path librariesRoot, Path backupRoot, String line)
+            throws IOException {
+        if (line == null || line.length() < 3 || line.charAt(1) != '\t') {
+            throw new IOException("共享库事务 journal 损坏: " + backupRoot);
+        }
+        Path relative = Path.of(line.substring(2));
+        Path destination = librariesRoot.resolve(relative).normalize();
+        if (!destination.startsWith(librariesRoot)) {
+            throw new IOException("共享库事务 journal 路径越界: " + line);
+        }
+        switch (line.charAt(0)) {
+            case 'C' -> {
+                Files.deleteIfExists(destination);
+                forceDirectory(destination.getParent());
+            }
+            case 'R' -> {
+                Path backup = backupRoot.resolve(relative).normalize();
+                if (!backup.startsWith(backupRoot) || !Files.isRegularFile(backup)) {
+                    throw new IOException("共享库事务 journal 缺少备份: " + line);
+                }
+                Files.createDirectories(destination.getParent());
+                Path temporary = Files.createTempFile(
+                        destination.getParent(), ".caml-library-recover-", ".part");
+                try {
+                    Files.copy(backup, temporary, StandardCopyOption.REPLACE_EXISTING);
+                    forceFile(temporary);
+                    move(temporary, destination);
+                    forceFile(destination);
+                    forceDirectory(destination.getParent());
+                } finally {
+                    Files.deleteIfExists(temporary);
+                }
+            }
+            default -> throw new IOException("共享库事务 journal 动作未知: " + line);
+        }
+    }
+
+    private static void move(Path source, Path target) throws IOException {
+        try {
+            Files.move(source, target,
+                    StandardCopyOption.ATOMIC_MOVE,
+                    StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+        }
+    }
+
+    private static void deleteRecursively(Path root) throws IOException {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (Stream<Path> paths = Files.walk(root)) {
+            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                Files.deleteIfExists(path);
+            }
+        }
     }
 
     void abandonWithoutCleanupForTest() throws IOException {
@@ -409,15 +555,16 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             return;
         }
         closed = true;
-        try {
-            fileLock.release();
-        } finally {
-            lockChannel.close();
-            processLock.unlock();
-            removeActive();
+        if (writeHandle != null) {
+            writeHandle.close();
+            writeHandle = null;
         }
+        removeActive();
     }
 
     private record Change(Path destination, Path backup) {
+    }
+
+    private record PendingMerge(Path path, boolean deleteAfterMaterialize) {
     }
 }

@@ -16,6 +16,7 @@ import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
@@ -451,10 +452,16 @@ public final class OptiFineInstaller {
                     InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
                     try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                             gameDirectory, normalizedInstanceId)) {
-                        InstalledVersion installed = installInternal(
-                                gameVersion, normalizedInstanceId, forgeVersion, optiFineVersion,
-                                installerUri, gameDirectory, listener, token, libraryTransaction,
-                                stage);
+                        InstalledVersion installed;
+                        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                                gameDirectory.resolve("libraries"))) {
+                            installed = installInternal(
+                                    gameVersion, normalizedInstanceId, forgeVersion,
+                                    optiFineVersion, installerUri, gameDirectory, listener, token,
+                                    libraryTransaction, stage);
+                        }
+                        libraryTransaction.materialize();
+                        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
                         libraryTransaction.commit();
                         return stage.commit(installed);
                     }
@@ -584,7 +591,6 @@ public final class OptiFineInstaller {
             if (modernForge) {
                 installModernForgeMod(staging, generated.json(), installed);
             }
-            ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
             token.throwIfCancelled();
             return installed;
         } finally {

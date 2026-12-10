@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -264,7 +265,6 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        InstallationCoordinator.recoverLibraries(gameDirectory);
         InstalledVersion installed = versionInstaller.install(
                 versionId,
                 gameDirectory,
@@ -273,40 +273,44 @@ public final class GameLaunchService {
                 downloadListener
         );
 
-        JavaRuntime java = selectJava(installed, context);
+        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                gameDirectory.resolve("libraries"))) {
+            JavaRuntime java = selectJava(installed, context);
 
-        VersionIsolationMode effectiveIsolation = ModpackLayout.isModpack(installed.versionDirectory())
-                ? VersionIsolationMode.FULL
-                : isolationMode;
-        Path gameDataDirectory = GameDataLayout.resolve(
-                installed.gameDirectory(),
-                installed.versionDirectory(),
-                effectiveIsolation
-        );
-        if (context.autoGameLanguage()) {
-            GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale());
+            VersionIsolationMode effectiveIsolation =
+                    ModpackLayout.isModpack(installed.versionDirectory())
+                            ? VersionIsolationMode.FULL
+                            : isolationMode;
+            Path gameDataDirectory = GameDataLayout.resolve(
+                    installed.gameDirectory(),
+                    installed.versionDirectory(),
+                    effectiveIsolation
+            );
+            if (context.autoGameLanguage()) {
+                GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale());
+            }
+            NeoForge262VulkanFix.apply(installed.manifest(), gameDataDirectory);
+
+            LaunchPlan plan = launchPlanner.create(
+                    installed,
+                    auth,
+                    java,
+                    options,
+                    gameDataDirectory,
+                    allowIncompatibleJava
+            ).withInjector(injector);
+
+            plan = virtualAssetInstaller.prepare(plan);
+            nativeExtractor.extract(plan);
+            List<Path> classpath = classpathBuilder.build(plan);
+            Instant startedAt = Instant.now();
+            GameProcess process = processLauncher.launch(
+                    plan, classpath,
+                    withSessionAndGameDataDirectory(
+                            context.sessionId(), processListener, plan.gameDirectory(), startedAt));
+
+            return new GameLaunch(context.sessionId(), installed, plan, java, classpath, process);
         }
-        NeoForge262VulkanFix.apply(installed.manifest(), gameDataDirectory);
-
-        LaunchPlan plan = launchPlanner.create(
-                installed,
-                auth,
-                java,
-                options,
-                gameDataDirectory,
-                allowIncompatibleJava
-        ).withInjector(injector);
-
-        plan = virtualAssetInstaller.prepare(plan);
-        nativeExtractor.extract(plan);
-        List<Path> classpath = classpathBuilder.build(plan);
-        Instant startedAt = Instant.now();
-        GameProcess process = processLauncher.launch(
-                plan, classpath,
-                withSessionAndGameDataDirectory(
-                        context.sessionId(), processListener, plan.gameDirectory(), startedAt));
-
-        return new GameLaunch(context.sessionId(), installed, plan, java, classpath, process);
     }
 
     private static ProcessListener withSessionAndGameDataDirectory(String sessionId,

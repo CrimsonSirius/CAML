@@ -187,27 +187,32 @@ public final class QuiltInstaller {
             DownloadListener.notifyStage(listener, DownloadStage.of("quilt.loader.install"));
             try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                     gameDirectory, normalizedInstanceId)) {
-                InstalledVersion installed = versionInstaller.installProfileInto(
-                        normalizedInstanceId,
-                        gameDirectory,
-                        stage.directory(),
-                        profileJson,
-                        listener,
-                        token,
-                        libraryTransaction
-                );
-
+                InstalledVersion installed;
                 Path apiFile = null;
-                if (apiVersion != null) {
-                    DownloadListener.notifyStage(listener, DownloadStage.of("quilt.api.download"));
-                    apiFile = downloadApi(apiVersion, stage.directory().resolve("mods"),
-                            listener, token);
+                try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                        gameDirectory.resolve("libraries"))) {
+                    installed = versionInstaller.installProfileInto(
+                            normalizedInstanceId,
+                            gameDirectory,
+                            stage.directory(),
+                            profileJson,
+                            listener,
+                            token,
+                            libraryTransaction
+                    );
+                    if (apiVersion != null) {
+                        DownloadListener.notifyStage(
+                                listener, DownloadStage.of("quilt.api.download"));
+                        apiFile = downloadApi(apiVersion, stage.directory().resolve("mods"),
+                                listener, token);
+                    }
                 }
 
-                DownloadListener.notifyStage(listener, DownloadStage.of("quilt.verify"));
-                ExternalLoaderInstaller.verifyInstalledLibraries("Quilt", installed);
-                token.throwIfCancelled();
                 if (commitLibraryTransaction) {
+                    libraryTransaction.materialize();
+                    DownloadListener.notifyStage(listener, DownloadStage.of("quilt.verify"));
+                    ExternalLoaderInstaller.verifyInstalledLibraries("Quilt", installed);
+                    token.throwIfCancelled();
                     libraryTransaction.commit();
                 }
                 installed = stage.commit(installed);
