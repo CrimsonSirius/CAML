@@ -3,6 +3,28 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-10 多实例启动与共享库事务闭环
+
+基线：`7c7ca06`。
+
+- 新增 `GameSessionManager` 和请求级 `LaunchContext`；不同实例可并行启动，同一实例拒绝重复
+  启动，`sessionId` 贯穿进程回调、退出、崩溃卡片和语言重建状态。
+- `HomeController` 管理多会话状态、任务和崩溃通知队列；`LaunchFormView` 从会话注册表恢复
+  启动/运行状态，不再依赖视图局部 `launchTask` 或全局 `launchActive`。
+- 新增 `InstallationCoordinator`，统一实例锁 → 共享库写锁的获取顺序，并增加锁超时诊断。
+- 共享库事务改为延迟 `materialize()`：下载、外部 installer 和 Modpack 内容操作在锁外完成，
+  只有本地库合并、校验和提交持有短时写锁。
+- 新增 `SharedLibraryReadLease`；启动准备和 loader 读取基础库时使用读租约，允许多个读取并发，
+  阻塞共享库写事务。
+- journal、备份、committed 标记和库文件替换执行 `force`；目录 fsync 在平台支持时执行，
+  否则 best-effort。loader 与 Modpack 调整为先暂存、后 materialize/校验/发布。
+- 补充多实例会话、锁顺序、锁超时、本地快路径、暂存合并、读租约和不提前发布测试。
+
+验证：`./gradlew test` 通过（147 类 / 671 方法，0 failure/error/skipped）。
+
+当时未实施：后端直接 API 的同实例单飞、状态/退出消息按当前语言重新渲染、断电故障注入测试、
+共享库写锁内本地复制/fsync 的进一步拆分、非目录文件系统的目录 fsync 保证。
+
 ## 2026-12-09 语言重建后保留崩溃卡片
 
 基线：`372207c`。

@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-09；基线：`7c7ca06`。
+> 最后核对：2026-12-10；基线：`9ceb271`。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -37,11 +37,12 @@
 ## 5. 安装入口
 
 - `BackendDownloads.installVersion`：原版/本地/loader 复用入口。
-- Fabric/Quilt：元数据 profile → staging → 共享库事务 → 发布。
-- Forge/NeoForge：installer 归档 → 内嵌/远程库事务 → installer 子进程 → 发布。
+- Fabric/Quilt：元数据 profile → staging → loader 库暂存 → 短时共享库写事务 → 校验 → 发布。
+- Forge/NeoForge：installer 归档 → installer 子进程 → 版本 staging → 短时共享库写事务
+  → 校验 → 发布。
 - OptiFine：OptiFine/Forge 哈希检查与确认 → Forge 安装 → base 版本 → OptiFine installer
   → staging JSON 合并 → 替换。
-- Modpack：隐藏 staging → loader/overrides/文件 → 标记 → 发布。
+- Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize/校验 → 标记 → 发布。
 
 外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
 `InstallerApprovalService` 请求前端确认。前端显示带高斯模糊遮罩的“停止安装/继续安装”
@@ -50,7 +51,12 @@ OptiFine 的 base 版本在 Forge installer 成功之后才安装，因此 Forge
 base 版本。
 
 新实例先写 staging；失败清理 staging；实例扫描忽略 staging 前缀。
-共享库事务按内容比较，保留 journal 和备份；强杀/断电残留恢复仍不完整。
+安装入口统一使用 `InstallationCoordinator`：实例锁按 ID 排序，随后才允许共享库写锁。
+共享库事务在 `begin()` 时不抢写锁，下载和外部 installer 在锁外完成；`materialize()` 才合并
+暂存库并获取短时写锁。共享库读取使用 `SharedLibraryReadLease`，多个读取可以并发，写事务等待
+读取结束。journal、备份、committed 标记和库文件替换执行 `force`；目录 fsync 为平台相关的
+best-effort。
+版本、Modpack 和 Mod 更新的强杀/断电 staging 清理仍未统一，属于后续恢复入口工作。
 
 ## 6. 下载计划
 
@@ -164,6 +170,8 @@ JVM：
 - 退出通知携带启动时实际使用的 `gameDataDirectory`；崩溃日志和报告入口不再按当前隔离设置
   重新解析。
 - 前端 `MainView` 把未关闭的崩溃卡片纳入视图快照，语言重建后恢复；关闭后不会重复弹出。
+- 启动会话由 `GameSessionManager` 维护；不同实例可并行，`sessionId` 贯穿进程日志、退出和崩溃归属；
+  版本安装完成后的 classpath/natives/进程启动持有共享库读租约。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
 - `CrashAnalyzer` 识别 OOM、Java/JVM、Mod、加载器/Mixin、图形、权限、路径和未知原因。
@@ -177,6 +185,6 @@ JVM：
 
 ## 16. 测试
 
-已覆盖：规则、继承、参数、classpath、SHA-1/MD5、Range/续传、取消、staging、共享库事务、
-Forge/NeoForge 重试、退出分类、崩溃规则、假客户端端到端。
-缺口：installer 缺失哈希、symlink、journal 断电、Linux 五加载器之外矩阵、前端停止/回滚。
+已覆盖：规则、继承、参数、classpath、SHA-1/MD5、Range/续传、取消、staging、安装锁顺序、
+共享库短事务/读租约/恢复、Forge/NeoForge 重试、退出分类、崩溃规则、假客户端端到端。
+缺口：installer 缺失哈希、symlink、断电故障注入、Linux 五加载器之外矩阵、前端停止/回滚。
