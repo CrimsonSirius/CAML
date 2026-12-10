@@ -53,6 +53,8 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("launch.warning.java.forceInstall", "Force install");
         translations.putIfAbsent("launch.placeholderUnresolved",
                 "Unresolved launch placeholder: ${%s}");
+        translations.putIfAbsent("launch.sessionAlreadyActive",
+                "Instance %s already has an active game session.");
         translations.putIfAbsent("metadata.versionJsonSha1Missing",
                 "Version JSON has no SHA-1: %s");
         translations.putIfAbsent("mod.error.hashMissing",

@@ -362,6 +362,7 @@
   "launch.permissionDenied": "Licentia negata ad Java exsequendum vel ad directorium ludi accedendum. Licentias fasciculorum inspice.",
   "launch.placeholderUnresolved": "Unresolved launch placeholder: ${%s}",
   "launch.processStartFailed": "Processus ludi incipere non potuit. Commentarium inspice.",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "Nihilo minus incipere",
   "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Hic ludus Java %s postulat, sed Java %s selecta est. Iniectus coactus deficere potest.",

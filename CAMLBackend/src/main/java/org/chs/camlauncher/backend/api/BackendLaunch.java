@@ -20,7 +20,9 @@ import org.chs.camlauncher.backend.system.FileOpener;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 
 /**
  * 启动前检查、启动计划和游戏进程入口。
@@ -66,6 +68,38 @@ public final class BackendLaunch {
 
     public void openLauncherLog() throws IOException {
         FileOpener.open(dataDirectory.resolve("logs").resolve("latest.log"));
+    }
+
+    public Optional<GameSessionManager.Session> beginSession(String instanceId, Path gameDirectory) {
+        return gameLaunchService.beginSession(instanceId, gameDirectory);
+    }
+
+    public Optional<GameSessionManager.Session> activeSession(String sessionId) {
+        return gameLaunchService.activeSession(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> session(String sessionId) {
+        return gameLaunchService.session(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> currentSession(String instanceId, Path gameDirectory) {
+        return gameLaunchService.currentSession(instanceId, gameDirectory);
+    }
+
+    public Optional<GameSessionManager.Session> latestSession(String instanceId, Path gameDirectory) {
+        return gameLaunchService.latestSession(instanceId, gameDirectory);
+    }
+
+    public List<GameSessionManager.Session> activeSessions() {
+        return gameLaunchService.activeSessions();
+    }
+
+    public Optional<GameSessionManager.Session> failSession(String sessionId) {
+        return gameLaunchService.failSession(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> cancelSession(String sessionId) {
+        return gameLaunchService.cancelSession(sessionId);
     }
 
     public GameLaunch launchGame(

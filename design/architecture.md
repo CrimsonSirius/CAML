@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-10；基线：`9ceb271`。
+> 最后核对：2026-12-10；基线：`fcb6443`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -36,6 +36,10 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 `CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
 Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应用模块和 Gson/Log4j 以外的
 第三方包、前端不直接使用文件/HTTP/进程。
+
+这些规则只约束模块级方向，不约束后端内部包无环或前端只依赖 `backend.api`。当前源码 import
+图仍有 `metadata/runtime/download/io` 和 `modpack/mod/instance/loader` 两个包级强连通簇；
+前端 36 个文件直接 import 了 129 个非 `backend.api` 类型，其中多数是按领域包放置的 DTO。
 
 ## 3. 后端包结构
 
@@ -107,6 +111,11 @@ Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护�
 
 `CAMLBackend` 暴露 `settings()`、`java()`、`accounts()`、`downloads()`、`instances()`、
 `launch()`、`update()`。facade 构造器包私有，领域服务由组合根装配。
+
+facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持有下载设置、版本清单、内容、
+原版和各 loader 安装入口。下载源、下载并发和解压限制由 `BackendDownloads` 读取设置后写入
+各共享服务的可变字段；单次长任务没有捕获统一的 `DownloadPolicy` 快照，运行中修改设置可能让
+不同阶段使用不同配置。
 
 典型返回：
 
@@ -200,8 +209,9 @@ BackendLaunch
 超时强制终止。`GameLaunch` 只公开 `sessionId`、实例、Java、classpath 和进程句柄。
 
 启动准备在版本安装完成后持有共享库读租约，classpath、natives 和进程启动不会与共享库写事务
-交错。`GameLaunch` 携带 `sessionId`，前端的 `GameSessionManager` 维护多实例会话：不同实例
-可以并行，同一实例被拒绝重复启动，旧会话事件不能覆盖新会话状态。
+交错。`GameLaunch` 携带 `sessionId`，后端的 `GameSessionManager` 原子认领并维护多实例会话：
+不同实例可以并行，同一实例的重复启动在直接 API 入口同样被拒绝，旧会话事件不能覆盖新会话状态。
+会话投影包含 STARTING、LAUNCHING、RUNNING 以及 FAILED、CANCELLED、EXITED 终态。
 
 退出后 `GameDiskEvidenceAnalyzer` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、
 `crash-reports` 和 `hs_err_pid`；常见 Windows 原生异常码和 Unix 信号码映射为崩溃。
@@ -227,7 +237,8 @@ BackendLaunch
 - 设置写入由写锁串行化，使用临时文件 + 移动。只有 `settings.properties` 内容无法解析
   （`IllegalArgumentException`）时才隔离为 `.corrupt-*` 并回退默认值；读取失败（占用、权限、
   路径不可用）直接上抛 `IOException`，绝不隔离或覆盖原文件，也不复用解析到一半的键值。
-- 设置读取-修改-写入不是整体事务，`gameLocations`/`clientToken` 并发路径仍需补强。
+- 单个 `update()` 已在写锁内完成读取-修改-写入；但 `gameLocations()` 的读取合并后写回、
+  `clientToken()` 的先读后生成写回没有覆盖整个复合操作，并发路径仍需补强。
 - 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。
 - 11 种内置语言由生成器产出；新增语言需要登记生成器列表、`BUNDLED_LOCALES`、
   后端名称表和测试列表。
@@ -241,8 +252,13 @@ BackendLaunch
 的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示；
 未关闭的崩溃通知进入 `MainView` 状态快照，语言重建后重新挂载，关闭后则从快照中清除。
 
-`GameSessionManager` 是前端多会话注册表；`LaunchFormView` 从 `HomeController` 按实例查询启动/
-运行状态，不再依赖视图局部 `launchTask` 或全局 `launchActive`。
+`GameSessionManager` 是后端多会话注册表；`LaunchFormView` 从 `HomeController` 按实例查询后端
+启动/运行投影，不再依赖视图局部 `launchTask` 或全局 `launchActive`。前端只保留 localized 状态文案、
+任务句柄和通知队列，不再持有权威会话注册表。
+
+`LaunchSettings` 在主页、下载和设置页之间共享；会话、下载任务、导航和全局遮罩则分别由控制器、
+任务对象和 `MainView` 保存。`PageLifecycle` 提供 `onShow`/`onHide`/`dispose`，但
+`AsyncTaskHandle` 只跟踪取消/完成，不绑定页面作用域；各页面仍需手动取消任务和注销回调。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
@@ -253,6 +269,11 @@ BackendLaunch
 - 网络、磁盘、认证、安装、进程和更新检查在后台执行器运行。
 - 前端通过 `AsyncTaskHandle` 取消任务；后端阻塞 API 接受下载/取消令牌。
 - UI 更新统一 `Platform.runLater`。
+- `ControllerContext.downloadExecutor` 是单线程池，原版/loader/Modpack 安装、内容下载和实例
+  Mod 更新都经由它串行执行；后端实例锁和共享库读写租约并不表示这些前端入口可以并行。
+  `launchExecutor` 则使用 cached pool，启动准备可以并行。
+- 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
+  中断，不响应中断的操作可能继续执行。
 - 已知例外/缺口：`HomeController` 曾在启动成功回调直接写设置，已改为设置线程；
   账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 
@@ -267,8 +288,10 @@ BackendLaunch
 
 ## 11. 测试
 
-- 147 个测试类、671 个测试方法，0 failure/error/skipped。
+- 147 个测试类、677 个测试方法，0 failure/error/skipped。
 - JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.1%、
   Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
+- 当前 ArchUnit 不断言后端内部包无环、前端契约白名单、后端同实例启动互斥或下载配置切换的
+  并发一致性。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
