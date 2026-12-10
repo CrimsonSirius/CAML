@@ -187,27 +187,32 @@ public final class FabricInstaller {
             DownloadListener.notifyStage(listener, DownloadStage.of("fabric.loader.install"));
             try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                     gameDirectory, normalizedInstanceId)) {
-                InstalledVersion installed = versionInstaller.installProfileInto(
-                        normalizedInstanceId,
-                        gameDirectory,
-                        stage.directory(),
-                        profileJson,
-                        listener,
-                        token,
-                        libraryTransaction
-                );
-
+                InstalledVersion installed;
                 Path apiFile = null;
-                if (apiVersion != null) {
-                    DownloadListener.notifyStage(listener, DownloadStage.of("fabric.api.download"));
-                    apiFile = downloadApi(apiVersion, stage.directory().resolve("mods"),
-                            listener, token);
+                try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                        gameDirectory.resolve("libraries"))) {
+                    installed = versionInstaller.installProfileInto(
+                            normalizedInstanceId,
+                            gameDirectory,
+                            stage.directory(),
+                            profileJson,
+                            listener,
+                            token,
+                            libraryTransaction
+                    );
+                    if (apiVersion != null) {
+                        DownloadListener.notifyStage(
+                                listener, DownloadStage.of("fabric.api.download"));
+                        apiFile = downloadApi(apiVersion, stage.directory().resolve("mods"),
+                                listener, token);
+                    }
                 }
 
-                DownloadListener.notifyStage(listener, DownloadStage.of("fabric.verify"));
-                ExternalLoaderInstaller.verifyInstalledLibraries("Fabric", installed);
-                token.throwIfCancelled();
                 if (commitLibraryTransaction) {
+                    libraryTransaction.materialize();
+                    DownloadListener.notifyStage(listener, DownloadStage.of("fabric.verify"));
+                    ExternalLoaderInstaller.verifyInstalledLibraries("Fabric", installed);
+                    token.throwIfCancelled();
                     libraryTransaction.commit();
                 }
                 installed = stage.commit(installed);

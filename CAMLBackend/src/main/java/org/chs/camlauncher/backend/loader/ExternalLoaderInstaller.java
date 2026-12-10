@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
@@ -152,6 +153,11 @@ public final class ExternalLoaderInstaller {
                         InstalledVersion installed = installIntoLocked(
                                 prepared, gameDirectory, stage, listener, token,
                                 libraryTransaction);
+                        DownloadListener.notifyStage(listener,
+                                DownloadStage.of("loader.verify", prepared.loaderName()));
+                        libraryTransaction.materialize();
+                        InstalledLoaderVerifier.verifyInstalledLibraries(
+                                prepared.loaderName(), installed);
                         libraryTransaction.commit();
                         return stage.commit(installed);
                     }
@@ -296,12 +302,14 @@ public final class ExternalLoaderInstaller {
                 DownloadStage.of("loader.installer.prepare", prepared.loaderName()));
         JavaRuntime java = findInstallerJava(base);
 
-        Path preparedStaging = Files.createTempDirectory(
-                gameDirectory,
-                ".caml-" + prepared.loaderName().toLowerCase() + "-install-prepare-"
-        );
-        Path attemptStaging = null;
-        try {
+        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                gameDirectory.resolve("libraries"))) {
+            Path preparedStaging = Files.createTempDirectory(
+                    gameDirectory,
+                    ".caml-" + prepared.loaderName().toLowerCase() + "-install-prepare-"
+            );
+            Path attemptStaging = null;
+            try {
             LoaderInstallFiles.prepareStaging(preparedStaging, prepared.gameVersion(), base);
             Path installerJar = preparedStaging.resolve("installer.jar");
             downloadInstaller(prepared.loaderName(), prepared.installerUri(), installerJar,
@@ -350,14 +358,12 @@ public final class ExternalLoaderInstaller {
                     token,
                     libraryTransaction
             );
-            DownloadListener.notifyStage(listener,
-                    DownloadStage.of("loader.verify", prepared.loaderName()));
-            InstalledLoaderVerifier.verifyInstalledLibraries(prepared.loaderName(), installed);
-            token.throwIfCancelled();
-            return installed;
-        } finally {
-            LoaderInstallFiles.deleteRecursively(attemptStaging);
-            LoaderInstallFiles.deleteRecursively(preparedStaging);
+                token.throwIfCancelled();
+                return installed;
+            } finally {
+                LoaderInstallFiles.deleteRecursively(attemptStaging);
+                LoaderInstallFiles.deleteRecursively(preparedStaging);
+            }
         }
     }
 

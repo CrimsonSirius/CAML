@@ -87,6 +87,7 @@ class InstallationCoordinatorTest {
     void rejectsNewInstanceLockWhileLibraryTransactionIsHeld() throws Exception {
         try (SharedLibraryTransaction ignored = SharedLibraryTransaction.begin(
                 gameDirectory.resolve("libraries"))) {
+            ignored.commit();
             assertThrows(IllegalStateException.class, () -> InstallationCoordinator.withInstance(
                     gameDirectory, "late-instance", Duration.ofSeconds(1), () -> null));
         }

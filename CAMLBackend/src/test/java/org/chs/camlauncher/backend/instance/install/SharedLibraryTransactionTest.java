@@ -34,6 +34,7 @@ class SharedLibraryTransactionTest {
 
         try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
             transaction.merge(staged);
+            transaction.materialize();
             assertEquals("new-content", Files.readString(target));
         }
 
@@ -70,6 +71,7 @@ class SharedLibraryTransactionTest {
 
         try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
             transaction.merge(staged);
+            transaction.materialize();
             assertTrue(Files.isRegularFile(created));
         }
 
@@ -110,12 +112,11 @@ class SharedLibraryTransactionTest {
 
         SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries);
         transaction.merge(staged);
+        transaction.materialize();
         transaction.abandonWithoutCleanupForTest();
         assertEquals("new", Files.readString(target));
 
-        try (SharedLibraryTransaction ignored = SharedLibraryTransaction.begin(libraries)) {
-            // begin 时恢复未提交事务
-        }
+        SharedLibraryTransaction.recover(libraries);
         assertEquals("old", Files.readString(target));
     }
 
@@ -176,10 +177,12 @@ class SharedLibraryTransactionTest {
         ExecutorService executor = Executors.newSingleThreadExecutor();
         CountDownLatch acquired = new CountDownLatch(1);
         SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries);
+        transaction.commit();
         boolean released = false;
         try {
             Future<?> other = executor.submit(() -> {
                 try (SharedLibraryTransaction ignored = SharedLibraryTransaction.begin(libraries)) {
+                    ignored.commit();
                     acquired.countDown();
                 } catch (Exception e) {
                     throw new RuntimeException(e);
@@ -197,5 +200,61 @@ class SharedLibraryTransactionTest {
             }
             executor.shutdownNow();
         }
+    }
+
+    @Test
+    void mergeDefersWriteLockUntilMaterialize() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged");
+        Files.createDirectories(staged.resolve("org/example/deferred/1.0"));
+        Files.writeString(staged.resolve("org/example/deferred/1.0/deferred-1.0.jar"),
+                "deferred", StandardCharsets.UTF_8);
+
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        CountDownLatch writerFinished = new CountDownLatch(1);
+        try (SharedLibraryTransaction staging = SharedLibraryTransaction.begin(libraries)) {
+            staging.merge(staged);
+            Future<?> writer = executor.submit(() -> {
+                try (SharedLibraryTransaction other = SharedLibraryTransaction.begin(libraries)) {
+                    other.commit();
+                    writerFinished.countDown();
+                } catch (Exception e) {
+                    throw new RuntimeException(e);
+                }
+            });
+
+            assertTrue(writerFinished.await(5, TimeUnit.SECONDS),
+                    "未 materialize 的暂存库不应占用共享库写锁");
+            writer.get(5, TimeUnit.SECONDS);
+            staging.materialize();
+            staging.commit();
+        } finally {
+            executor.shutdownNow();
+        }
+        assertTrue(Files.isRegularFile(
+                libraries.resolve("org/example/deferred/1.0/deferred-1.0.jar")));
+    }
+
+    @Test
+    void mergeCopiesStagingBeforeCallerDeletesIt() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged-copy");
+        Path source = staged.resolve("org/example/copied/1.0/copied-1.0.jar");
+        Files.createDirectories(source.getParent());
+        Files.writeString(source, "copied", StandardCharsets.UTF_8);
+
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            transaction.merge(staged);
+            try (var paths = Files.walk(staged)) {
+                for (Path path : paths.sorted((left, right) -> right.compareTo(left)).toList()) {
+                    Files.deleteIfExists(path);
+                }
+            }
+            transaction.materialize();
+            transaction.commit();
+        }
+
+        assertEquals("copied", Files.readString(
+                libraries.resolve("org/example/copied/1.0/copied-1.0.jar")));
     }
 }

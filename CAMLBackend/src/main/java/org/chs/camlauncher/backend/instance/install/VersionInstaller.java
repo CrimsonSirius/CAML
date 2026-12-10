@@ -22,6 +22,7 @@ import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -439,22 +440,68 @@ public final class VersionInstaller {
                               SharedLibraryTransaction libraryTransaction)
             throws IOException, InterruptedException {
         List<DownloadItem> missing = plan.missing();
-        if (libraryTransaction != null) {
-            Path librariesRoot = gameDirectory.resolve("libraries").toAbsolutePath().normalize();
-            for (DownloadItem item : missing) {
-                Path destination = item.destination().toAbsolutePath().normalize();
-                if (destination.startsWith(librariesRoot)) {
-                    libraryTransaction.track(destination);
+        Path libraryStage = null;
+        boolean merged = false;
+        try {
+            if (libraryTransaction != null) {
+                Path librariesRoot = gameDirectory.resolve("libraries")
+                        .toAbsolutePath().normalize();
+                List<DownloadItem> redirected = new ArrayList<>(missing.size());
+                for (DownloadItem item : missing) {
+                    Path destination = item.destination().toAbsolutePath().normalize();
+                    if (!destination.startsWith(librariesRoot)) {
+                        redirected.add(item);
+                        continue;
+                    }
+                    if (libraryStage == null) {
+                        libraryStage = Files.createTempDirectory("caml-library-download-");
+                    }
+                    Path relative = librariesRoot.relativize(destination);
+                    Path stagedDestination = libraryStage.resolve(relative).normalize();
+                    if (!stagedDestination.startsWith(libraryStage)) {
+                        throw new IOException("库下载 staging 路径越界: " + relative);
+                    }
+                    redirected.add(new DownloadItem(
+                            item.label(),
+                            item.candidates(),
+                            stagedDestination,
+                            item.sha1(),
+                            item.size(),
+                            item.headers()
+                    ));
                 }
+                missing = List.copyOf(redirected);
+            }
+            DownloadExecutor.download(
+                    missing,
+                    downloadConcurrency,
+                    listener,
+                    (item, itemListener) -> fileDownloader.download(
+                            item, itemListener, null, token),
+                    token
+            );
+            if (libraryStage != null) {
+                libraryTransaction.mergeTemporary(libraryStage);
+                merged = true;
+            }
+        } finally {
+            if (libraryStage != null && !merged) {
+                deleteRecursively(libraryStage);
             }
         }
-        DownloadExecutor.download(
-                missing,
-                downloadConcurrency,
-                listener,
-                (item, itemListener) -> fileDownloader.download(item, itemListener, null, token),
-                token
-        );
+    }
+
+    private static void deleteRecursively(Path root) {
+        if (root == null || !Files.exists(root)) {
+            return;
+        }
+        try (var paths = Files.walk(root)) {
+            for (Path path : paths.sorted((left, right) -> right.compareTo(left)).toList()) {
+                Files.deleteIfExists(path);
+            }
+        } catch (IOException ignored) {
+            // 保留原始安装异常；临时目录会由事务 close 或系统清理再次处理。
+        }
     }
 
     public void setDownloadConcurrency(int downloadConcurrency) {

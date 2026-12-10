@@ -10,6 +10,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
+import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
@@ -263,12 +264,17 @@ public final class ModpackInstaller {
                 InstanceNameRules.ensureNewInstance(gameDirectory, instance);
                 try (VersionDirectoryStage stage = VersionDirectoryStage.adopt(
                              gameDirectory, instance, stagedDirectory)) {
-                    installLoader(archiveInfo.dependencies(), stagedInstance, gameDirectory,
-                            listener, token,
-                            libraryTransaction);
+                    LoaderInstall loader = installLoader(
+                            archiveInfo.dependencies(), stagedInstance, gameDirectory,
+                            listener, token, libraryTransaction);
                     installContent(archive, stagedDirectory, archiveInfo, file, listener, token,
                             extractionGuard);
                     token.throwIfCancelled();
+                    libraryTransaction.materialize();
+                    if (loader != null) {
+                        ExternalLoaderInstaller.verifyInstalledLibraries(
+                                loader.loaderName(), loader.installed());
+                    }
                     finalizeStagedVersion(stagedDirectory, stagedInstance, instance);
                     token.throwIfCancelled();
                     libraryTransaction.commit();
@@ -361,7 +367,7 @@ public final class ModpackInstaller {
         }
     }
 
-    private void installLoader(
+    private LoaderInstall installLoader(
             Map<String, String> dependencies,
             String instance,
             Path gameDirectory,
@@ -389,35 +395,40 @@ public final class ModpackInstaller {
         }
         if (fabric != null && !fabric.isBlank()) {
             if (libraryTransaction == null) {
-                fabricInstaller.install(minecraft, instance, fabric, null,
-                        gameDirectory, listener, token);
+                return new LoaderInstall("Fabric", fabricInstaller.install(
+                        minecraft, instance, fabric, null,
+                        gameDirectory, listener, token));
             } else {
-                fabricInstaller.install(minecraft, instance, fabric, null,
-                        gameDirectory, listener, token, libraryTransaction);
+                return new LoaderInstall("Fabric", fabricInstaller.install(
+                        minecraft, instance, fabric, null,
+                        gameDirectory, listener, token, libraryTransaction));
             }
         } else if (quilt != null && !quilt.isBlank()) {
             if (libraryTransaction == null) {
-                quiltInstaller.install(minecraft, instance, quilt, null,
-                        gameDirectory, listener, token);
+                return new LoaderInstall("Quilt", quiltInstaller.install(
+                        minecraft, instance, quilt, null,
+                        gameDirectory, listener, token));
             } else {
-                quiltInstaller.install(minecraft, instance, quilt, null,
-                        gameDirectory, listener, token, libraryTransaction);
+                return new LoaderInstall("Quilt", quiltInstaller.install(
+                        minecraft, instance, quilt, null,
+                        gameDirectory, listener, token, libraryTransaction));
             }
         } else if (neoforge != null && !neoforge.isBlank()) {
-            installExternalLoader(
+            return new LoaderInstall("NeoForge", installExternalLoader(
                     "neoforge", minecraft, instance, neoforgeInstaller(neoforge),
-                    gameDirectory, listener, token, libraryTransaction);
+                    gameDirectory, listener, token, libraryTransaction));
         } else if (forge != null && !forge.isBlank()) {
-            installExternalLoader(
+            return new LoaderInstall("Forge", installExternalLoader(
                     "forge", minecraft, instance, forgeInstaller(minecraft, forge),
-                    gameDirectory, listener, token, libraryTransaction);
+                    gameDirectory, listener, token, libraryTransaction));
         } else {
-            versionInstaller.install(minecraft, instance, gameDirectory,
-                    manifestUri, manifestCacheFile, listener, token);
+            return new LoaderInstall("Vanilla", versionInstaller.install(
+                    minecraft, instance, gameDirectory,
+                    manifestUri, manifestCacheFile, listener, token));
         }
     }
 
-    private void installExternalLoader(
+    private InstalledVersion installExternalLoader(
             String loaderName,
             String minecraft,
             String instance,
@@ -428,11 +439,11 @@ public final class ModpackInstaller {
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
         if (libraryTransaction == null) {
-            externalLoaderInstaller.install(
+            return externalLoaderInstaller.install(
                     loaderName, minecraft, instance, installerUri,
                     gameDirectory, listener, token);
         } else {
-            externalLoaderInstaller.install(
+            return externalLoaderInstaller.install(
                     loaderName, minecraft, instance, installerUri,
                     gameDirectory, listener, token, libraryTransaction);
         }
@@ -664,6 +675,9 @@ public final class ModpackInstaller {
         Map<String, String> dependencies() {
             return modrinth != null ? modrinth.dependencies() : curseForge.dependencies();
         }
+    }
+
+    private record LoaderInstall(String loaderName, InstalledVersion installed) {
     }
 
 }

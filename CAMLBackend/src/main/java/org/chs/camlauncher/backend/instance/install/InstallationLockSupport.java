@@ -29,11 +29,23 @@ final class InstallationLockSupport {
     static FileLock acquireFileLock(FileChannel channel, Duration timeout,
                                     String lockName, String target)
             throws IOException, InterruptedException {
+        return acquireFileLock(channel, timeout, lockName, target, false);
+    }
+
+    static FileLock acquireSharedFileLock(FileChannel channel, Duration timeout,
+                                          String lockName, String target)
+            throws IOException, InterruptedException {
+        return acquireFileLock(channel, timeout, lockName, target, true);
+    }
+
+    private static FileLock acquireFileLock(FileChannel channel, Duration timeout,
+                                            String lockName, String target, boolean shared)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(channel, "channel");
         Duration actualTimeout = validateTimeout(timeout);
         long deadline = System.nanoTime() + actualTimeout.toNanos();
         while (true) {
-            FileLock lock = tryFileLock(channel);
+            FileLock lock = tryFileLock(channel, shared);
             if (lock != null) {
                 return lock;
             }
@@ -50,9 +62,11 @@ final class InstallationLockSupport {
         }
     }
 
-    private static FileLock tryFileLock(FileChannel channel) throws IOException {
+    private static FileLock tryFileLock(FileChannel channel, boolean shared) throws IOException {
         try {
-            return channel.tryLock();
+            return shared
+                    ? channel.tryLock(0, Long.MAX_VALUE, true)
+                    : channel.tryLock();
         } catch (OverlappingFileLockException e) {
             return null;
         }
