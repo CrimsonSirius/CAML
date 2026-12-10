@@ -230,7 +230,9 @@ BackendLaunch
 - 设置读取-修改-写入不是普遍事务：单个 setter 在写锁内重新读取后写入，`clientToken()` 的
   “不存在才生成”也在同一临界区内完成（并发首次登录只会产生一个 token，且已存在时不重写文件）。
   仍在快照上计算的路径（如 `gameLocations`）在多线程写入时仍可能互相覆盖。
-- 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。
+- 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。内置主题首启复制
+  使用“仅创建”语义（不带 `REPLACE_EXISTING`），目标已存在即放走，因此并发实例同时首启不会互相
+  覆盖，也不会冲掉用户改过的主题。
 - 11 种内置语言由生成器产出；新增语言需要登记生成器列表、`BUNDLED_LOCALES`、
   后端名称表和测试列表。
 - `LatestLogService` 异步写 `latest.log`，失败/显式标记时归档 `.log.gz`。
@@ -269,7 +271,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 147 个测试类、673 个测试方法，0 failure/error/skipped。
+- 147 个测试类、675 个测试方法，0 failure/error/skipped。
 - JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.1%、
   Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
