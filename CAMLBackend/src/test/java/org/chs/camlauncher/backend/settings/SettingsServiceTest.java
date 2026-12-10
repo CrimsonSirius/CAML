@@ -11,7 +11,10 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -567,5 +570,48 @@ class SettingsServiceTest {
         loaded.setModDisabled(game, "cuteJKpww", "sodium.jar", false);
         assertTrue(new SettingsService(dataDirectory)
                 .disabledMods(game, "cuteJKpww").isEmpty());
+    }
+
+    @Test
+    void generatesOneClientTokenWhenManyThreadsUseItConcurrently() throws Exception {
+        SettingsService service = new SettingsService(dataDirectory);
+        int threads = 16;
+        ExecutorService executor = Executors.newFixedThreadPool(threads);
+        try {
+            CountDownLatch start = new CountDownLatch(1);
+            List<Future<String>> results = new ArrayList<>();
+            for (int index = 0; index < threads; index++) {
+                results.add(executor.submit(() -> {
+                    start.await();
+                    return service.clientToken();
+                }));
+            }
+
+            start.countDown();
+            Set<String> tokens = new HashSet<>();
+            for (Future<String> result : results) {
+                tokens.add(result.get(10, TimeUnit.SECONDS));
+            }
+
+            // 并发首次调用若各自“先读再写”，会生成多个 token 并互相覆盖。
+            assertEquals(1, tokens.size(), "并发首次使用只能产生一个 clientToken");
+            String token = tokens.iterator().next();
+            assertEquals(token, new SettingsService(dataDirectory).clientToken(),
+                    "返回的 token 必须已落盘");
+        } finally {
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void keepsExistingClientTokenAcrossCallsAndInstances() throws Exception {
+        SettingsService service = new SettingsService(dataDirectory);
+
+        String token = service.clientToken();
+
+        assertFalse(token.isBlank());
+        assertEquals(token, service.clientToken(), "同一实例重复调用必须返回同一 token");
+        assertEquals(token, new SettingsService(dataDirectory).clientToken(),
+                "新实例必须读到已持久化的 token");
     }
 }

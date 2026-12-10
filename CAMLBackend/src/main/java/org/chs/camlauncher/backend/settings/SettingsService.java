@@ -924,15 +924,25 @@ public final class SettingsService {
 
     /**
      * 稳定的 clientToken：第一次使用时生成并持久化，用于 refresh 校验。
+     *
+     * <p>读取与写入必须在同一个 {@link #writeLock} 临界区内完成。若像早期实现那样先
+     * {@code load()} 取值、再单独 {@code update()} 写入，并发首次调用会各自生成一个
+     * token，后写者覆盖先写者，而先返回的会话仍持有已被丢弃的 token，refresh 时被判为
+     * 客户端标识不匹配。</p>
      */
     public String clientToken() throws IOException {
-        String existing = load().getProperty(CLIENT_TOKEN_KEY);
-        if (existing != null && !existing.isBlank()) {
-            return existing.trim();
+        synchronized (writeLock) {
+            Properties properties = load();
+            String existing = properties.getProperty(CLIENT_TOKEN_KEY);
+            if (existing != null && !existing.isBlank()) {
+                // 已存在就不重写文件：避免每次登录都触发一次落盘。
+                return existing.trim();
+            }
+            String created = UUID.randomUUID().toString().replace("-", "");
+            properties.setProperty(CLIENT_TOKEN_KEY, created);
+            store(properties);
+            return created;
         }
-        String created = java.util.UUID.randomUUID().toString().replace("-", "");
-        update(properties -> properties.setProperty(CLIENT_TOKEN_KEY, created));
-        return created;
     }
 
     /**
