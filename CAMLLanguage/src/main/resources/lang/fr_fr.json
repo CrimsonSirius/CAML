@@ -362,6 +362,7 @@
   "launch.permissionDenied": "Permission refusée lors de l’exécution de Java ou de l’accès au répertoire de jeu. Vérifiez les permissions des fichiers.",
   "launch.placeholderUnresolved": "Unresolved launch placeholder: ${%s}",
   "launch.processStartFailed": "Échec du démarrage du processus de jeu. Consultez les journaux pour plus de détails.",
+  "launch.sessionAlreadyActive": "Instance %s already has an active game session.",
   "launch.warning.java.force": "Forcer le lancement",
   "launch.warning.java.forceInstall": "Force install",
   "launch.warning.java.message": "Ce jeu nécessite Java %s, mais Java %s est sélectionné. Forcer le lancement peut échouer.",

@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.auth.OfflineAccount;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
@@ -43,6 +44,7 @@ public final class GameLaunchService {
     private final NativeExtractor nativeExtractor;
     private final VirtualAssetInstaller virtualAssetInstaller;
     private final ProcessLauncher processLauncher;
+    private final GameSessionManager gameSessions = new GameSessionManager();
 
     public GameLaunchService(
             URI manifestUri,
@@ -238,19 +240,64 @@ public final class GameLaunchService {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(auth, "auth");
         Objects.requireNonNull(isolationMode, "isolationMode");
-        return InstallationCoordinator.withInstance(gameDirectory, versionId, () ->
-                launchLocked(
-                        context,
-                        versionId,
-                        gameDirectory,
-                        auth,
-                        injector,
-                        options,
-                        isolationMode,
-                        allowIncompatibleJava,
-                        downloadListener,
-                        processListener
-                ));
+        gameSessions.claim(context.sessionId(), versionId, gameDirectory)
+                .orElseThrow(() -> new BackendException(
+                        BackendError.of("launch.sessionAlreadyActive", versionId)));
+        try {
+            GameLaunch launch = InstallationCoordinator.withInstance(gameDirectory, versionId, () ->
+                    launchLocked(
+                            context,
+                            versionId,
+                            gameDirectory,
+                            auth,
+                            injector,
+                            options,
+                            isolationMode,
+                            allowIncompatibleJava,
+                            downloadListener,
+                            withSessionTracking(context.sessionId(), processListener)
+                    ));
+            if (!gameSessions.markRunning(context.sessionId()) && launch.process().isAlive()) {
+                launch.process().stop();
+                throw new InterruptedException("Game launch cancelled");
+            }
+            return launch;
+        } catch (IOException | InterruptedException | RuntimeException | Error e) {
+            gameSessions.failLaunch(context.sessionId());
+            throw e;
+        }
+    }
+
+    public Optional<GameSessionManager.Session> beginSession(String instanceId, Path gameDirectory) {
+        return gameSessions.begin(instanceId, gameDirectory);
+    }
+
+    public Optional<GameSessionManager.Session> activeSession(String sessionId) {
+        return gameSessions.active(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> session(String sessionId) {
+        return gameSessions.session(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> currentSession(String instanceId, Path gameDirectory) {
+        return gameSessions.current(instanceId, gameDirectory);
+    }
+
+    public Optional<GameSessionManager.Session> latestSession(String instanceId, Path gameDirectory) {
+        return gameSessions.latest(instanceId, gameDirectory);
+    }
+
+    public List<GameSessionManager.Session> activeSessions() {
+        return gameSessions.activeSessions();
+    }
+
+    public Optional<GameSessionManager.Session> failSession(String sessionId) {
+        return gameSessions.fail(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> cancelSession(String sessionId) {
+        return gameSessions.cancel(sessionId);
     }
 
     private GameLaunch launchLocked(
@@ -330,6 +377,27 @@ public final class GameLaunchService {
                         sessionId,
                         GameDiskEvidenceAnalyzer.apply(exit, gameDataDirectory, startedAt),
                         gameDataDirectory);
+            }
+        };
+    }
+
+    private ProcessListener withSessionTracking(String sessionId, ProcessListener listener) {
+        ProcessListener actual = listener == null ? ProcessListener.NONE : listener;
+        return new ProcessListener() {
+            @Override
+            public void onLog(String line, boolean error) {
+                actual.onLog(sessionId, line, error);
+            }
+
+            @Override
+            public void onLog(String callbackSessionId, String line, boolean error) {
+                actual.onLog(callbackSessionId, line, error);
+            }
+
+            @Override
+            public void onExit(String callbackSessionId, GameExit exit, Path gameDataDirectory) {
+                gameSessions.exit(callbackSessionId);
+                actual.onExit(callbackSessionId, exit, gameDataDirectory);
             }
         };
     }

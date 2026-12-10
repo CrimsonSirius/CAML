@@ -96,6 +96,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("launch.commandTooLong", "The launch command is too long. Shorten the game path or classpath.");
         t.put("launch.commandTooLongAfterFallback", "The launch command is too long even after argfile and manifest fallback. Shorten the game path or classpath.");
         t.put("launch.processStartFailed", "Failed to start the game process. Check the logs for details.");
+        t.put("launch.sessionAlreadyActive", "Instance %s already has an active game session.");
         t.put("launch.manualJavaNotConfigured", "Manual Java selection is enabled, but no Java path is selected.");
         t.put("launch.manualJavaUnavailable", "The selected Java is unavailable: %s");
         t.put("launch.javaRequirementNotFound", "No Java satisfying the version requirement %s was found. Install or select Java.");
