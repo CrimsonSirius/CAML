@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-09；基线：`7c7ca06`。
+> 最后核对：2026-12-10；基线：`9ceb271`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -20,8 +20,8 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 144 个测试类、658 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 75.1%、Front 34.0%、
-  Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-09。
+- 147 个测试类、671 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.1%、
+  Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-10。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程。
 
 ## 3. 后端能力
@@ -31,7 +31,7 @@ CAML 已覆盖一条可运行的完整链路：
 | API | `CAMLBackend` 组合根 + 七个 facade + `BackendStatus` |
 | 元数据 | manifest 缓存、版本 JSON SHA-1、规则、继承、参数、libraries、assets、Log4j |
 | 下载 | 候选源、重试、单流/分片、Range、续传、取消、并发、SHA-1/MD5、临时文件 |
-| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、共享库事务、无哈希 installer 写盘前确认 |
+| 安装 | 原版、Fabric、Quilt、Forge、NeoForge、OptiFine、Modpack、staging、实例锁、短时共享库写事务、读租约、无哈希 installer 写盘前确认 |
 | 启动 | LaunchPlan、classpath、JVM/游戏参数、占位符、natives、virtual assets、argfile/manifest 回退 |
 | 进程 | 工作目录、环境变量、合并 stdout/stderr、整段输出流式分析、退出码/信号映射、崩溃规则、3 秒强杀 |
 | 账号 | 离线、Microsoft、Yggdrasil、authlib-injector、多角色、实例账号、加密存储、损坏恢复 |
@@ -48,6 +48,8 @@ CAML 已覆盖一条可运行的完整链路：
 
 - `CAMLApplication`：初始化、窗口、主题、语言、关闭。
 - `MainView`：顶栏导航、页面宿主、全局遮罩、状态恢复。
+- 启动会话：`GameSessionManager` 维护多实例会话；不同实例可并行，同一实例拒绝重复启动；
+  `sessionId` 贯穿进程回调、退出、崩溃和语言重建。
 - 页面：主页、下载、内容、实例、设置、任务。
 - 控制器：`ControllerContext` 线程池、`HomeController` 启动、`DownloadsController` 下载、
   `SettingsController` 设置、`AccountController` 账号。
@@ -57,8 +59,9 @@ CAML 已覆盖一条可运行的完整链路：
 - 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示并在语言重建后恢复；提供打开游戏日志、
   崩溃报告目录、启动器日志，使用退出通知中的实际游戏数据目录。
 
-已知缺口：停止按钮、设置回滚、旧视图生命周期、更新按钮动作、跨页启动失败提示、
-崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、内容下载详情页、日志/遥测上限、部分无障碍。
+已知缺口：后端未强制同实例单飞、状态/退出消息仍保存预格式化文本、停止按钮、设置回滚、
+非启动页旧视图生命周期、更新按钮动作、跨页启动失败提示、崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、
+内容下载详情页、日志/遥测上限、部分无障碍。
 
 ## 5. 多语言
 
@@ -81,11 +84,11 @@ CAML 已覆盖一条可运行的完整链路：
 ./gradlew packageLinuxArchive -PcamlVersion=1.2.3
 ```
 
-已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、共享库事务、loader 重试、
-账号恢复、Java 建议、退出分类、原生信号映射、磁盘证据、崩溃规则、前端布局/焦点/任务、
-语言一致性。
+已覆盖：规则、继承、参数、classpath、下载校验、取消、staging、安装锁顺序、共享库短事务、
+读租约与恢复、loader 重试、账号恢复、Java 建议、退出分类、原生信号映射、磁盘证据、崩溃规则、
+前端布局/焦点/任务、语言一致性。
 
-缺口：installer 缺失哈希、symlink、journal 断电、并发 refresh、Java 下载取消/解压上限、
+缺口：installer 缺失哈希、symlink、断电故障注入、并发 refresh、Java 下载取消/解压上限、
 更新包校验/自更新、Linux 包管理器更新、AUR 实际上传（注册关闭）、前端设置回滚、
 真实客户端矩阵。
 

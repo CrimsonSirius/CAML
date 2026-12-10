@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-09；基线：`7c7ca06`。
+> 最后核对：2026-12-10；基线：`9ceb271`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -167,14 +167,18 @@ BackendDownloads
 ### 7.2 安装
 
 - 原版：staging 写版本 JSON/client/libraries/assets → 校验 → 发布。
-- Fabric/Quilt：元数据 → staging → 共享库事务 → 发布。
-- Forge/NeoForge：哈希检查/无哈希确认 → installer 归档 → 内嵌/远程库事务 → installer 子进程
-  → 发布。
+- Fabric/Quilt：元数据 → staging → loader 库暂存 → 短时共享库写事务 → 校验 → 发布。
+- Forge/NeoForge：哈希检查/无哈希确认 → installer 归档 → installer 子进程 → 版本 staging
+  → 短时共享库写事务 → 校验 → 发布。
 - OptiFine：OptiFine/Forge 确认 → Forge 安装 → base 版本 → OptiFine installer → staging
   JSON 合并 → 替换。
-- Modpack：隐藏 staging → loader/overrides/文件 → `.caml-modpack.json` → 发布。
+- Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize → 校验 →
+  `.caml-modpack.json` → 发布。
 
-所有实例内容写操作通过 `InstanceInstallLock`。新实例先 staging，实例扫描忽略
+所有安装写操作通过 `InstallationCoordinator`：按实例 ID 排序获取实例锁，再获取共享库写事务。
+下载、外部 installer 和 Modpack 内容操作不长期持有共享库写锁；`materialize()` 只做本地库合并
+和持久化。共享库写事务使用 journal/备份，journal、committed 标记和库文件替换执行 `force`；
+目录 fsync 在平台支持时执行，否则 best-effort。新实例先 staging，实例扫描忽略
 `.caml-version-install-*` 与 `.caml-modpack-stage-*`。
 
 ### 7.3 启动与退出
@@ -193,7 +197,11 @@ BackendLaunch
 
 `GameProcess` 用 `GameOutputSignals` 流式累计整段输出的退出分类和崩溃信号，不保留全部日志
 文本。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
-超时强制终止。`GameLaunch` 只公开实例、Java、classpath 和进程句柄。
+超时强制终止。`GameLaunch` 只公开 `sessionId`、实例、Java、classpath 和进程句柄。
+
+启动准备在版本安装完成后持有共享库读租约，classpath、natives 和进程启动不会与共享库写事务
+交错。`GameLaunch` 携带 `sessionId`，前端的 `GameSessionManager` 维护多实例会话：不同实例
+可以并行，同一实例被拒绝重复启动，旧会话事件不能覆盖新会话状态。
 
 退出后 `GameDiskEvidenceAnalyzer` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、
 `crash-reports` 和 `hs_err_pid`；常见 Windows 原生异常码和 Unix 信号码映射为崩溃。
@@ -233,6 +241,9 @@ BackendLaunch
 的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示；
 未关闭的崩溃通知进入 `MainView` 状态快照，语言重建后重新挂载，关闭后则从快照中清除。
 
+`GameSessionManager` 是前端多会话注册表；`LaunchFormView` 从 `HomeController` 按实例查询启动/
+运行状态，不再依赖视图局部 `launchTask` 或全局 `launchActive`。
+
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
 `Platform.runLater` 回 UI。
@@ -256,8 +267,8 @@ BackendLaunch
 
 ## 11. 测试
 
-- 144 个测试类、658 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖（2026-12-09，四舍五入到 0.1%）：Backend 75.1%、Front 34.0%、
+- 147 个测试类、671 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.1%、
   Language 99.4%、CAMLVersion 82.2%。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

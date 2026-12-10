@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：`7c7ca06`（2026-12-09）。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：`9ceb271`（2026-12-10）。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
@@ -27,7 +27,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
   `javaVersion`、`downloads` 和 Log4j 配置。
 - 镜像 / 官方 / 自定义下载源；SHA-1 校验、临时文件、`.part` 续传、Range 分片、取消、
   并发限制；`ATOMIC_MOVE` 不支持时降级为普通移动。
-- 新实例 staging 后发布；实例锁、共享库事务、Mod 更新备份与回滚。
+- 新实例 staging 后发布；实例锁、共享库写事务与读租约、Mod 更新备份与回滚。
 - Forge/NeoForge 缺 `.sha1`、OptiFine installer 无哈希时，写盘前弹出高斯模糊停止/继续确认；
   停止不留下版本、staging 或安装器文件。
 - FULL / NONE 版本隔离；整合包实例在启动和实例内容入口强制 FULL。
@@ -36,6 +36,8 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 - Java 扫描、手动添加、禁用、托管下载、版本建议和最接近运行时选择。
 - 启动计划、classpath、JVM / 游戏参数、占位符替换、natives、virtual assets、进程日志、
   合并 stdout/stderr 后的整段输出分析、退出分类和崩溃规则。
+- 多实例启动会话：不同实例可并行启动/运行，同一实例由前端拒绝重复启动；`sessionId` 贯穿
+  进程回调、退出、崩溃和语言重建后的状态恢复。
 - 崩溃卡片由壳层 `MainView` 显示，离开主页及语言重建后仍可见；提供打开游戏日志、
   崩溃报告目录和启动器日志。分析会扫描实际游戏目录的 `latest.log`、`debug.log`、
   `crash-reports` 和 `hs_err_pid*.log`，并映射常见 Windows/Unix 原生崩溃信号。
