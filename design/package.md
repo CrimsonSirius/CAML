@@ -137,7 +137,8 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - Linux/Windows matrix：`test`，Linux 使用 Xvfb。
 - Linux 额外构建 `distZip`。
 - 上传测试报告、覆盖率、调试产物。
-- 当前测试/覆盖率 artifact 未包含 CAMLVersion，属于待修复项。
+- 测试报告与覆盖率 artifact 用 `*/build/...` 通配覆盖全部模块（含 `CAMLVersion`），
+  新增模块无需再改 workflow；两个 upload 步骤都设 `if-no-files-found: error`。
 
 ### 7.2 Package Linux / Windows
 

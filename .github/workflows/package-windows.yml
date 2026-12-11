@@ -57,8 +57,20 @@ jobs:
             artifact="caml-windows-packages-pr-$release"
           else
             version="$INPUT_VERSION"
-            release="$GITHUB_RUN_NUMBER"
-            artifact="caml-windows-packages-run-$GITHUB_RUN_NUMBER"
+            # 与 package-linux.yml 一致：分支 push 时从提交信息解析 PR 号，
+            # 让同一提交在两个平台产出同名 release 段；解析不到才回退 run number。
+            message=$(git log -1 --pretty=%B)
+            pr=$(printf '%s\n' "$message" | sed -n 's/.*Merge pull request #\([0-9][0-9]*\).*/\1/p' | head -n 1)
+            if [ -z "$pr" ]; then
+              pr=$(printf '%s\n' "$message" | sed -n 's/.*(#\([0-9][0-9]*\)).*/\1/p' | head -n 1)
+            fi
+            if [ -n "$pr" ]; then
+              release="$pr"
+              artifact="caml-windows-packages-pr-$pr"
+            else
+              release="$GITHUB_RUN_NUMBER"
+              artifact="caml-windows-packages-run-$GITHUB_RUN_NUMBER"
+            fi
           fi
           if ! printf '%s' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)*$'; then
             echo "::error::版本号必须是数字和点组成（例如 1.0.0），当前：$version"

@@ -3,6 +3,25 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 CI artifact 覆盖与 release 段统一
+
+基线：`ca0ff70`。
+
+- `build.yml` 的测试报告与覆盖率 artifact 从手写模块清单改为 `*/build/...` 通配：清单此前漏掉
+  `CAMLVersion`（3 个测试类），新增模块也不必再改 workflow；两个 upload 步骤都设
+  `if-no-files-found: error`。
+- `package-windows.yml` 的分支 push 路径改为与 `package-linux.yml` 一致：先从提交信息解析 PR 号
+  （`Merge pull request #N` 与 `(#N)` 两种写法），解析不到才回退 `GITHUB_RUN_NUMBER`。同一提交
+  在两个平台产出相同的 `-PcamlRelease` 段，不再出现 Linux 用 PR 号、Windows 用 run number。
+- 文档同步：`roadmap.md` 移除「CAMLVersion 测试/覆盖率 artifact」条目；`version.md` 从测试缺口
+  移除「非 tag Linux/Windows release 段统一」，并在发布侧补记 release 段的取值规则；
+  `package.md` 更新 CI artifact 说明。
+
+验证：两个 workflow 结构核验（无 tab、缩进一致、schema 未变、两处 `sed` 表达式与 Linux 逐字相同）。
+YAML 改动未在本地执行，实际打包需由下次 push 触发的 CI 实证。
+
+当时未实施：release 段仍不参与任何校验——文件名校验只看 `-<version>-`，`SHA256SUMS` 也不含它。
+
 ## 2026-12-11 收敛下载配置与启动参数所有权
 
 基线：`bf83ff6`。
