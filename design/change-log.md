@@ -3,6 +3,19 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 文档基线机制简化
+
+仅文档改动，无代码变更。
+
+- 11 份当前事实文档（`design/` 下 10 份 + 根 `README.md`）头部删除 `基线：<提交>`，只保留「最后核对：YYYY-MM-DD」。
+- 全局基线只在 `README.md` 维护一处；`design/README.md` 的导航说明同步。
+- `CONTRIBUTING.md` 文档规则：由「每份文档写核对时间与基线提交」改为「写核对日期；全局基线只在 README 维护」，并说明理由是逐文档标注必然被遗漏。
+- 日期按本轮实际复核范围：完整读过的 8 份（`README.md`、`design/README.md`、`architecture.md`、`Implement.md`、`roadmap.md`、`version.md`、`package.md`、`runtime.md`）记为 2026-12-11；未复核的 `auth.md`（2026-12-09）、`version-download-and-launch.md`（2026-12-10）、`ui.md`（2026-12-11）保留原日期。
+
+验证：`git diff --numstat` 每份文档 1 增 1 删，`CONTRIBUTING.md` 2 增 1 删；无末尾换行符改动。`design/change-log.md` 自身的逐轮次基线不受影响。
+
+当时未实施：未加入自动校验任务。基线漂移的根因是内容与代码是否一致，而机器只能比对日期，加校验会制造虚假安全感。
+
 ## 2026-12-11 CI artifact 覆盖与 release 段统一
 
 基线：`ca0ff70`。

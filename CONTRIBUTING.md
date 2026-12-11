@@ -79,7 +79,8 @@ PR 描述建议包含：
 - `design/Implement.md` 是当前实现能力矩阵。
 - `design/change-log.md` 只记录已落地改动，历史状态必须标明日期和基线。
 - `design/roadmap.md` 是唯一的未来能力清单；`TODO.md` 只维护执行优先级、验收状态和测试矩阵。
-- 每份当前事实文档开头写最后核对时间与基线提交。
+- 每份当前事实文档开头写最后核对日期（`YYYY-MM-DD`）；不再逐文档记录基线提交。
+- 全局基线提交只在 `README.md` 维护一处：要求每改一次代码同步十几份文档头，必然被遗漏并让标注失真。
 - `DANGER.md` 是当前风险登记，`DIFFER.md` 是历史对照快照；两者不得被当作当前功能状态入口。
 - `TODO.md`、`DANGER.md`、`DIFFER.md`、`AGENTS.md`、`HANDOFF.md`、`CRASH_ANALYSIS.md`
   是本地工作文档，列在 `.gitignore` 中、不随仓库分发。文档里提到它们时用代码格式，
