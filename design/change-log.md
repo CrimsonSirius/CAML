@@ -14,6 +14,9 @@
 - 游戏目录和实例选择分别由 `MainViewModel` 监听并持久化；`HomeViewModel`、`InstancesViewModel`
   和 `MainView` 中重复的保存路径已删除。
 - 补充下载策略不可变性、配置发布不丢兄弟字段，以及现有设置/壳层回归测试。
+- 文档：`roadmap.md` 移除「主题首次复制 TOCTOU」条目。该项已由 `75df1a8` 修复
+  （`ThemeService.copyAtomically` 只创建、不覆盖，不再先 `Files.exists`），清单此前仍按
+  修复前的状态保留，属于假待办。现状位于 [Implement.md](Implement.md)。
 
 验证：`./gradlew cleanTest test` 通过（158 类 / 729 方法，0 failure/error/skipped）。
 

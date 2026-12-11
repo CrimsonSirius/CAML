@@ -85,25 +85,21 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ runner.os }}
+          # 用通配覆盖全部模块。手写清单曾漏掉 CAMLVersion，新增模块时也不必再改这里；
+          # CAMLUI 无测试（NO-SOURCE），不会产生目录，因此不影响匹配结果。
           path: |
-            CAMLBackend/build/reports/tests/test
-            CAMLBackend/build/test-results/test
-            CAMLFront/build/reports/tests/test
-            CAMLFront/build/test-results/test
-            CAMLLanguage/build/reports/tests/test
-            CAMLLanguage/build/test-results/test
+            */build/reports/tests/test
+            */build/test-results/test
+          if-no-files-found: error
       - name: Upload coverage reports
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-reports-${{ runner.os }}
           path: |
-            CAMLBackend/build/reports/jacoco/test/html
-            CAMLBackend/build/reports/jacoco/test/jacocoTestReport.xml
-            CAMLFront/build/reports/jacoco/test/html
-            CAMLFront/build/reports/jacoco/test/jacocoTestReport.xml
-            CAMLLanguage/build/reports/jacoco/test/html
-            CAMLLanguage/build/reports/jacoco/test/jacocoTestReport.xml
+            */build/reports/jacoco/test/html
+            */build/reports/jacoco/test/jacocoTestReport.xml
+          if-no-files-found: error
       - name: Upload debug distribution
         if: runner.os == 'Linux'
         uses: actions/upload-artifact@v4
