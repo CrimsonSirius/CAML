@@ -12,6 +12,7 @@ import javafx.util.Duration;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 import org.chs.camlauncher.ui.control.CamlSlider;
@@ -42,6 +43,18 @@ public final class DownloadSettingsView extends VBox {
     private boolean concurrencySavePending;
     private boolean apiSavePending;
 
+    public DownloadSettingsView(SettingsViewModel viewModel) {
+        this(viewModel.downloadConcurrency(),
+                viewModel::saveDownloadConcurrencyAsync,
+                viewModel.downloadSourceMode(),
+                viewModel.customDownloadApi(),
+                viewModel::saveDownloadSourceAsync,
+                viewModel.archiveMaxEntries(),
+                viewModel.archiveMaxEntryMiB(),
+                viewModel.archiveMaxTotalMiB(),
+                viewModel::saveArchiveExtractionLimitsAsync);
+    }
+
     public DownloadSettingsView(
             int initialConcurrency,
             IntConsumer onConcurrencyChanged,
@@ -56,10 +69,7 @@ public final class DownloadSettingsView extends VBox {
         this.onConcurrencyChanged = onConcurrencyChanged;
         this.onSourceChanged = onSourceChanged;
         this.onArchiveLimitsChanged = onArchiveLimitsChanged;
-        int initial = Math.max(
-                BackendSettings.MIN_DOWNLOAD_CONCURRENCY,
-                Math.min(BackendSettings.MAX_DOWNLOAD_CONCURRENCY, initialConcurrency)
-        );
+        int initial = SettingsViewModel.normalizeDownloadConcurrency(initialConcurrency);
 
         concurrencySlider = new CamlSlider(
                 BackendSettings.MIN_DOWNLOAD_CONCURRENCY,
@@ -168,6 +178,13 @@ public final class DownloadSettingsView extends VBox {
         }
     }
 
+    public void dispose() {
+        saveDebounce.stop();
+        apiDebounce.stop();
+        concurrencySavePending = false;
+        apiSavePending = false;
+    }
+
     private void buildLayout() {
         Label sourceHeading = new Label(UiText.tr("download.settings.source"));
         sourceHeading.getStyleClass().add("app-settings-group-title");
@@ -263,23 +280,17 @@ public final class DownloadSettingsView extends VBox {
     }
 
     private void saveArchiveLimits() {
-        try {
-            int entries = Integer.parseInt(archiveEntriesField.getText().trim());
-            long entryMiB = Long.parseLong(archiveEntrySizeField.getText().trim());
-            long totalMiB = Long.parseLong(archiveTotalSizeField.getText().trim());
-            if (entries < BackendSettings.MIN_ARCHIVE_MAX_ENTRIES
-                    || entries > BackendSettings.MAX_ARCHIVE_MAX_ENTRIES
-                    || entryMiB < BackendSettings.MIN_ARCHIVE_SIZE_MIB
-                    || entryMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB
-                    || totalMiB < entryMiB
-                    || totalMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB) {
-                throw new NumberFormatException();
-            }
-            onArchiveLimitsChanged.accept(entries, entryMiB, totalMiB);
-            setArchiveStatus(UiText.tr("download.settings.archive.saved"), false);
-        } catch (NumberFormatException e) {
+        SettingsViewModel.ArchiveLimits limits = SettingsViewModel.parseArchiveLimits(
+                archiveEntriesField.getText(),
+                archiveEntrySizeField.getText(),
+                archiveTotalSizeField.getText());
+        if (limits == null) {
             setArchiveStatus(UiText.tr("download.settings.archive.invalid"), true);
+            return;
         }
+        onArchiveLimitsChanged.accept(
+                limits.maxEntries(), limits.maxEntryMiB(), limits.maxTotalMiB());
+        setArchiveStatus(UiText.tr("download.settings.archive.saved"), false);
     }
 
     private void setArchiveStatus(String text, boolean error) {

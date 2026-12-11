@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-10；基线：`90b2948`。
+> 最后核对：2026-12-11；基线：`90b2948`。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -20,8 +20,7 @@ CAML 已覆盖一条可运行的完整链路：
 - 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
-- 150 个测试类、700 个方法；JaCoCo 行覆盖（四舍五入到 0.1%）Backend 74.9%、Front 34.9%、
-  Language 99.4%、CAMLVersion 82.2%；统计于 2026-12-10。
+- 156 个测试类、727 个方法；JaCoCo 覆盖率需在 MVVM 重构后重新统计。
 - ArchUnit 固化模块边界和前端不直接文件/HTTP/进程；尚未固化后端包无环或前端契约白名单。
 
 ## 3. 后端能力
@@ -47,13 +46,14 @@ CAML 已覆盖一条可运行的完整链路：
 ## 4. 前端能力
 
 - `CAMLApplication`：初始化、窗口、主题、语言、关闭。
-- `MainView`：顶栏导航、页面宿主、全局遮罩、状态恢复。
+- `MainViewModel`：共享启动状态、子 ViewModel、导航、崩溃通知和 installer 确认请求。
+- `MainView`：顶栏导航、View 生命周期、页面宿主和全局遮罩绑定。
 - 启动会话：后端 `GameSessionManager` 维护多实例会话及 STARTING/LAUNCHING/RUNNING 和终态；
-  不同实例可并行，所有后端启动入口强制同实例单飞。前端通过 `HomeController` 消费只读投影，
+  不同实例可并行，所有后端启动入口强制同实例单飞。前端通过 `HomeViewModel` 消费只读投影，
   `sessionId` 贯穿进程回调、退出、崩溃和语言重建。
 - 页面：主页、下载、内容、实例、设置、任务。
-- 控制器：`ControllerContext` 线程池、`HomeController` 启动、`DownloadsController` 下载、
-  `SettingsController` 设置、`AccountController` 账号。
+- ViewModel：`HomeViewModel` 启动、`InstancesViewModel` 实例路由、`DownloadsViewModel` 安装与任务、
+  `SettingsViewModel` 设置、`AccountViewModel` 账号；`FrontendServices` 提供后端与线程池。
 - 任务：`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`。
 - 文本：`UiText` 只显示后端最终文案。
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
@@ -64,7 +64,7 @@ CAML 已覆盖一条可运行的完整链路：
   语言表未就绪时由 `CrashText` 使用内置中英文。`init()` 阶段阻塞等窗口关闭（300 秒上限）。
 
 已知缺口：状态/退出消息仍保存预格式化文本、停止按钮、设置回滚、
-非启动页旧视图生命周期、更新按钮动作、跨页启动失败提示、崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、
+`AsyncTaskHandle` 尚未完整绑定页面作用域、更新按钮动作、跨页启动失败提示、崩溃诊断 ZIP/脱敏/重试、崩溃报告结构化解析、
 内容下载详情页、日志/遥测上限、部分无障碍。下载配置尚无请求级快照，前端所有 `runDownload`
 操作仍共用一个单线程队列。
 
@@ -94,7 +94,7 @@ CAML 已覆盖一条可运行的完整链路：
 磁盘证据、崩溃规则、前端布局/焦点/任务、语言一致性。
 
 缺口：installer 缺失哈希、symlink、真实断电故障注入、下载配置切换并发、
-后端同实例互斥、并发 refresh、Java 下载取消/解压上限、
+并发 refresh、Java 下载取消/解压上限、
 更新包校验/自更新、Linux 包管理器更新、AUR 实际上传（注册关闭）、前端设置回滚、
 真实客户端矩阵。
 

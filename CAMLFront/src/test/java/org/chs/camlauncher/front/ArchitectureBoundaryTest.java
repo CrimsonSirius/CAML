@@ -106,6 +106,35 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
+    void viewsDoNotDependOnControllersOrModelServices() {
+        ArchRule rule = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.view..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "org.chs.camlauncher.front.controller..",
+                        "org.chs.camlauncher.front.model..")
+                .because("View 只能通过 ViewModel 发起命令和读取状态");
+
+        rule.check(classes);
+    }
+
+    @Test
+    void viewModelsDoNotDependOnViewsOrJavaFxSceneTypes() {
+        ArchRule noViews = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.viewmodel..")
+                .should().dependOnClassesThat().resideInAPackage(
+                        "org.chs.camlauncher.front.view..")
+                .because("ViewModel 不能反向依赖 View");
+        ArchRule noScene = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.viewmodel..")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "javafx.scene..", "javafx.stage..")
+                .because("ViewModel 只持有可观察状态和命令，不操作 Scene/Stage/Node");
+
+        noViews.check(classes);
+        noScene.check(classes);
+    }
+
+    @Test
     void versionModuleOnlyUsesJdkAndGson() {
         ArchRule rule = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
                 .that().resideInAPackage("org.chs.camlauncher.version..")

@@ -8,12 +8,12 @@ import javafx.scene.layout.*;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -28,8 +28,8 @@ import java.util.List;
  * 单个实例的总览页：显示基本信息并进入现有内容管理页。
  */
 public final class InstanceDetailView extends ScrollPane implements PageLifecycle {
-    private final HomeController homeController;
-    private final AccountController accountController;
+    private final HomeViewModel homeController;
+    private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
     private final Path gameDirectory;
     private final String instanceId;
@@ -59,7 +59,7 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
     private InstanceDetails details;
     private boolean disposed;
 
-    public InstanceDetailView(HomeController homeController, AccountController accountController,
+    public InstanceDetailView(HomeViewModel homeController, AccountViewModel accountController,
                               LaunchSettings launchSettings, Path gameDirectory, String instanceId,
                               Runnable onManageMods, Runnable onManageResourcePacks,
                               Runnable onManageSaves) {

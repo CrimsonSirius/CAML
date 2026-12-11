@@ -14,11 +14,12 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.util.List;
@@ -28,14 +29,14 @@ import java.util.function.Consumer;
  * 下载页中的版本列表。
  */
 public final class DownloadVersionsView extends VBox implements PageLifecycle {
-    private final VersionCategory category;
+    private final DownloadCategory category;
     private final Label statusLabel;
     private final ListView<VersionManifest.Version> versionList;
     private AsyncTaskHandle<List<VersionManifest.Version>> loadTask;
     private boolean disposed;
 
-    public DownloadVersionsView(DownloadsController controller,
-                                VersionCategory category,
+    public DownloadVersionsView(DownloadsViewModel controller,
+                                DownloadCategory category,
                                 Consumer<VersionManifest.Version> onVersionSelected) {
         this.category = category;
         statusLabel = new Label(UiText.tr("download.versions.loading",

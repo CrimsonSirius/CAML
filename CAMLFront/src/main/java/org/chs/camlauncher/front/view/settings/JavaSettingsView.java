@@ -8,15 +8,14 @@ import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
-import org.chs.camlauncher.front.controller.SettingsController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 
 /**
@@ -24,17 +23,19 @@ import java.util.List;
  */
 public final class JavaSettingsView extends VBox {
     private final LaunchSettings launchSettings;
-    private final SettingsController controller;
+    private final SettingsViewModel viewModel;
     private final CamlRadioButton automatic = new CamlRadioButton(UiText.tr("settings.game.java.auto"));
     private final CamlRadioButton manual = new CamlRadioButton(UiText.tr("settings.game.java.manual"));
     private final CamlComboBox<JavaCandidate> javaBox = new CamlComboBox<>();
     private final Label detailLabel = new Label();
+    private AsyncTaskHandle<List<JavaCandidate>> scanTask;
     private boolean scanning;
     private boolean updatingMode;
+    private boolean disposed;
 
-    public JavaSettingsView(LaunchSettings launchSettings, SettingsController controller) {
+    public JavaSettingsView(LaunchSettings launchSettings, SettingsViewModel viewModel) {
         this.launchSettings = launchSettings;
-        this.controller = controller;
+        this.viewModel = viewModel;
 
         Label heading = new Label(UiText.tr("settings.game.java.title"));
         heading.getStyleClass().add("app-settings-group-title");
@@ -105,38 +106,25 @@ public final class JavaSettingsView extends VBox {
         scanJava();
     }
 
-    private static JavaCandidate findByPath(List<JavaCandidate> candidates, Path path) {
-        if (path == null) {
-            return null;
-        }
-        return candidates.stream()
-                .filter(candidate -> samePath(candidate.executable(), path))
-                .findFirst()
-                .orElse(null);
-    }
-
-    private static boolean samePath(Path left, Path right) {
-        return left != null && right != null
-                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
-    }
-
-    private static void sortCandidates(List<JavaCandidate> candidates) {
-        candidates.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
-    }
-
     private void scanJava() {
-        if (scanning) {
+        if (scanning || disposed) {
             return;
         }
         scanning = true;
         javaBox.setPromptText(UiText.tr("settings.game.java.scanning"));
         detailLabel.setText(UiText.tr("settings.game.java.scanningAll"));
         detailLabel.getStyleClass().remove("field-hint-error");
-        controller.scanJavaCandidates(this::applyCandidates, message -> {
+        scanTask = viewModel.scanJavaCandidates(candidates -> {
+            if (disposed) {
+                return;
+            }
+            applyCandidates(candidates);
+        }, message -> {
+            if (disposed) {
+                return;
+            }
             scanning = false;
+            scanTask = null;
             javaBox.setPromptText(UiText.tr("settings.game.java.scanFailedPrompt"));
             detailLabel.setText(UiText.tr("settings.game.java.scanFailed", message));
             detailLabel.getStyleClass().remove("field-hint");
@@ -145,24 +133,19 @@ public final class JavaSettingsView extends VBox {
     }
 
     private void applyCandidates(List<JavaCandidate> candidates) {
+        if (disposed) {
+            return;
+        }
         scanning = false;
+        scanTask = null;
         Path desired = launchSettings.selectedJavaPath();
-        List<JavaCandidate> sorted = new ArrayList<>(candidates.stream()
-                .filter(candidate -> !candidate.disabled())
-                .toList());
-        sortCandidates(sorted);
+        List<JavaCandidate> sorted = SettingsViewModel.selectableJavaCandidates(candidates);
 
         javaBox.getItems().setAll(sorted);
         javaBox.refreshDisplay();
 
-        JavaCandidate selected = findByPath(sorted, desired);
+        JavaCandidate selected = SettingsViewModel.preferredJavaCandidate(sorted, desired);
         if (manual.isSelected()) {
-            if (selected == null) {
-                selected = sorted.stream()
-                        .filter(JavaCandidate::available)
-                        .findFirst()
-                        .orElse(null);
-            }
             if (selected != null) {
                 javaBox.setValue(selected);
                 launchSettings.setSelectedJavaPath(selected.executable());
@@ -193,13 +176,8 @@ public final class JavaSettingsView extends VBox {
         javaBox.setDisable(!manualMode);
         if (manualMode) {
             if (javaBox.getValue() == null) {
-                JavaCandidate saved = findByPath(javaBox.getItems(), launchSettings.selectedJavaPath());
-                if (saved == null) {
-                    saved = javaBox.getItems().stream()
-                            .filter(JavaCandidate::available)
-                            .findFirst()
-                            .orElse(null);
-                }
+                JavaCandidate saved = SettingsViewModel.preferredJavaCandidate(
+                        javaBox.getItems(), launchSettings.selectedJavaPath());
                 if (saved != null) {
                     javaBox.setValue(saved);
                     launchSettings.setSelectedJavaPath(saved.executable());
@@ -217,7 +195,7 @@ public final class JavaSettingsView extends VBox {
     }
 
     private void saveSelection() {
-        controller.saveJavaSelectionAsync(
+        viewModel.saveJavaSelectionAsync(
                 launchSettings.javaSelectionMode(),
                 launchSettings.selectedJavaPath()
         );
@@ -248,5 +226,13 @@ public final class JavaSettingsView extends VBox {
                 UiText.tr(selected.jdk() ? "settings.game.java.jdk" : "settings.game.java.jre")
         ));
         detailLabel.getStyleClass().add("field-hint");
+    }
+
+    public void dispose() {
+        disposed = true;
+        if (scanTask != null) {
+            scanTask.cancel();
+            scanTask = null;
+        }
     }
 }

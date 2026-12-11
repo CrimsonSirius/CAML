@@ -12,11 +12,11 @@ import javafx.scene.layout.*;
 import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.mod.model.*;
-import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.ContentSearchViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -37,13 +37,12 @@ import java.util.function.Consumer;
  * 不会被按钮样式里的 {@code -fx-min-height} 压缩。</p>
  */
 public final class ModSearchView extends VBox implements PageLifecycle {
-    private static final int PAGE_SIZE = 20;
     private static final int ICON_RETRY_LIMIT = 5;
     private static final long ICON_RETRY_DELAY_MILLIS = 5_000;
     private static final long ICON_FIRST_ATTEMPT_TIMEOUT_MILLIS = 8_000;
     private static final byte[] EMPTY_ICON = new byte[0];
 
-    private final DownloadsController controller;
+    private final ContentSearchViewModel viewModel;
     private final ModContentType type;
     private final Consumer<ModProjectSummary> onProjectSelected;
     private final CamlTextField queryField = new CamlTextField();
@@ -67,17 +66,13 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     private final List<PauseTransition> iconTimeouts = new ArrayList<>();
     private ModDownloadLayout.Plan appliedPlan;
     private List<ModProjectSummary> lastItems = List.of();
-    private int pageIndex;
-    private boolean hasNext;
-    private boolean loading;
     private boolean disposed;
-    private AsyncTaskHandle<ModSearchPage> loadTask;
     private long iconGeneration;
 
-    public ModSearchView(DownloadsController controller, ModContentType type,
+    public ModSearchView(ContentSearchViewModel viewModel,
                          Consumer<ModProjectSummary> onProjectSelected) {
-        this.controller = controller;
-        this.type = type;
+        this.viewModel = viewModel;
+        this.type = viewModel.type();
         this.onProjectSelected = onProjectSelected;
         getStyleClass().add("app-download-content");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -159,6 +154,24 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         // 首帧宽度与缩放尚未确定，先按宽屏方向摆放；尺寸可用后按断点与缩放校正。
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
+
+        viewModel.pageProperty().addListener((observable, oldValue, newValue) -> {
+            if (newValue != null) {
+                showPage(newValue);
+            }
+        });
+        viewModel.loadingProperty().addListener((observable, oldValue, loading) -> {
+            if (Boolean.TRUE.equals(loading)) {
+                setControlsDisabled(true);
+                setStatus(text("search.loading"), false);
+            }
+        });
+        viewModel.errorProperty().addListener((observable, oldValue, message) -> {
+            if (message != null && !message.isBlank()) {
+                setControlsDisabled(false);
+                setStatus(text("search.failed", message), true);
+            }
+        });
 
         searchFirstPage();
     }
@@ -309,49 +322,38 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private void searchFirstPage() {
-        pageIndex = 0;
-        loadPage();
-    }
-
-    private void changePage(int delta) {
-        if (loading || (delta > 0 && !hasNext) || (delta < 0 && pageIndex == 0)) {
+        if (disposed || viewModel.loadingProperty().get()) {
             return;
-        }
-        pageIndex += delta;
-        loadPage();
-    }
-
-    private void loadPage() {
-        if (disposed || loading) {
-            return;
-        }
-        if (loadTask != null) {
-            loadTask.cancel();
         }
         cancelIconTasks();
         iconGeneration++;
-        loading = true;
-        setControlsDisabled(true);
-        setStatus(text("search.loading"), false);
-        ModSearchQuery query = new ModSearchQuery(
+        viewModel.searchFirstPage(new ModSearchQuery(
                 queryField.getText(),
                 sourceBox.getValue() == null ? null : sourceBox.getValue().value(),
                 gameVersionField.getText(),
                 loaderBox.getValue() == null ? null : loaderBox.getValue().value(),
-                pageIndex,
-                PAGE_SIZE,
+                0,
+                20,
                 type
-        );
-        loadTask = controller.searchMods(query, this::showPage, this::showError);
+        ));
+    }
+
+    private void changePage(int delta) {
+        if (viewModel.loadingProperty().get()
+                || (delta > 0 && !viewModel.hasNext())
+                || (delta < 0 && viewModel.pageIndex() == 0)) {
+            return;
+        }
+        cancelIconTasks();
+        iconGeneration++;
+        viewModel.changePage(delta);
     }
 
     private void showPage(ModSearchPage page) {
         if (disposed) {
             return;
         }
-        loading = false;
         setControlsDisabled(false);
-        hasNext = page.hasNext();
         lastItems = page.items();
         resultsBox.getChildren().clear();
         long generation = iconGeneration;
@@ -365,9 +367,9 @@ public final class ModSearchView extends VBox implements PageLifecycle {
             }
         }
         loadIcons(iconTargets, generation);
-        pageLabel.setText(UiText.tr("mods.page.info", pageIndex + 1));
-        previousButton.setDisable(pageIndex == 0);
-        nextButton.setDisable(!hasNext);
+        pageLabel.setText(UiText.tr("mods.page.info", page.pageIndex() + 1));
+        previousButton.setDisable(page.pageIndex() == 0);
+        nextButton.setDisable(!page.hasNext());
         pageScroll.setVvalue(0);
     }
 
@@ -455,7 +457,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
 
     private void startIcon(IconBatch batch, int index) {
         IconTarget target = batch.targets.get(index);
-        AsyncTaskHandle<byte[]> task = controller.loadModIcon(target.url(),
+        AsyncTaskHandle<byte[]> task = viewModel.loadModIcon(target.url(),
                 bytes -> settleIcon(batch, index, bytes),
                 ignored -> onIconFailed(batch, index));
         batch.tasks.put(index, task);
@@ -512,7 +514,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
             return;
         }
         IconTarget target = batch.targets.get(index);
-        AsyncTaskHandle<byte[]> task = controller.retryModIcon(
+        AsyncTaskHandle<byte[]> task = viewModel.retryModIcon(
                 target.url(),
                 ICON_RETRY_DELAY_MILLIS,
                 bytes -> onIconRetryLoaded(batch, index, bytes),
@@ -567,8 +569,8 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         resetButton.setDisable(disabled);
         sourceBox.setDisable(disabled);
         loaderBox.setDisable(disabled);
-        previousButton.setDisable(disabled || pageIndex == 0);
-        nextButton.setDisable(disabled || !hasNext);
+        previousButton.setDisable(disabled || viewModel.pageIndex() == 0);
+        nextButton.setDisable(disabled || !viewModel.hasNext());
     }
 
     /**
@@ -580,15 +582,6 @@ public final class ModSearchView extends VBox implements PageLifecycle {
                 || previousButton.isFocused() || nextButton.isFocused()) {
             queryField.requestFocus();
         }
-    }
-
-    private void showError(String message) {
-        if (disposed) {
-            return;
-        }
-        loading = false;
-        setControlsDisabled(false);
-        setStatus(text("search.failed", message), true);
     }
 
     private String text(String suffix, Object... arguments) {
@@ -612,10 +605,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     public void dispose() {
         disposed = true;
         cancelIconTasks();
-        if (loadTask != null) {
-            loadTask.cancel();
-            loadTask = null;
-        }
+        viewModel.dispose();
     }
 
     private record IconTarget(String url, StackPane frame, StackPane placeholder, int size) {

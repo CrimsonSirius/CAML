@@ -1,5 +1,6 @@
 package org.chs.camlauncher.front.view.settings;
 
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
@@ -14,16 +15,18 @@ import javafx.stage.FileChooser;
 import javafx.stage.Window;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
-import org.chs.camlauncher.front.controller.AccountController;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
 import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * 设置页 → 账号：全局账号列表、第三方服务器登录与 authlib-injector 覆盖。
@@ -31,7 +34,8 @@ import java.util.Map;
  * <p>账号密码只在本次登录时使用：密码不落盘，accessToken 由后端加密保存。</p>
  */
 public final class AccountSettingsView extends VBox {
-    private final AccountController controller;
+    private final AccountViewModel viewModel;
+    private final List<AsyncTaskHandle<?>> tasks = new ArrayList<>();
 
     private final VBox accountList = new VBox();
     private final Label statusLabel = ViewSupport.hintLabel();
@@ -42,7 +46,7 @@ public final class AccountSettingsView extends VBox {
     private final CamlPasswordField passwordField = new CamlPasswordField();
     private final CheckBox rememberBox = new CheckBox(UiText.tr("account.login.remember"));
     private final Label injectorLabel = ViewSupport.hintLabel();
-    private final CamlButton loginButton;
+    private final CamlButton loginButton = CamlButton.filled(UiText.tr("account.login.submit"));
     private final Label microsoftStatus = ViewSupport.hintLabel();
     private final Label microsoftCode = ViewSupport.hintLabel();
     private final Label microsoftUrl = ViewSupport.hintLabel();
@@ -53,23 +57,52 @@ public final class AccountSettingsView extends VBox {
     private final CamlButton microsoftCopyUrlButton = CamlButton.outlined(
             UiText.tr("account.microsoft.copyUrl"));
 
-    private List<AccountSummary> accounts = List.of();
     private Map<String, String> presetNames = Map.of();
-    private String defaultAccountId;
     private boolean suppressDefaultEvents;
     private String microsoftUserCode = "";
     private String microsoftVerificationUri = "";
+    private boolean disposed;
 
-    public AccountSettingsView(AccountController controller) {
-        this.controller = controller;
+    private final ChangeListener<List<AccountSummary>> accountsListener =
+            (observable, oldValue, newValue) -> {
+                rebuildAccountRows();
+                rebuildServerChoices();
+            };
+    private final ChangeListener<String> defaultAccountListener =
+            (observable, oldValue, newValue) -> selectDefault(newValue);
+    private final ChangeListener<MicrosoftDeviceCode> deviceCodeListener =
+            (observable, oldValue, newValue) -> {
+                if (newValue == null) {
+                    clearMicrosoftDeviceCode();
+                } else {
+                    showMicrosoftDeviceCode(newValue);
+                }
+            };
+    private final ChangeListener<Boolean> microsoftRunningListener =
+            (observable, oldValue, running) -> updateMicrosoftControls(running);
+    private final ChangeListener<Boolean> yggdrasilRunningListener =
+            (observable, oldValue, running) -> loginButton.setDisable(running);
+
+    public AccountSettingsView(AccountViewModel viewModel) {
+        this.viewModel = viewModel;
         setMinWidth(0);
         setMaxWidth(Double.MAX_VALUE);
         getStyleClass().add("app-settings-content");
 
-        loginButton = CamlButton.filled(UiText.tr("account.login.submit"));
-
         getChildren().addAll(buildAccountsGroup(), buildMicrosoftGroup(),
                 buildLoginGroup(), buildInjectorGroup());
+        viewModel.accountsProperty().addListener(accountsListener);
+        viewModel.defaultAccountIdProperty().addListener(defaultAccountListener);
+        viewModel.microsoftDeviceCodeProperty().addListener(deviceCodeListener);
+        viewModel.microsoftLoginRunningProperty().addListener(microsoftRunningListener);
+        viewModel.yggdrasilLoginRunningProperty().addListener(yggdrasilRunningListener);
+        rebuildAccountRows();
+        MicrosoftDeviceCode deviceCode = viewModel.microsoftDeviceCodeProperty().get();
+        if (deviceCode != null) {
+            showMicrosoftDeviceCode(deviceCode);
+        }
+        updateMicrosoftControls(viewModel.microsoftLoginRunningProperty().get());
+        loginButton.setDisable(viewModel.yggdrasilLoginRunningProperty().get());
         refresh();
     }
 
@@ -100,7 +133,7 @@ public final class AccountSettingsView extends VBox {
     }
 
     private static String customServerRoot() {
-        return "@custom";
+        return AccountViewModel.CUSTOM_SERVER_ROOT;
     }
 
     private VBox buildAccountsGroup() {
@@ -118,15 +151,16 @@ public final class AccountSettingsView extends VBox {
         CamlButton addOffline = CamlButton.outlined(UiText.tr("account.offline.add"));
         addOffline.setOnAction(event -> {
             String name = offlineField.getText() == null ? "" : offlineField.getText().trim();
-            if (name.isEmpty()) {
-                showStatus(UiText.tr("account.error.usernameRequired"), true);
+            String validationError = AccountViewModel.validateOfflineUsername(name);
+            if (validationError != null) {
+                showStatus(UiText.tr(validationError), true);
                 return;
             }
-            controller.addOfflineAccount(name, account -> {
+            track(viewModel.addOfflineAccount(name, live(account -> {
                 offlineField.clear();
                 showStatus(UiText.tr("account.offline.added", account.displayName()), false);
                 refresh();
-            }, message -> showStatus(message, true));
+            }), live(message -> showStatus(message, true))));
         });
 
         HBox offlineRow = new HBox(offlineField, addOffline);
@@ -143,18 +177,15 @@ public final class AccountSettingsView extends VBox {
     }
 
     private void refresh() {
-        controller.loadAccounts(this::applyAccounts,
-                message -> showStatus(message, true));
-    }
-
-    private void applyAccounts(List<AccountSummary> loaded) {
-        accounts = loaded == null ? List.of() : loaded;
-        rebuildAccountRows();
-        rebuildServerChoices();
+        if (disposed) {
+            return;
+        }
+        track(viewModel.refreshAccounts(live(message -> showStatus(message, true))));
     }
 
     private void rebuildAccountRows() {
         accountList.getChildren().clear();
+        List<AccountSummary> accounts = viewModel.cachedAccounts();
         if (accounts.isEmpty()) {
             Label empty = ViewSupport.hintLabel();
             empty.getStyleClass().add("app-empty-state");
@@ -165,7 +196,6 @@ public final class AccountSettingsView extends VBox {
 
         suppressDefaultEvents = true;
         defaultGroup.getToggles().clear();
-        defaultAccountId = null;
         VBox rows = new VBox();
         rows.getStyleClass().add("app-account-list");
         for (AccountSummary account : accounts) {
@@ -185,10 +215,10 @@ public final class AccountSettingsView extends VBox {
             isDefault.setUserData(account.id());
             isDefault.selectedProperty().addListener((observable, oldValue, selected) -> {
                 if (selected && !suppressDefaultEvents) {
-                    defaultAccountId = account.id();
-                    controller.saveDefaultAccount(account.id(),
-                            () -> showStatus(UiText.tr("account.default.saved", AccountChoice.label(account)), false),
-                            message -> showStatus(message, true));
+                    track(viewModel.saveDefaultAccount(account.id(),
+                            live(() -> showStatus(UiText.tr("account.default.saved",
+                                    AccountChoice.label(account)), false)),
+                            live(message -> showStatus(message, true))));
                 }
             });
 
@@ -244,16 +274,16 @@ public final class AccountSettingsView extends VBox {
                         return;
                     }
                     profileBox.setDisable(true);
-                    controller.switchProfile(account.id(), value, switched -> {
+                    track(viewModel.switchProfile(account.id(), value, live(switched -> {
                         profileBox.setDisable(false);
                         showStatus(UiText.tr("account.profile.switched",
                                 AccountChoice.label(switched)), false);
                         refresh();
-                    }, message -> {
+                    }), live(message -> {
                         profileBox.setDisable(false);
                         profileBox.setValue(oldValue);
                         showStatus(message, true);
-                    });
+                    })));
                 });
 
                 Label profileLabel = new Label(UiText.tr("account.profile.label"));
@@ -264,10 +294,10 @@ public final class AccountSettingsView extends VBox {
 
             CamlButton remove = CamlButton.outlined(UiText.tr("account.list.remove"));
             remove.getStyleClass().add("app-destructive-action");
-            remove.setOnAction(event -> controller.removeAccount(account.id(), () -> {
+            remove.setOnAction(event -> track(viewModel.removeAccount(account.id(), live(() -> {
                 showStatus(UiText.tr("account.removed", AccountChoice.label(account)), false);
                 refresh();
-            }, message -> showStatus(message, true)));
+            }), live(message -> showStatus(message, true)))));
             controls.getChildren().add(remove);
 
             rows.getChildren().add(row);
@@ -275,10 +305,7 @@ public final class AccountSettingsView extends VBox {
         accountList.getChildren().add(rows);
         suppressDefaultEvents = false;
 
-        controller.loadDefaultAccountId(id -> {
-            defaultAccountId = id;
-            selectDefault(id);
-        }, message -> showStatus(message, true));
+        selectDefault(viewModel.defaultAccountIdProperty().get());
     }
 
     /**
@@ -290,8 +317,8 @@ public final class AccountSettingsView extends VBox {
         if (account.apiRoot().isBlank()) {
             return;
         }
-        List<String> presets = controller.presetApiRoots();
-        if (presets.contains(account.apiRoot())) {
+        List<String> presets = viewModel.presetApiRoots();
+        if (AccountViewModel.isPresetApiRoot(account.apiRoot(), presets)) {
             serverBox.setValue(account.apiRoot());
         } else {
             serverBox.setValue(customServerRoot());
@@ -349,36 +376,18 @@ public final class AccountSettingsView extends VBox {
     }
 
     private void loginMicrosoft() {
-        microsoftLoginButton.setDisable(true);
-        microsoftCopyButton.setDisable(true);
-        microsoftCopyUrlButton.setDisable(true);
-        microsoftUserCode = "";
-        microsoftVerificationUri = "";
-        microsoftCode.setVisible(false);
-        microsoftCode.setManaged(false);
-        microsoftUrl.setVisible(false);
-        microsoftUrl.setManaged(false);
+        clearMicrosoftDeviceCode();
         setMicrosoftStatus(UiText.tr("account.microsoft.running"), false);
 
-        controller.loginMicrosoft(this::showMicrosoftDeviceCode,
-                account -> {
-                    microsoftLoginButton.setDisable(false);
-                    microsoftCopyButton.setDisable(true);
-                    microsoftCopyUrlButton.setDisable(true);
-                    microsoftCode.setVisible(false);
-                    microsoftCode.setManaged(false);
-                    microsoftUrl.setVisible(false);
-                    microsoftUrl.setManaged(false);
+        track(viewModel.loginMicrosoft(null,
+                live(account -> {
                     setMicrosoftStatus(UiText.tr("account.login.success",
                             AccountChoice.label(account)), false);
                     refresh();
-                },
-                message -> {
-                    microsoftLoginButton.setDisable(false);
-                    microsoftCopyButton.setDisable(microsoftUserCode.isBlank());
-                    microsoftCopyUrlButton.setDisable(microsoftVerificationUri.isBlank());
+                }),
+                live(message -> {
                     setMicrosoftStatus(message, true);
-                });
+                })));
     }
 
     private void showMicrosoftDeviceCode(MicrosoftDeviceCode code) {
@@ -395,6 +404,23 @@ public final class AccountSettingsView extends VBox {
         microsoftCopyButton.setDisable(false);
         microsoftCopyUrlButton.setDisable(false);
         setMicrosoftStatus(UiText.tr("account.microsoft.codeReady"), false);
+    }
+
+    private void clearMicrosoftDeviceCode() {
+        microsoftUserCode = "";
+        microsoftVerificationUri = "";
+        microsoftCode.setVisible(false);
+        microsoftCode.setManaged(false);
+        microsoftUrl.setVisible(false);
+        microsoftUrl.setManaged(false);
+        microsoftCopyButton.setDisable(true);
+        microsoftCopyUrlButton.setDisable(true);
+    }
+
+    private void updateMicrosoftControls(boolean running) {
+        microsoftLoginButton.setDisable(running);
+        microsoftCopyButton.setDisable(microsoftUserCode.isBlank());
+        microsoftCopyUrlButton.setDisable(microsoftVerificationUri.isBlank());
     }
 
     private void copyMicrosoftCode() {
@@ -478,53 +504,32 @@ public final class AccountSettingsView extends VBox {
     }
 
     private void login() {
-        String apiRoot = resolveApiRoot();
-        if (apiRoot.isEmpty()) {
-            showStatus(UiText.tr("account.error.serverRequired"), true);
-            return;
-        }
-        String username = usernameField.getText() == null ? "" : usernameField.getText().trim();
-        String password = passwordField.getText() == null ? "" : passwordField.getText();
-        if (username.isEmpty()) {
-            showStatus(UiText.tr("account.error.usernameRequired"), true);
-            return;
-        }
-        if (password.isEmpty()) {
-            showStatus(UiText.tr("account.error.passwordRequired"), true);
+        AccountViewModel.LoginInput input = AccountViewModel.validateLogin(
+                serverBox.getValue(), customServerField.getText(),
+                usernameField.getText(), passwordField.getText());
+        if (input.errorKey() != null) {
+            showStatus(UiText.tr(input.errorKey()), true);
             return;
         }
 
-        loginButton.setDisable(true);
         showStatus(UiText.tr("account.login.running"), false);
-        controller.loginYggdrasil(apiRoot, username, password, rememberBox.isSelected(),
-                account -> {
-                    loginButton.setDisable(false);
+        track(viewModel.loginYggdrasil(input.apiRoot(), input.username(), input.password(),
+                rememberBox.isSelected(),
+                live(account -> {
                     passwordField.clear();
                     showStatus(UiText.tr("account.login.success",
                             AccountChoice.label(account)), false);
                     refresh();
-                },
-                message -> {
-                    loginButton.setDisable(false);
+                }),
+                live(message -> {
                     passwordField.clear();
                     showStatus(message, true);
-                });
-    }
-
-    private String resolveApiRoot() {
-        String selected = serverBox.getValue();
-        if (selected == null) {
-            return "";
-        }
-        if (customServerRoot().equals(selected)) {
-            return customServerField.getText() == null ? "" : customServerField.getText().trim();
-        }
-        return selected;
+                })));
     }
 
     private void rebuildServerChoices() {
-        presetNames = controller.presetServerNames();
-        List<String> items = new ArrayList<>(controller.presetApiRoots());
+        presetNames = viewModel.presetServerNames();
+        List<String> items = new ArrayList<>(viewModel.presetApiRoots());
         items.add(customServerRoot());
         String previous = serverBox.getValue();
         serverBox.getItems().setAll(items);
@@ -561,10 +566,10 @@ public final class AccountSettingsView extends VBox {
         CamlButton browse = CamlButton.outlined(UiText.tr("common.browse"));
         browse.setOnAction(event -> chooseInjector());
         CamlButton reset = CamlButton.outlined(UiText.tr("account.injector.reset"));
-        reset.setOnAction(event -> controller.saveInjectorPath(null, () -> {
+        reset.setOnAction(event -> track(viewModel.saveInjectorPath(null, live(() -> {
             injectorLabel.setText(UiText.tr("account.injector.builtin"));
             showStatus(UiText.tr("account.injector.saved"), false);
-        }, message -> showStatus(message, true)));
+        }), live(message -> showStatus(message, true)))));
 
         HBox actions = new HBox(browse, reset);
         actions.getStyleClass().add("app-settings-row");
@@ -574,10 +579,10 @@ public final class AccountSettingsView extends VBox {
         group.getStyleClass().add("app-settings-group");
         group.setMaxWidth(Double.MAX_VALUE);
 
-        controller.loadInjectorPath(path -> injectorLabel.setText(path == null
+        track(viewModel.loadInjectorPath(live(path -> injectorLabel.setText(path == null
                         ? UiText.tr("account.injector.builtin")
-                        : UiText.tr("account.injector.custom", path)),
-                message -> showStatus(message, true));
+                        : UiText.tr("account.injector.custom", path))),
+                live(message -> showStatus(message, true))));
         return group;
     }
 
@@ -592,10 +597,10 @@ public final class AccountSettingsView extends VBox {
             return;
         }
         Path path = file.toPath().toAbsolutePath().normalize();
-        controller.saveInjectorPath(path, () -> {
+        track(viewModel.saveInjectorPath(path, live(() -> {
             injectorLabel.setText(UiText.tr("account.injector.custom", path));
             showStatus(UiText.tr("account.injector.saved"), false);
-        }, message -> showStatus(message, true));
+        }), live(message -> showStatus(message, true))));
     }
 
     // ------------------------------------------------------------------ 工具
@@ -606,10 +611,54 @@ public final class AccountSettingsView extends VBox {
         statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
     }
 
+    private <T> Consumer<T> live(Consumer<T> callback) {
+        return value -> {
+            if (!disposed) {
+                callback.accept(value);
+            }
+        };
+    }
+
+    private Runnable live(Runnable callback) {
+        return () -> {
+            if (!disposed) {
+                callback.run();
+            }
+        };
+    }
+
+    private void track(AsyncTaskHandle<?> task) {
+        if (task == null) {
+            return;
+        }
+        if (disposed) {
+            task.cancel();
+            return;
+        }
+        tasks.add(task);
+    }
+
     /**
      * 重新加载账号列表，供设置页重新显示该子页时调用。
      */
     public void reload() {
         refresh();
+    }
+
+    public void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        viewModel.accountsProperty().removeListener(accountsListener);
+        viewModel.defaultAccountIdProperty().removeListener(defaultAccountListener);
+        viewModel.microsoftDeviceCodeProperty().removeListener(deviceCodeListener);
+        viewModel.microsoftLoginRunningProperty().removeListener(microsoftRunningListener);
+        viewModel.yggdrasilLoginRunningProperty().removeListener(yggdrasilRunningListener);
+        viewModel.cancelLogins();
+        for (AsyncTaskHandle<?> task : tasks) {
+            task.cancel();
+        }
+        tasks.clear();
     }
 }

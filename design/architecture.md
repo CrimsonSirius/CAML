@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-10；基线：`90b2948`。
+> 最后核对：2026-12-11；基线：`90b2948`。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -31,7 +31,7 @@ CAMLFront ──> CAMLBackend ──> CAMLLanguage
 | `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排、AUR 预发布包 | Gson、Log4j API；打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 插件实现 |
 | `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新入口 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
-| `CAMLFront` | 应用入口、页面、控制器、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
+| `CAMLFront` | 应用入口、View、ViewModel、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
 
 `CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
 Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应用模块和 Gson/Log4j 以外的
@@ -249,21 +249,28 @@ BackendLaunch
 ## 8. 前端架构
 
 `CAMLApplication` 负责后端初始化、主题/语言、窗口几何、场景根切换和关闭清理。
-`MainView` 是壳层：主导航为主页/下载/任务/实例/设置；`CamlPageHost` 负责页面与侧栏过渡；
-全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示、崩溃卡片和无哈希 installer
-的停止/继续确认。崩溃卡片由 `MainView` 订阅 `HomeController` 的退出通知，因此离开主页后仍可显示；
-未关闭的崩溃通知进入 `MainView` 状态快照，语言重建后重新挂载，关闭后则从快照中清除。
+应用级 `MainViewModel` 在语言重建期间复用，持有 `LaunchSettings`、主页/下载/设置/账号/实例
+子 ViewModel、当前 `AppPage`、未关闭的崩溃通知和 installer 确认请求。`MainView` 只监听这些属性，
+切换页面、显示遮罩和重建绑定；不再使用 `snapshot/restore` 复制业务状态。
 
-`GameSessionManager` 是后端多会话注册表；`LaunchFormView` 从 `HomeController` 按实例查询后端
-启动/运行投影，不再依赖视图局部 `launchTask` 或全局 `launchActive`。前端只保留 localized 状态文案、
-任务句柄和通知队列，不再持有权威会话注册表。
+View 负责 JavaFX 控件、布局、焦点和 `PageLifecycle`；页面交互调用 ViewModel 命令。ViewModel
+使用 JavaFX property/observable list 和 `Platform.runLater`，但不得依赖 `javafx.scene`、`Stage`
+或 `view` 包。`FrontendServices` 是 Model/服务层入口，集中后端 facade、线程池、日志 Sink 和错误转换。
+`ArchitectureBoundaryTest` 固化 View 不依赖旧 controller/model 服务、ViewModel 不反向依赖 View
+或 Scene/Stage 的边界。
 
-`LaunchSettings` 在主页、下载和设置页之间共享；会话、下载任务、导航和全局遮罩则分别由控制器、
-任务对象和 `MainView` 保存。`PageLifecycle` 提供 `onShow`/`onHide`/`dispose`，但
-`AsyncTaskHandle` 只跟踪取消/完成，不绑定页面作用域；各页面仍需手动取消任务和注销回调。
+主页启动校验、会话投影、Java 警告和 Xrandr 提示在 `HomeViewModel`；实例位置与二级路由在
+`InstancesViewModel`；下载/安装编排、内容分页和任务选择在 `DownloadsViewModel` 及相关内容
+ViewModel；设置持久化、Java 选择和账号登录状态分别在 `SettingsViewModel`、`AccountViewModel`。
+
+`GameSessionManager` 仍是后端多会话权威；前端只消费其投影。`LaunchSettings` 只保留一个实例，
+不再通过 `copy()` 让安装回调捕获旧副本。`PageLifecycle` 提供 `onShow`/`onHide`/`dispose`；
+持久 ViewModel 上的监听器通过页面作用域或显式 remove 释放，`AsyncTaskHandle` 的完整页面作用域
+仍属于后续增强。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
-`ControllerContext` 提供下载、设置、检查、元数据、图标、Java、启动线程池，并在
+`viewmodel/` 平铺应用级和功能 ViewModel/UI Model；`model/FrontendServices` 提供下载、设置、
+检查、元数据、图标、Java、启动线程池，并在
 `Platform.runLater` 回 UI。
 
 `FrontendCrash` 安装为 JVM 默认未捕获异常处理器：按"异常类 + 消息"去重、每次会话最多弹
@@ -279,12 +286,12 @@ BackendLaunch
 - 网络、磁盘、认证、安装、进程和更新检查在后台执行器运行。
 - 前端通过 `AsyncTaskHandle` 取消任务；后端阻塞 API 接受下载/取消令牌。
 - UI 更新统一 `Platform.runLater`。
-- `ControllerContext.downloadExecutor` 是单线程池，原版/loader/Modpack 安装、内容下载和实例
+- `FrontendServices.downloadExecutor` 是单线程池，原版/loader/Modpack 安装、内容下载和实例
   Mod 更新都经由它串行执行；后端实例锁和共享库读写租约并不表示这些前端入口可以并行。
   `launchExecutor` 则使用 cached pool，启动准备可以并行。
 - 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
   中断，不响应中断的操作可能继续执行。
-- 已知例外/缺口：`HomeController` 曾在启动成功回调直接写设置，已改为设置线程；
+- 已知例外/缺口：启动成功设置写入使用设置线程；
   账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 
 ## 10. 安全边界
@@ -298,8 +305,7 @@ BackendLaunch
 
 ## 11. 测试
 
-- 150 个测试类、700 个测试方法，0 failure/error/skipped。
-- JaCoCo 行覆盖（2026-12-10，四舍五入到 0.1%）：Backend 74.9%、Front 34.9%、
-  Language 99.4%、CAMLVersion 82.2%。
+- 156 个测试类、727 个测试方法，0 failure/error/skipped。
+- JaCoCo 行覆盖需在 MVVM 重构后重新统计；旧覆盖率不再作为当前基线。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

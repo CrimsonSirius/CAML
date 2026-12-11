@@ -1,6 +1,9 @@
-package org.chs.camlauncher.front.controller;
+package org.chs.camlauncher.front.viewmodel;
 
 import javafx.application.Platform;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.ReadOnlyObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
@@ -13,7 +16,9 @@ import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
+import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
+import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
@@ -26,14 +31,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Comparator;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
- * 主页控制器：启动游戏、日志/状态回调和实例目录扫描。
+ * 主页 ViewModel：启动编排、会话状态、日志/退出回调和实例目录扫描。
  */
-public final class HomeController {
-    private final ControllerContext context;
+public class HomeViewModel {
+    private final FrontendServices context;
     private final Map<String, AsyncTaskHandle<?>> sessionTasks = new ConcurrentHashMap<>();
     private final Map<GameSessionManager.InstanceKey, SessionStatus> sessionStatuses =
             new ConcurrentHashMap<>();
@@ -46,11 +53,27 @@ public final class HomeController {
     private Consumer<GameExitNotice> onGameExited;
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
     private GameExitNotice activeGameExit;
-    HomeController(ControllerContext context) {
+    private LaunchSettings launchSettings;
+    private Comparator<String> newestVersionFirst = Comparator.naturalOrder();
+    private Runnable onLaunchStarted = () -> {
+    };
+    private Runnable onXrandrWarning = () -> {
+    };
+    private final ObjectProperty<GameDirectoryInfo> gameDirectoryInfo =
+            new SimpleObjectProperty<>(this, "gameDirectoryInfo");
+    private final ObjectProperty<HomeLaunchPhase> launchPhase =
+            new SimpleObjectProperty<>(this, "launchPhase", HomeLaunchPhase.IDLE);
+    private final ObjectProperty<SessionStatus> currentStatus =
+            new SimpleObjectProperty<>(this, "currentStatus");
+    private final ObjectProperty<JavaWarning> javaWarning =
+            new SimpleObjectProperty<>(this, "javaWarning");
+    private final AtomicLong directoryScanGeneration = new AtomicLong();
+
+    public HomeViewModel(FrontendServices context) {
         this.context = Objects.requireNonNull(context, "context");
     }
 
-    static VersionIsolationMode isolationMode(boolean fullVersionIsolation) {
+    public static VersionIsolationMode isolationMode(boolean fullVersionIsolation) {
         return fullVersionIsolation ? VersionIsolationMode.FULL : VersionIsolationMode.NONE;
     }
 
@@ -88,6 +111,205 @@ public final class HomeController {
 
     public void setOnGameDirectoryInspected(Consumer<GameDirectoryInfo> onGameDirectoryInspected) {
         this.onGameDirectoryInspected = onGameDirectoryInspected;
+    }
+
+    public void attachLaunchSettings(LaunchSettings launchSettings) {
+        this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
+        syncSessionState();
+    }
+
+    public LaunchSettings launchSettings() {
+        return launchSettings;
+    }
+
+    public void setNewestVersionFirst(Comparator<String> newestVersionFirst) {
+        this.newestVersionFirst = Objects.requireNonNull(newestVersionFirst, "newestVersionFirst");
+    }
+
+    public void setOnLaunchStarted(Runnable onLaunchStarted) {
+        this.onLaunchStarted = onLaunchStarted == null ? () -> {
+        } : onLaunchStarted;
+    }
+
+    public void setOnXrandrWarning(Runnable onXrandrWarning) {
+        this.onXrandrWarning = onXrandrWarning == null ? () -> {
+        } : onXrandrWarning;
+    }
+
+    public ReadOnlyObjectProperty<GameDirectoryInfo> gameDirectoryInfoProperty() {
+        return gameDirectoryInfo;
+    }
+
+    public ReadOnlyObjectProperty<HomeLaunchPhase> launchPhaseProperty() {
+        return launchPhase;
+    }
+
+    public ReadOnlyObjectProperty<SessionStatus> currentStatusProperty() {
+        return currentStatus;
+    }
+
+    public ReadOnlyObjectProperty<JavaWarning> javaWarningProperty() {
+        return javaWarning;
+    }
+
+    /**
+     * 校验当前启动表单并开始一次启动会话。
+     *
+     * <p>所有输入校验与启动编排都在这里完成；View 只负责把用户输入和覆盖层动作
+     * 转成一次调用。</p>
+     */
+    public void launchGame(String username) {
+        LaunchSettings settings = launchSettings;
+        if (settings == null) {
+            return;
+        }
+        Path gameDirectory = settings.gameDirectory();
+        String version = settings.selectedVersion();
+        String accountChoice = settings.selectedAccountChoice();
+        String trimmedUsername = username == null ? "" : username.trim();
+        boolean offline = accountChoice == null || AccountChoice.OFFLINE.equals(accountChoice);
+
+        if (gameDirectory == null) {
+            setCurrentStatus(UiText.tr("home.error.noGameDirectory"), true);
+            return;
+        }
+        GameDirectoryInfo info = gameDirectoryInfo.get();
+        if (info != null && !info.directoryExists()) {
+            setCurrentStatus(UiText.tr("home.error.missingGameDirectory"), true);
+            return;
+        }
+        if (version == null || version.isBlank()) {
+            setCurrentStatus(UiText.tr("home.error.noInstance"), true);
+            return;
+        }
+        if (offline && trimmedUsername.isEmpty()) {
+            setCurrentStatus(UiText.tr("home.error.noUsername"), true);
+            return;
+        }
+        if (sessionFor(version, gameDirectory).isPresent()) {
+            syncSessionState();
+            return;
+        }
+
+        GameSessionManager.Session session = beginSession(version, gameDirectory).orElse(null);
+        if (session == null) {
+            syncSessionState();
+            return;
+        }
+        launchPhase.set(HomeLaunchPhase.PREPARING);
+
+        checkJavaCompatibility(session.sessionId(), version, gameDirectory, check -> {
+            if (!isSessionActive(session.sessionId())) {
+                return;
+            }
+            if (check.compatible()) {
+                startActualLaunch(settings, session, trimmedUsername, accountChoice,
+                        gameDirectory, false);
+            } else if (check.hasJava()) {
+                javaWarning.set(new JavaWarning(
+                        session.sessionId(), version, gameDirectory, check));
+            } else {
+                failSession(session.sessionId(), UiText.tr(
+                        "launch.javaRequirementNotFound", check.requiredMajorVersion()));
+            }
+        }, message -> failSession(session.sessionId(), message));
+    }
+
+    public void forceJavaLaunch(String username) {
+        JavaWarning warning = javaWarning.get();
+        if (warning == null) {
+            return;
+        }
+        javaWarning.set(null);
+        clearJavaConfirmation(warning.sessionId());
+        if (!isSessionActive(warning.sessionId())) {
+            syncSessionState();
+            return;
+        }
+        GameSessionManager.Session session = context.launch()
+                .activeSession(warning.sessionId()).orElse(null);
+        LaunchSettings settings = launchSettings;
+        if (session == null || settings == null) {
+            syncSessionState();
+            return;
+        }
+        startActualLaunch(settings, session,
+                username == null ? "" : username.trim(),
+                settings.selectedAccountChoice(), warning.gameDirectory(), true);
+    }
+
+    public void cancelJavaWarning() {
+        JavaWarning warning = javaWarning.get();
+        javaWarning.set(null);
+        if (warning == null) {
+            return;
+        }
+        clearJavaConfirmation(warning.sessionId());
+        cancelSession(warning.sessionId());
+        syncSessionState();
+    }
+
+    /**
+     * 页面销毁时把未决的 Java 警告交还给控制器状态，供新页面重建后重新展示。
+     */
+    public void deferJavaWarning() {
+        JavaWarning warning = javaWarning.get();
+        javaWarning.set(null);
+        if (warning != null) {
+            requireJavaConfirmation(warning.sessionId(), warning.check());
+        }
+    }
+
+    public void syncSessionState() {
+        if (launchSettings == null) {
+            return;
+        }
+        String version = launchSettings.selectedVersion();
+        Path gameDirectory = launchSettings.gameDirectory();
+        GameSessionManager.State state = sessionFor(version, gameDirectory)
+                .map(GameSessionManager.Session::state)
+                .orElse(null);
+        launchPhase.set(state == GameSessionManager.State.RUNNING
+                ? HomeLaunchPhase.RUNNING
+                : state == GameSessionManager.State.STARTING
+                || state == GameSessionManager.State.LAUNCHING
+                ? HomeLaunchPhase.PREPARING
+                : HomeLaunchPhase.IDLE);
+        currentStatus.set(statusFor(version, gameDirectory).orElse(null));
+
+        sessionFor(version, gameDirectory).ifPresent(session -> {
+            if (session.state() != GameSessionManager.State.STARTING) {
+                return;
+            }
+            JavaWarning current = javaWarning.get();
+            if (current != null && current.sessionId().equals(session.sessionId())) {
+                return;
+            }
+            pendingJavaWarning(session.sessionId()).ifPresent(check -> javaWarning.set(
+                    new JavaWarning(session.sessionId(), version, gameDirectory, check)));
+        });
+    }
+
+    private void startActualLaunch(LaunchSettings settings, GameSessionManager.Session session,
+                                   String username, String accountChoice, Path gameDirectory,
+                                   boolean allowIncompatibleJava) {
+        if (!isSessionActive(session.sessionId())) {
+            return;
+        }
+        onLaunchStarted.run();
+        startGame(session.sessionId(), session.instance().instanceId(), username,
+                accountChoice, settings.maxMemoryMb(), gameDirectory,
+                settings.fullVersionIsolation(), settings.jvmArguments(),
+                allowIncompatibleJava);
+        checkXrandrWarning(session.instance().instanceId(), gameDirectory, warning -> {
+            if (Boolean.TRUE.equals(warning)) {
+                onXrandrWarning.run();
+            }
+        });
+    }
+
+    private void setCurrentStatus(String message, boolean error) {
+        currentStatus.set(new SessionStatus(message, error));
     }
 
     /**
@@ -401,7 +623,64 @@ public final class HomeController {
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory) {
-        return inspectGameDirectory(directory, onGameDirectoryInspected);
+        return context.inspectGameDirectory(directory, this::applyGameDirectoryInfo);
+    }
+
+    /**
+     * 主页表单专用的目录扫描：先更新选择状态，再通知 View 刷新展示。
+     */
+    public AsyncTaskHandle<GameDirectoryInfo> inspectHomeDirectory(
+            Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
+        long generation = directoryScanGeneration.incrementAndGet();
+        return context.inspectGameDirectory(directory, info -> {
+            if (generation != directoryScanGeneration.get()) {
+                return;
+            }
+            applyGameDirectoryInfo(info);
+            if (callback != null) {
+                callback.accept(info);
+            }
+        }, message -> {
+            if (generation == directoryScanGeneration.get() && onError != null) {
+                onError.accept(message);
+            }
+        });
+    }
+
+    private void applyGameDirectoryInfo(GameDirectoryInfo info) {
+        gameDirectoryInfo.set(info);
+        if (launchSettings != null) {
+            if (!info.directoryExists()) {
+                // 保留当前选择，只让界面显示目录缺失。
+            } else if (info.hasInstalledVersions()) {
+                String current = launchSettings.selectedVersion();
+                if (current == null || current.isBlank()
+                        || !info.installedVersions().contains(current)) {
+                    info.installedVersions().stream()
+                            .min(newestVersionFirst)
+                            .ifPresent(launchSettings::setSelectedVersion);
+                }
+            } else {
+                launchSettings.setSelectedVersion("");
+            }
+        }
+        if (onGameDirectoryInspected != null) {
+            onGameDirectoryInspected.accept(info);
+        }
+    }
+
+    public void saveGameDirectory(Path gameDirectory) {
+        context.executeSettings(
+                UiText.tr("operation.saveGameDirectory"),
+                () -> context.settings().setGameDirectory(gameDirectory));
+    }
+
+    public AsyncTaskHandle<GameLocation> addGameLocation(
+            Path gameDirectory, String displayName,
+            Consumer<GameLocation> onSaved, Consumer<String> onError) {
+        return context.runSettings(UiText.tr("operation.addGameLocation"),
+                () -> context.settings().addGameLocation(gameDirectory, displayName),
+                onSaved, onError);
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(
@@ -604,6 +883,16 @@ public final class HomeController {
             activeGameExit = next;
             onGameExited.accept(next);
         }
+    }
+
+    public enum HomeLaunchPhase {
+        IDLE,
+        PREPARING,
+        RUNNING
+    }
+
+    public record JavaWarning(String sessionId, String version, Path gameDirectory,
+                              JavaCompatibilityCheck check) {
     }
 
     public record SessionStatus(String message, boolean error) {

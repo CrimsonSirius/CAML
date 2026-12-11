@@ -10,7 +10,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceResourcePack;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -24,7 +24,7 @@ import java.util.Locale;
  * 管理实例资源包：显示版本号并切换启用状态。
  */
 public final class InstanceResourcePackManagementView extends VBox implements PageLifecycle {
-    private final HomeController controller;
+    private final HomeViewModel controller;
     private final Path gameDirectory;
     private final String instanceId;
     private final Label instanceLabel = new Label();
@@ -38,7 +38,7 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
     private int lastCount;
     private boolean disposed;
 
-    public InstanceResourcePackManagementView(HomeController controller, Path gameDirectory,
+    public InstanceResourcePackManagementView(HomeViewModel controller, Path gameDirectory,
                                               String instanceId) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;

@@ -8,8 +8,8 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.auth.InstanceAccountMismatch;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
@@ -29,7 +29,7 @@ import java.util.List;
  * {@code AccountService.resolve} 保证，界面只负责写入绑定。</p>
  */
 public final class InstanceAccountView extends VBox implements PageLifecycle {
-    private final AccountController accountController;
+    private final AccountViewModel accountController;
     private final Path gameDirectory;
     private final Label statusLabel = ViewSupport.hintLabel();
     private final HBox mismatchRow = new HBox();
@@ -41,7 +41,7 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
     private List<String> instances = List.of();
     private boolean disposed;
 
-    public InstanceAccountView(AccountController accountController, HomeController homeController,
+    public InstanceAccountView(AccountViewModel accountController, HomeViewModel homeController,
                                Path gameDirectory) {
         this.accountController = accountController;
         this.gameDirectory = gameDirectory;

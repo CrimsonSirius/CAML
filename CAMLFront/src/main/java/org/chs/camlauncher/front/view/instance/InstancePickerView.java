@@ -6,7 +6,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -25,7 +25,7 @@ public final class InstancePickerView extends VBox implements PageLifecycle {
     private AsyncTaskHandle<?> scanTask;
     private boolean disposed;
 
-    public InstancePickerView(HomeController controller, Path gameDirectory,
+    public InstancePickerView(HomeViewModel controller, Path gameDirectory,
                               Consumer<String> onSelected) {
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);

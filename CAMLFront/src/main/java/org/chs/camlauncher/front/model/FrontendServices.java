@@ -1,4 +1,4 @@
-package org.chs.camlauncher.front.controller;
+package org.chs.camlauncher.front.model;
 
 import javafx.application.Platform;
 import org.apache.logging.log4j.LogManager;
@@ -22,8 +22,8 @@ import java.util.function.Consumer;
  * <p>页面控制器只通过这里访问后端，保证所有阻塞操作都离开 JavaFX 线程，
  * 并把结果统一切回 UI 线程。</p>
  */
-final class ControllerContext {
-    private static final Logger LOGGER = LogManager.getLogger(ControllerContext.class);
+public class FrontendServices {
+    private static final Logger LOGGER = LogManager.getLogger(FrontendServices.class);
 
     private final CAMLBackend backend;
     private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor(runnable -> {
@@ -70,7 +70,7 @@ final class ControllerContext {
 
     private volatile Consumer<String> logSink;
 
-    ControllerContext(CAMLBackend backend) {
+    public FrontendServices(CAMLBackend backend) {
         this.backend = Objects.requireNonNull(backend, "backend");
     }
 
@@ -138,43 +138,43 @@ final class ControllerContext {
         return null;
     }
 
-    CAMLBackend backend() {
+    public CAMLBackend backend() {
         return backend;
     }
 
-    BackendSettings settings() {
+    public BackendSettings settings() {
         return backend.settings();
     }
 
-    BackendJava java() {
+    public BackendJava java() {
         return backend.java();
     }
 
-    BackendAccounts accounts() {
+    public BackendAccounts accounts() {
         return backend.accounts();
     }
 
-    BackendDownloads downloads() {
+    public BackendDownloads downloads() {
         return backend.downloads();
     }
 
-    BackendInstances instances() {
+    public BackendInstances instances() {
         return backend.instances();
     }
 
-    BackendLaunch launch() {
+    public BackendLaunch launch() {
         return backend.launch();
     }
 
-    BackendUpdate update() {
+    public BackendUpdate update() {
         return backend.update();
     }
 
-    void setLogSink(Consumer<String> logSink) {
+    public void setLogSink(Consumer<String> logSink) {
         this.logSink = logSink;
     }
 
-    void sendLog(String log) {
+    public void sendLog(String log) {
         backend.appendUiLog(log);
         Consumer<String> current = logSink;
         if (current != null) {
@@ -182,29 +182,29 @@ final class ControllerContext {
         }
     }
 
-    void markFailure() {
+    public void markFailure() {
         backend.markUiFailure();
     }
 
-    <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, downloadExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
                                     Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, checkExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runMetadata(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runMetadata(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, metadataExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runIcon(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runIcon(String operation, IoSupplier<T> supplier,
                                    Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, iconExecutor, supplier, onSuccess, onError,
                 false, FailureMode.LOG_WARN);
@@ -213,7 +213,7 @@ final class ControllerContext {
     /**
      * 图标重试使用独立线程池，不占用正常图标下载的 8 个并发槽。
      */
-    <T> AsyncTaskHandle<T> runIconRetry(String operation, long delayMillis, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runIconRetry(String operation, long delayMillis, IoSupplier<T> supplier,
                                         Consumer<T> onSuccess, Consumer<String> onError) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
@@ -231,25 +231,25 @@ final class ControllerContext {
                 false, FailureMode.LOG_DEBUG);
     }
 
-    <T> AsyncTaskHandle<T> runJava(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runJava(String operation, IoSupplier<T> supplier,
                                    Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, javaExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runSettings(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runSettings(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, settingsExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runLaunch(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runLaunch(String operation, IoSupplier<T> supplier,
                                      Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, launchExecutor, supplier, onSuccess, onError,
                 true, FailureMode.REPORT);
     }
 
-    <T> AsyncTaskHandle<T> runLaunchCheck(String operation, IoSupplier<T> supplier,
+    public <T> AsyncTaskHandle<T> runLaunchCheck(String operation, IoSupplier<T> supplier,
                                           Consumer<T> onSuccess, Consumer<String> onError) {
         return submit(operation, launchExecutor, supplier, onSuccess, onError,
                 false, FailureMode.REPORT);
@@ -325,11 +325,11 @@ final class ControllerContext {
         }
     }
 
-    void executeSettings(String operation, IoAction task) {
+    public void executeSettings(String operation, IoAction task) {
         executeSettings(operation, task, null, null);
     }
 
-    void executeSettings(String operation, IoAction task,
+    public void executeSettings(String operation, IoAction task,
                          Runnable onSuccess, Consumer<String> onError) {
         try {
             settingsExecutor.execute(() -> {
@@ -350,12 +350,12 @@ final class ControllerContext {
     /**
      * 目录扫描统一走后端，结果始终在 JavaFX 线程回调。
      */
-    AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
+    public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
                                                             Consumer<GameDirectoryInfo> callback) {
         return inspectGameDirectory(directory, callback, null);
     }
 
-    AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
+    public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory,
                                                             Consumer<GameDirectoryInfo> callback,
                                                             Consumer<String> onError) {
         if (directory == null) {
@@ -366,7 +366,7 @@ final class ControllerContext {
                 () -> instances().inspectGameDirectory(directory), callback, onError);
     }
 
-    AsyncTaskHandle<Boolean> checkDirectory(Path directory, Consumer<Boolean> callback,
+    public AsyncTaskHandle<Boolean> checkDirectory(Path directory, Consumer<Boolean> callback,
                                             Consumer<String> onError) {
         if (directory == null) {
             return null;
@@ -378,11 +378,11 @@ final class ControllerContext {
     /**
      * 统一错误动作：记录日志、写入 UI 日志，并把可读消息切回 JavaFX 线程。
      */
-    void reportError(String operation, Throwable cause, Consumer<String> onError) {
+    public void reportError(String operation, Throwable cause, Consumer<String> onError) {
         reportError(operation, cause, false, onError);
     }
 
-    void reportError(String operation, Throwable cause, boolean fatal, Consumer<String> onError) {
+    public void reportError(String operation, Throwable cause, boolean fatal, Consumer<String> onError) {
         Throwable root = unwrap(cause);
         if (root instanceof CancellationException) {
             return;
@@ -398,7 +398,7 @@ final class ControllerContext {
         }
     }
 
-    void shutdown() {
+    public void shutdown() {
         downloadExecutor.shutdownNow();
         checkExecutor.shutdownNow();
         metadataExecutor.shutdownNow();
@@ -424,12 +424,12 @@ final class ControllerContext {
     }
 
     @FunctionalInterface
-    interface IoSupplier<T> {
+    public interface IoSupplier<T> {
         T get() throws IOException, InterruptedException;
     }
 
     @FunctionalInterface
-    interface IoAction {
+    public interface IoAction {
         void run() throws IOException;
     }
 }

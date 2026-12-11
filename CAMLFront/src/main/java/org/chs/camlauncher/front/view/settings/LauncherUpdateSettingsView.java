@@ -31,6 +31,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     private UpdateCheckMode mode;
     private boolean checking;
     private boolean startupCheckStarted;
+    private boolean disposed;
 
     public LauncherUpdateSettingsView(UpdateCheckMode initialMode,
                                       Consumer<UpdateCheckMode> onModeChanged,
@@ -104,7 +105,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     public void checkForUpdatesOnStartup() {
-        if (startupCheckStarted) {
+        if (startupCheckStarted || disposed) {
             return;
         }
         startupCheckStarted = true;
@@ -114,7 +115,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     private void runUpdateCheck() {
-        if (checking) {
+        if (checking || disposed) {
             return;
         }
         checking = true;
@@ -123,6 +124,9 @@ public final class LauncherUpdateSettingsView extends VBox {
         try {
             checkForUpdatesAction.check(
                     result -> {
+                        if (disposed) {
+                            return;
+                        }
                         checking = false;
                         checkButton.setDisable(false);
                         clearStatus();
@@ -133,11 +137,17 @@ public final class LauncherUpdateSettingsView extends VBox {
                         }
                     },
                     error -> {
+                        if (disposed) {
+                            return;
+                        }
                         checking = false;
                         checkButton.setDisable(false);
                         setStatus(UiText.tr("settings.launcher.update.failed"), "field-hint-error");
                     });
         } catch (RuntimeException e) {
+            if (disposed) {
+                return;
+            }
             checking = false;
             checkButton.setDisable(false);
             setStatus(UiText.tr("settings.launcher.update.failed"), "field-hint-error");
@@ -145,6 +155,9 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     private void showUpdateAvailable(UpdateCheckResult result) {
+        if (disposed) {
+            return;
+        }
         Label title = new Label(UiText.tr("settings.launcher.update.availableTitle"));
         title.getStyleClass().add("app-launch-warning-title");
 
@@ -180,6 +193,11 @@ public final class LauncherUpdateSettingsView extends VBox {
         updateStatus.setText("");
         updateStatus.setVisible(false);
         updateStatus.setManaged(false);
+    }
+
+    public void dispose() {
+        disposed = true;
+        checking = false;
     }
 
     @FunctionalInterface

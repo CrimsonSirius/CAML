@@ -3,6 +3,27 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 前端 MVVM 架构重构
+
+基线：`90b2948`。
+
+- 删除 `MainController` 和页面级 Controller 层，新增应用级 `MainViewModel` 及 Home/Downloads/
+  Settings/Account/Instances/Content/Tasks ViewModel；`FrontendServices` 承接后端 facade、线程池和错误转换。
+- View 改用 ViewModel 属性/命令；当前页面、设置栏目、下载分类、任务选择、崩溃卡片和 installer
+  确认请求跨语言重建保留，删除 `MainView.State` 手工快照。
+- 主页启动校验与编排、下载安装编排、内容分页、设置校验、账号登录状态和实例二级路由迁入 ViewModel；
+  修复旧安装回调捕获旧 `LaunchSettings`、设置页旧回调写 UI 和内存监视器误停问题。
+- 新增 `ViewSubscriptions` 并释放主页/实例页对持久 ViewModel 的监听器；ArchUnit 固化 View 不依赖
+  旧 Controller/Model 服务、ViewModel 不依赖 View 或 Scene/Stage。
+- 补充 Home/Instances/Downloads/Settings/Account/Tasks ViewModel 测试，以及壳层状态与 installer
+  确认跨 View 重建测试。
+
+验证：合并 `main` 的崩溃兜底窗口后，`./gradlew test` 通过（156 类 / 727 方法，
+0 failure/error/skipped）。
+
+当时未实施：`AsyncTaskHandle` 统一页面作用域、搜索表单/分组展开等纯展示状态恢复、状态与遥测文案
+改为可重新本地化的 key + 参数；语言重建仍会取消进行中的账号登录。
+
 ## 2026-12-10 前端崩溃兜底窗口
 
 基线：`bf2d5b6`。
@@ -32,6 +53,20 @@ JaCoCo 行覆盖：Backend 74.9%、Front 34.9%、Language 99.4%、CAMLVersion 82
 
 当时未实施：崩溃窗口内的“重启启动器/打开日志目录”入口、崩溃上报、`init()` 期间的真机
 GUI 冒烟（当前只有单元测试与手动验证）。
+
+## 2026-12-10 安装聚合恢复闭环
+
+基线：`90b2948`。
+
+- `VersionDirectoryStage` 在创建 staging 时同步写入并 `force` `.caml-install` 恢复记录，版本发布、
+  普通失败和清理路径统一管理记录与目录，目录 fsync 仍为平台相关的 best-effort。
+- 后端启动时通过只读游戏位置查询恢复默认、当前和历史目录；已发布目标保留，未发布版本/Modpack
+  staging 删除，已提交共享库作为 additive 缓存保留，避免误删可复用库。
+- 补充共享库提交后版本发布失败、模拟崩溃未发布、已发布记录恢复及启动遍历游戏位置测试。
+
+验证：`./gradlew test` 通过（148 类 / 685 方法，0 failure/error/skipped）。
+
+当时未实施：Mod 更新与系统临时目录统一恢复、真实断电故障注入、共享库写锁内复制/fsync 拆分。
 
 ## 2026-12-10 多实例启动与共享库事务闭环
 

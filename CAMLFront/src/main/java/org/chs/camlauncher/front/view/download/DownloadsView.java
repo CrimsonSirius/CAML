@@ -10,21 +10,23 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.controller.DownloadsController;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDetailView;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModSearchView;
+import org.chs.camlauncher.front.viewmodel.ContentDetailViewModel;
+import org.chs.camlauncher.front.viewmodel.ContentSearchViewModel;
+import org.chs.camlauncher.front.viewmodel.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.DownloadRequest;
+import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.*;
 
 import java.util.EnumMap;
@@ -36,7 +38,7 @@ import java.util.stream.Collectors;
  * 下载页：左侧版本类别导航和右侧版本列表/下载设置页。
  */
 public final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
-    private final DownloadsController controller;
+    private final DownloadsViewModel viewModel;
     private final LaunchSettings launchSettings;
     private final Consumer<Node> showOverlay;
     private final Runnable hideOverlay;
@@ -45,9 +47,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private final CamlSideNavItem snapshotItem;
     private final CamlSideNavItem oldItem;
     private final CamlPageHost contentHost;
-    private final Map<VersionCategory, DownloadVersionsView> versionsViews =
-            new EnumMap<>(VersionCategory.class);
-    private VersionCategory currentCategory = VersionCategory.RELEASE;
+    private final Map<DownloadCategory, DownloadVersionsView> versionsViews =
+            new EnumMap<>(DownloadCategory.class);
     private boolean showingVersionList = true;
     private PageLifecycle activeContentPage;
     private ModSearchView modpacksView;
@@ -58,13 +59,13 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private Runnable backAction;
     private Runnable backStateListener = () -> {
     };
-    private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
     private boolean disposed;
 
-    public DownloadsView(DownloadsController controller, LaunchSettings launchSettings,
+    public DownloadsView(DownloadsViewModel viewModel, LaunchSettings launchSettings,
                          Consumer<Node> showOverlay, Runnable hideOverlay) {
-        this.controller = controller;
+        this.viewModel = viewModel;
         this.launchSettings = launchSettings;
+        viewModel.bindLaunchSettings(launchSettings);
         this.showOverlay = showOverlay;
         this.hideOverlay = hideOverlay;
         sidebar = new CamlSideNav();
@@ -74,9 +75,9 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         // 内边距和子项间距由 app.css 的 .app-sidebar（em）负责，跟随根字号缩放。
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
 
-        releaseItem = new CamlSideNavItem(VersionCategory.RELEASE.label());
-        snapshotItem = new CamlSideNavItem(VersionCategory.SNAPSHOT.label());
-        oldItem = new CamlSideNavItem(VersionCategory.OLD.label());
+        releaseItem = new CamlSideNavItem(DownloadCategory.RELEASE.label());
+        snapshotItem = new CamlSideNavItem(DownloadCategory.SNAPSHOT.label());
+        oldItem = new CamlSideNavItem(DownloadCategory.OLD.label());
         CamlSideNavItem modpackItem = new CamlSideNavItem(UiText.tr("modpacks.nav"));
         CamlSideNavItem modItem = new CamlSideNavItem(UiText.tr("mods.nav"));
         CamlSideNavItem shaderItem = new CamlSideNavItem(UiText.tr("shaders.nav"));
@@ -92,9 +93,10 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         sidebar.addItem(shaderItem);
         sidebar.addItem(resourcePackItem);
         sidebar.addItem(mapItem);
-        sidebar.select(releaseItem);
+        DownloadCategory initialCategory = viewModel.category();
+        sidebar.select(navItem(initialCategory));
 
-        DownloadVersionsView initialView = versionsView(VersionCategory.RELEASE);
+        DownloadVersionsView initialView = versionsView(initialCategory);
         contentHost = new CamlPageHost(initialView);
         activeContentPage = initialView;
         initialView.onShow();
@@ -103,11 +105,11 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         HBox.setHgrow(contentHost, Priority.ALWAYS);
 
         releaseItem.addEventHandler(ActionEvent.ACTION,
-                event -> showVersions(VersionCategory.RELEASE));
+                event -> showVersions(DownloadCategory.RELEASE));
         snapshotItem.addEventHandler(ActionEvent.ACTION,
-                event -> showVersions(VersionCategory.SNAPSHOT));
+                event -> showVersions(DownloadCategory.SNAPSHOT));
         oldItem.addEventHandler(ActionEvent.ACTION,
-                event -> showVersions(VersionCategory.OLD));
+                event -> showVersions(DownloadCategory.OLD));
         modpackItem.addEventHandler(ActionEvent.ACTION, event -> showModpacks());
         modItem.addEventHandler(ActionEvent.ACTION, event -> showMods());
         shaderItem.addEventHandler(ActionEvent.ACTION, event -> showShaders());
@@ -117,12 +119,6 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         getChildren().add(contentHost);
         getStyleClass().add("app-download-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-    }
-
-    private static boolean needsJavaAdvice(DownloadRequest request) {
-        return request.optiFine() != null
-                || request.forge() != null
-                || request.neoForge() != null;
     }
 
     @Override
@@ -141,7 +137,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         versionsViews.clear();
         if (showingVersionList) {
             setBackAction(null);
-            setContentPage(versionsView(currentCategory));
+            setContentPage(versionsView(currentCategory()));
         } else if (activeContentPage instanceof DownloadVersionSetupView setupPage) {
             setupPage.refreshLoaderVersions();
         }
@@ -150,29 +146,30 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showVersionSetupPage(VersionManifest.Version version) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(() -> showVersions(currentCategory));
+        setBackAction(() -> showVersions(currentCategory()));
         setContentPage(new DownloadVersionSetupView(
                 version,
-                controller,
+                viewModel,
                 launchSettings,
                 this::startDownload
         ));
     }
 
-    private void showVersions(VersionCategory category) {
+    private void showVersions(DownloadCategory category) {
         setDownloadNavigationVisible(true);
         showingVersionList = true;
-        currentCategory = category;
+        viewModel.showCategory(category);
         setBackAction(null);
         setContentPage(versionsView(category));
     }
 
-    public VersionCategory currentCategory() {
-        return currentCategory;
+    public DownloadCategory currentCategory() {
+        return viewModel.category();
     }
 
-    public void showCategory(VersionCategory category) {
-        VersionCategory target = category == null ? VersionCategory.RELEASE : category;
+    public void showCategory(DownloadCategory category) {
+        DownloadCategory target = category == null ? DownloadCategory.RELEASE : category;
+        viewModel.showCategory(target);
         sidebar.select(switch (target) {
             case RELEASE -> releaseItem;
             case SNAPSHOT -> snapshotItem;
@@ -186,7 +183,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(null);
         if (modsView == null) {
-            modsView = new ModSearchView(controller, ModContentType.MOD, this::showModDetail);
+            modsView = new ModSearchView(
+                    new ContentSearchViewModel(viewModel, ModContentType.MOD), this::showModDetail);
         }
         setContentPage(modsView);
     }
@@ -196,7 +194,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(null);
         if (modpacksView == null) {
-            modpacksView = new ModSearchView(controller, ModContentType.MODPACK,
+            modpacksView = new ModSearchView(
+                    new ContentSearchViewModel(viewModel, ModContentType.MODPACK),
                     this::showModpackDetail);
         }
         setContentPage(modpacksView);
@@ -207,7 +206,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(null);
         if (shadersView == null) {
-            shadersView = new ModSearchView(controller, ModContentType.SHADER,
+            shadersView = new ModSearchView(
+                    new ContentSearchViewModel(viewModel, ModContentType.SHADER),
                     this::showShaderDetail);
         }
         setContentPage(shadersView);
@@ -218,7 +218,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(null);
         if (resourcePacksView == null) {
-            resourcePacksView = new ModSearchView(controller, ModContentType.RESOURCE_PACK,
+            resourcePacksView = new ModSearchView(
+                    new ContentSearchViewModel(viewModel, ModContentType.RESOURCE_PACK),
                     this::showResourcePackDetail);
         }
         setContentPage(resourcePacksView);
@@ -229,7 +230,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(null);
         if (mapsView == null) {
-            mapsView = new ModSearchView(controller, ModContentType.WORLD, this::showMapDetail);
+            mapsView = new ModSearchView(
+                    new ContentSearchViewModel(viewModel, ModContentType.WORLD), this::showMapDetail);
         }
         setContentPage(mapsView);
     }
@@ -239,11 +241,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::showMods);
         setContentPage(new ModDetailView(
-                controller,
-                launchSettings,
-                ModContentType.MOD,
-                project
-        ));
+                new ContentDetailViewModel(viewModel, ModContentType.MOD, project)));
     }
 
     private void showModpackDetail(ModProjectSummary project) {
@@ -251,11 +249,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::showModpacks);
         setContentPage(new ModDetailView(
-                controller,
-                launchSettings,
-                ModContentType.MODPACK,
-                project
-        ));
+                new ContentDetailViewModel(viewModel, ModContentType.MODPACK, project)));
     }
 
     private void showShaderDetail(ModProjectSummary project) {
@@ -263,11 +257,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::showShaders);
         setContentPage(new ModDetailView(
-                controller,
-                launchSettings,
-                ModContentType.SHADER,
-                project
-        ));
+                new ContentDetailViewModel(viewModel, ModContentType.SHADER, project)));
     }
 
     private void showResourcePackDetail(ModProjectSummary project) {
@@ -275,11 +265,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::showResourcePacks);
         setContentPage(new ModDetailView(
-                controller,
-                launchSettings,
-                ModContentType.RESOURCE_PACK,
-                project
-        ));
+                new ContentDetailViewModel(viewModel, ModContentType.RESOURCE_PACK, project)));
     }
 
     private void showMapDetail(ModProjectSummary project) {
@@ -287,33 +273,25 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::showMaps);
         setContentPage(new ModDetailView(
-                controller,
-                launchSettings,
-                ModContentType.WORLD,
-                project
-        ));
+                new ContentDetailViewModel(viewModel, ModContentType.WORLD, project)));
     }
 
     private void startDownload(DownloadRequest request) {
-        if (!needsJavaAdvice(request)) {
-            startDownloadNow(request);
-            return;
-        }
-        if (javaCheckTask != null && !javaCheckTask.isDone()) {
-            return;
-        }
-        javaCheckTask = controller.inspectJavaForInstall(request.version().id(), true,
+        viewModel.startVersionInstall(request,
+                task -> showDownloadProgress(request, task),
                 check -> {
-                    javaCheckTask = null;
-                    if (check.compatible()) {
-                        startDownloadNow(request);
-                    } else {
-                        showInstallJavaWarning(check, () -> startDownloadNow(request));
+                    if (!disposed) {
+                        showInstallJavaWarning(check,
+                                () -> viewModel.startVersionInstallNow(request,
+                                        task -> showDownloadProgress(request, task)));
                     }
                 },
                 message -> {
-                    javaCheckTask = null;
-                    showInstallJavaFailure(message, () -> startDownloadNow(request));
+                    if (!disposed) {
+                        showInstallJavaFailure(message,
+                                () -> viewModel.startVersionInstallNow(request,
+                                        task -> showDownloadProgress(request, task)));
+                    }
                 });
     }
 
@@ -366,17 +344,10 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         Platform.runLater(stop::requestFocus);
     }
 
-    private void startDownloadNow(DownloadRequest request) {
-        DownloadTelemetry telemetry = new DownloadTelemetry();
-        DownloadCancellationToken token = new DownloadCancellationToken();
-        DownloadTask downloadTask = new DownloadTask(
-                "download.progress.title",
-                new Object[]{request.instanceId()},
-                request.instanceId(),
-                telemetry,
-                token
-        );
-        controller.registerDownloadTask(downloadTask);
+    private void showDownloadProgress(DownloadRequest request, DownloadTask downloadTask) {
+        if (disposed) {
+            return;
+        }
         DownloadProgressView previousProgress =
                 activeContentPage instanceof DownloadProgressView page ? page : null;
         DownloadProgressView page = new DownloadProgressView(
@@ -390,48 +361,13 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         if (previousProgress != null && previousProgress != page) {
             previousProgress.dispose();
         }
-
-        Runnable onSuccess = () -> {
-            downloadTask.complete();
-            launchSettings.setSelectedVersion(request.instanceId());
-            page.refreshNow();
-        };
-        Consumer<String> onError = message -> {
-            downloadTask.fail(message);
-            page.refreshNow();
-        };
-
-        AsyncTaskHandle<?> task;
-        if (request.optiFine() != null) {
-            task = controller.downloadForgeOptiFineVersion(request.version().id(), request.instanceId(),
-                    request.forge(), request.optiFine(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.forge() != null) {
-            task = controller.downloadForgeVersion(request.version().id(), request.instanceId(),
-                    request.forge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
-        } else if (request.fabricLoader() != null) {
-            task = controller.downloadFabricVersion(request.version().id(), request.instanceId(),
-                    request.fabricLoader().version(), request.fabricApi(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.quiltLoader() != null) {
-            task = controller.downloadQuiltVersion(request.version().id(), request.instanceId(),
-                    request.quiltLoader().version(), request.quiltApi(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.neoForge() != null) {
-            task = controller.downloadNeoForgeVersion(request.version().id(), request.instanceId(),
-                    request.neoForge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
-        } else {
-            task = controller.downloadVersion(request.version().id(), request.instanceId(),
-                    request.gameDirectory(), telemetry, token, onSuccess, onError);
-        }
-        downloadTask.attach(task::cancel);
     }
 
     private void backFromProgress() {
         DownloadProgressView page = activeContentPage instanceof DownloadProgressView current
                 ? current
                 : null;
-        showVersions(currentCategory);
+        showVersions(currentCategory());
         if (page != null && page != activeContentPage) {
             page.dispose();
         }
@@ -500,10 +436,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     @Override
     public void dispose() {
         disposed = true;
-        if (javaCheckTask != null) {
-            javaCheckTask.cancel();
-            javaCheckTask = null;
-        }
+        viewModel.cancelJavaCompatibilityCheck();
         if (activeContentPage != null) {
             activeContentPage.onHide();
             activeContentPage.dispose();
@@ -540,9 +473,17 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         sidebar.setManaged(visible);
     }
 
-    private DownloadVersionsView versionsView(VersionCategory category) {
+    private CamlSideNavItem navItem(DownloadCategory category) {
+        return switch (category == null ? DownloadCategory.RELEASE : category) {
+            case RELEASE -> releaseItem;
+            case SNAPSHOT -> snapshotItem;
+            case OLD -> oldItem;
+        };
+    }
+
+    private DownloadVersionsView versionsView(DownloadCategory category) {
         return versionsViews.computeIfAbsent(category,
-                key -> new DownloadVersionsView(controller, key, this::showVersionSetupPage));
+                key -> new DownloadVersionsView(viewModel, key, this::showVersionSetupPage));
     }
 
     private void updateSidebarWidth() {

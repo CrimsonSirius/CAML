@@ -13,11 +13,11 @@ import javafx.util.Duration;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.runtime.model.*;
-import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlIcon;
@@ -26,7 +26,6 @@ import org.chs.camlauncher.ui.theme.CamlMotion;
 import java.io.File;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.function.Consumer;
 
@@ -34,7 +33,7 @@ import java.util.function.Consumer;
  * 设置页中的 Java 管理：扫描并添加启动器可用的 Java。
  */
 public final class JavaManagementView extends VBox implements PageLifecycle {
-    private final SettingsController controller;
+    private final SettingsViewModel viewModel;
     private final LaunchSettings launchSettings;
     private final Consumer<List<JavaCandidate>> onCandidatesChanged;
     private final Consumer<Node> showOverlay;
@@ -55,10 +54,10 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     private boolean loaded;
     private boolean disposed;
 
-    public JavaManagementView(SettingsController controller, LaunchSettings launchSettings,
+    public JavaManagementView(SettingsViewModel viewModel, LaunchSettings launchSettings,
                               Consumer<List<JavaCandidate>> onCandidatesChanged,
                               boolean linux, Consumer<Node> showOverlay, Runnable hideOverlay) {
-        this.controller = controller;
+        this.viewModel = viewModel;
         this.launchSettings = launchSettings;
         this.onCandidatesChanged = onCandidatesChanged;
         this.showOverlay = showOverlay;
@@ -156,18 +155,6 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         animation[0] = transition;
     }
 
-    private static boolean samePath(Path left, Path right) {
-        return left != null && right != null
-                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
-    }
-
-    private static void sortCandidates(List<JavaCandidate> candidates) {
-        candidates.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
-    }
-
     private void showJavaDownloadDialog() {
         if (getScene() == null || disposed) {
             return;
@@ -176,7 +163,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         title.getStyleClass().add("app-settings-group-title");
 
         CamlComboBox<JavaDistributionOption> distributionBox = new CamlComboBox<>();
-        distributionBox.getItems().setAll(controller.javaDownloadDistributions());
+        distributionBox.getItems().setAll(viewModel.javaDownloadDistributions());
         distributionBox.setMaxWidth(Double.MAX_VALUE);
         distributionBox.setConverter(new StringConverter<>() {
             @Override
@@ -300,7 +287,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         status.setText(UiText.tr("settings.javaManagement.loadingVersions"));
         status.getStyleClass().removeAll("field-hint-error", "app-empty-state");
         ensureHintStyle(status);
-        versionTask = controller.listJavaDownloadOptions(distribution.id(), packageType,
+        versionTask = viewModel.listJavaDownloadOptions(distribution.id(), packageType,
                 options -> {
                     if (disposed) {
                         return;
@@ -354,14 +341,14 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                         "settings.javaManagement.downloadingProgress", percent));
             }
         });
-        installTask = controller.downloadJava(option, name, listener, candidate -> {
+        installTask = viewModel.downloadJava(option, name, listener, candidate -> {
             if (disposed) {
                 return;
             }
             installTask = null;
             launchSettings.setJavaSelectionMode(JavaSelectionMode.MANUAL);
             launchSettings.setSelectedJavaPath(candidate.executable());
-            controller.saveJavaSelectionAsync(
+            viewModel.saveJavaSelectionAsync(
                     JavaSelectionMode.MANUAL, candidate.executable());
             hideOverlay.run();
             statusLabel.setText(UiText.tr(
@@ -420,7 +407,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.setText(UiText.tr("settings.game.java.scanningAll"));
         statusLabel.getStyleClass().removeAll("field-hint-error", "app-empty-state");
         ensureHintStyle();
-        scanTask = controller.scanJavaCandidates(this::applyCandidates, message -> {
+        scanTask = viewModel.scanJavaCandidates(this::applyCandidates, message -> {
             if (disposed) {
                 return;
             }
@@ -440,8 +427,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         loaded = true;
         scanTask = null;
         candidates.clear();
-        candidates.addAll(loadedCandidates);
-        sortCandidates(candidates);
+        candidates.addAll(SettingsViewModel.sortedJavaCandidates(loadedCandidates));
         rebuildList();
         onCandidatesChanged.accept(List.copyOf(candidates));
     }
@@ -534,7 +520,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     private void toggleJavaDisabled(JavaCandidate candidate, CamlButton button) {
         boolean target = !candidate.disabled();
         button.setDisable(true);
-        controller.setJavaDisabled(candidate.executable(), target, () -> {
+        viewModel.setJavaDisabled(candidate.executable(), target, () -> {
             if (disposed) {
                 return;
             }
@@ -542,11 +528,11 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             if (index >= 0) {
                 candidates.set(index, candidate.withDisabled(target));
             }
-            if (target && samePath(launchSettings.selectedJavaPath(), candidate.executable())) {
-                launchSettings.setJavaSelectionMode(JavaSelectionMode.AUTO);
-                launchSettings.setSelectedJavaPath(null);
-            }
-            sortCandidates(candidates);
+            SettingsViewModel.clearJavaSelectionIfDisabled(
+                    launchSettings, candidate.executable(), target);
+            List<JavaCandidate> sorted = SettingsViewModel.sortedJavaCandidates(candidates);
+            candidates.clear();
+            candidates.addAll(sorted);
             rebuildList();
             onCandidatesChanged.accept(List.copyOf(candidates));
         }, message -> {
@@ -565,7 +551,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.setText(UiText.tr("settings.javaManagement.openFolder.opening"));
         statusLabel.getStyleClass().remove("field-hint-error");
         ensureHintStyle();
-        controller.openJavaFolder(candidate.executable(), () -> {
+        viewModel.openJavaFolder(candidate.executable(), () -> {
             if (disposed) {
                 return;
             }
@@ -597,7 +583,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             return;
         }
 
-        controller.checkDirectory(parent,
+        viewModel.checkDirectory(parent,
                 exists -> showJavaChooser(exists ? parent : null),
                 message -> showJavaChooser(null));
     }
@@ -621,15 +607,18 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.setText(UiText.tr("settings.game.java.checking"));
         statusLabel.getStyleClass().remove("field-hint-error");
         ensureHintStyle();
-        addTask = controller.addManualJava(selected.toPath(), candidate -> {
+        addTask = viewModel.addManualJava(selected.toPath(), candidate -> {
             if (disposed) {
                 return;
             }
             addTask = null;
             adding = false;
-            candidates.removeIf(item -> samePath(item.executable(), candidate.executable()));
+            candidates.removeIf(item -> SettingsViewModel.samePath(
+                    item.executable(), candidate.executable()));
             candidates.add(candidate);
-            sortCandidates(candidates);
+            List<JavaCandidate> sorted = SettingsViewModel.sortedJavaCandidates(candidates);
+            candidates.clear();
+            candidates.addAll(sorted);
             loaded = true;
             rebuildList();
             onCandidatesChanged.accept(List.copyOf(candidates));

@@ -1,6 +1,7 @@
 package org.chs.camlauncher.front.view.download;
 
 import javafx.animation.PauseTransition;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
@@ -21,12 +22,14 @@ import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.DownloadRequest;
+import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -54,7 +57,7 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private final CamlComboBox<QuiltApiVersion> quiltApiSelector = new CamlComboBox<>();
     private final VersionManifest.Version version;
     private final String gameVersion;
-    private final DownloadsController controller;
+    private final DownloadsViewModel controller;
     private final LaunchSettings launchSettings;
     private final Consumer<DownloadRequest> onStartDownload;
     private final List<AsyncTaskHandle<?>> loaderTasks = new ArrayList<>();
@@ -63,9 +66,10 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private String availableInstanceName = "";
     private int instanceNameCheckGeneration;
     private AsyncTaskHandle<?> instanceNameTask;
+    private final ChangeListener<Path> gameDirectoryListener;
     private boolean disposed;
 
-    public DownloadVersionSetupView(VersionManifest.Version version, DownloadsController controller,
+    public DownloadVersionSetupView(VersionManifest.Version version, DownloadsViewModel controller,
                                     LaunchSettings launchSettings,
                                     Consumer<DownloadRequest> onStartDownload) {
         this.version = version;
@@ -99,9 +103,9 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         String date = ViewSupport.releaseDate(version.releaseTime());
         String versionInfo = date.isBlank()
                 ? UiText.tr("download.setup.versionInfo",
-                version.id(), VersionCategory.labelOfType(version.type()))
+                version.id(), DownloadCategory.labelOfType(version.type()))
                 : UiText.tr("download.setup.versionInfoWithDate",
-                version.id(), VersionCategory.labelOfType(version.type()), date);
+                version.id(), DownloadCategory.labelOfType(version.type()), date);
 
         VBox options = new VBox(
                 optionBar(UiText.tr("download.setup.option.versionInfo"), valueLabel(versionInfo)),
@@ -130,8 +134,8 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         instanceNameDebounce.setOnFinished(event -> checkInstanceNameNow());
         instanceNameField.textProperty().addListener((observable, oldValue, newValue) ->
                 scheduleInstanceNameCheck());
-        launchSettings.gameDirectoryProperty().addListener((observable, oldValue, newValue) ->
-                scheduleInstanceNameCheck());
+        gameDirectoryListener = (observable, oldValue, newValue) -> scheduleInstanceNameCheck();
+        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
         scheduleInstanceNameCheck();
     }
 
@@ -523,7 +527,7 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         updateQuiltApiState();
     }
 
-    private void loadLoaderVersions(String gameVersion, DownloadsController controller) {
+    private void loadLoaderVersions(String gameVersion, DownloadsViewModel controller) {
         loaderTasks.add(controller.fetchFabricLoaderVersions(gameVersion, this::showFabricLoaders,
                 message -> fabricLoaderSelector.setPromptText(UiText.tr("download.prompt.error.fabric"))));
         loaderTasks.add(controller.fetchFabricApiVersions(gameVersion, this::showFabricApiVersions,
@@ -653,6 +657,7 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             instanceNameTask.cancel();
             instanceNameTask = null;
         }
+        launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
         cancelLoaderTasks();
     }
 

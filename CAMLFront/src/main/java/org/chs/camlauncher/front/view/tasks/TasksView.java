@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.view.tasks;
 
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
+import javafx.beans.value.ChangeListener;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
@@ -14,7 +15,6 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
-import org.chs.camlauncher.front.controller.DownloadsController;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
@@ -24,6 +24,8 @@ import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModViewSupport;
 import org.chs.camlauncher.front.view.download.DownloadProgressView;
+import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.TasksViewModel;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
 
@@ -43,6 +45,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     };
 
     private final ObservableList<DownloadTask> tasks;
+    private final TasksViewModel viewModel;
     private final VBox listPage = new VBox();
     private final VBox taskList = new VBox();
     private final Label emptyLabel = new Label(UiText.tr("tasks.empty"));
@@ -50,10 +53,11 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     private final CamlPageHost contentHost;
     private final Map<DownloadTask, TaskRow> taskRows = new LinkedHashMap<>();
     private final ListChangeListener<DownloadTask> taskListListener = change -> rebuildRows();
+    private final ChangeListener<DownloadTask> selectedTaskListener =
+            (observable, oldValue, newValue) -> renderSelection(newValue);
     private final Timeline refreshTimeline = new Timeline(
             new KeyFrame(REFRESH_INTERVAL, event -> refreshRows()));
     private ModDownloadLayout.Plan appliedPlan;
-    private DownloadTask currentTask;
     private DownloadProgressView detailView;
     private Runnable backAction;
     private Runnable backStateListener = () -> {
@@ -61,12 +65,17 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     private boolean shown;
     private boolean disposed;
 
-    public TasksView(DownloadsController controller) {
-        this(controller.downloadTasks());
+    public TasksView(DownloadsViewModel downloads) {
+        this(new TasksViewModel(downloads));
     }
 
     public TasksView(ObservableList<DownloadTask> tasks) {
-        this.tasks = tasks;
+        this(new TasksViewModel(tasks));
+    }
+
+    public TasksView(TasksViewModel viewModel) {
+        this.viewModel = viewModel;
+        this.tasks = viewModel.tasks();
         getStyleClass().add("app-task-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
@@ -98,9 +107,11 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
 
         refreshTimeline.setCycleCount(Timeline.INDEFINITE);
         tasks.addListener(taskListListener);
+        viewModel.selectedTaskProperty().addListener(selectedTaskListener);
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
         rebuildRows();
+        renderSelection(viewModel.selectedTask());
     }
 
     private static String statusText(DownloadTelemetry.Snapshot snapshot) {
@@ -169,17 +180,27 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     public DownloadTask currentTask() {
-        return currentTask;
+        return viewModel.selectedTask();
     }
 
     public void showTask(DownloadTask task) {
         if (disposed || task == null) {
             return;
         }
+        viewModel.selectTask(task);
+    }
+
+    private void renderSelection(DownloadTask task) {
+        if (disposed) {
+            return;
+        }
+        if (task == null) {
+            showListPage();
+            return;
+        }
         if (detailView != null) {
             detailView.dispose();
         }
-        currentTask = task;
         detailView = new DownloadProgressView(task);
         contentHost.setPage(detailView);
         setBackAction(this::showList);
@@ -189,7 +210,10 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         if (disposed) {
             return;
         }
-        currentTask = null;
+        viewModel.clearSelection();
+    }
+
+    private void showListPage() {
         if (detailView != null) {
             detailView.dispose();
             detailView = null;
@@ -379,6 +403,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         disposed = true;
         refreshTimeline.stop();
         tasks.removeListener(taskListListener);
+        viewModel.selectedTaskProperty().removeListener(selectedTaskListener);
         if (detailView != null) {
             detailView.dispose();
             detailView = null;

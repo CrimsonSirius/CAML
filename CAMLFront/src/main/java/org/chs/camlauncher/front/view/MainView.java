@@ -1,6 +1,7 @@
 package org.chs.camlauncher.front.view;
 
 import javafx.application.Platform;
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContentDisplay;
@@ -10,42 +11,38 @@ import javafx.scene.effect.GaussianBlur;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
-import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
-import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.controller.DownloadsController;
-import org.chs.camlauncher.front.controller.HomeController;
-import org.chs.camlauncher.front.controller.MainController;
-import org.chs.camlauncher.front.controller.SettingsController;
-import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.download.DownloadsView;
-import org.chs.camlauncher.front.view.download.VersionCategory;
 import org.chs.camlauncher.front.view.home.HomeView;
 import org.chs.camlauncher.front.view.instance.InstancesView;
 import org.chs.camlauncher.front.view.settings.SettingsView;
 import org.chs.camlauncher.front.view.tasks.TasksView;
+import org.chs.camlauncher.front.viewmodel.AppPage;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.control.*;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
 
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
  * 应用壳层：顶部导航、页面宿主和底栏。
  *
- * <p>具体页面拆分到 {@link HomeView}、{@link DownloadsView}、{@link TasksView}
- * 和 {@link SettingsView}；实例页当前为空白占位。本类不持有页面内部控件。</p>
+ * <p>具体页面拆分到 {@link HomeView}、{@link DownloadsView}、{@link TasksView}、
+ * {@link InstancesView} 和 {@link SettingsView}。跨页面状态由 {@link MainViewModel} 持有，
+ * 本类只负责页面生命周期、JavaFX 绑定和覆盖层渲染。</p>
  */
 public final class MainView extends StackPane {
     private final BorderPane shell = new BorderPane();
@@ -54,7 +51,7 @@ public final class MainView extends StackPane {
     private final StackPane overlayContent = new StackPane();
     private final GaussianBlur overlayBlur = new GaussianBlur(12);
     private final Stage stage;
-    private final MainController controller;
+    private final MainViewModel viewModel;
     private final LaunchSettings launchSettings;
     private final SystemMemoryInfo systemMemory;
     private final BiConsumer<LanguageSelectionMode, String> onLanguageChanged;
@@ -68,7 +65,9 @@ public final class MainView extends StackPane {
     private final boolean extendedWindow;
     private final List<GameLocation> gameLocations;
     private Node overlayFocusOwner;
-    private CompletableFuture<Boolean> pendingInstallerApproval;
+    private ChangeListener<AppPage> activePageListener;
+    private ChangeListener<HomeViewModel.GameExitNotice> gameExitListener;
+    private ChangeListener<InstallerApprovalRequest> installerApprovalListener;
     private CamlTopNav navigation;
     private CamlTopNavItem homeNavItem;
     private CamlTopNavItem downloadsNavItem;
@@ -79,7 +78,8 @@ public final class MainView extends StackPane {
     private CamlButton backButton;
     private BackNavigable activeBackPage;
     private PageLifecycle activePage;
-    private HomeController.GameExitNotice gameExitNotice;
+    private boolean installerOverlayVisible;
+    private boolean gameExitOverlayVisible;
     private LanguageSelectionMode languageMode;
     private String language;
     private LanguageFallbackMode languageFallbackMode;
@@ -87,44 +87,17 @@ public final class MainView extends StackPane {
     private double appliedFontPx = -1;
     private boolean disposed;
 
-    public MainView(Stage stage, MainController controller, int initialMaxMemoryMb,
-                    SystemMemoryInfo systemMemory, Path initialGameDirectory,
-                    List<GameLocation> initialGameLocations,
-                    boolean fullVersionIsolation, String initialSelectedInstance,
-                    JavaSelectionMode initialJavaSelectionMode, Path initialJavaPath,
-                    boolean initialAutoGameLanguage, String initialJvmArguments,
+    public MainView(Stage stage, MainViewModel viewModel,
+                    SystemMemoryInfo systemMemory, List<GameLocation> initialGameLocations,
                     LanguageSelectionMode initialLanguageMode, String initialLanguage,
                     LanguageFallbackMode initialLanguageFallbackMode,
                     String initialLanguageFallbackLocale,
                     BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
                     BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
                     boolean extendedWindow) {
-        this(stage, controller, new LaunchSettings(
-                        initialMaxMemoryMb,
-                        initialGameDirectory,
-                        fullVersionIsolation,
-                        initialSelectedInstance,
-                        initialJavaSelectionMode,
-                        initialJavaPath,
-                        initialAutoGameLanguage,
-                        initialJvmArguments
-                ), systemMemory, initialGameLocations, initialLanguageMode, initialLanguage,
-                initialLanguageFallbackMode, initialLanguageFallbackLocale,
-                onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
-    }
-
-    private MainView(Stage stage, MainController controller, LaunchSettings launchSettings,
-                     SystemMemoryInfo systemMemory, List<GameLocation> initialGameLocations,
-                     LanguageSelectionMode initialLanguageMode,
-                     String initialLanguage,
-                     LanguageFallbackMode initialLanguageFallbackMode,
-                     String initialLanguageFallbackLocale,
-                     BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
-                     BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
-                     boolean extendedWindow) {
         this.stage = Objects.requireNonNull(stage, "stage");
-        this.controller = Objects.requireNonNull(controller, "controller");
-        this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
+        this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
+        this.launchSettings = viewModel.launchSettings();
         this.systemMemory = Objects.requireNonNull(systemMemory, "systemMemory");
         this.gameLocations = initialGameLocations == null
                 ? List.of()
@@ -145,20 +118,22 @@ public final class MainView extends StackPane {
         this.extendedWindow = extendedWindow;
         getStyleClass().add("app-root");
 
-        HomeController homeController = controller.homeController();
-        DownloadsController downloadsController = controller.downloadsController();
-        SettingsController settingsController = controller.settingsController();
+        HomeViewModel homeViewModel = viewModel.homeViewModel();
+        var downloadsViewModel = viewModel.downloadsViewModel();
+        var settingsViewModel = viewModel.settingsViewModel();
+        var accountViewModel = viewModel.accountViewModel();
+        var instancesViewModel = viewModel.instancesViewModel();
         launchSettings.selectedVersionProperty().addListener((observable, oldValue, newValue) -> {
-            settingsController.saveLastInstanceAsync(newValue);
+            settingsViewModel.saveLastInstanceAsync(newValue);
         });
 
         settingsView = new SettingsView(
                 launchSettings,
-                settingsController::saveMaxMemoryMbAsync,
-                settingsController::saveVersionIsolationAsync,
+                settingsViewModel::saveMaxMemoryMbAsync,
+                settingsViewModel::saveVersionIsolationAsync,
                 systemMemory,
-                settingsController,
-                controller.accountController(),
+                settingsViewModel,
+                accountViewModel,
                 languageMode,
                 language,
                 languageFallbackMode,
@@ -178,19 +153,16 @@ public final class MainView extends StackPane {
                 this::showOverlay,
                 this::hideOverlay
         );
-        homeView = new HomeView(homeController, controller.accountController(), launchSettings,
+        homeView = new HomeView(homeViewModel, accountViewModel, launchSettings,
                 this::showOverlay, this::hideOverlay);
-        downloadsView = new DownloadsView(downloadsController, launchSettings,
+        downloadsView = new DownloadsView(downloadsViewModel, launchSettings,
                 this::showOverlay, this::hideOverlay);
-        downloadsController.setInstallerApproval(this::requestInstallerApproval);
-        tasksView = new TasksView(downloadsController);
-        instancesView = new InstancesView(settingsController, controller.homeController(),
-                controller.accountController(), launchSettings, gameLocations,
+        tasksView = new TasksView(downloadsViewModel);
+        instancesView = new InstancesView(instancesViewModel, homeViewModel,
+                accountViewModel, launchSettings, gameLocations,
                 this::showOverlay, this::hideOverlay);
-        settingsController.setOnDownloadSourceSaved(downloadsView::refreshVersions);
+        settingsViewModel.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
-        activePage = homeView;
-        homeView.onShow();
 
         shell.setTop(buildTopBar());
         bindBackNavigation(homeView);
@@ -209,8 +181,7 @@ public final class MainView extends StackPane {
         overlayLayer.setVisible(false);
         overlayLayer.setManaged(false);
         getChildren().addAll(shell, overlayLayer);
-        homeController.setOnGameExited(this::showGameExitOverlay);
-
+        bindViewModelState();
         // 根节点字号决定整个界面的缩放：CSS 中的 em 全部按根字号换算，
         // 需要代码计算的几何（模组页、工作区分栏）读取同一个 UiScale 因子。
         ViewSupport.onLayoutMetricsChanged(this, this::updateUiScale);
@@ -224,7 +195,7 @@ public final class MainView extends StackPane {
      * 使用当前共享状态重建视图，用于语言切换后立即刷新全部文案。
      */
     public MainView recreate(List<GameLocation> currentGameLocations) {
-        return new MainView(stage, controller, launchSettings.copy(), systemMemory,
+        return new MainView(stage, viewModel, systemMemory,
                 currentGameLocations,
                 languageMode, language, languageFallbackMode, languageFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged, extendedWindow);
@@ -282,24 +253,62 @@ public final class MainView extends StackPane {
                 new CamlIcon(CamlIcon.Glyph.GRID), UiText.tr("nav.instances"));
         settingsNavItem = navigation.addItem(
                 new CamlIcon(CamlIcon.Glyph.SETTINGS), UiText.tr("nav.settings"));
-        navigation.select(homeNavItem);
         navigation.selectedItemProperty().addListener((observable, oldValue, selected) -> {
-            if (selected == homeNavItem) {
-                showPage(homeView);
-            } else if (selected == downloadsNavItem) {
-                showPage(downloadsView);
-            } else if (selected == tasksNavItem) {
-                showPage(tasksView);
-            } else if (selected == instancesNavItem) {
-                showPage(instancesView);
-            } else if (selected == settingsNavItem) {
-                showPage(settingsView);
+            AppPage page = appPageFor(selected);
+            if (page != null && page != viewModel.activePageProperty().get()) {
+                viewModel.showPage(page);
             }
         });
         return navigation;
     }
 
+    private void bindViewModelState() {
+        activePageListener = (observable, oldValue, page) -> showPage(nodeFor(page));
+        gameExitListener = (observable, oldValue, notice) -> applyGameExitNotice(notice);
+        installerApprovalListener = (observable, oldValue, request) ->
+                applyInstallerApproval(request);
+        viewModel.activePageProperty().addListener(activePageListener);
+        viewModel.gameExitNoticeProperty().addListener(gameExitListener);
+        viewModel.installerApprovalProperty().addListener(installerApprovalListener);
+        showPage(nodeFor(viewModel.activePageProperty().get()));
+        applyGameExitNotice(viewModel.gameExitNoticeProperty().get());
+        applyInstallerApproval(viewModel.installerApprovalProperty().get());
+    }
+
+    private Node nodeFor(AppPage page) {
+        return switch (page == null ? AppPage.HOME : page) {
+            case HOME -> homeView;
+            case DOWNLOADS -> downloadsView;
+            case TASKS -> tasksView;
+            case INSTANCES -> instancesView;
+            case SETTINGS -> settingsView;
+        };
+    }
+
+    private AppPage appPageFor(CamlTopNavItem selected) {
+        if (selected == homeNavItem) {
+            return AppPage.HOME;
+        }
+        if (selected == downloadsNavItem) {
+            return AppPage.DOWNLOADS;
+        }
+        if (selected == tasksNavItem) {
+            return AppPage.TASKS;
+        }
+        if (selected == instancesNavItem) {
+            return AppPage.INSTANCES;
+        }
+        if (selected == settingsNavItem) {
+            return AppPage.SETTINGS;
+        }
+        return null;
+    }
+
     private void showPage(Node page) {
+        CamlTopNavItem navItem = navItemFor(page);
+        if (navItem != null && navigation.selectedItemProperty().get() != navItem) {
+            navigation.select(navItem);
+        }
         if (activePage != null) {
             activePage.onHide();
         }
@@ -310,6 +319,25 @@ public final class MainView extends StackPane {
             activePage.onShow();
         }
         bindBackNavigation(page);
+    }
+
+    private CamlTopNavItem navItemFor(Node page) {
+        if (page == homeView) {
+            return homeNavItem;
+        }
+        if (page == downloadsView) {
+            return downloadsNavItem;
+        }
+        if (page == tasksView) {
+            return tasksNavItem;
+        }
+        if (page == instancesView) {
+            return instancesNavItem;
+        }
+        if (page == settingsView) {
+            return settingsNavItem;
+        }
+        return null;
     }
 
     private void bindBackNavigation(Node page) {
@@ -336,7 +364,7 @@ public final class MainView extends StackPane {
     }
 
     private Label buildFooter() {
-        BackendStatus backendStatus = controller.status();
+        BackendStatus backendStatus = viewModel.status();
         Label footer = new Label(UiText.tr("footer.status",
                 backendStatus.version(),
                 backendStatus.ready()
@@ -363,41 +391,6 @@ public final class MainView extends StackPane {
         settingsView.flushPendingSettings();
     }
 
-    public State snapshotState() {
-        CamlTopNavItem selected = navigation.selectedItemProperty().get();
-        Page page = selected == downloadsNavItem
-                ? Page.DOWNLOADS
-                : selected == tasksNavItem ? Page.TASKS
-                : selected == instancesNavItem ? Page.INSTANCES
-                : selected == settingsNavItem ? Page.SETTINGS : Page.HOME;
-        return new State(page, settingsView.currentSection(), downloadsView.currentCategory(),
-                tasksView.currentTask(), gameExitNotice);
-    }
-
-    public void restoreState(State state) {
-        State target = state == null
-                ? new State(Page.HOME, SettingsView.Section.GAME, VersionCategory.RELEASE,
-                        null, null)
-                : state;
-        navigation.select(switch (target.page) {
-            case HOME -> homeNavItem;
-            case DOWNLOADS -> downloadsNavItem;
-            case TASKS -> tasksNavItem;
-            case INSTANCES -> instancesNavItem;
-            case SETTINGS -> settingsNavItem;
-        });
-        settingsView.showSection(target.settingsSection);
-        downloadsView.showCategory(target.downloadCategory);
-        if (target.task != null) {
-            tasksView.showTask(target.task);
-        } else {
-            tasksView.showList();
-        }
-        if (target.gameExitNotice != null) {
-            showGameExitOverlay(target.gameExitNotice);
-        }
-    }
-
     /**
      * 扩展窗口模式下返回承载系统按钮和 CAML 顶栏的 HeaderBar。
      */
@@ -420,7 +413,9 @@ public final class MainView extends StackPane {
 
     public void dispose() {
         disposed = true;
-        cancelInstallerApproval();
+        viewModel.activePageProperty().removeListener(activePageListener);
+        viewModel.gameExitNoticeProperty().removeListener(gameExitListener);
+        viewModel.installerApprovalProperty().removeListener(installerApprovalListener);
         if (activeBackPage != null) {
             activeBackPage.setBackStateListener(null);
             activeBackPage = null;
@@ -446,12 +441,16 @@ public final class MainView extends StackPane {
         overlayLayer.setManaged(true);
     }
 
-    void showGameExitOverlay(HomeController.GameExitNotice notice) {
-        if (disposed) {
+    private void applyGameExitNotice(HomeViewModel.GameExitNotice notice) {
+        if (disposed || notice == null) {
+            if (!disposed && gameExitOverlayVisible) {
+                gameExitOverlayVisible = false;
+                hideOverlay();
+            }
             return;
         }
-        gameExitNotice = notice;
-        HomeController homeController = controller.homeController();
+        gameExitOverlayVisible = true;
+        HomeViewModel homeController = viewModel.homeViewModel();
 
         Label title = new Label(UiText.tr("crash.exit.title"));
         title.getStyleClass().add("app-launch-warning-title");
@@ -518,11 +517,7 @@ public final class MainView extends StackPane {
         });
 
         CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
-        close.setOnAction(event -> {
-            gameExitNotice = null;
-            homeController.dismissGameExit(notice.sessionId());
-            hideOverlay();
-        });
+        close.setOnAction(event -> viewModel.dismissGameExit(notice.sessionId()));
 
         FlowPane actions = new FlowPane();
         actions.setHgap(8);
@@ -538,45 +533,37 @@ public final class MainView extends StackPane {
         Platform.runLater(close::requestFocus);
     }
 
-    private CompletableFuture<Boolean> requestInstallerApproval(UnverifiedInstaller installer) {
-        CompletableFuture<Boolean> decision = new CompletableFuture<>();
-        Platform.runLater(() -> {
-            if (disposed) {
-                decision.complete(false);
-                return;
-            }
-            showInstallerApprovalDialog(installer, decision);
-        });
-        return decision;
-    }
-
-    private void showInstallerApprovalDialog(UnverifiedInstaller installer,
-                                             CompletableFuture<Boolean> decision) {
-        synchronized (this) {
-            if (pendingInstallerApproval != null && !pendingInstallerApproval.isDone()) {
-                pendingInstallerApproval.complete(false);
-            }
-            pendingInstallerApproval = decision;
+    private void applyInstallerApproval(InstallerApprovalRequest request) {
+        if (disposed) {
+            return;
         }
+        if (request == null) {
+            if (installerOverlayVisible) {
+                installerOverlayVisible = false;
+                hideOverlay();
+            }
+            return;
+        }
+        installerOverlayVisible = true;
 
         Label title = new Label(UiText.tr("loader.installer.unverified.title"));
         title.getStyleClass().add("app-launch-warning-title");
 
         Label message = new Label(UiText.tr("loader.installer.unverified.message",
-                installer.loaderName(), installer.installerUri()));
+                request.installer().loaderName(), request.installer().installerUri()));
         message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
         message.setWrapText(true);
 
-        Label source = new Label(installer.installerUri().toString());
+        Label source = new Label(request.installer().installerUri().toString());
         source.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
         source.setWrapText(true);
 
         CamlButton stop = CamlButton.outlined(
                 UiText.tr("loader.installer.unverified.stop"));
-        stop.setOnAction(event -> finishInstallerApproval(decision, false));
+        stop.setOnAction(event -> viewModel.completeInstallerApproval(request, false));
         CamlButton proceed = CamlButton.filled(
                 UiText.tr("loader.installer.unverified.continue"));
-        proceed.setOnAction(event -> finishInstallerApproval(decision, true));
+        proceed.setOnAction(event -> viewModel.completeInstallerApproval(request, true));
 
         HBox actions = new HBox(stop, proceed);
         actions.setAlignment(Pos.CENTER_RIGHT);
@@ -587,28 +574,6 @@ public final class MainView extends StackPane {
         content.setMaxHeight(Region.USE_PREF_SIZE);
         showOverlay(content);
         Platform.runLater(stop::requestFocus);
-    }
-
-    private void finishInstallerApproval(CompletableFuture<Boolean> decision, boolean approved) {
-        synchronized (this) {
-            if (pendingInstallerApproval != decision) {
-                return;
-            }
-            pendingInstallerApproval = null;
-        }
-        hideOverlay();
-        decision.complete(approved);
-    }
-
-    private void cancelInstallerApproval() {
-        CompletableFuture<Boolean> decision;
-        synchronized (this) {
-            decision = pendingInstallerApproval;
-            pendingInstallerApproval = null;
-        }
-        if (decision != null) {
-            decision.complete(false);
-        }
     }
 
     private void hideOverlay() {
@@ -647,32 +612,6 @@ public final class MainView extends StackPane {
         appliedFontPx = fontPx;
         CamlMetrics.setScale(fontPx / UiScale.BASE_FONT_PX);
         setStyle("-fx-font-size: " + (int) fontPx + "px;");
-    }
-
-    private enum Page {
-        HOME,
-        DOWNLOADS,
-        TASKS,
-        INSTANCES,
-        SETTINGS
-    }
-
-    public static final class State {
-        private final Page page;
-        private final SettingsView.Section settingsSection;
-        private final VersionCategory downloadCategory;
-        private final DownloadTask task;
-        private final HomeController.GameExitNotice gameExitNotice;
-
-        private State(Page page, SettingsView.Section settingsSection,
-                      VersionCategory downloadCategory, DownloadTask task,
-                      HomeController.GameExitNotice gameExitNotice) {
-            this.page = page;
-            this.settingsSection = settingsSection;
-            this.downloadCategory = downloadCategory;
-            this.task = task;
-            this.gameExitNotice = gameExitNotice;
-        }
     }
 
 }

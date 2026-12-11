@@ -1,29 +1,33 @@
 package org.chs.camlauncher.front.view.home;
 
+import javafx.beans.value.ChangeListener;
 import javafx.geometry.Orientation;
 import javafx.scene.Node;
 import javafx.scene.control.SplitPane;
 import javafx.scene.layout.StackPane;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.instance.*;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 
+import java.nio.file.Path;
 import java.util.function.Consumer;
 
 /**
  * 主页：启动表单 + 运行日志，以及二级游戏实例选择页和实例账号页。
  */
 public final class HomeView extends StackPane implements PageLifecycle, BackNavigable {
-    private final HomeController controller;
-    private final AccountController accountController;
+    private final HomeViewModel controller;
+    private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
     private final LaunchFormView formPane;
     private final LogPaneView logPane;
     private final SplitPane workspace;
     private final CamlPageHost pageHost;
+    private final ChangeListener<Path> gameDirectoryListener;
     private WorkspaceLayout.Plan appliedLayout;
     private PageLifecycle activeSubPage;
     private Runnable subPageBack;
@@ -31,7 +35,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     };
     private boolean disposed;
 
-    public HomeView(HomeController controller, AccountController accountController,
+    public HomeView(HomeViewModel controller, AccountViewModel accountController,
                     LaunchSettings launchSettings, Consumer<Node> showOverlay, Runnable hideOverlay) {
         this.controller = controller;
         this.accountController = accountController;
@@ -43,6 +47,11 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         formPane = new LaunchFormView(controller, accountController, launchSettings,
                 logPane::clear, this::showInstancePicker, this::showManageInstances,
                 this::showInstanceAccounts, showOverlay, hideOverlay);
+        gameDirectoryListener = (observable, oldValue, newValue) -> {
+            if (!disposed && newValue != null) {
+                formPane.refreshGameDirectory(newValue);
+            }
+        };
 
         workspace = new SplitPane(formPane, logPane);
         workspace.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -56,11 +65,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         // 缩放因子同时取决于窗口宽高，因此监听组件尺寸与场景尺寸，而不是只监听宽度。
         ViewSupport.onLayoutMetricsChanged(this, this::updateWorkspaceLayout);
 
-        launchSettings.gameDirectoryProperty().addListener((observable, oldValue, newValue) -> {
-            if (newValue != null) {
-                formPane.refreshGameDirectory(newValue);
-            }
-        });
+        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
     }
 
     private void showInstancePicker() {
@@ -171,6 +176,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     @Override
     public void dispose() {
         disposed = true;
+        launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
         formPane.dispose();
         if (activeSubPage != null) {
             activeSubPage.onHide();

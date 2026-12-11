@@ -1,4 +1,4 @@
-package org.chs.camlauncher.front.view.download;
+package org.chs.camlauncher.front.viewmodel;
 
 import org.chs.camlauncher.front.text.UiText;
 
@@ -7,14 +7,14 @@ import java.util.Locale;
 /**
  * 下载页中的版本类别。
  */
-public enum VersionCategory {
+public enum DownloadCategory {
     RELEASE("download.category.release"),
     SNAPSHOT("download.category.snapshot"),
     OLD("download.category.old");
 
     private final String labelKey;
 
-    VersionCategory(String labelKey) {
+    DownloadCategory(String labelKey) {
         this.labelKey = labelKey;
     }
 

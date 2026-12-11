@@ -14,7 +14,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
-import org.chs.camlauncher.front.controller.SettingsController;
+import org.chs.camlauncher.front.viewmodel.InstancesViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -27,16 +27,16 @@ import java.util.function.Consumer;
  * 实例页右侧：列出当前游戏位置中的全部实例。
  */
 public final class InstanceListView extends VBox implements PageLifecycle {
-    private final SettingsController controller;
+    private final InstancesViewModel viewModel;
     private final Path gameDirectory;
     private final Label statusLabel = new Label();
     private final ListView<String> instanceList;
     private AsyncTaskHandle<GameDirectoryInfo> scanTask;
     private boolean disposed;
 
-    public InstanceListView(SettingsController controller, Path gameDirectory,
+    public InstanceListView(InstancesViewModel viewModel, Path gameDirectory,
                             Consumer<String> onInstanceSelected) {
-        this.controller = controller;
+        this.viewModel = viewModel;
         this.gameDirectory = gameDirectory;
         getStyleClass().addAll("app-download-content", "app-download-list-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -90,7 +90,7 @@ public final class InstanceListView extends VBox implements PageLifecycle {
             return;
         }
         statusLabel.setText(UiText.tr("instances.picker.scanning"));
-        scanTask = controller.inspectGameDirectory(gameDirectory,
+        scanTask = viewModel.inspectGameDirectory(gameDirectory,
                 this::showInstances, this::showError);
     }
 

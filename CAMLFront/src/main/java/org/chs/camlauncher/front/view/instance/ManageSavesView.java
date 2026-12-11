@@ -9,7 +9,7 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceSave;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -23,7 +23,7 @@ import java.nio.file.Path;
  * 实例存档管理页：只读展示 saves 目录中的全部存档。
  */
 public final class ManageSavesView extends VBox implements PageLifecycle {
-    private final HomeController controller;
+    private final HomeViewModel controller;
     private final Path gameDirectory;
     private final String instanceId;
     private final Label instanceLabel = new Label();
@@ -37,7 +37,7 @@ public final class ManageSavesView extends VBox implements PageLifecycle {
     private int lastCount;
     private boolean disposed;
 
-    public ManageSavesView(HomeController controller, Path gameDirectory, String instanceId) {
+    public ManageSavesView(HomeViewModel controller, Path gameDirectory, String instanceId) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;
