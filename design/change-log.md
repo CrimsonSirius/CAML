@@ -3,6 +3,19 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 文档补记：发布降级、版本语义、能力清单与更新盲区
+
+仅文档改动，无代码变更。
+
+- `package.md` §7.3：说明 `--latest=false` 后置设置失败时的降级行为。GitHub 按 `created_at`（发布所用提交的日期）取最新，因此从最新提交发版不受影响；从旧提交补发/重发时新发布不会成为 latest，`UpdateService` 查到的仍是更高版本。补救方式为 `force_release=true` 重跑。
+- `version.md` §2：补记 `Version` 的显示语义——`equals`/`compareTo` 认为 `1.02` 等于 `1.2`，但 `toString()` 保留原始写法，关于页与底栏显示注入时的文本。该行为已由 `VersionTest#keepsOriginalTextForDisplay` 固化，属于刻意设计。
+- `README.md`「已实现能力」：补版本号与更新检查条目（此前该能力只出现在模块表与打包说明里）。条目内明确标注遮罩内“更新”按钮尚未绑定动作。
+- `roadmap.md` §5：补「最低支持版本/强制更新」。`releases/latest` 只能表达“有更高版本”，无法表达“旧版已不可用”；需要独立版本清单（`latest` + `minimumSupported`）。属 L1 的架构性盲区，不是实现缺口。
+
+验证：每份文档 1 至 3 行新增，`git diff --numstat` 无删除行以外的改动，无末尾换行符变动。
+
+当时未实施：`--latest` 后置步骤本身未改动；`Version.toString()` 未改为规范化输出；更新检查未引入最低支持版本清单。
+
 ## 2026-12-11 文档基线机制简化
 
 仅文档改动，无代码变更。

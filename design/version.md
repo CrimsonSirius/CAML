@@ -31,6 +31,7 @@
 - `VersionInfo.source()` 返回 SYSTEM_PROPERTY/BUNDLED/FALLBACK。
 - `VersionInfo.userAgent()` 统一为 `CAML/<version>`。
 - `Version` 负责数字点版本解析、逐段 BigInteger 比较、补零、equals/hashCode。
+- `equals` 与 `compareTo` 一致（`1.02` 等于 `1.2`），但 `toString()` **保留原始写法**：关于页与底栏显示的是注入时的文本，便于对照用户实际传入的值与 CI 的 `-PcamlVersion`。该行为由 `VersionTest#keepsOriginalTextForDisplay` 固化。
 - `-Dcaml.version` 覆盖时更新检查返回 `SKIPPED`。
 
 ## 3. 构建注入

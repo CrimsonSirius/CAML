@@ -160,7 +160,8 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - 单一 release job，幂等/单调性/tag 指向校验。
 - Linux 校验和（含 deb/rpm/app-image tar.gz）GPG detached 签名，上传公钥与指纹。
 - 重复 release 默认失败；`force_release` 可覆盖资产。
-- `--latest=false` 后置设置。
+- `gh release create` 用 `--latest=false` 建发布，资产上传并通过回读校验后才用 `gh release edit --latest` 设置 latest 指针。
+- 该后置步骤失败时，GitHub 会回退为按 `created_at`（**发布所用提交的日期**）排序取最新：从最新提交发版不受影响；**从旧提交补发/重发时，新发布不会成为 latest**，`UpdateService` 查到的仍是更高版本。此时用 `force_release=true` 重跑（跳过 create、`--clobber` 覆盖资产）即可补设。
 
 CI 从 Secret 导入私钥后没有断言其指纹等于 `packaging/keys/caml-release-key.fingerprint`，
 属于待修复项。
