@@ -95,6 +95,9 @@
 - CI 在 Arch 容器中构建 AUR 包并上传 artifact，不自动推送 AUR。
 - 重复 release 默认失败。
 - latest 在后置步骤设置。
+- 包版本的 release 段（`-PcamlRelease`，只进包名与包 `Version:` 第二段）：tag 与手动运行为 `1`，
+  PR 为 PR 号，分支 push 先解析提交信息里的 PR 号、解析不到才回退 run number。
+  Linux 与 Windows 使用同一套规则，同一提交在两个平台产出相同的 release 段。
 
 ## 7. 明确未实施
 
@@ -111,4 +114,4 @@
 
 已覆盖：版本解析/比较/补零/相等性、`-D` 覆盖、资源回退、User-Agent、更新缓存、
 24 小时过期、404、坏响应、诊断跳过。
-缺口：CI 私钥指纹一致性、非 tag Linux/Windows release 段统一、更新包校验/自更新。
+缺口：CI 私钥指纹一致性、更新包校验/自更新。
