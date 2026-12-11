@@ -6,7 +6,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -19,7 +19,7 @@ import java.nio.file.Path;
  * 管理当前实例入口页：进入 Mod 或资源包管理，或打开实例目录。
  */
 public final class InstanceManagementView extends VBox implements PageLifecycle {
-    private final HomeController controller;
+    private final HomeViewModel controller;
     private final Path gameDirectory;
     private final String instanceId;
     private final Label instanceLabel = new Label();
@@ -35,7 +35,7 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
     private InstanceDetails details;
     private boolean disposed;
 
-    public InstanceManagementView(HomeController controller, Path gameDirectory, String instanceId,
+    public InstanceManagementView(HomeViewModel controller, Path gameDirectory, String instanceId,
                                   Runnable onManageMods, Runnable onManageResourcePacks) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;

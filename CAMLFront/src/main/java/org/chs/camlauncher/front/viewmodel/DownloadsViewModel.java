@@ -1,5 +1,7 @@
-package org.chs.camlauncher.front.controller;
+package org.chs.camlauncher.front.viewmodel;
 
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import org.apache.logging.log4j.LogManager;
@@ -10,19 +12,28 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
+import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
-import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.backend.mod.model.*;
+import org.chs.camlauncher.backend.mod.model.ModContentType;
+import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
+import org.chs.camlauncher.backend.mod.model.ModFile;
+import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
+import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
+import org.chs.camlauncher.backend.mod.model.ModSearchPage;
+import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
+import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
+import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
@@ -33,15 +44,21 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * 下载页控制器：版本列表和原版/加载器实例安装。
+ * 下载页 ViewModel：版本/内容元数据、任务列表和安装编排。
  */
-public final class DownloadsController {
-    private static final Logger LOGGER = LogManager.getLogger(DownloadsController.class);
+public class DownloadsViewModel {
+    private static final Logger LOGGER = LogManager.getLogger(DownloadsViewModel.class);
 
-    private final ControllerContext context;
+    private final FrontendServices context;
     private final ObservableList<DownloadTask> downloadTasks = FXCollections.observableArrayList();
+    private final ObjectProperty<DownloadTask> selectedTask =
+            new SimpleObjectProperty<>(this, "selectedTask");
+    private final ObjectProperty<DownloadCategory> category =
+            new SimpleObjectProperty<>(this, "category", DownloadCategory.RELEASE);
+    private volatile LaunchSettings launchSettings;
+    private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
 
-    DownloadsController(ControllerContext context) {
+    public DownloadsViewModel(FrontendServices context) {
         this.context = Objects.requireNonNull(context, "context");
     }
 
@@ -58,8 +75,46 @@ public final class DownloadsController {
         };
     }
 
+    private static boolean needsJavaAdvice(DownloadRequest request) {
+        return request.optiFine() != null
+                || request.forge() != null
+                || request.neoForge() != null;
+    }
+
     public ObservableList<DownloadTask> downloadTasks() {
         return downloadTasks;
+    }
+
+    public ObjectProperty<DownloadTask> selectedTaskProperty() {
+        return selectedTask;
+    }
+
+    public void selectTask(DownloadTask task) {
+        selectedTask.set(task);
+    }
+
+    public void clearSelectedTask() {
+        selectedTask.set(null);
+    }
+
+    public void bindLaunchSettings(LaunchSettings launchSettings) {
+        this.launchSettings = launchSettings;
+    }
+
+    public ObjectProperty<DownloadCategory> categoryProperty() {
+        return category;
+    }
+
+    public DownloadCategory category() {
+        return category.get();
+    }
+
+    public void showCategory(DownloadCategory category) {
+        this.category.set(category == null ? DownloadCategory.RELEASE : category);
+    }
+
+    LaunchSettings boundLaunchSettings() {
+        return launchSettings;
     }
 
     public void setInstallerApproval(InstallerApproval approval) {
@@ -75,6 +130,9 @@ public final class DownloadsController {
 
     public void removeDownloadTask(DownloadTask task) {
         downloadTasks.remove(task);
+        if (selectedTask.get() == task) {
+            selectedTask.set(null);
+        }
     }
 
     public String downloadSourceLabel() {
@@ -221,9 +279,6 @@ public final class DownloadsController {
                 onChecked, onError);
     }
 
-    /**
-     * 异步获取官方版本清单中的正式版。
-     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchReleaseVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -231,9 +286,6 @@ public final class DownloadsController {
                 VersionManifest::releasesNewestFirst, onLoaded, onError);
     }
 
-    /**
-     * 异步获取官方版本清单中的快照版。
-     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchSnapshotVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -241,9 +293,6 @@ public final class DownloadsController {
                 VersionManifest::snapshotsNewestFirst, onLoaded, onError);
     }
 
-    /**
-     * 异步获取官方版本清单中的远古版（Alpha/Beta）。
-     */
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchOldVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
@@ -262,9 +311,6 @@ public final class DownloadsController {
                 onError);
     }
 
-    /**
-     * 异步下载官方原版实例。
-     */
     public AsyncTaskHandle<InstalledVersion> downloadVersion(
             String versionId,
             String instanceId,
@@ -466,6 +512,148 @@ public final class DownloadsController {
                         gameVersion, instanceId, forgeVersion, optiFineVersion,
                         gameDirectory, listener, token),
                 onSuccess, onError);
+    }
+
+    public void startVersionInstall(DownloadRequest request,
+                                    Consumer<DownloadTask> onStarted,
+                                    Consumer<JavaCompatibilityCheck> onJavaWarning,
+                                    Consumer<String> onCheckError) {
+        Objects.requireNonNull(request, "request");
+        if (!needsJavaAdvice(request)) {
+            startVersionInstallNow(request, onStarted);
+            return;
+        }
+        if (javaCheckTask != null && !javaCheckTask.isDone()) {
+            return;
+        }
+        javaCheckTask = inspectJavaForInstall(request.version().id(), true,
+                check -> {
+                    javaCheckTask = null;
+                    if (check.compatible()) {
+                        startVersionInstallNow(request, onStarted);
+                    } else if (onJavaWarning != null) {
+                        onJavaWarning.accept(check);
+                    }
+                },
+                message -> {
+                    javaCheckTask = null;
+                    if (onCheckError != null) {
+                        onCheckError.accept(message);
+                    }
+                });
+    }
+
+    public void startVersionInstallNow(DownloadRequest request,
+                                       Consumer<DownloadTask> onStarted) {
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        DownloadTask task = new DownloadTask(
+                "download.progress.title",
+                new Object[]{request.instanceId()},
+                request.instanceId(),
+                telemetry,
+                token
+        );
+        registerDownloadTask(task);
+        Runnable onSuccess = () -> {
+            task.complete();
+            applySelectedVersion(request.instanceId());
+        };
+        Consumer<String> onError = task::fail;
+
+        AsyncTaskHandle<?> running;
+        if (request.optiFine() != null) {
+            running = downloadForgeOptiFineVersion(request.version().id(), request.instanceId(),
+                    request.forge(), request.optiFine(), request.gameDirectory(),
+                    telemetry, token, onSuccess, onError);
+        } else if (request.forge() != null) {
+            running = downloadForgeVersion(request.version().id(), request.instanceId(),
+                    request.forge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
+        } else if (request.fabricLoader() != null) {
+            running = downloadFabricVersion(request.version().id(), request.instanceId(),
+                    request.fabricLoader().version(), request.fabricApi(), request.gameDirectory(),
+                    telemetry, token, onSuccess, onError);
+        } else if (request.quiltLoader() != null) {
+            running = downloadQuiltVersion(request.version().id(), request.instanceId(),
+                    request.quiltLoader().version(), request.quiltApi(), request.gameDirectory(),
+                    telemetry, token, onSuccess, onError);
+        } else if (request.neoForge() != null) {
+            running = downloadNeoForgeVersion(request.version().id(), request.instanceId(),
+                    request.neoForge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
+        } else {
+            running = downloadVersion(request.version().id(), request.instanceId(),
+                    request.gameDirectory(), telemetry, token, onSuccess, onError);
+        }
+        task.attach(running::cancel);
+        if (onStarted != null) {
+            onStarted.accept(task);
+        }
+    }
+
+    public DownloadTask startContentInstall(ModContentType type, ModFile file, String instanceId,
+                                            Consumer<ModDownloadResult> onSuccess,
+                                            Consumer<String> onError) {
+        LaunchSettings settings = launchSettings;
+        if (settings == null || settings.gameDirectory() == null) {
+            if (onError != null) {
+                onError.accept(UiText.tr("mods.detail.noGameDirectory"));
+            }
+            return null;
+        }
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        String titleKey = switch (type) {
+            case MOD -> "operation.downloadMod";
+            case MODPACK -> "operation.installModpack";
+            case SHADER -> "operation.downloadShader";
+            case RESOURCE_PACK -> "operation.downloadResourcePack";
+            case WORLD -> "operation.downloadMap";
+        };
+        DownloadTask task = new DownloadTask(
+                titleKey,
+                new Object[]{file.name()},
+                file.name(),
+                telemetry,
+                token
+        );
+        registerDownloadTask(task);
+        boolean modpack = type == ModContentType.MODPACK;
+        Consumer<ModDownloadResult> success = result -> {
+            task.complete();
+            if (modpack) {
+                applySelectedVersion(instanceId);
+            }
+            if (onSuccess != null) {
+                onSuccess.accept(result);
+            }
+        };
+        Consumer<String> failure = message -> {
+            task.fail(message);
+            if (onError != null) {
+                onError.accept(message);
+            }
+        };
+        AsyncTaskHandle<ModDownloadResult> running = modpack
+                ? installModpack(file, settings.gameDirectory(), instanceId,
+                telemetry, token, success, failure)
+                : downloadContent(type, file, settings.gameDirectory(), instanceId,
+                settings.fullVersionIsolation(), telemetry, token, success, failure);
+        task.attach(running::cancel);
+        return task;
+    }
+
+    public void cancelJavaCompatibilityCheck() {
+        if (javaCheckTask != null) {
+            javaCheckTask.cancel();
+            javaCheckTask = null;
+        }
+    }
+
+    private void applySelectedVersion(String instanceId) {
+        LaunchSettings settings = launchSettings;
+        if (settings != null) {
+            settings.setSelectedVersion(instanceId);
+        }
     }
 
     private AsyncTaskHandle<InstalledVersion> downloadExternalLoaderVersion(

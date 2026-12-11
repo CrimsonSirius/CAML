@@ -3,6 +3,26 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 前端 MVVM 架构重构
+
+基线：`90b2948`。
+
+- 删除 `MainController` 和页面级 Controller 层，新增应用级 `MainViewModel` 及 Home/Downloads/
+  Settings/Account/Instances/Content/Tasks ViewModel；`FrontendServices` 承接后端 facade、线程池和错误转换。
+- View 改用 ViewModel 属性/命令；当前页面、设置栏目、下载分类、任务选择、崩溃卡片和 installer
+  确认请求跨语言重建保留，删除 `MainView.State` 手工快照。
+- 主页启动校验与编排、下载安装编排、内容分页、设置校验、账号登录状态和实例二级路由迁入 ViewModel；
+  修复旧安装回调捕获旧 `LaunchSettings`、设置页旧回调写 UI 和内存监视器误停问题。
+- 新增 `ViewSubscriptions` 并释放主页/实例页对持久 ViewModel 的监听器；ArchUnit 固化 View 不依赖
+  旧 Controller/Model 服务、ViewModel 不依赖 View 或 Scene/Stage。
+- 补充 Home/Instances/Downloads/Settings/Account/Tasks ViewModel 测试，以及壳层状态与 installer
+  确认跨 View 重建测试。
+
+验证：`./gradlew test` 通过（153 类 / 702 方法，0 failure/error/skipped）。
+
+当时未实施：`AsyncTaskHandle` 统一页面作用域、搜索表单/分组展开等纯展示状态恢复、状态与遥测文案
+改为可重新本地化的 key + 参数；语言重建仍会取消进行中的账号登录。
+
 ## 2026-12-10 安装聚合恢复闭环
 
 基线：`90b2948`。

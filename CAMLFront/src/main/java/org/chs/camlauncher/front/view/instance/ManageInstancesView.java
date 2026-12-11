@@ -12,7 +12,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceMod;
 import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -28,7 +28,7 @@ import java.util.*;
  * 实例 Mod 管理页：显示实例 mods 列表并打开实例数据目录。
  */
 public final class ManageInstancesView extends VBox implements PageLifecycle {
-    private final HomeController controller;
+    private final HomeViewModel controller;
     private final Path gameDirectory;
     private final String instanceId;
     private final Label instanceLabel = new Label();
@@ -46,7 +46,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     private int lastModCount;
     private boolean disposed;
 
-    public ManageInstancesView(HomeController controller, Path gameDirectory, String instanceId) {
+    public ManageInstancesView(HomeViewModel controller, Path gameDirectory, String instanceId) {
         this.controller = controller;
         this.gameDirectory = gameDirectory;
         this.instanceId = instanceId;

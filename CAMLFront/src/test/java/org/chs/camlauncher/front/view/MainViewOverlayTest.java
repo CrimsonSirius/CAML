@@ -3,18 +3,24 @@ package org.chs.camlauncher.front.view;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.layout.FlowPane;
+import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.GameExitType;
-import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
+import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.front.controller.HomeController;
-import org.chs.camlauncher.front.controller.MainController;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.AppPage;
+import org.chs.camlauncher.front.viewmodel.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.MainViewModel;
+import org.chs.camlauncher.front.viewmodel.SettingsSection;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.junit.jupiter.api.Test;
@@ -22,7 +28,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.net.URI;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -54,47 +62,88 @@ class MainViewOverlayTest {
             backend.start();
             onFxThread(() -> {
                 UiText.initialize(backend.settings().languageService());
-                MainController controller = new MainController(backend);
-                MainView previous = createMainView(controller, gameDirectory);
+                LaunchSettings launchSettings = new LaunchSettings(
+                        2048, gameDirectory, true, "1.21.4", null, null, true, "");
+                MainViewModel viewModel = new MainViewModel(backend, launchSettings,
+                        List.of(new GameLocation("测试实例", gameDirectory)));
+                MainView previous = createMainView(viewModel, gameDirectory);
                 Scene scene = new Scene(previous, 1280, 800);
-                previous.showGameExitOverlay(new HomeController.GameExitNotice(
+                viewModel.gameExitNoticeProperty().set(new HomeViewModel.GameExitNotice(
                         "session-1",
                         new GameExit(1, GameExitType.GAME_CRASHED),
                         "1.21.4", gameDirectory, "游戏崩溃"));
-                MainView.State state = previous.snapshotState();
 
-                MainView recreated = recreateAndRestore(previous, state, scene, gameDirectory);
+                MainView recreated = recreate(previous, scene, gameDirectory);
 
                 assertNotNull(recreated.lookup(".app-launch-warning-dialog"));
                 assertTrue(recreated.lookup(".app-overlay").isVisible());
 
                 FlowPane actions = (FlowPane) recreated.lookup(".app-launch-warning-actions");
                 ((Button) actions.getChildren().getLast()).fire();
-                MainView afterClose = recreateAndRestore(
-                        recreated, recreated.snapshotState(), scene, gameDirectory);
+                MainView afterClose = recreate(recreated, scene, gameDirectory);
                 assertFalse(afterClose.lookup(".app-overlay").isVisible());
                 afterClose.dispose();
+                viewModel.shutdown();
                 return null;
             });
         }
     }
 
-    private static MainView recreateAndRestore(MainView previous, MainView.State state,
-                                               Scene scene, Path gameDirectory) {
+    @Test
+    void restoresShellStateAndInstallerApprovalAfterRecreation() throws Exception {
+        FxTestSupport.ensureStarted();
+        Path dataDirectory = tempDirectory.resolve("data");
+        Path gameDirectory = tempDirectory.resolve("game");
+        Files.createDirectories(gameDirectory);
+        try (CAMLBackend backend = new CAMLBackend(
+                new BackendConfig(dataDirectory, gameDirectory))) {
+            backend.start();
+            onFxThread(() -> {
+                UiText.initialize(backend.settings().languageService());
+                LaunchSettings launchSettings = new LaunchSettings(
+                        2048, gameDirectory, true, "1.21.4", null, null, true, "");
+                MainViewModel viewModel = new MainViewModel(backend, launchSettings,
+                        List.of(new GameLocation("测试实例", gameDirectory)));
+                viewModel.showPage(AppPage.SETTINGS);
+                viewModel.settingsViewModel().showSection(SettingsSection.ACCOUNT);
+                viewModel.downloadsViewModel().showCategory(DownloadCategory.OLD);
+                CompletableFuture<Boolean> decision = new CompletableFuture<>();
+                viewModel.installerApprovalProperty().set(new InstallerApprovalRequest(
+                        new UnverifiedInstaller("Forge", URI.create("https://example.invalid/forge.jar")),
+                        decision));
+                MainView previous = createMainView(viewModel, gameDirectory);
+                Scene scene = new Scene(previous, 1280, 800);
+
+                MainView recreated = recreate(previous, scene, gameDirectory);
+
+                assertTrue(recreated.lookup(".app-launch-warning-dialog") != null);
+                HBox actions = (HBox) recreated.lookup(".app-launch-warning-actions");
+                ((Button) actions.getChildren().getLast()).fire();
+                assertTrue(decision.join());
+                assertTrue(viewModel.installerApprovalProperty().get() == null);
+                assertTrue(viewModel.activePageProperty().get() == AppPage.SETTINGS);
+                assertTrue(viewModel.settingsViewModel().section() == SettingsSection.ACCOUNT);
+                assertTrue(viewModel.downloadsViewModel().category() == DownloadCategory.OLD);
+                recreated.dispose();
+                viewModel.shutdown();
+                return null;
+            });
+        }
+    }
+
+    private static MainView recreate(MainView previous, Scene scene, Path gameDirectory) {
         MainView recreated = previous.recreate(List.of(
                 new GameLocation("测试实例", gameDirectory)));
         previous.dispose();
         scene.setRoot(recreated);
-        recreated.restoreState(state);
         return recreated;
     }
 
-    private static MainView createMainView(MainController controller, Path gameDirectory) {
+    private static MainView createMainView(MainViewModel viewModel, Path gameDirectory) {
         return new MainView(
-                new Stage(), controller, 2048, new SystemMemoryInfo(8192, 4096),
-                gameDirectory, List.of(new GameLocation("测试实例", gameDirectory)),
-                true, "1.21.4", JavaSelectionMode.AUTO, null,
-                true, "", LanguageSelectionMode.MANUAL, "zh_cn",
+                new Stage(), viewModel, new SystemMemoryInfo(8192, 4096),
+                List.of(new GameLocation("测试实例", gameDirectory)),
+                LanguageSelectionMode.MANUAL, "zh_cn",
                 LanguageFallbackMode.KEY, UiText.DEFAULT_LOCALE,
                 (mode, locale) -> {
                 }, (mode, locale) -> {

@@ -14,11 +14,16 @@ import javafx.util.Duration;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.common.FocusSupport;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.SidebarPage;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.SettingsSection;
+import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.control.CamlIcon;
@@ -42,7 +47,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private final LauncherUpdateSettingsView launcherUpdateSettings;
     private final AccountSettingsView accountSettings;
     private final AboutSettingsView aboutSettings;
-    private final SettingsController controller;
+    private final SettingsViewModel viewModel;
     private final CamlSideNav sideNav;
     private final CamlSideNavItem gameItem;
     private final CamlSideNavItem javaItem;
@@ -55,54 +60,47 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private final Label saveErrorLabel = new Label();
     private final StackPane contentHost;
     private final Runnable hideOverlay;
+    private final Consumer<String> saveFailedListener = this::showSaveError;
+    private final Runnable saveSucceededListener = this::clearSaveError;
+    private Consumer<SystemMemoryInfo> memoryListener;
     private Node currentContent;
-    private Section currentSection = Section.GAME;
     private FadeTransition contentTransition;
     private boolean focusLanguageWhenContentReady;
     private boolean focusFallbackLanguageWhenContentReady;
     public SettingsView(LaunchSettings launchSettings, IntConsumer onMemoryChanged,
                         Consumer<Boolean> onVersionIsolationChanged,
-                        SystemMemoryInfo systemMemory, SettingsController controller,
-                        AccountController accountController,
+                        SystemMemoryInfo systemMemory, SettingsViewModel viewModel,
+                        AccountViewModel accountViewModel,
                         LanguageSelectionMode initialLanguageMode, String initialLanguage,
                         LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
                         BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
                         BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
                         Consumer<Node> showOverlay, Runnable hideOverlay) {
-        this.controller = controller;
+        this.viewModel = viewModel;
         this.hideOverlay = hideOverlay;
         gameSettings = new GameSettingsView(
-                launchSettings, onMemoryChanged, onVersionIsolationChanged, systemMemory, controller);
-        controller.setOnSystemMemoryUpdated(gameSettings::updateSystemMemory);
+                launchSettings, onMemoryChanged, onVersionIsolationChanged, systemMemory, viewModel);
+        memoryListener = gameSettings::updateSystemMemory;
+        viewModel.setOnSystemMemoryUpdated(memoryListener);
         javaManagement = new JavaManagementView(
-                controller, launchSettings, gameSettings.javaSettings()::setCandidates,
-                controller.systemInfo().isLinux(), showOverlay, hideOverlay);
-        downloadSettings = new DownloadSettingsView(
-                controller.downloadConcurrency(),
-                controller::saveDownloadConcurrencyAsync,
-                controller.downloadSourceMode(),
-                controller.customDownloadApi(),
-                controller::saveDownloadSourceAsync,
-                controller.archiveMaxEntries(),
-                controller.archiveMaxEntryMiB(),
-                controller.archiveMaxTotalMiB(),
-                controller::saveArchiveExtractionLimitsAsync
-        );
-        accountSettings = new AccountSettingsView(accountController);
+                viewModel, launchSettings, gameSettings.javaSettings()::setCandidates,
+                viewModel.systemInfo().isLinux(), showOverlay, hideOverlay);
+        downloadSettings = new DownloadSettingsView(viewModel);
+        accountSettings = new AccountSettingsView(accountViewModel);
         launcherSettings = new LauncherSettingsView(
                 initialLanguageMode, initialLanguage,
                 initialFallbackMode, initialFallbackLocale,
                 onLanguageChanged, onLanguageFallbackChanged);
         launcherUpdateSettings = new LauncherUpdateSettingsView(
-                controller.updateCheckMode(),
-                controller::saveUpdateCheckModeAsync,
-                controller::openProjectWebsite,
-                (onChecked, onError) -> controller.checkForUpdate(onChecked, onError),
+                viewModel.updateCheckMode(),
+                viewModel::saveUpdateCheckModeAsync,
+                viewModel::openProjectWebsite,
+                (onChecked, onError) -> viewModel.checkForUpdate(onChecked, onError),
                 showOverlay,
                 hideOverlay);
         aboutSettings = new AboutSettingsView(
-                controller.backendStatus(), controller.systemInfo(), controller.deviceInfo(),
-                controller.projectDependencies(),
+                viewModel.backendStatus(), viewModel.systemInfo(), viewModel.deviceInfo(),
+                viewModel.projectDependencies(),
                 launchSettings.gameDirectoryProperty());
 
         sideNav = new CamlSideNav();
@@ -172,26 +170,26 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         });
         sideNav.selectedItemProperty().addListener((observable, oldValue, selected) -> {
             if (selected == aboutItem) {
-                currentSection = Section.ABOUT;
+                viewModel.showSection(SettingsSection.ABOUT);
                 showContent(aboutSettings);
             } else if (selected == javaItem) {
-                currentSection = Section.JAVA;
+                viewModel.showSection(SettingsSection.JAVA);
                 javaManagement.onShow();
                 showContent(javaManagement);
             } else if (selected == launcherItem) {
-                currentSection = Section.APPEARANCE;
+                viewModel.showSection(SettingsSection.APPEARANCE);
                 showContent(launcherSettings);
             } else if (selected == launcherUpdateItem) {
-                currentSection = Section.LAUNCHER;
+                viewModel.showSection(SettingsSection.LAUNCHER);
                 showContent(launcherUpdateSettings);
             } else if (selected == downloadItem) {
-                currentSection = Section.DOWNLOAD;
+                viewModel.showSection(SettingsSection.DOWNLOAD);
                 showContent(downloadSettings);
             } else if (selected == accountItem) {
-                currentSection = Section.ACCOUNT;
+                viewModel.showSection(SettingsSection.ACCOUNT);
                 showContent(accountSettings);
             } else {
-                currentSection = Section.GAME;
+                viewModel.showSection(SettingsSection.GAME);
                 showContent(gameSettings);
             }
         });
@@ -201,8 +199,9 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         getStyleClass().add("app-settings-page");
         VBox.setVgrow(contentHost, Priority.ALWAYS);
         getChildren().add(contentHost);
-        controller.setOnSaveFailed(this::showSaveError);
-        controller.setOnSaveSucceeded(this::clearSaveError);
+        viewModel.setOnSaveFailed(saveFailedListener);
+        viewModel.setOnSaveSucceeded(saveSucceededListener);
+        showSection(viewModel.section());
     }
 
     public void configureThemes(List<ThemeInfo> themes, ThemeInfo active, Consumer<ThemeInfo> onSelected) {
@@ -214,8 +213,9 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         downloadSettings.flushPendingSaves();
     }
 
-    public void showSection(Section section) {
-        Section target = section == null ? Section.GAME : section;
+    public void showSection(SettingsSection section) {
+        SettingsSection target = section == null ? SettingsSection.GAME : section;
+        viewModel.showSection(target);
         sideNav.select(switch (target) {
             case GAME -> gameItem;
             case JAVA -> javaItem;
@@ -240,8 +240,8 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         }
     }
 
-    public Section currentSection() {
-        return currentSection;
+    public SettingsSection currentSection() {
+        return viewModel.section();
     }
 
     @Override
@@ -263,7 +263,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
 
     @Override
     public void onShow() {
-        controller.startMemoryMonitor();
+        viewModel.startMemoryMonitor(this);
         if (currentContent == accountSettings) {
             accountSettings.reload();
         }
@@ -271,18 +271,25 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
 
     @Override
     public void onHide() {
-        controller.stopMemoryMonitor();
+        viewModel.stopMemoryMonitor(this);
     }
 
     @Override
     public void dispose() {
-        controller.stopMemoryMonitor();
+        viewModel.stopMemoryMonitor(this);
+        viewModel.clearOnSystemMemoryUpdated(memoryListener);
+        viewModel.clearOnSaveFailed(saveFailedListener);
+        viewModel.clearOnSaveSucceeded(saveSucceededListener);
         if (contentTransition != null) {
             contentTransition.stop();
             contentTransition = null;
         }
         focusLanguageWhenContentReady = false;
         hideOverlay.run();
+        gameSettings.dispose();
+        downloadSettings.dispose();
+        launcherUpdateSettings.dispose();
+        accountSettings.dispose();
         javaManagement.dispose();
     }
 
@@ -354,13 +361,4 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         saveErrorLabel.setManaged(false);
     }
 
-    public enum Section {
-        GAME,
-        JAVA,
-        DOWNLOAD,
-        ACCOUNT,
-        APPEARANCE,
-        LAUNCHER,
-        ABOUT
-    }
 }

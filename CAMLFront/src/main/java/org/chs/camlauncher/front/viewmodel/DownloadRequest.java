@@ -1,4 +1,4 @@
-package org.chs.camlauncher.front.view.download;
+package org.chs.camlauncher.front.viewmodel;
 
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
@@ -13,7 +13,7 @@ import org.chs.camlauncher.front.text.UiText;
 import java.nio.file.Path;
 
 /**
- * 下载设置页提交给下载进度页的不可变快照。
+ * 下载设置页提交给下载任务的不可变快照。
  */
 public record DownloadRequest(
         VersionManifest.Version version,

@@ -1,6 +1,7 @@
 package org.chs.camlauncher.front.view.instance;
 
 import javafx.application.Platform;
+import javafx.collections.ListChangeListener;
 import javafx.event.ActionEvent;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
@@ -10,63 +11,82 @@ import javafx.scene.layout.*;
 import javafx.stage.DirectoryChooser;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.UiScale;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.HomeController;
-import org.chs.camlauncher.front.controller.SettingsController;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.InstancesViewModel;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.*;
 
 import java.io.File;
 import java.nio.file.Path;
-import java.util.*;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
- * 实例页：左侧游戏位置侧栏，右侧实例列表和空白详情页。
+ * 实例页：左侧游戏位置侧栏，右侧实例列表和二级内容页。
  */
 public final class InstancesView extends StackPane
         implements SidebarPage, PageLifecycle, BackNavigable {
-    private final SettingsController controller;
-    private final HomeController homeController;
-    private final AccountController accountController;
+    private final HomeViewModel homeController;
+    private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
+    private final InstancesViewModel viewModel;
     private final Consumer<Node> showOverlay;
     private final Runnable hideOverlay;
     private final CamlSideNav sidebar = new CamlSideNav();
     private final Map<Path, CamlSideNavItem> items = new LinkedHashMap<>();
-    private final List<GameLocation> locations = new ArrayList<>();
     private final CamlButton addLocationButton =
             CamlButton.outlined(UiText.tr("settings.game.location.add"));
-    private final CamlPageHost contentHost;
+    private final CamlPageHost contentHost = new CamlPageHost(new Pane());
+    private final ListChangeListener<GameLocation> locationsListener = change -> {
+        while (change.next()) {
+            if (change.wasAdded()) {
+                change.getAddedSubList().forEach(this::addLocation);
+            }
+        }
+    };
     private final javafx.beans.value.ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> syncSelection();
+    private final javafx.beans.value.ChangeListener<InstancesViewModel.Route> routeListener =
+            (observable, oldValue, newValue) -> handleRouteChange(newValue);
     private InstanceListView instanceListView;
     private PageLifecycle activeContentPage;
-    private Path listedDirectory;
-    private Runnable backAction;
     private Runnable backStateListener = () -> {
     };
     private boolean disposed;
 
-    public InstancesView(SettingsController controller, HomeController homeController,
-                         AccountController accountController, LaunchSettings launchSettings,
+    private void handleRouteChange(InstancesViewModel.Route route) {
+        if (!disposed) {
+            showRoute(route);
+            backStateListener.run();
+        }
+    }
+
+    public InstancesView(InstancesViewModel viewModel, HomeViewModel homeController,
+                         AccountViewModel accountController, LaunchSettings launchSettings,
                          List<GameLocation> initialLocations,
                          Consumer<Node> showOverlay, Runnable hideOverlay) {
-        this.controller = Objects.requireNonNull(controller, "controller");
         this.homeController = Objects.requireNonNull(homeController, "homeController");
         this.accountController = Objects.requireNonNull(accountController, "accountController");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
         this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
+        this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
+        viewModel.synchronizeLocations(initialLocations);
+
         getStyleClass().add("app-instances-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
 
         sidebar.getStyleClass().add("app-sidebar");
         sidebar.setMaxHeight(Double.MAX_VALUE);
         sidebar.addSection(UiText.tr("settings.game.location.title"));
-        for (GameLocation location : effectiveLocations(initialLocations)) {
+        for (GameLocation location : viewModel.locations()) {
             addLocation(location);
         }
         addLocationButton.setMaxWidth(Double.MAX_VALUE);
@@ -75,17 +95,16 @@ public final class InstancesView extends StackPane
         sidebar.getChildren().add(addLocationButton);
         syncSelection();
 
-        listedDirectory = normalized(launchSettings.gameDirectory());
-        instanceListView = new InstanceListView(controller, listedDirectory,
-                this::showInstanceDetail);
-        contentHost = new CamlPageHost(instanceListView);
         contentHost.setMinSize(0, 0);
         contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         getChildren().add(contentHost);
-        activeContentPage = instanceListView;
+
+        viewModel.locations().addListener(locationsListener);
+        viewModel.routeProperty().addListener(routeListener);
+        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
 
         ViewSupport.onLayoutMetricsChanged(this, this::updateSidebarWidth);
-        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
+        showRoute(viewModel.route());
     }
 
     private static void showHint(Label hint, String text, boolean error) {
@@ -111,15 +130,14 @@ public final class InstancesView extends StackPane
     }
 
     private CamlSideNavItem addLocation(GameLocation location) {
-        CamlSideNavItem existing = items.get(location.path());
+        CamlSideNavItem existing = items.get(normalized(location.path()));
         if (existing != null) {
             return existing;
         }
         CamlSideNavItem item = new CamlSideNavItem(location.displayName());
         item.addEventHandler(ActionEvent.ACTION, event -> select(location));
         sidebar.addItem(item);
-        items.put(location.path(), item);
-        locations.add(location);
+        items.put(normalized(location.path()), item);
         moveAddButtonToBottom();
         return item;
     }
@@ -131,24 +149,15 @@ public final class InstancesView extends StackPane
     }
 
     public List<GameLocation> gameLocations() {
-        return List.copyOf(locations);
+        return viewModel.gameLocations();
     }
 
     private void select(GameLocation location) {
         if (disposed) {
             return;
         }
-        if (!location.path().equals(normalized(launchSettings.gameDirectory()))) {
-            launchSettings.setGameDirectory(location.path());
-            controller.saveGameDirectoryAsync(location.path());
-        }
-        sidebar.select(items.get(location.path()));
-        Path selectedDirectory = normalized(location.path());
-        if (!Objects.equals(selectedDirectory, listedDirectory)) {
-            showInstanceList(selectedDirectory);
-        } else if (backAction != null) {
-            showCurrentInstanceList();
-        }
+        viewModel.selectLocation(location);
+        sidebar.select(items.get(normalized(location.path())));
     }
 
     private void syncSelection() {
@@ -161,59 +170,40 @@ public final class InstancesView extends StackPane
         }
     }
 
-    private void showInstanceList(Path directory) {
-        if (disposed) {
+    private void showRoute(InstancesViewModel.Route route) {
+        if (disposed || route == null) {
             return;
         }
-        instanceListView = new InstanceListView(controller, directory, this::showInstanceDetail);
-        listedDirectory = directory;
-        backAction = null;
-        setContentPage(instanceListView);
-    }
-
-    private void showCurrentInstanceList() {
-        if (disposed || instanceListView == null) {
-            return;
+        Node next;
+        switch (route.section()) {
+            case LIST -> {
+                instanceListView = new InstanceListView(
+                        viewModel, route.directory(), this::showInstanceDetail);
+                next = instanceListView;
+            }
+            case DETAIL -> next = new InstanceDetailView(
+                    homeController,
+                    accountController,
+                    launchSettings,
+                    route.directory(),
+                    route.instanceId(),
+                    viewModel::openMods,
+                    viewModel::openResourcePacks,
+                    viewModel::openSaves
+            );
+            case MODS -> next = new ManageInstancesView(
+                    homeController, route.directory(), route.instanceId());
+            case RESOURCE_PACKS -> next = new InstanceResourcePackManagementView(
+                    homeController, route.directory(), route.instanceId());
+            case SAVES -> next = new ManageSavesView(
+                    homeController, route.directory(), route.instanceId());
+            default -> throw new IllegalStateException("Unknown section: " + route.section());
         }
-        backAction = null;
-        setContentPage(instanceListView);
+        setContentPage(next);
     }
 
     private void showInstanceDetail(String instanceId) {
-        showInstanceDetail(listedDirectory, instanceId);
-    }
-
-    private void showInstanceDetail(Path directory, String instanceId) {
-        if (disposed) {
-            return;
-        }
-        backAction = this::showCurrentInstanceList;
-        setContentPage(new InstanceDetailView(
-                homeController,
-                accountController,
-                launchSettings,
-                directory,
-                instanceId,
-                () -> showInstanceMods(directory, instanceId),
-                () -> showInstanceResourcePacks(directory, instanceId),
-                () -> showInstanceSaves(directory, instanceId)
-        ));
-    }
-
-    private void showInstanceMods(Path directory, String instanceId) {
-        backAction = () -> showInstanceDetail(directory, instanceId);
-        setContentPage(new ManageInstancesView(homeController, directory, instanceId));
-    }
-
-    private void showInstanceResourcePacks(Path directory, String instanceId) {
-        backAction = () -> showInstanceDetail(directory, instanceId);
-        setContentPage(new InstanceResourcePackManagementView(
-                homeController, directory, instanceId));
-    }
-
-    private void showInstanceSaves(Path directory, String instanceId) {
-        backAction = () -> showInstanceDetail(directory, instanceId);
-        setContentPage(new ManageSavesView(homeController, directory, instanceId));
+        viewModel.openDetail(instanceId);
     }
 
     private void setContentPage(Node next) {
@@ -225,14 +215,13 @@ public final class InstancesView extends StackPane
             previous.onHide();
         }
         contentHost.setPage(next);
-        if (previous != null && previous != next && previous != instanceListView) {
+        if (previous != null && previous != next) {
             previous.dispose();
         }
         activeContentPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
         if (activeContentPage != null) {
             activeContentPage.onShow();
         }
-        backStateListener.run();
     }
 
     private void showAddLocationDialog() {
@@ -292,7 +281,7 @@ public final class InstancesView extends StackPane
                 add.setDisable(true);
                 return;
             }
-            if (items.containsKey(path)) {
+            if (items.containsKey(normalized(path))) {
                 showHint(hint, UiText.tr("settings.game.location.alreadyExists"), true);
                 add.setDisable(true);
             } else {
@@ -335,16 +324,17 @@ public final class InstancesView extends StackPane
             add.setDisable(true);
             choose.setDisable(true);
             cancel.setDisable(true);
-            controller.addGameLocationAsync(
+            viewModel.addGameLocation(
                     path,
                     displayName.getText(),
                     location -> {
                         if (disposed) {
                             return;
                         }
-                        addLocation(location);
-                        launchSettings.setGameDirectory(location.path());
-                        select(location);
+                        CamlSideNavItem item = items.get(normalized(location.path()));
+                        if (item != null) {
+                            sidebar.select(item);
+                        }
                         hideOverlay.run();
                     },
                     message -> {
@@ -363,27 +353,6 @@ public final class InstancesView extends StackPane
         Platform.runLater(displayName::requestFocus);
     }
 
-    private List<GameLocation> effectiveLocations(List<GameLocation> locations) {
-        Map<Path, GameLocation> merged = new LinkedHashMap<>();
-        if (locations != null) {
-            for (GameLocation location : locations) {
-                if (location != null) {
-                    merged.putIfAbsent(location.path(), location);
-                }
-            }
-        }
-        Path current = launchSettings.gameDirectory();
-        if (current != null) {
-            merged.putIfAbsent(normalized(current), new GameLocation(null, current));
-        }
-        if (merged.isEmpty()) {
-            Path fallback = Path.of(System.getProperty("user.home"), ".minecraft");
-            merged.put(fallback.toAbsolutePath().normalize(),
-                    new GameLocation(null, fallback));
-        }
-        return List.copyOf(merged.values());
-    }
-
     private void updateSidebarWidth() {
         Scene scene = getScene();
         double width = scene == null ? getWidth() : scene.getWidth();
@@ -398,22 +367,27 @@ public final class InstancesView extends StackPane
 
     @Override
     public void onShow() {
+        if (disposed) {
+            return;
+        }
         syncSelection();
-        if (backAction == null && instanceListView != null) {
+        if (viewModel.route() != null
+                && viewModel.route().section() == InstancesViewModel.Section.LIST
+                && instanceListView != null) {
             instanceListView.reload();
+        } else if (activeContentPage != null) {
+            activeContentPage.onShow();
         }
     }
 
     @Override
     public boolean canGoBack() {
-        return backAction != null;
+        return viewModel.canGoBack();
     }
 
     @Override
     public void goBack() {
-        if (backAction != null) {
-            backAction.run();
-        }
+        viewModel.back();
     }
 
     @Override
@@ -429,15 +403,16 @@ public final class InstancesView extends StackPane
             return;
         }
         disposed = true;
+        viewModel.locations().removeListener(locationsListener);
+        viewModel.routeProperty().removeListener(routeListener);
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
         if (activeContentPage != null) {
             activeContentPage.onHide();
             activeContentPage.dispose();
             activeContentPage = null;
-        }
-        if (instanceListView != null) {
+        } else if (instanceListView != null) {
             instanceListView.dispose();
-            instanceListView = null;
         }
+        instanceListView = null;
     }
 }

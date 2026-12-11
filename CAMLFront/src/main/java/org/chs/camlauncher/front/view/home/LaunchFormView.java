@@ -9,15 +9,15 @@ import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.*;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
-import org.chs.camlauncher.backend.launch.GameSessionManager;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
-import org.chs.camlauncher.front.controller.AccountController;
-import org.chs.camlauncher.front.controller.HomeController;
+import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.HomeViewModel;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.view.common.ViewSubscriptions;
 import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;
@@ -30,8 +30,8 @@ import java.util.function.Consumer;
  * 主页左侧的启动表单与启动交互。
  */
 public final class LaunchFormView extends BorderPane {
-    private final HomeController controller;
-    private final AccountController accountController;
+    private final HomeViewModel controller;
+    private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
     private final Runnable onLaunchStarted;
     private final Consumer<Node> showOverlay;
@@ -45,16 +45,15 @@ public final class LaunchFormView extends BorderPane {
     private final Label managedUsernameHint = new Label();
     private final CamlButton launchBtn;
     private final Label statusLabel;
+    private final ViewSubscriptions subscriptions = new ViewSubscriptions();
 
     private javafx.scene.Node usernameFieldRow;
     private List<AccountSummary> accounts = List.of();
     private String defaultAccountId;
-    private GameDirectoryInfo lastGameDirectoryInfo;
-    private String warningSessionId;
-    private JavaCompatibilityCheck warningCheck;
+    private String shownJavaWarningSessionId;
     private boolean disposed;
 
-    public LaunchFormView(HomeController controller, AccountController accountController,
+    public LaunchFormView(HomeViewModel controller, AccountViewModel accountController,
                           LaunchSettings launchSettings, Runnable onLaunchStarted,
                           Runnable onChooseInstance, Runnable onManageInstances,
                           Runnable onManageAccounts, Consumer<Node> showOverlay, Runnable hideOverlay) {
@@ -202,32 +201,63 @@ public final class LaunchFormView extends BorderPane {
     }
 
     private void wireController() {
+        controller.setNewestVersionFirst(MinecraftVersionComparator.NEWEST_FIRST);
         controller.setOnSessionsChanged(this::syncSessionState);
         controller.setOnLaunchFailed(this::handleLaunchFailure);
+        controller.setOnLaunchStarted(() -> {
+            if (!disposed) {
+                onLaunchStarted.run();
+            }
+        });
+        controller.setOnXrandrWarning(() -> {
+            if (!disposed) {
+                showXrandrWarning();
+            }
+        });
+        subscriptions.listen(controller.launchPhaseProperty(), newValue -> {
+            if (!disposed) {
+                setLaunchState(toUiState(newValue));
+            }
+        });
+        subscriptions.listen(controller.currentStatusProperty(), newValue -> {
+            if (!disposed) {
+                applyStatus(newValue);
+            }
+        });
+        subscriptions.listen(controller.javaWarningProperty(), newValue -> {
+            if (!disposed && newValue != null) {
+                showJavaWarning(newValue);
+            }
+        });
+        subscriptions.listen(controller.gameDirectoryInfoProperty(), newValue ->
+                updateInstanceInfo());
 
-        controller.setOnGameDirectoryInspected(this::applyGameDirectoryInfo);
-
-        launchSettings.selectedVersionProperty().addListener((observable, oldValue, newValue) -> {
+        subscriptions.listen(launchSettings.selectedVersionProperty(), newValue -> {
             updateInstanceInfo();
             syncSessionState();
         });
-        launchSettings.fullVersionIsolationProperty().addListener((observable, oldValue, newValue) ->
+        subscriptions.listen(launchSettings.fullVersionIsolationProperty(), newValue ->
                 updateInstanceInfo());
-        launchSettings.gameDirectoryProperty().addListener((observable, oldValue, newValue) ->
+        subscriptions.listen(launchSettings.gameDirectoryProperty(), newValue ->
                 syncSessionState());
-        launchSettings.selectedAccountChoiceProperty().addListener((observable, oldValue, newValue) -> {
+        subscriptions.listen(launchSettings.selectedAccountChoiceProperty(), newValue -> {
             if (newValue != null && !newValue.equals(accountBox.getValue())) {
                 accountBox.setValue(newValue);
             }
         });
-        accountBox.valueProperty().addListener((observable, oldValue, newValue) -> {
+        subscriptions.listen(accountBox.valueProperty(), newValue -> {
             if (newValue != null) {
                 launchSettings.setSelectedAccountChoice(newValue);
             }
             applyAccountMode();
         });
 
-        launchBtn.setOnAction(event -> launchGame());
+        launchBtn.setOnAction(event -> controller.launchGame(usernameField.getText()));
+        controller.attachLaunchSettings(launchSettings);
+        HomeViewModel.JavaWarning warning = controller.javaWarningProperty().get();
+        if (warning != null) {
+            showJavaWarning(warning);
+        }
     }
 
     private void initializeDefaults() {
@@ -241,85 +271,13 @@ public final class LaunchFormView extends BorderPane {
             updateInstanceInfo();
             return;
         }
-        controller.inspectGameDirectory(gameDirectory, this::applyGameDirectoryInfo,
-                message -> showStatus(UiText.tr("home.error.inspectDirectory", message), true));
-    }
-
-    private void launchGame() {
-        Path gameDirectory = launchSettings.gameDirectory();
-        String version = launchSettings.selectedVersion();
-        String username = usernameField.getText() == null ? "" : usernameField.getText().trim();
-        String accountChoice = launchSettings.selectedAccountChoice();
-        boolean offline = AccountChoice.OFFLINE.equals(accountChoice);
-
-        if (gameDirectory == null) {
-            showStatus(UiText.tr("home.error.noGameDirectory"), true);
-            return;
-        }
-        if (lastGameDirectoryInfo != null && !lastGameDirectoryInfo.directoryExists()) {
-            showStatus(UiText.tr("home.error.missingGameDirectory"), true);
-            return;
-        }
-        if (version == null || version.isBlank()) {
-            showStatus(UiText.tr("home.error.noInstance"), true);
-            return;
-        }
-        if (offline && username.isEmpty()) {
-            showStatus(UiText.tr("home.error.noUsername"), true);
-            return;
-        }
-        if (controller.sessionFor(version, gameDirectory).isPresent()) {
-            syncSessionState();
-            return;
-        }
-
-        GameSessionManager.Session session = controller.beginSession(version, gameDirectory)
-                .orElse(null);
-        if (session == null) {
-            syncSessionState();
-            return;
-        }
-        setLaunchState(LaunchUiState.PREPARING);
-
-        controller.checkJavaCompatibility(session.sessionId(), version, gameDirectory, check -> {
-            if (!controller.isSessionActive(session.sessionId())) {
-                return;
-            }
-            if (check.compatible()) {
-                startActualLaunch(session, username, accountChoice, gameDirectory, false);
-            } else if (check.hasJava()) {
-                if (disposed) {
-                    controller.requireJavaConfirmation(session.sessionId(), check);
-                    return;
-                }
-                showJavaWarning(session.sessionId(), check, () -> startActualLaunch(
-                        session, username, accountChoice, gameDirectory, true));
-            } else {
-                controller.failSession(session.sessionId(), UiText.tr(
-                        "launch.javaRequirementNotFound", check.requiredMajorVersion()));
+        controller.inspectHomeDirectory(gameDirectory, info -> {
+            if (!disposed) {
+                updateInstanceInfo();
             }
         }, message -> {
-            controller.failSession(session.sessionId(), message);
-        });
-    }
-
-    private void startActualLaunch(GameSessionManager.Session session, String username,
-                                   String accountChoice,
-                                   Path gameDirectory, boolean allowIncompatibleJava) {
-        if (!controller.isSessionActive(session.sessionId())) {
-            return;
-        }
-        if (!disposed) {
-            onLaunchStarted.run();
-        }
-        controller.startGame(session.sessionId(), session.instance().instanceId(), username,
-                accountChoice,
-                launchSettings.maxMemoryMb(), gameDirectory,
-                launchSettings.fullVersionIsolation(), launchSettings.jvmArguments(),
-                allowIncompatibleJava);
-        controller.checkXrandrWarning(session.instance().instanceId(), gameDirectory, warning -> {
-            if (!disposed && Boolean.TRUE.equals(warning)) {
-                showXrandrWarning();
+            if (!disposed) {
+                showStatus(UiText.tr("home.error.inspectDirectory", message), true);
             }
         });
     }
@@ -328,37 +286,28 @@ public final class LaunchFormView extends BorderPane {
         if (disposed) {
             return;
         }
-        String version = launchSettings.selectedVersion();
-        Path gameDirectory = launchSettings.gameDirectory();
-        GameSessionManager.State state = controller.sessionFor(version, gameDirectory)
-                .map(GameSessionManager.Session::state)
-                .orElse(null);
-        setLaunchState(state == GameSessionManager.State.RUNNING
-                ? LaunchUiState.RUNNING
-                : state == GameSessionManager.State.STARTING
-                || state == GameSessionManager.State.LAUNCHING
-                ? LaunchUiState.PREPARING
-                : LaunchUiState.IDLE);
-
-        controller.statusFor(version, gameDirectory).ifPresentOrElse(
-                status -> showStatus(status.message(), status.error()),
-                this::hideStatus);
-
-        controller.sessionFor(version, gameDirectory).ifPresent(session -> {
-            if (session.state() == GameSessionManager.State.STARTING
-                    && !session.sessionId().equals(warningSessionId)) {
-                controller.pendingJavaWarning(session.sessionId()).ifPresent(check ->
-                        showJavaWarning(session.sessionId(), check,
-                                () -> startActualLaunch(session,
-                                        usernameField.getText() == null
-                                                ? ""
-                                                : usernameField.getText().trim(),
-                                        launchSettings.selectedAccountChoice(), gameDirectory, true)));
-            }
-        });
+        controller.syncSessionState();
     }
 
-    private void handleLaunchFailure(HomeController.LaunchFailureNotice notice) {
+    private void applyStatus(HomeViewModel.SessionStatus status) {
+        if (status == null) {
+            hideStatus();
+        } else {
+            showStatus(status.message(), status.error());
+        }
+    }
+
+    private static LaunchUiState toUiState(HomeViewModel.HomeLaunchPhase phase) {
+        if (phase == HomeViewModel.HomeLaunchPhase.RUNNING) {
+            return LaunchUiState.RUNNING;
+        }
+        if (phase == HomeViewModel.HomeLaunchPhase.PREPARING) {
+            return LaunchUiState.PREPARING;
+        }
+        return LaunchUiState.IDLE;
+    }
+
+    private void handleLaunchFailure(HomeViewModel.LaunchFailureNotice notice) {
         if (disposed || !isCurrentInstance(notice.instanceId(), notice.gameDirectory())
                 || controller.sessionFor(notice.instanceId(), notice.gameDirectory())
                 .filter(session -> !session.sessionId().equals(notice.sessionId()))
@@ -397,7 +346,7 @@ public final class LaunchFormView extends BorderPane {
         dialog.initOwner(getScene().getWindow());
         dialog.showAndWait().ifPresent(result -> {
             if (result.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-                launchGame();
+                controller.launchGame(usernameField.getText());
             }
         });
     }
@@ -438,10 +387,12 @@ public final class LaunchFormView extends BorderPane {
         Platform.runLater(close::requestFocus);
     }
 
-    private void showJavaWarning(String sessionId, JavaCompatibilityCheck check,
-                                 Runnable forceLaunch) {
-        warningSessionId = sessionId;
-        warningCheck = check;
+    private void showJavaWarning(HomeViewModel.JavaWarning warning) {
+        if (warning.sessionId().equals(shownJavaWarningSessionId)) {
+            return;
+        }
+        shownJavaWarningSessionId = warning.sessionId();
+        JavaCompatibilityCheck check = warning.check();
         Label title = new Label(UiText.tr("launch.warning.java.title"));
         title.getStyleClass().add("app-launch-warning-title");
 
@@ -460,17 +411,14 @@ public final class LaunchFormView extends BorderPane {
         CamlButton stop = CamlButton.outlined(UiText.tr("launch.warning.java.stop"));
         stop.setOnAction(event -> {
             hideOverlay.run();
-            clearJavaWarning();
-            controller.clearJavaConfirmation(sessionId);
-            controller.cancelSession(sessionId);
-            syncSessionState();
+            shownJavaWarningSessionId = null;
+            controller.cancelJavaWarning();
         });
         CamlButton force = CamlButton.filled(UiText.tr("launch.warning.java.force"));
         force.setOnAction(event -> {
             hideOverlay.run();
-            clearJavaWarning();
-            controller.clearJavaConfirmation(sessionId);
-            forceLaunch.run();
+            shownJavaWarningSessionId = null;
+            controller.forceJavaLaunch(usernameField.getText());
         });
         HBox actions = new HBox(stop, force);
         actions.setAlignment(Pos.CENTER_RIGHT);
@@ -483,29 +431,10 @@ public final class LaunchFormView extends BorderPane {
         Platform.runLater(stop::requestFocus);
     }
 
-    private void applyGameDirectoryInfo(GameDirectoryInfo info) {
-        lastGameDirectoryInfo = info;
-
-        if (!info.directoryExists()) {
-            updateInstanceInfo();
+    private void updateInstanceInfo() {
+        if (disposed) {
             return;
         }
-
-        if (info.hasInstalledVersions()) {
-            String current = launchSettings.selectedVersion();
-            if (current == null || current.isBlank() || !info.installedVersions().contains(current)) {
-                info.installedVersions().stream()
-                        .min(MinecraftVersionComparator.NEWEST_FIRST)
-                        .ifPresent(launchSettings::setSelectedVersion);
-            }
-        } else {
-            launchSettings.setSelectedVersion("");
-        }
-
-        updateInstanceInfo();
-    }
-
-    private void updateInstanceInfo() {
         String version = launchSettings.selectedVersion();
         instanceLabel.setText(version == null || version.isBlank()
                 ? UiText.tr("home.instance.current.none")
@@ -519,7 +448,8 @@ public final class LaunchFormView extends BorderPane {
             return;
         }
 
-        boolean missing = lastGameDirectoryInfo != null && !lastGameDirectoryInfo.directoryExists();
+        GameDirectoryInfo info = controller.gameDirectoryInfoProperty().get();
+        boolean missing = info != null && !info.directoryExists();
         gameLocationLabel.setText(missing
                 ? UiText.tr("home.gameDirectory.missing", gameDirectory)
                 : UiText.tr("home.gameDirectory.value", gameDirectory));
@@ -598,10 +528,16 @@ public final class LaunchFormView extends BorderPane {
 
     private void refreshAccounts() {
         accountController.loadAccounts(loaded -> {
+            if (disposed) {
+                return;
+            }
             this.accounts = loaded == null ? List.of() : loaded;
             rebuildAccountChoices();
             loadDefaultAccount();
         }, error -> {
+            if (disposed) {
+                return;
+            }
             showStatus(UiText.tr("home.error.loadAccounts", error), true);
             this.accounts = List.of();
             rebuildAccountChoices();
@@ -635,6 +571,9 @@ public final class LaunchFormView extends BorderPane {
      */
     private void loadDefaultAccount() {
         accountController.loadDefaultAccountId(id -> {
+            if (disposed) {
+                return;
+            }
             defaultAccountId = id;
             applyAccountMode();
         }, error -> {
@@ -650,14 +589,8 @@ public final class LaunchFormView extends BorderPane {
 
     public void dispose() {
         disposed = true;
-        if (warningSessionId != null && warningCheck != null) {
-            controller.requireJavaConfirmation(warningSessionId, warningCheck);
-        }
-        clearJavaWarning();
-    }
-
-    private void clearJavaWarning() {
-        warningSessionId = null;
-        warningCheck = null;
+        subscriptions.close();
+        shownJavaWarningSessionId = null;
+        controller.deferJavaWarning();
     }
 }

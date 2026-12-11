@@ -26,9 +26,10 @@ import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
-import org.chs.camlauncher.front.controller.MainController;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.MainView;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.theme.CamlMotion;
@@ -47,7 +48,7 @@ import java.util.Objects;
  */
 public final class CAMLApplication extends Application {
     private CAMLBackend backend;
-    private MainController controller;
+    private MainViewModel viewModel;
     private MainView view;
     private Scene scene;
     private Stage stage;
@@ -207,12 +208,12 @@ public final class CAMLApplication extends Application {
             HeaderBar.setPrefButtonHeight(stage, 0);
         }
         // 2. 组装 Controller 和 View
-        controller = new MainController(backend);
+        LaunchSettings launchSettings = new LaunchSettings(
+                savedMaxMemoryMb, gameDirectory, fullVersionIsolation, lastLaunchedInstanceId,
+                javaSelectionMode, selectedJavaPath, autoGameLanguage, jvmArguments);
+        viewModel = new MainViewModel(backend, launchSettings, gameLocations);
         view = new MainView(
-                stage, controller, savedMaxMemoryMb, systemMemory, gameDirectory,
-                gameLocations,
-                fullVersionIsolation, lastLaunchedInstanceId, javaSelectionMode, selectedJavaPath,
-                autoGameLanguage, jvmArguments,
+                stage, viewModel, systemMemory, gameLocations,
                 languageSelectionMode, language,
                 languageFallbackMode, languageFallbackLocale,
                 this::changeLanguage, this::changeLanguageFallback, extendedWindow);
@@ -356,7 +357,7 @@ public final class CAMLApplication extends Application {
         }
         activeTheme = theme;
 
-        controller.settingsController().saveThemeAsync(theme.id());
+        viewModel.settingsViewModel().saveThemeAsync(theme.id());
         return true;
     }
 
@@ -380,7 +381,7 @@ public final class CAMLApplication extends Application {
         languageSelectionMode = mode;
         language = nextLanguage;
         long generation = ++languageChangeGeneration;
-        controller.settingsController().switchLanguageAsync(mode, nextLanguage,
+        viewModel.settingsViewModel().switchLanguageAsync(mode, nextLanguage,
                 snapshot -> {
                     if (stopping || generation != languageChangeGeneration) {
                         return;
@@ -412,7 +413,7 @@ public final class CAMLApplication extends Application {
         languageFallbackMode = mode;
         languageFallbackLocale = nextLocale;
         long generation = ++languageFallbackChangeGeneration;
-        controller.settingsController().switchLanguageFallbackAsync(mode, nextLocale,
+        viewModel.settingsViewModel().switchLanguageFallbackAsync(mode, nextLocale,
                 snapshot -> {
                     if (stopping || generation != languageFallbackChangeGeneration) {
                         return;
@@ -439,7 +440,6 @@ public final class CAMLApplication extends Application {
             return;
         }
         MainView previous = view;
-        MainView.State state = previous.snapshotState();
         view = previous.recreate(gameLocations);
         view.configureThemes(themes, activeTheme, theme -> switchTheme(scene, theme));
         previous.flushPendingSettings();
@@ -449,7 +449,6 @@ public final class CAMLApplication extends Application {
         // 根容器接管重建期间的程序化焦点，避免焦点瞬间落到“主页”胶囊上。
         view.requestFocus();
         CamlTheme.install(scene);
-        view.restoreState(state);
         view.focusAfterRebuild(fallbackChange);
     }
 
@@ -458,7 +457,7 @@ public final class CAMLApplication extends Application {
             continuation.run();
             return;
         }
-        controller.settingsController().loadGameLocationsAsync(defaultGameDirectory,
+        viewModel.settingsViewModel().loadGameLocationsAsync(defaultGameDirectory,
                 locations -> {
                     if (stopping) {
                         return;
@@ -486,9 +485,9 @@ public final class CAMLApplication extends Application {
             themeTransition = null;
         }
         // 5. 清理资源：先提交最后一次设置，再排空设置线程并关闭后端
-        if (stage != null && controller != null) {
+        if (stage != null && viewModel != null) {
             try {
-                controller.settingsController().saveWindowStateAsync(new WindowState(
+                viewModel.settingsViewModel().saveWindowStateAsync(new WindowState(
                         stage.getX(), stage.getY(), stage.getWidth(), stage.getHeight(),
                         stage.isMaximized()));
             } catch (RuntimeException e) {
@@ -499,8 +498,8 @@ public final class CAMLApplication extends Application {
             view.flushPendingSettings();
             view.dispose();
         }
-        if (controller != null) {
-            controller.shutdown();
+        if (viewModel != null) {
+            viewModel.shutdown();
         }
         if (backend != null) {
             backend.close();

@@ -4,7 +4,7 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
 import java.util.function.Consumer;

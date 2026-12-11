@@ -1,4 +1,4 @@
-package org.chs.camlauncher.front.view.common;
+package org.chs.camlauncher.front.viewmodel;
 
 import javafx.beans.property.*;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
@@ -9,7 +9,7 @@ import java.nio.file.Path;
 /**
  * 主页和设置页共享的启动参数。
  */
-public final class LaunchSettings {
+public class LaunchSettings {
     private final ObjectProperty<Path> gameDirectory = new SimpleObjectProperty<>(this, "gameDirectory");
     private final StringProperty selectedVersion = new SimpleStringProperty(this, "selectedVersion");
     private final BooleanProperty fullVersionIsolation =

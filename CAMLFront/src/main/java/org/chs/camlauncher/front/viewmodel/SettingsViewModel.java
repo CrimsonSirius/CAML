@@ -1,6 +1,9 @@
-package org.chs.camlauncher.front.controller;
+package org.chs.camlauncher.front.viewmodel;
 
 import javafx.application.Platform;
+import javafx.beans.property.ObjectProperty;
+import javafx.beans.property.SimpleObjectProperty;
+import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
@@ -15,13 +18,16 @@ import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.version.update.UpdateCheckResult;
+import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.version.update.UpdateCheckResult;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.Executors;
@@ -31,10 +37,15 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 /**
- * 设置页控制器：持久化设置、游戏位置检查和系统内存监视。
+ * 设置页 ViewModel：持久化设置、游戏位置检查和系统内存监视。
+ *
+ * <p>保留后端 facade 的命令方法，并把设置页需要的无副作用校验与 Java 候选选择规则集中到这里。
+ * 本类不依赖 Scene/Stage/View。</p>
  */
-public final class SettingsController {
-    private final ControllerContext context;
+public class SettingsViewModel {
+    private final ObjectProperty<SettingsSection> section =
+            new SimpleObjectProperty<>(this, "section", SettingsSection.GAME);
+    private final FrontendServices services;
     private final ScheduledExecutorService memoryExecutor =
             Executors.newSingleThreadScheduledExecutor(runnable -> {
                 Thread thread = new Thread(runnable, "caml-memory-monitor");
@@ -47,104 +58,118 @@ public final class SettingsController {
     private volatile Consumer<String> onSaveFailed;
     private volatile Runnable onSaveSucceeded;
     private volatile String failedSaveOperation;
+    private Object memoryMonitorOwner;
     private ScheduledFuture<?> memoryMonitorFuture;
 
-    SettingsController(ControllerContext context) {
-        this.context = Objects.requireNonNull(context, "context");
+    public SettingsViewModel(FrontendServices services) {
+        this.services = Objects.requireNonNull(services, "services");
+    }
+
+    public ObjectProperty<SettingsSection> sectionProperty() {
+        return section;
+    }
+
+    public SettingsSection section() {
+        return section.get();
+    }
+
+    public void showSection(SettingsSection section) {
+        this.section.set(section == null ? SettingsSection.GAME : section);
     }
 
     public BackendStatus backendStatus() {
-        return context.backend().status();
+        return services.backend().status();
     }
 
     public SystemInfo systemInfo() {
-        return context.settings().systemInfo();
+        return services.settings().systemInfo();
     }
 
     public DeviceInfo deviceInfo() {
-        return context.settings().deviceInfo();
+        return services.settings().deviceInfo();
     }
 
     public List<ProjectDependency> projectDependencies() {
-        return context.settings().projectDependencies();
+        return services.settings().projectDependencies();
     }
 
     public int downloadConcurrency() {
-        return context.downloads().downloadConcurrency();
+        return services.downloads().downloadConcurrency();
     }
 
     public UpdateCheckMode updateCheckMode() {
-        return context.settings().updateCheckMode();
+        return services.settings().updateCheckMode();
     }
 
     public DownloadSourceMode downloadSourceMode() {
-        return context.downloads().downloadSourceMode();
+        return services.downloads().downloadSourceMode();
     }
 
     public String customDownloadApi() {
-        return context.downloads().customDownloadApi();
+        return services.downloads().customDownloadApi();
     }
 
     public int archiveMaxEntries() {
-        return context.downloads().archiveMaxEntries();
+        return services.downloads().archiveMaxEntries();
     }
 
     public long archiveMaxEntryMiB() {
-        return context.downloads().archiveMaxEntryMiB();
+        return services.downloads().archiveMaxEntryMiB();
     }
 
     public long archiveMaxTotalMiB() {
-        return context.downloads().archiveMaxTotalMiB();
+        return services.downloads().archiveMaxTotalMiB();
     }
 
     public AsyncTaskHandle<List<JavaCandidate>> scanJavaCandidates(
             Consumer<List<JavaCandidate>> onLoaded, Consumer<String> onError) {
-        return context.runJava(UiText.tr("operation.scanJava"),
-                () -> context.java().listJavaCandidates(), onLoaded, onError);
+        return services.runJava(UiText.tr("operation.scanJava"),
+                () -> services.java().listJavaCandidates(), onLoaded, onError);
     }
 
     public AsyncTaskHandle<JavaCandidate> addManualJava(
             Path executable, Consumer<JavaCandidate> onAdded, Consumer<String> onError) {
-        return context.runJava(UiText.tr("operation.addManualJava"),
-                () -> context.java().addManualJavaPath(executable), onAdded, onError);
+        return services.runJava(UiText.tr("operation.addManualJava"),
+                () -> services.java().addManualJavaPath(executable), onAdded, onError);
     }
 
     public AsyncTaskHandle<Void> setJavaDisabled(
             Path executable, boolean disabled, Runnable onDone, Consumer<String> onError) {
-        return context.runJava(UiText.tr("operation.setJavaDisabled"),
+        return services.runJava(UiText.tr("operation.setJavaDisabled"),
                 () -> {
-                    context.java().setJavaDisabled(executable, disabled);
+                    services.java().setJavaDisabled(executable, disabled);
                     return null;
                 },
                 result -> onDone.run(), onError);
     }
 
     public List<JavaDistributionOption> javaDownloadDistributions() {
-        return context.java().javaDownloadDistributions();
+        return services.java().javaDownloadDistributions();
     }
 
     public AsyncTaskHandle<List<JavaDownloadOption>> listJavaDownloadOptions(
             String distributionId, JavaPackageType packageType,
             Consumer<List<JavaDownloadOption>> onLoaded, Consumer<String> onError) {
-        return context.runMetadata(
+        return services.runMetadata(
                 UiText.tr("operation.fetchJavaDownloadList", distributionId),
-                () -> context.java().listJavaDownloadOptions(distributionId, packageType),
+                () -> services.java().listJavaDownloadOptions(distributionId, packageType),
                 onLoaded, onError);
     }
 
     public AsyncTaskHandle<JavaCandidate> downloadJava(
             JavaDownloadOption option, String name, DownloadListener listener,
             Consumer<JavaCandidate> onInstalled, Consumer<String> onError) {
-        return context.runJava(UiText.tr("operation.downloadJava", option.javaVersion()),
-                () -> context.java().downloadAndInstallJava(
-                        option, name, listener, new org.chs.camlauncher.backend.download.DownloadCancellationToken()),
+        return services.runJava(UiText.tr("operation.downloadJava", option.javaVersion()),
+                () -> services.java().downloadAndInstallJava(
+                        option, name, listener,
+                        new org.chs.camlauncher.backend.download.DownloadCancellationToken()),
                 onInstalled, onError);
     }
 
     public AsyncTaskHandle<Void> openJavaFolder(
             Path executable, Runnable onOpened, Consumer<String> onError) {
-        return context.runJava(UiText.tr("operation.openJavaFolder"), () -> {
-            context.java().openJavaFolder(executable);
+        return services.runJava(UiText.tr("operation.openJavaFolder"), () -> {
+            services.java().openJavaFolder(executable);
             return null;
         }, ignored -> {
             if (onOpened != null) {
@@ -154,36 +179,36 @@ public final class SettingsController {
     }
 
     public AsyncTaskHandle<Void> openProjectWebsite() {
-        return context.runJava(UiText.tr("operation.openProjectWebsite"), () -> {
-            context.settings().openProjectWebsite();
+        return services.runJava(UiText.tr("operation.openProjectWebsite"), () -> {
+            services.settings().openProjectWebsite();
             return null;
         }, null, null);
     }
 
     public AsyncTaskHandle<UpdateCheckResult> checkForUpdate(
             Consumer<UpdateCheckResult> onChecked, Consumer<String> onError) {
-        return context.runCheck(UiText.tr("operation.checkForUpdate"),
-                () -> context.update().checkForUpdate(), onChecked, onError);
+        return services.runCheck(UiText.tr("operation.checkForUpdate"),
+                () -> services.update().checkForUpdate(), onChecked, onError);
     }
 
     public void saveJavaSelectionAsync(JavaSelectionMode mode, Path selectedJavaPath) {
         save(UiText.tr("operation.saveJavaSelection"),
-                () -> context.java().setJavaSelection(mode, selectedJavaPath));
+                () -> services.java().setJavaSelection(mode, selectedJavaPath));
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(
             Path directory, Consumer<GameDirectoryInfo> callback) {
-        return context.inspectGameDirectory(directory, callback);
+        return services.inspectGameDirectory(directory, callback);
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(
             Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
-        return context.inspectGameDirectory(directory, callback, onError);
+        return services.inspectGameDirectory(directory, callback, onError);
     }
 
     public AsyncTaskHandle<Boolean> checkDirectory(
             Path directory, Consumer<Boolean> callback, Consumer<String> onError) {
-        return context.checkDirectory(directory, callback, onError);
+        return services.checkDirectory(directory, callback, onError);
     }
 
     /**
@@ -191,14 +216,14 @@ public final class SettingsController {
      */
     public void saveMaxMemoryMbAsync(int maxMemoryMb) {
         save(UiText.tr("operation.saveMaxMemory"),
-                () -> context.settings().setMaxMemoryMb(maxMemoryMb));
+                () -> services.settings().setMaxMemoryMb(maxMemoryMb));
     }
 
     public AsyncTaskHandle<String> saveJvmArgumentsAsync(
             String arguments, Consumer<String> onSaved, Consumer<String> onError) {
         String normalized = arguments == null ? "" : arguments.trim();
-        return context.runSettings(UiText.tr("operation.saveJvmArguments"), () -> {
-            context.settings().setJvmArguments(normalized);
+        return services.runSettings(UiText.tr("operation.saveJvmArguments"), () -> {
+            services.settings().setJvmArguments(normalized);
             return normalized;
         }, onSaved, onError);
     }
@@ -212,7 +237,7 @@ public final class SettingsController {
 
     public void saveGameDirectoryAsync(Path gameDirectory, Runnable onSaved) {
         save(UiText.tr("operation.saveGameDirectory"),
-                () -> context.settings().setGameDirectory(gameDirectory), onSaved);
+                () -> services.settings().setGameDirectory(gameDirectory), onSaved);
     }
 
     /**
@@ -223,7 +248,7 @@ public final class SettingsController {
             return;
         }
         save(UiText.tr("operation.saveLastInstance"),
-                () -> context.settings().setLastLaunchedInstanceId(instanceId));
+                () -> services.settings().setLastLaunchedInstanceId(instanceId));
     }
 
     /**
@@ -232,23 +257,23 @@ public final class SettingsController {
     public AsyncTaskHandle<GameLocation> addGameLocationAsync(
             Path gameDirectory, String displayName,
             Consumer<GameLocation> onSaved, Consumer<String> onError) {
-        return context.runSettings(UiText.tr("operation.addGameLocation"),
-                () -> context.settings().addGameLocation(gameDirectory, displayName),
+        return services.runSettings(UiText.tr("operation.addGameLocation"),
+                () -> services.settings().addGameLocation(gameDirectory, displayName),
                 onSaved, onError);
     }
 
     public AsyncTaskHandle<List<GameLocation>> loadGameLocationsAsync(
             Path defaultDirectory, Consumer<List<GameLocation>> onLoaded,
             Consumer<String> onError) {
-        return context.runSettings(UiText.tr("operation.inspectGameDirectory"),
-                () -> context.settings().gameLocations(defaultDirectory),
+        return services.runSettings(UiText.tr("operation.inspectGameDirectory"),
+                () -> services.settings().gameLocations(defaultDirectory),
                 onLoaded, onError);
     }
 
     public void saveWindowStateAsync(WindowState state) {
         Objects.requireNonNull(state, "state");
-        context.executeSettings(UiText.tr("operation.saveWindowState"),
-                () -> context.settings().saveWindowState(state));
+        services.executeSettings(UiText.tr("operation.saveWindowState"),
+                () -> services.settings().saveWindowState(state));
     }
 
     /**
@@ -256,7 +281,7 @@ public final class SettingsController {
      */
     public void saveVersionIsolationAsync(boolean fullVersionIsolation) {
         save(UiText.tr("operation.saveVersionIsolation"),
-                () -> context.settings().setVersionIsolationMode(fullVersionIsolation
+                () -> services.settings().setVersionIsolationMode(fullVersionIsolation
                         ? VersionIsolationMode.FULL
                         : VersionIsolationMode.NONE));
     }
@@ -264,12 +289,12 @@ public final class SettingsController {
     public void saveUpdateCheckModeAsync(UpdateCheckMode mode) {
         Objects.requireNonNull(mode, "mode");
         save(UiText.tr("operation.saveUpdateCheckMode"),
-                () -> context.settings().setUpdateCheckMode(mode));
+                () -> services.settings().setUpdateCheckMode(mode));
     }
 
     public void saveAutoGameLanguageAsync(boolean enabled) {
         save(UiText.tr("operation.saveAutoGameLanguage"),
-                () -> context.settings().setAutoGameLanguage(enabled));
+                () -> services.settings().setAutoGameLanguage(enabled));
     }
 
     /**
@@ -277,12 +302,13 @@ public final class SettingsController {
      */
     public void saveDownloadConcurrencyAsync(int downloadConcurrency) {
         save(UiText.tr("operation.saveDownloadConcurrency"),
-                () -> context.downloads().setDownloadConcurrency(downloadConcurrency));
+                () -> services.downloads().setDownloadConcurrency(downloadConcurrency));
     }
 
     public void saveDownloadSourceAsync(DownloadSourceMode mode, String customApi) {
+        String normalizedApi = customApi == null ? "" : customApi.trim();
         save(UiText.tr("operation.saveDownloadSource"),
-                () -> context.downloads().setDownloadSource(mode, customApi),
+                () -> services.downloads().setDownloadSource(mode, normalizedApi),
                 () -> {
                     Runnable listener = onDownloadSourceSaved;
                     if (listener != null) {
@@ -294,7 +320,7 @@ public final class SettingsController {
     public void saveArchiveExtractionLimitsAsync(int maxEntries, long maxEntryMiB,
                                                  long maxTotalMiB) {
         save(UiText.tr("operation.saveArchiveExtractionLimits"),
-                () -> context.downloads().setArchiveExtractionLimits(
+                () -> services.downloads().setArchiveExtractionLimits(
                         maxEntries, maxEntryMiB, maxTotalMiB));
     }
 
@@ -304,7 +330,7 @@ public final class SettingsController {
     public void saveThemeAsync(String themeId) {
         Objects.requireNonNull(themeId, "themeId");
         save(UiText.tr("operation.saveTheme"),
-                () -> context.settings().selectTheme(themeId));
+                () -> services.settings().selectTheme(themeId));
     }
 
     /**
@@ -314,8 +340,8 @@ public final class SettingsController {
             LanguageSelectionMode mode, String locale,
             Consumer<LanguageSnapshot> onLoaded, Consumer<String> onError) {
         String operation = UiText.tr("operation.saveLanguage");
-        return context.runSettings(operation,
-                () -> context.settings().setLanguage(mode, locale),
+        return services.runSettings(operation,
+                () -> services.settings().setLanguage(mode, locale),
                 snapshot -> {
                     notifySaveSucceeded(operation);
                     if (onLoaded != null) {
@@ -334,8 +360,8 @@ public final class SettingsController {
             LanguageFallbackMode mode, String locale,
             Consumer<LanguageSnapshot> onLoaded, Consumer<String> onError) {
         String operation = UiText.tr("operation.saveLanguageFallback");
-        return context.runSettings(operation,
-                () -> context.settings().setLanguageFallback(mode, locale),
+        return services.runSettings(operation,
+                () -> services.settings().setLanguageFallback(mode, locale),
                 snapshot -> {
                     notifySaveSucceeded(operation);
                     if (onLoaded != null) {
@@ -362,12 +388,30 @@ public final class SettingsController {
         onSaveSucceeded = listener;
     }
 
-    private void save(String operation, ControllerContext.IoAction action) {
+    public void clearOnSystemMemoryUpdated(Consumer<SystemMemoryInfo> listener) {
+        if (onSystemMemoryUpdated == listener) {
+            onSystemMemoryUpdated = null;
+        }
+    }
+
+    public void clearOnSaveFailed(Consumer<String> listener) {
+        if (onSaveFailed == listener) {
+            onSaveFailed = null;
+        }
+    }
+
+    public void clearOnSaveSucceeded(Runnable listener) {
+        if (onSaveSucceeded == listener) {
+            onSaveSucceeded = null;
+        }
+    }
+
+    private void save(String operation, FrontendServices.IoAction action) {
         save(operation, action, null);
     }
 
-    private void save(String operation, ControllerContext.IoAction action, Runnable onSaved) {
-        context.executeSettings(operation, action,
+    private void save(String operation, FrontendServices.IoAction action, Runnable onSaved) {
+        services.executeSettings(operation, action,
                 () -> {
                     notifySaveSucceeded(operation);
                     if (onSaved != null) {
@@ -404,11 +448,16 @@ public final class SettingsController {
     }
 
     public synchronized void startMemoryMonitor() {
+        startMemoryMonitor(this);
+    }
+
+    public synchronized void startMemoryMonitor(Object owner) {
+        memoryMonitorOwner = owner;
         if (memoryMonitorFuture != null && !memoryMonitorFuture.isCancelled()) {
             return;
         }
         memoryMonitorFuture = memoryExecutor.scheduleAtFixedRate(() -> {
-            SystemMemoryInfo memory = context.settings().systemMemory();
+            SystemMemoryInfo memory = services.settings().systemMemory();
             Consumer<SystemMemoryInfo> current = onSystemMemoryUpdated;
             if (current != null) {
                 Platform.runLater(() -> current.accept(memory));
@@ -417,14 +466,117 @@ public final class SettingsController {
     }
 
     public synchronized void stopMemoryMonitor() {
+        memoryMonitorOwner = null;
+        stopMemoryMonitorInternal();
+    }
+
+    public synchronized void stopMemoryMonitor(Object owner) {
+        if (memoryMonitorOwner != owner) {
+            return;
+        }
+        memoryMonitorOwner = null;
+        stopMemoryMonitorInternal();
+    }
+
+    private void stopMemoryMonitorInternal() {
         if (memoryMonitorFuture != null) {
             memoryMonitorFuture.cancel(false);
             memoryMonitorFuture = null;
         }
     }
 
-    void shutdown() {
+    public void shutdown() {
         stopMemoryMonitor();
         memoryExecutor.shutdownNow();
+    }
+
+    public static int normalizeDownloadConcurrency(int concurrency) {
+        return Math.max(BackendSettings.MIN_DOWNLOAD_CONCURRENCY,
+                Math.min(BackendSettings.MAX_DOWNLOAD_CONCURRENCY, concurrency));
+    }
+
+    /**
+     * 校验归档限制输入；非法输入返回 {@code null}，由 View 展示统一提示。
+     */
+    public static ArchiveLimits parseArchiveLimits(String entriesText, String entrySizeText,
+                                                   String totalSizeText) {
+        try {
+            int entries = Integer.parseInt(trim(entriesText));
+            long entryMiB = Long.parseLong(trim(entrySizeText));
+            long totalMiB = Long.parseLong(trim(totalSizeText));
+            if (entries < BackendSettings.MIN_ARCHIVE_MAX_ENTRIES
+                    || entries > BackendSettings.MAX_ARCHIVE_MAX_ENTRIES
+                    || entryMiB < BackendSettings.MIN_ARCHIVE_SIZE_MIB
+                    || entryMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB
+                    || totalMiB < entryMiB
+                    || totalMiB > BackendSettings.MAX_ARCHIVE_SIZE_MIB) {
+                return null;
+            }
+            return new ArchiveLimits(entries, entryMiB, totalMiB);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    public static List<JavaCandidate> sortedJavaCandidates(List<JavaCandidate> candidates) {
+        List<JavaCandidate> sorted = new ArrayList<>(candidates);
+        sorted.sort(Comparator
+                .comparing(JavaCandidate::available).reversed()
+                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
+                .thenComparing(candidate -> candidate.executable().toString()));
+        return sorted;
+    }
+
+    /**
+     * 下拉框只展示未禁用的 Java；排序规则与 Java 管理页一致。
+     */
+    public static List<JavaCandidate> selectableJavaCandidates(List<JavaCandidate> candidates) {
+        return sortedJavaCandidates(candidates.stream()
+                .filter(candidate -> !candidate.disabled())
+                .toList());
+    }
+
+    public static JavaCandidate javaCandidateByPath(List<JavaCandidate> candidates, Path path) {
+        if (path == null || candidates == null) {
+            return null;
+        }
+        return candidates.stream()
+                .filter(candidate -> samePath(candidate.executable(), path))
+                .findFirst()
+                .orElse(null);
+    }
+
+    public static JavaCandidate preferredJavaCandidate(List<JavaCandidate> candidates, Path path) {
+        JavaCandidate saved = javaCandidateByPath(candidates, path);
+        if (saved != null) {
+            return saved;
+        }
+        return candidates.stream()
+                .filter(JavaCandidate::available)
+                .findFirst()
+                .orElse(null);
+    }
+
+    public static boolean samePath(Path left, Path right) {
+        return left != null && right != null
+                && left.toAbsolutePath().normalize().equals(right.toAbsolutePath().normalize());
+    }
+
+    /**
+     * 禁用的 Java 恰好是当前手动选项时，回退到自动选择。
+     */
+    public static void clearJavaSelectionIfDisabled(LaunchSettings launchSettings,
+                                                    Path executable, boolean disabled) {
+        if (disabled && samePath(launchSettings.selectedJavaPath(), executable)) {
+            launchSettings.setJavaSelectionMode(JavaSelectionMode.AUTO);
+            launchSettings.setSelectedJavaPath(null);
+        }
+    }
+
+    private static String trim(String value) {
+        return value == null ? "" : value.trim();
+    }
+
+    public record ArchiveLimits(int maxEntries, long maxEntryMiB, long maxTotalMiB) {
     }
 }

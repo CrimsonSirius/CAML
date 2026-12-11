@@ -1,4 +1,4 @@
-package org.chs.camlauncher.front.view.common;
+package org.chs.camlauncher.front.viewmodel;
 
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.text.AccountChoice;

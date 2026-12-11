@@ -8,17 +8,13 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
-import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.mod.model.*;
-import org.chs.camlauncher.front.controller.DownloadsController;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.view.common.LaunchSettings;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.ContentDetailViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -31,8 +27,7 @@ import java.util.stream.Collectors;
  * 单个 Mod 或光影包的详情、依赖和版本下载页面。
  */
 public final class ModDetailView extends VBox implements PageLifecycle {
-    private final DownloadsController controller;
-    private final LaunchSettings launchSettings;
+    private final ContentDetailViewModel viewModel;
     private final ModContentType type;
     private final ModProjectSummary summary;
     private final Label statusLabel = new Label();
@@ -49,15 +44,12 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     private final Map<DownloadTask, Runnable> downloadTaskListeners = new LinkedHashMap<>();
     private ModDownloadLayout.Plan appliedPlan;
     private boolean disposed;
-    private AsyncTaskHandle<ModProjectDetail> loadTask;
     private List<ModFile> files = List.of();
 
-    public ModDetailView(DownloadsController controller, LaunchSettings launchSettings,
-                         ModContentType type, ModProjectSummary summary) {
-        this.controller = controller;
-        this.launchSettings = launchSettings;
-        this.type = type;
-        this.summary = summary;
+    public ModDetailView(ContentDetailViewModel viewModel) {
+        this.viewModel = viewModel;
+        this.type = viewModel.type();
+        this.summary = viewModel.summary();
         statusLabel.setText(text("detail.loading"));
         getStyleClass().add("app-download-content");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
@@ -86,7 +78,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         if (type == ModContentType.MODPACK) {
             Label instanceLabel = new Label(UiText.tr("modpacks.install.instanceName"));
             instanceLabel.getStyleClass().add("caml-body-small");
-            modpackNameField.setText(defaultInstanceName(summary));
+            modpackNameField.setText(ContentDetailViewModel.defaultInstanceName(summary));
             modpackNameField.setPromptText(UiText.tr("modpacks.install.instanceName"));
             HBox nameRow = new HBox(8, instanceLabel, modpackNameField);
             nameRow.setAlignment(Pos.CENTER_LEFT);
@@ -116,7 +108,17 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
 
-        loadProject();
+        viewModel.projectProperty().addListener((observable, oldValue, project) -> {
+            if (project != null && !disposed) {
+                showProject(project);
+            }
+        });
+        viewModel.errorProperty().addListener((observable, oldValue, message) -> {
+            if (message != null && !message.isBlank() && !disposed) {
+                setStatus(UiText.tr("mods.detail.failed", message), true);
+            }
+        });
+        viewModel.load();
     }
 
     /**
@@ -155,15 +157,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
     private static String selectedValue(CamlComboBox<ModChoice<String>> box) {
         return box.getValue() == null ? null : box.getValue().value();
-    }
-
-    private static String defaultInstanceName(ModProjectSummary summary) {
-        String name = summary.name() == null ? "modpack" : summary.name();
-        String cleaned = name
-                .replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_")
-                .trim()
-                .replaceAll("[. ]+$", "");
-        return cleaned.isBlank() ? "modpack" : cleaned;
     }
 
     private void updateLayout() {
@@ -219,11 +212,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
                     ModViewSupport.stackedField("mods.detail.versionFilter", versionBox),
                     ModViewSupport.stackedField("mods.detail.loaderFilter", loaderBox));
         };
-    }
-
-    private void loadProject() {
-        loadTask = controller.fetchContentProject(type, summary.source(), summary.projectId(),
-                this::showProject, this::showError);
     }
 
     private void showProject(ModProjectDetail project) {
@@ -429,8 +417,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         boolean modpack = type == ModContentType.MODPACK;
         String instance = modpack
                 ? modpackNameField.getText().trim()
-                : launchSettings.selectedVersion();
-        if (launchSettings.gameDirectory() == null) {
+                : viewModel.selectedInstance();
+        if (!viewModel.hasGameDirectory()) {
             setStatus(UiText.tr("mods.detail.noGameDirectory"), true);
             return;
         }
@@ -443,23 +431,27 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             return;
         }
 
-        DownloadTelemetry telemetry = new DownloadTelemetry();
-        DownloadCancellationToken token = new DownloadCancellationToken();
-        String titleKey = switch (type) {
-            case MOD -> "operation.downloadMod";
-            case MODPACK -> "operation.installModpack";
-            case SHADER -> "operation.downloadShader";
-            case RESOURCE_PACK -> "operation.downloadResourcePack";
-            case WORLD -> "operation.downloadMap";
-        };
-        DownloadTask task = new DownloadTask(
-                titleKey,
-                new Object[]{file.name()},
-                file.name(),
-                telemetry,
-                token
-        );
-        controller.registerDownloadTask(task);
+        button.setDisable(true);
+        setStatus(UiText.tr(modpack
+                ? "modpacks.detail.installing"
+                : "mods.detail.downloading", file.name()), false);
+        DownloadTask task = viewModel.install(file, instance,
+                result -> {
+                    if (!disposed) {
+                        setStatus(UiText.tr(modpack
+                                ? "modpacks.detail.installed"
+                                : "mods.detail.downloaded", result.path()), false);
+                    }
+                },
+                message -> {
+                    if (!disposed) {
+                        setStatus(text("search.failed", message), true);
+                    }
+                });
+        if (task == null) {
+            button.setDisable(false);
+            return;
+        }
         Runnable listener = () -> {
             if (disposed) {
                 return;
@@ -471,68 +463,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         };
         task.addListener(listener);
         downloadTaskListeners.put(task, listener);
-
-        button.setDisable(true);
-        setStatus(UiText.tr(modpack
-                ? "modpacks.detail.installing"
-                : "mods.detail.downloading", file.name()), false);
-        AsyncTaskHandle<?> running;
-        if (modpack) {
-            running = controller.installModpack(
-                    file,
-                    launchSettings.gameDirectory(),
-                    instance,
-                    telemetry,
-                    token,
-                    result -> {
-                        task.complete();
-                        if (disposed) {
-                            return;
-                        }
-                        launchSettings.setSelectedVersion(instance);
-                        setStatus(UiText.tr("modpacks.detail.installed", result.path()), false);
-                    },
-                    message -> {
-                        task.fail(message);
-                        if (disposed) {
-                            return;
-                        }
-                        setStatus(text("search.failed", message), true);
-                    }
-            );
-        } else {
-            running = controller.downloadContent(
-                    type,
-                    file,
-                    launchSettings.gameDirectory(),
-                    instance,
-                    launchSettings.fullVersionIsolation(),
-                    telemetry,
-                    token,
-                    result -> {
-                        task.complete();
-                        if (disposed) {
-                            return;
-                        }
-                        setStatus(UiText.tr("mods.detail.downloaded", result.path()), false);
-                    },
-                    message -> {
-                        task.fail(message);
-                        if (disposed) {
-                            return;
-                        }
-                        setStatus(text("search.failed", message), true);
-                    }
-            );
-        }
-        task.attach(running::cancel);
-    }
-
-    private void showError(String message) {
-        if (disposed) {
-            return;
-        }
-        setStatus(UiText.tr("mods.detail.failed", message), true);
     }
 
     private String text(String suffix, Object... arguments) {
@@ -559,9 +489,6 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             entry.getKey().removeListener(entry.getValue());
         }
         downloadTaskListeners.clear();
-        if (loadTask != null) {
-            loadTask.cancel();
-            loadTask = null;
-        }
+        viewModel.dispose();
     }
 }

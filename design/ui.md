@@ -1,6 +1,6 @@
 # CAML 界面设计
 
-> 最后核对：2026-12-10；基线：`9ceb271`。
+> 最后核对：2026-12-11；基线：`90b2948`。
 > 已知 UI 缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
 
 ## 1. 设计意图
@@ -32,6 +32,8 @@ CAML 使用 Material 风格的层级、圆角、状态色和焦点反馈，但�
 - 页面内容交给 `CamlPageHost`，支持页面与侧栏过渡。
 - 全局 `StackPane` 遮罩承载 Java 下载、Java 版本确认、xrandr 提示和崩溃卡片。
 - 运行状态按实例从 `GameSessionManager` 查询；语言重建后仍能恢复启动/运行状态。
+- 当前页面、设置栏目、下载分类、崩溃卡片和 installer 确认请求由 `MainViewModel`/子 ViewModel 持有；
+  语言重建只替换 View 绑定。
 - 窗口最小尺寸、最大化状态和退出清理由 `CAMLApplication` 管理。
 
 ## 4. 全局遮罩与提示
