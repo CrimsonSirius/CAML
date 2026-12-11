@@ -3,14 +3,16 @@ package org.chs.camlauncher.front.viewmodel;
 import javafx.application.Platform;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
+import javafx.beans.value.ChangeListener;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
 
-import java.util.Objects;
 import java.util.List;
+import java.util.Objects;
+import java.nio.file.Path;
 import java.util.concurrent.CompletableFuture;
 
 public final class MainViewModel {
@@ -27,6 +29,10 @@ public final class MainViewModel {
             new SimpleObjectProperty<>(this, "gameExitNotice");
     private final ObjectProperty<InstallerApprovalRequest> installerApproval =
             new SimpleObjectProperty<>(this, "installerApproval");
+    private final ChangeListener<Path> gameDirectoryListener =
+            (observable, oldValue, newValue) -> persistGameDirectory(newValue);
+    private final ChangeListener<String> selectedVersionListener =
+            (observable, oldValue, newValue) -> persistSelectedVersion(newValue);
     private volatile boolean shutdown;
 
     public MainViewModel(CAMLBackend backend, LaunchSettings launchSettings,
@@ -39,6 +45,9 @@ public final class MainViewModel {
         accountViewModel = new AccountViewModel(services);
         instancesViewModel = new InstancesViewModel(
                 homeViewModel, accountViewModel, launchSettings, initialGameLocations);
+        settingsViewModel.bindLaunchSettings(launchSettings);
+        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
+        launchSettings.selectedVersionProperty().addListener(selectedVersionListener);
         homeViewModel.attachLaunchSettings(launchSettings);
         downloadsViewModel.bindLaunchSettings(launchSettings);
         homeViewModel.setOnGameExited(gameExitNotice::set);
@@ -97,6 +106,18 @@ public final class MainViewModel {
         return installerApproval;
     }
 
+    private void persistGameDirectory(Path gameDirectory) {
+        if (!shutdown && gameDirectory != null) {
+            settingsViewModel.saveGameDirectoryAsync(gameDirectory);
+        }
+    }
+
+    private void persistSelectedVersion(String instanceId) {
+        if (!shutdown) {
+            settingsViewModel.saveLastInstanceAsync(instanceId);
+        }
+    }
+
     private CompletableFuture<Boolean> requestInstallerApproval(UnverifiedInstaller installer) {
         CompletableFuture<Boolean> decision = new CompletableFuture<>();
         Platform.runLater(() -> {
@@ -123,6 +144,8 @@ public final class MainViewModel {
 
     public void shutdown() {
         shutdown = true;
+        launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
+        launchSettings.selectedVersionProperty().removeListener(selectedVersionListener);
         InstallerApprovalRequest pending = installerApproval.get();
         installerApproval.set(null);
         if (pending != null) {

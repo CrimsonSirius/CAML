@@ -60,15 +60,18 @@ public final class GameSettingsView extends VBox {
         memorySummary.setAlignment(Pos.CENTER);
         memorySummary.setMaxWidth(Double.MAX_VALUE);
 
-        launchSettings.setMaxMemoryMb(memorySlider.getValue());
         updateMemorySummary(memorySlider.getValue());
         saveDebounce.setOnFinished(event -> {
             savePending = false;
-            onMemoryChanged.accept(launchSettings.maxMemoryMb());
+            onMemoryChanged.accept(memorySlider.getValue());
+        });
+        launchSettings.maxMemoryMbProperty().addListener((observable, oldValue, newValue) -> {
+            if (!disposed && memorySlider.getValue() != newValue.intValue()) {
+                memorySlider.setValue(newValue.intValue());
+            }
         });
         memorySlider.valueProperty().addListener((observable, oldValue, newValue) -> {
             int memoryMb = newValue.intValue();
-            launchSettings.setMaxMemoryMb(memoryMb);
             updateMemorySummary(memoryMb);
             savePending = true;
             saveDebounce.playFromStart();
@@ -162,8 +165,14 @@ public final class GameSettingsView extends VBox {
                 return;
             }
             boolean enabled = selected == languageEnabled;
-            launchSettings.setAutoGameLanguage(enabled);
             viewModel.saveAutoGameLanguageAsync(enabled);
+        });
+        launchSettings.autoGameLanguageProperty().addListener((observable, oldValue, enabled) -> {
+            if (enabled && !languageEnabled.isSelected()) {
+                languageEnabled.setSelected(true);
+            } else if (!enabled && !languageDisabled.isSelected()) {
+                languageDisabled.setSelected(true);
+            }
         });
         Label languageHint = new Label(UiText.tr("settings.game.language.hint"));
         languageHint.getStyleClass().addAll("caml-body-small", "field-hint");

@@ -517,7 +517,6 @@ public class HomeViewModel {
             setSessionStatus(session.instance(), UiText.tr("status.started"), false);
         }
         sessionTasks.remove(session.sessionId());
-        saveLastLaunchedInstance(session.instance().instanceId());
         notifySessionsChanged();
     }
 
@@ -615,13 +614,6 @@ public class HomeViewModel {
         return "[" + session.instance().instanceId() + "][" + session.sessionId() + "] ";
     }
 
-    private void saveLastLaunchedInstance(String version) {
-        context.executeSettings(
-                UiText.tr("operation.saveLastInstance"),
-                () -> context.settings().setLastLaunchedInstanceId(version)
-        );
-    }
-
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory) {
         return context.inspectGameDirectory(directory, this::applyGameDirectoryInfo);
     }
@@ -667,12 +659,6 @@ public class HomeViewModel {
         if (onGameDirectoryInspected != null) {
             onGameDirectoryInspected.accept(info);
         }
-    }
-
-    public void saveGameDirectory(Path gameDirectory) {
-        context.executeSettings(
-                UiText.tr("operation.saveGameDirectory"),
-                () -> context.settings().setGameDirectory(gameDirectory));
     }
 
     public AsyncTaskHandle<GameLocation> addGameLocation(

@@ -3,6 +3,23 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-11 收敛下载配置与启动参数所有权
+
+基线：`bf83ff6`。
+
+- 下载配置由不可变 `DownloadPolicy` 统一持有；持久化成功后在同一临界区原子替换并应用，
+  不再由 `BackendDownloads` 维护六个可分别变化的配置字段。
+- `LaunchSettings` 成为启动参数唯一内存所有者；`SettingsViewModel` 绑定该实例，设置命令负责
+  更新内存、持久化并在失败时按代次条件回滚。设置 View 不再直接双写 `LaunchSettings` 和设置服务。
+- 游戏目录和实例选择分别由 `MainViewModel` 监听并持久化；`HomeViewModel`、`InstancesViewModel`
+  和 `MainView` 中重复的保存路径已删除。
+- 补充下载策略不可变性、配置发布不丢兄弟字段，以及现有设置/壳层回归测试。
+
+验证：`./gradlew cleanTest test` 通过（158 类 / 729 方法，0 failure/error/skipped）。
+
+当时未实施：安装器执行适配器仍持有从策略下发的运行时配置字段；跨整个下载过程的请求级快照和
+下载配置并发切换压力测试仍需继续完善。
+
 ## 2026-12-11 前端 MVVM 架构重构
 
 基线：`90b2948`。

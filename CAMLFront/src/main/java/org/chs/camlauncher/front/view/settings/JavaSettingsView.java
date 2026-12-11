@@ -77,10 +77,9 @@ public final class JavaSettingsView extends VBox {
                 updateDetail();
                 return;
             }
-            launchSettings.setSelectedJavaPath(candidate.executable());
             updateDetail();
             if (manual.isSelected()) {
-                saveSelection();
+                viewModel.saveJavaSelectionAsync(JavaSelectionMode.MANUAL, candidate.executable());
             }
         });
 
@@ -148,8 +147,8 @@ public final class JavaSettingsView extends VBox {
         if (manual.isSelected()) {
             if (selected != null) {
                 javaBox.setValue(selected);
-                launchSettings.setSelectedJavaPath(selected.executable());
-                saveSelection();
+                viewModel.saveJavaSelectionAsync(
+                        JavaSelectionMode.MANUAL, selected.executable());
             } else {
                 javaBox.setValue(null);
                 javaBox.setPromptText(sorted.isEmpty()
@@ -171,34 +170,29 @@ public final class JavaSettingsView extends VBox {
     }
 
     private void applyMode(boolean manualMode, boolean persist) {
-        launchSettings.setJavaSelectionMode(
-                manualMode ? JavaSelectionMode.MANUAL : JavaSelectionMode.AUTO);
         javaBox.setDisable(!manualMode);
+        Path selectedPath = launchSettings.selectedJavaPath();
         if (manualMode) {
             if (javaBox.getValue() == null) {
                 JavaCandidate saved = SettingsViewModel.preferredJavaCandidate(
                         javaBox.getItems(), launchSettings.selectedJavaPath());
                 if (saved != null) {
                     javaBox.setValue(saved);
-                    launchSettings.setSelectedJavaPath(saved.executable());
+                    selectedPath = saved.executable();
                 }
             }
         } else {
+            selectedPath = null;
             javaBox.setValue(null);
             javaBox.setPromptText(UiText.tr("settings.game.java.autoSelected"));
             javaBox.refreshDisplay();
         }
         updateDetail();
         if (persist) {
-            saveSelection();
+            viewModel.saveJavaSelectionAsync(
+                    manualMode ? JavaSelectionMode.MANUAL : JavaSelectionMode.AUTO,
+                    selectedPath);
         }
-    }
-
-    private void saveSelection() {
-        viewModel.saveJavaSelectionAsync(
-                launchSettings.javaSelectionMode(),
-                launchSettings.selectedJavaPath()
-        );
     }
 
     private void updateDetail() {

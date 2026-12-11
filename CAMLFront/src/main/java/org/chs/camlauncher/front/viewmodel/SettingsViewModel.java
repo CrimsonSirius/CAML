@@ -58,11 +58,16 @@ public class SettingsViewModel {
     private volatile Consumer<String> onSaveFailed;
     private volatile Runnable onSaveSucceeded;
     private volatile String failedSaveOperation;
+    private volatile LaunchSettings launchSettings;
     private Object memoryMonitorOwner;
     private ScheduledFuture<?> memoryMonitorFuture;
 
     public SettingsViewModel(FrontendServices services) {
         this.services = Objects.requireNonNull(services, "services");
+    }
+
+    public void bindLaunchSettings(LaunchSettings launchSettings) {
+        this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
     }
 
     public ObjectProperty<SettingsSection> sectionProperty() {
@@ -192,8 +197,29 @@ public class SettingsViewModel {
     }
 
     public void saveJavaSelectionAsync(JavaSelectionMode mode, Path selectedJavaPath) {
-        save(UiText.tr("operation.saveJavaSelection"),
-                () -> services.java().setJavaSelection(mode, selectedJavaPath));
+        LaunchSettings settings = launchSettings;
+        if (settings == null) {
+            return;
+        }
+        JavaSelectionMode previousMode = settings.javaSelectionMode();
+        Path previousPath = settings.selectedJavaPath();
+        settings.setJavaSelectionMode(mode);
+        settings.setSelectedJavaPath(selectedJavaPath);
+        saveWithRollback(UiText.tr("operation.saveJavaSelection"),
+                () -> services.java().setJavaSelection(mode, selectedJavaPath),
+                () -> {
+                    if (settings.javaSelectionMode() == mode
+                            && Objects.equals(settings.selectedJavaPath(), selectedJavaPath)) {
+                        settings.setJavaSelectionMode(previousMode);
+                        settings.setSelectedJavaPath(previousPath);
+                    }
+                });
+    }
+
+    public void clearJavaSelectionIfDisabled(Path executable, boolean disabled) {
+        if (launchSettings != null && disabled && samePath(launchSettings.selectedJavaPath(), executable)) {
+            saveJavaSelectionAsync(JavaSelectionMode.AUTO, null);
+        }
     }
 
     public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(
@@ -215,17 +241,40 @@ public class SettingsViewModel {
      * 异步保存最大内存，避免在 JavaFX Application Thread 上写文件。
      */
     public void saveMaxMemoryMbAsync(int maxMemoryMb) {
-        save(UiText.tr("operation.saveMaxMemory"),
-                () -> services.settings().setMaxMemoryMb(maxMemoryMb));
+        LaunchSettings settings = launchSettings;
+        if (settings == null) {
+            return;
+        }
+        int previous = settings.maxMemoryMb();
+        settings.setMaxMemoryMb(maxMemoryMb);
+        saveWithRollback(UiText.tr("operation.saveMaxMemory"),
+                () -> services.settings().setMaxMemoryMb(maxMemoryMb),
+                () -> {
+                    if (settings.maxMemoryMb() == maxMemoryMb) {
+                        settings.setMaxMemoryMb(previous);
+                    }
+                });
     }
 
     public AsyncTaskHandle<String> saveJvmArgumentsAsync(
             String arguments, Consumer<String> onSaved, Consumer<String> onError) {
         String normalized = arguments == null ? "" : arguments.trim();
+        LaunchSettings settings = launchSettings;
+        String previous = settings == null ? "" : settings.jvmArguments();
+        if (settings != null) {
+            settings.setJvmArguments(normalized);
+        }
         return services.runSettings(UiText.tr("operation.saveJvmArguments"), () -> {
             services.settings().setJvmArguments(normalized);
             return normalized;
-        }, onSaved, onError);
+        }, onSaved, message -> {
+            if (settings != null && Objects.equals(settings.jvmArguments(), normalized)) {
+                settings.setJvmArguments(previous);
+            }
+            if (onError != null) {
+                onError.accept(message);
+            }
+        });
     }
 
     /**
@@ -280,10 +329,21 @@ public class SettingsViewModel {
      * 异步保存版本隔离选择，避免在 JavaFX Application Thread 上写文件。
      */
     public void saveVersionIsolationAsync(boolean fullVersionIsolation) {
-        save(UiText.tr("operation.saveVersionIsolation"),
+        LaunchSettings settings = launchSettings;
+        if (settings == null) {
+            return;
+        }
+        boolean previous = settings.fullVersionIsolation();
+        settings.setFullVersionIsolation(fullVersionIsolation);
+        saveWithRollback(UiText.tr("operation.saveVersionIsolation"),
                 () -> services.settings().setVersionIsolationMode(fullVersionIsolation
                         ? VersionIsolationMode.FULL
-                        : VersionIsolationMode.NONE));
+                        : VersionIsolationMode.NONE),
+                () -> {
+                    if (settings.fullVersionIsolation() == fullVersionIsolation) {
+                        settings.setFullVersionIsolation(previous);
+                    }
+                });
     }
 
     public void saveUpdateCheckModeAsync(UpdateCheckMode mode) {
@@ -293,8 +353,19 @@ public class SettingsViewModel {
     }
 
     public void saveAutoGameLanguageAsync(boolean enabled) {
-        save(UiText.tr("operation.saveAutoGameLanguage"),
-                () -> services.settings().setAutoGameLanguage(enabled));
+        LaunchSettings settings = launchSettings;
+        if (settings == null) {
+            return;
+        }
+        boolean previous = settings.autoGameLanguage();
+        settings.setAutoGameLanguage(enabled);
+        saveWithRollback(UiText.tr("operation.saveAutoGameLanguage"),
+                () -> services.settings().setAutoGameLanguage(enabled),
+                () -> {
+                    if (settings.autoGameLanguage() == enabled) {
+                        settings.setAutoGameLanguage(previous);
+                    }
+                });
     }
 
     /**
@@ -419,6 +490,16 @@ public class SettingsViewModel {
                     }
                 },
                 message -> notifySaveFailed(operation, message));
+    }
+
+    private void saveWithRollback(String operation, FrontendServices.IoAction action,
+                                  Runnable rollback) {
+        services.executeSettings(operation, action,
+                () -> notifySaveSucceeded(operation),
+                message -> {
+                    rollback.run();
+                    notifySaveFailed(operation, message);
+                });
     }
 
     private void notifySaveSucceeded(String operation) {

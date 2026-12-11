@@ -78,7 +78,6 @@ public final class JvmArgumentsSettingsView extends VBox {
                         return;
                     }
                     saveTask = null;
-                    launchSettings.setJvmArguments(saved);
                     argumentsArea.setText(saved);
                     saveButton.setDisable(false);
                     showStatus(UiText.tr("settings.game.jvm.saved"), false);
