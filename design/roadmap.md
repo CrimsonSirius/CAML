@@ -57,7 +57,7 @@
 | OptiFine installer 可信哈希 | 未开始 | 当前无 SHA-1 |
 | 符号链接逃逸防护 | 未开始 | `SafePaths` 只做词法边界 |
 | 断电故障注入验证 | 部分 | journal/committed 已 force；仍缺断电故障注入测试 |
-| 请求级下载配置快照 | 未开始 | 当前由 `BackendDownloads` 向共享服务 setter fan-out，长任务没有统一 `DownloadPolicy` |
+| 请求级下载配置快照 | 部分 | 已有不可变 `DownloadPolicy` 原子发布；installer 执行期间仍从运行时适配字段读取配置 |
 | 下载/安装任务调度隔离 | 部分 | 后端支持锁协调；前端 `runDownload` 仍以单线程串行所有安装和内容更新 |
 | 实例与共享库整体发布恢复 | 完成 | `.caml-install` 记录版本发布边界；启动清理未发布 staging，共享库按 additive 缓存保留 |
 | staging 残留恢复 | 部分 | 版本/Modpack 已支持启动清理；Mod 更新和系统临时目录仍缺统一恢复 |

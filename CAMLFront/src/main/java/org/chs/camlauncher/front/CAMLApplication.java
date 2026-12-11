@@ -69,18 +69,10 @@ public final class CAMLApplication extends Application {
     private Logger logger;
     private List<ThemeInfo> themes = List.of();
     private ThemeInfo activeTheme;
-    private int savedMaxMemoryMb = BackendSettings.DEFAULT_MAX_MEMORY_MB;
     private SystemMemoryInfo systemMemory;
-    private Path gameDirectory;
     private Path defaultGameDirectory;
     private List<GameLocation> gameLocations = List.of();
-    private boolean fullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
-            == VersionIsolationMode.FULL;
-    private String jvmArguments = BackendSettings.DEFAULT_JVM_ARGUMENTS;
-    private boolean autoGameLanguage = true;
-    private JavaSelectionMode javaSelectionMode = JavaSelectionMode.AUTO;
-    private Path selectedJavaPath;
-    private String lastLaunchedInstanceId = "1.21.4";
+    private LaunchSettings launchSettings;
     private LanguageSelectionMode languageSelectionMode = LanguageSelectionMode.AUTO;
     private String language = UiText.DEFAULT_LOCALE;
     private LanguageFallbackMode languageFallbackMode = LanguageFallbackMode.KEY;
@@ -171,49 +163,56 @@ public final class CAMLApplication extends Application {
         } catch (IOException e) {
             logger.warn("无法加载主题，将使用组件默认结构样式", e);
         }
+        int initialMaxMemoryMb = BackendSettings.DEFAULT_MAX_MEMORY_MB;
         try {
-            savedMaxMemoryMb = settingsApi.maxMemoryMb();
+            initialMaxMemoryMb = settingsApi.maxMemoryMb();
         } catch (IOException e) {
             logger.warn("无法读取内存设置，使用默认值 {}", BackendSettings.DEFAULT_MAX_MEMORY_MB, e);
         }
+        Path initialGameDirectory = config.gameDirectory();
         try {
-            gameDirectory = settingsApi.savedGameDirectory().orElse(config.gameDirectory());
+            initialGameDirectory = settingsApi.savedGameDirectory().orElse(config.gameDirectory());
         } catch (IOException e) {
-            gameDirectory = config.gameDirectory();
-            logger.warn("无法读取游戏位置设置，使用默认目录 {}", gameDirectory, e);
+            logger.warn("无法读取游戏位置设置，使用默认目录 {}", initialGameDirectory, e);
         }
         try {
             gameLocations = settingsApi.gameLocations(config.gameDirectory());
         } catch (IOException e) {
-            gameLocations = List.of(new GameLocation(null, gameDirectory));
+            gameLocations = List.of(new GameLocation(null, initialGameDirectory));
             logger.warn("无法读取游戏位置列表，将使用当前游戏位置", e);
         }
+        boolean initialFullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
+                == VersionIsolationMode.FULL;
         try {
-            fullVersionIsolation = settingsApi.versionIsolationMode() == VersionIsolationMode.FULL;
+            initialFullVersionIsolation =
+                    settingsApi.versionIsolationMode() == VersionIsolationMode.FULL;
         } catch (IOException e) {
-            fullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
-                    == VersionIsolationMode.FULL;
             logger.warn("无法读取版本隔离设置，使用默认值 {}", BackendSettings.DEFAULT_VERSION_ISOLATION, e);
         }
+        String initialJvmArguments = BackendSettings.DEFAULT_JVM_ARGUMENTS;
         try {
-            jvmArguments = settingsApi.jvmArguments();
+            initialJvmArguments = settingsApi.jvmArguments();
         } catch (IOException e) {
             logger.warn("无法读取 JVM 参数设置，使用默认值", e);
         }
+        boolean initialAutoGameLanguage = true;
         try {
-            autoGameLanguage = settingsApi.autoGameLanguage();
+            initialAutoGameLanguage = settingsApi.autoGameLanguage();
         } catch (IOException e) {
             logger.warn("无法读取自动游戏语言设置，使用默认值 true", e);
         }
+        String initialLastInstance = "1.21.4";
         try {
-            lastLaunchedInstanceId = settingsApi.lastLaunchedInstanceId()
-                    .orElse(lastLaunchedInstanceId);
+            initialLastInstance = settingsApi.lastLaunchedInstanceId()
+                    .orElse(initialLastInstance);
         } catch (IOException e) {
-            logger.warn("无法读取最后启动实例，使用默认实例 {}", lastLaunchedInstanceId, e);
+            logger.warn("无法读取最后启动实例，使用默认实例 {}", initialLastInstance, e);
         }
+        JavaSelectionMode initialJavaSelectionMode = JavaSelectionMode.AUTO;
+        Path initialJavaPath = null;
         try {
-            javaSelectionMode = javaApi.javaSelectionMode();
-            selectedJavaPath = javaApi.selectedJavaPath().orElse(null);
+            initialJavaSelectionMode = javaApi.javaSelectionMode();
+            initialJavaPath = javaApi.selectedJavaPath().orElse(null);
         } catch (IOException e) {
             logger.warn("无法读取 Java 选择设置，使用自动选择", e);
         }
@@ -223,6 +222,10 @@ public final class CAMLApplication extends Application {
             logger.warn("无法读取窗口状态，使用默认窗口位置", e);
         }
         systemMemory = settingsApi.systemMemory();
+        launchSettings = new LaunchSettings(
+                initialMaxMemoryMb, initialGameDirectory, initialFullVersionIsolation,
+                initialLastInstance, initialJavaSelectionMode, initialJavaPath,
+                initialAutoGameLanguage, initialJvmArguments);
 
         logger.info("CAML frontend initialized");
     }
@@ -251,9 +254,6 @@ public final class CAMLApplication extends Application {
             HeaderBar.setPrefButtonHeight(stage, 0);
         }
         // 2. 组装 Controller 和 View
-        LaunchSettings launchSettings = new LaunchSettings(
-                savedMaxMemoryMb, gameDirectory, fullVersionIsolation, lastLaunchedInstanceId,
-                javaSelectionMode, selectedJavaPath, autoGameLanguage, jvmArguments);
         viewModel = new MainViewModel(backend, launchSettings, gameLocations);
         view = new MainView(
                 stage, viewModel, systemMemory, gameLocations,

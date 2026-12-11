@@ -123,10 +123,6 @@ public final class MainView extends StackPane {
         var settingsViewModel = viewModel.settingsViewModel();
         var accountViewModel = viewModel.accountViewModel();
         var instancesViewModel = viewModel.instancesViewModel();
-        launchSettings.selectedVersionProperty().addListener((observable, oldValue, newValue) -> {
-            settingsViewModel.saveLastInstanceAsync(newValue);
-        });
-
         settingsView = new SettingsView(
                 launchSettings,
                 settingsViewModel::saveMaxMemoryMbAsync,

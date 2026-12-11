@@ -346,8 +346,6 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                 return;
             }
             installTask = null;
-            launchSettings.setJavaSelectionMode(JavaSelectionMode.MANUAL);
-            launchSettings.setSelectedJavaPath(candidate.executable());
             viewModel.saveJavaSelectionAsync(
                     JavaSelectionMode.MANUAL, candidate.executable());
             hideOverlay.run();
@@ -528,8 +526,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             if (index >= 0) {
                 candidates.set(index, candidate.withDisabled(target));
             }
-            SettingsViewModel.clearJavaSelectionIfDisabled(
-                    launchSettings, candidate.executable(), target);
+            viewModel.clearJavaSelectionIfDisabled(candidate.executable(), target);
             List<JavaCandidate> sorted = SettingsViewModel.sortedJavaCandidates(candidates);
             candidates.clear();
             candidates.addAll(sorted);

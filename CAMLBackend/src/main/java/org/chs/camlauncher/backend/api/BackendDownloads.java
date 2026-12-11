@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
@@ -79,12 +80,8 @@ public final class BackendDownloads {
     private final OptiFineInstaller optiFineInstaller;
     private final ExternalLoaderInstaller externalLoaderInstaller;
     private final InstallerApprovalService installerApprovalService;
-    private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
-    private volatile int archiveMaxEntries = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES;
-    private volatile long archiveMaxEntryMiB = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB;
-    private volatile long archiveMaxTotalMiB = SettingsService.DEFAULT_ARCHIVE_MAX_TOTAL_MIB;
-    private volatile DownloadSourceMode downloadSourceMode = SettingsService.DEFAULT_DOWNLOAD_SOURCE;
-    private volatile String customDownloadApi = "";
+    private final Object policyLock = new Object();
+    private volatile DownloadPolicy downloadPolicy = DownloadPolicy.defaults();
     private volatile CachedVersionManifest cachedVersionManifest;
 
     BackendDownloads(
@@ -138,90 +135,89 @@ public final class BackendDownloads {
     }
 
     void initialize() {
+        synchronized (policyLock) {
+            publishPolicy(loadDownloadPolicy());
+        }
+    }
+
+    private DownloadPolicy loadDownloadPolicy() {
+        int concurrency = DownloadConcurrency.DEFAULT;
+        int maxEntries = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES;
+        long maxEntryMiB = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB;
+        long maxTotalMiB = SettingsService.DEFAULT_ARCHIVE_MAX_TOTAL_MIB;
+        DownloadSourceMode sourceMode = SettingsService.DEFAULT_DOWNLOAD_SOURCE;
+        String customApi = "";
         try {
-            downloadConcurrency = settingsService.downloadConcurrency();
+            concurrency = settingsService.downloadConcurrency();
         } catch (IOException e) {
             LOGGER.warn("无法读取下载并发设置，使用默认值 {}", DownloadConcurrency.DEFAULT, e);
-            downloadConcurrency = DownloadConcurrency.DEFAULT;
         }
-        versionInstaller.setDownloadConcurrency(downloadConcurrency);
-        externalLoaderInstaller.setDownloadConcurrency(downloadConcurrency);
-        modpackInstaller.setDownloadConcurrency(downloadConcurrency);
-
         try {
-            archiveMaxEntries = settingsService.archiveMaxEntries();
-            archiveMaxEntryMiB = settingsService.archiveMaxEntryMiB();
-            archiveMaxTotalMiB = settingsService.archiveMaxTotalMiB();
+            maxEntries = settingsService.archiveMaxEntries();
+            maxEntryMiB = settingsService.archiveMaxEntryMiB();
+            maxTotalMiB = settingsService.archiveMaxTotalMiB();
         } catch (IOException e) {
             LOGGER.warn("无法读取压缩包限制，使用默认值", e);
-            archiveMaxEntries = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRIES;
-            archiveMaxEntryMiB = SettingsService.DEFAULT_ARCHIVE_MAX_ENTRY_MIB;
-            archiveMaxTotalMiB = SettingsService.DEFAULT_ARCHIVE_MAX_TOTAL_MIB;
         }
-        applyArchiveExtractionLimits();
-
         try {
-            downloadSourceMode = settingsService.downloadSourceMode();
-            customDownloadApi = settingsService.customDownloadApi();
+            sourceMode = settingsService.downloadSourceMode();
+            customApi = settingsService.customDownloadApi();
         } catch (IOException e) {
             LOGGER.warn("无法读取下载源设置，使用默认值 {}", SettingsService.DEFAULT_DOWNLOAD_SOURCE, e);
-            downloadSourceMode = SettingsService.DEFAULT_DOWNLOAD_SOURCE;
-            customDownloadApi = "";
         }
-        applyDownloadSources();
+        return new DownloadPolicy(concurrency, maxEntries, maxEntryMiB, maxTotalMiB,
+                sourceMode, customApi);
     }
 
     public int downloadConcurrency() {
-        return downloadConcurrency;
+        return downloadPolicy.concurrency();
     }
 
     public void setDownloadConcurrency(int value) throws IOException {
-        settingsService.setDownloadConcurrency(value);
-        downloadConcurrency = value;
-        versionInstaller.setDownloadConcurrency(value);
-        externalLoaderInstaller.setDownloadConcurrency(value);
-        modpackInstaller.setDownloadConcurrency(value);
+        synchronized (policyLock) {
+            settingsService.setDownloadConcurrency(value);
+            publishPolicy(downloadPolicy.withConcurrency(value));
+        }
     }
 
     public int archiveMaxEntries() {
-        return archiveMaxEntries;
+        return downloadPolicy.archiveMaxEntries();
     }
 
     public long archiveMaxEntryMiB() {
-        return archiveMaxEntryMiB;
+        return downloadPolicy.archiveMaxEntryMiB();
     }
 
     public long archiveMaxTotalMiB() {
-        return archiveMaxTotalMiB;
+        return downloadPolicy.archiveMaxTotalMiB();
     }
 
     public void setArchiveExtractionLimits(int maxEntries, long maxEntryMiB, long maxTotalMiB)
             throws IOException {
-        settingsService.setArchiveExtractionLimits(maxEntries, maxEntryMiB, maxTotalMiB);
-        archiveMaxEntries = maxEntries;
-        archiveMaxEntryMiB = maxEntryMiB;
-        archiveMaxTotalMiB = maxTotalMiB;
-        applyArchiveExtractionLimits();
+        synchronized (policyLock) {
+            settingsService.setArchiveExtractionLimits(maxEntries, maxEntryMiB, maxTotalMiB);
+            publishPolicy(downloadPolicy.withArchiveLimits(maxEntries, maxEntryMiB, maxTotalMiB));
+        }
     }
 
     public DownloadSourceMode downloadSourceMode() {
-        return downloadSourceMode;
+        return downloadPolicy.sourceMode();
     }
 
     public String customDownloadApi() {
-        return customDownloadApi;
+        return downloadPolicy.customDownloadApi();
     }
 
     public void setDownloadSource(DownloadSourceMode mode, String customApi) throws IOException {
         Objects.requireNonNull(mode, "mode");
         String value = customApi == null ? "" : customApi.trim();
-        settingsService.setDownloadSource(mode, value);
-        downloadSourceMode = mode;
-        customDownloadApi = value;
-        applyDownloadSources();
-        versionManifestGeneration.incrementAndGet();
-        cachedVersionManifest = null;
-        loaderVersionCache.invalidateAll();
+        synchronized (policyLock) {
+            settingsService.setDownloadSource(mode, value);
+            publishPolicy(downloadPolicy.withSource(mode, value));
+            versionManifestGeneration.incrementAndGet();
+            cachedVersionManifest = null;
+            loaderVersionCache.invalidateAll();
+        }
     }
 
     public boolean isValidCustomDownloadApi(String customApi) {
@@ -465,16 +461,21 @@ public final class BackendDownloads {
                 optiFineVersion, gameDirectory, listener, token);
     }
 
-    private void applyArchiveExtractionLimits() {
-        long entryBytes = archiveMaxEntryMiB * 1024L * 1024L;
-        long totalBytes = archiveMaxTotalMiB * 1024L * 1024L;
-        modService.setArchiveExtractionLimits(archiveMaxEntries, entryBytes, totalBytes);
-        modpackInstaller.setArchiveExtractionLimits(archiveMaxEntries, entryBytes, totalBytes);
+    private void publishPolicy(DownloadPolicy policy) {
+        downloadPolicy = policy;
+        applyPolicy(policy);
     }
 
-    private void applyDownloadSources() {
+    private void applyPolicy(DownloadPolicy policy) {
+        versionInstaller.setDownloadConcurrency(policy.concurrency());
+        externalLoaderInstaller.setDownloadConcurrency(policy.concurrency());
+        modpackInstaller.setDownloadConcurrency(policy.concurrency());
+        modService.setArchiveExtractionLimits(policy.archiveMaxEntries(),
+                policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
+        modpackInstaller.setArchiveExtractionLimits(policy.archiveMaxEntries(),
+                policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
         List<DownloadSource> sources = DownloadSourceFactory.create(
-                downloadSourceMode, customDownloadApi);
+                policy.sourceMode(), policy.customDownloadApi());
         versionManifestService.setSources(sources);
         downloadPlanner.setSources(sources);
         assetDownloadPlanner.setSources(sources);
@@ -482,13 +483,13 @@ public final class BackendDownloads {
         fabricInstaller.setSources(sources);
         fabricService.setSources(sources);
         forgeService.setSources(sources);
-        forgeService.setSourceMode(downloadSourceMode, customDownloadApi);
+        forgeService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
         neoForgeService.setSources(sources);
-        neoForgeService.setSourceMode(downloadSourceMode, customDownloadApi);
+        neoForgeService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
         quiltInstaller.setSources(sources);
         quiltService.setSources(sources);
         optiFineService.setSources(sources);
-        optiFineService.setSourceMode(downloadSourceMode, customDownloadApi);
+        optiFineService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
         optiFineInstaller.setSources(sources);
     }
 

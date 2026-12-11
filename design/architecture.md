@@ -113,9 +113,9 @@ Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护�
 `launch()`、`update()`。facade 构造器包私有，领域服务由组合根装配。
 
 facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持有下载设置、版本清单、内容、
-原版和各 loader 安装入口。下载源、下载并发和解压限制由 `BackendDownloads` 读取设置后写入
-各共享服务的可变字段；单次长任务没有捕获统一的 `DownloadPolicy` 快照，运行中修改设置可能让
-不同阶段使用不同配置。
+原版和各 loader 安装入口。下载源、下载并发和解压限制已收敛为单个不可变 `DownloadPolicy`，
+配置持久化成功后在同一临界区原子替换并下发；installer 执行适配器仍保存运行时字段，单次长任务
+尚未显式携带自己的策略快照，运行中切换设置的压力测试仍待补充。
 
 典型返回：
 
@@ -305,7 +305,7 @@ ViewModel；设置持久化、Java 选择和账号登录状态分别在 `Setting
 
 ## 11. 测试
 
-- 156 个测试类、727 个测试方法，0 failure/error/skipped。
+- 158 个测试类、729 个测试方法，0 failure/error/skipped。
 - JaCoCo 行覆盖需在 MVVM 重构后重新统计；旧覆盖率不再作为当前基线。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

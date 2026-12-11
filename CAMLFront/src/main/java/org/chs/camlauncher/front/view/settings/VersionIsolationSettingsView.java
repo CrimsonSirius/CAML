@@ -29,7 +29,6 @@ public final class VersionIsolationSettingsView extends VBox {
         isolationGroup.selectedToggleProperty().addListener((observable, oldValue, selected) -> {
             if (selected == fullyIsolated || selected == notIsolated) {
                 boolean full = selected == fullyIsolated;
-                launchSettings.setFullVersionIsolation(full);
                 onVersionIsolationChanged.accept(full);
             }
         });

@@ -24,13 +24,14 @@ public class LaunchSettings {
             new SimpleStringProperty(this, "selectedAccountChoice", AccountChoice.DEFAULT);
     private final StringProperty offlineUsername =
             new SimpleStringProperty(this, "offlineUsername", "player");
-    private String jvmArguments;
-    private int maxMemoryMb;
+    private final StringProperty jvmArguments = new SimpleStringProperty(this, "jvmArguments", "");
+    private final IntegerProperty maxMemoryMb =
+            new SimpleIntegerProperty(this, "maxMemoryMb", 4096);
 
     public LaunchSettings(int maxMemoryMb, Path gameDirectory, boolean fullVersionIsolation,
                           String selectedVersion, JavaSelectionMode javaSelectionMode,
                           Path selectedJavaPath, boolean autoGameLanguage, String jvmArguments) {
-        this.maxMemoryMb = maxMemoryMb;
+        this.maxMemoryMb.set(maxMemoryMb);
         this.gameDirectory.set(gameDirectory);
         this.fullVersionIsolation.set(fullVersionIsolation);
         this.javaSelectionMode.set(javaSelectionMode == null
@@ -38,18 +39,22 @@ public class LaunchSettings {
                 : javaSelectionMode);
         this.selectedJavaPath.set(selectedJavaPath);
         this.autoGameLanguage.set(autoGameLanguage);
-        this.jvmArguments = jvmArguments == null ? "" : jvmArguments;
+        this.jvmArguments.set(jvmArguments == null ? "" : jvmArguments);
         this.selectedVersion.set(selectedVersion == null || selectedVersion.isBlank()
                 ? "1.21.4"
                 : selectedVersion);
     }
 
     public int maxMemoryMb() {
-        return maxMemoryMb;
+        return maxMemoryMb.get();
     }
 
     public void setMaxMemoryMb(int maxMemoryMb) {
-        this.maxMemoryMb = maxMemoryMb;
+        this.maxMemoryMb.set(maxMemoryMb);
+    }
+
+    public IntegerProperty maxMemoryMbProperty() {
+        return maxMemoryMb;
     }
 
     public Path gameDirectory() {
@@ -125,11 +130,15 @@ public class LaunchSettings {
     }
 
     public String jvmArguments() {
-        return jvmArguments;
+        return jvmArguments.get();
     }
 
     public void setJvmArguments(String arguments) {
-        jvmArguments = arguments == null ? "" : arguments;
+        jvmArguments.set(arguments == null ? "" : arguments);
+    }
+
+    public StringProperty jvmArgumentsProperty() {
+        return jvmArguments;
     }
 
     public String selectedAccountChoice() {
@@ -158,7 +167,7 @@ public class LaunchSettings {
 
     public LaunchSettings copy() {
         LaunchSettings copy = new LaunchSettings(
-                maxMemoryMb,
+                maxMemoryMb(),
                 gameDirectory(),
                 fullVersionIsolation(),
                 selectedVersion(),

@@ -137,7 +137,6 @@ public final class InstancesViewModel {
         Path directory = normalized(location.path());
         if (!Objects.equals(directory, selectedDirectory())) {
             launchSettings.setGameDirectory(location.path());
-            home.saveGameDirectory(location.path());
         }
         listedDirectory.set(directory);
         route.set(Route.list(directory));
