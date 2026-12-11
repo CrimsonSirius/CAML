@@ -213,6 +213,17 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("tasks.status.completed", "Completed");
         translations.putIfAbsent("tasks.status.failed", "Failed");
         translations.putIfAbsent("tasks.status.cancelled", "Cancelled");
+        translations.putIfAbsent("crash.window.title", "CAML ran into a problem");
+        translations.putIfAbsent("crash.window.intro.startup",
+                "The launcher failed to start and cannot continue. "
+                        + "Check the details below, or quit and try again.");
+        translations.putIfAbsent("crash.window.intro.runtime",
+                "The launcher hit an unhandled error. You can close this window and keep using "
+                        + "it, but the related action may not have finished.");
+        translations.putIfAbsent("crash.window.detailsTitle", "Error details");
+        translations.putIfAbsent("crash.window.copy", "Copy details");
+        translations.putIfAbsent("crash.window.quit", "Quit launcher");
+        translations.putIfAbsent("crash.window.logPath", "Log file: %s");
     }
 
     /**

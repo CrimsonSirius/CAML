@@ -41,6 +41,8 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 - 崩溃卡片由壳层 `MainView` 显示，离开主页及语言重建后仍可见；提供打开游戏日志、
   崩溃报告目录和启动器日志。分析会扫描实际游戏目录的 `latest.log`、`debug.log`、
   `crash-reports` 和 `hs_err_pid*.log`，并映射常见 Windows/Unix 原生崩溃信号。
+- 前端崩溃兜底：未捕获异常弹出去重、限流的独立窗口，可复制详情后关闭继续使用；
+  `init()`/`start()` 的启动失败也会显示窗口并等待关闭，不会静默闪退。
 - 自定义窗口、外部 CSS 主题（内置 `coffee` / `night`，默认 `night`）、11 种语言和任务中心。
 - Linux deb/rpm、AUR 用 app-image tar.gz、Windows EXE/portable ZIP 打包；Linux 发布包含
   SHA-256 与 GPG detached 签名。AUR `caml-launcher-bin` 包文件已准备，受 AUR 注册关闭影响
