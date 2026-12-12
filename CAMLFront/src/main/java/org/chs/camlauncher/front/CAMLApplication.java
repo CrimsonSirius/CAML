@@ -1,46 +1,32 @@
 package org.chs.camlauncher.front;
 
-import javafx.animation.FadeTransition;
-import javafx.animation.Interpolator;
 import javafx.application.Application;
 import javafx.application.ConditionalFeature;
 import javafx.application.Platform;
-import javafx.geometry.Rectangle2D;
 import javafx.scene.Scene;
 import javafx.scene.image.Image;
 import javafx.scene.input.Clipboard;
 import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.HeaderBar;
 import javafx.scene.layout.Region;
-import javafx.scene.paint.Paint;
-import javafx.stage.Screen;
 import javafx.stage.Stage;
 import javafx.stage.StageStyle;
-import javafx.util.Duration;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.api.BackendSettings;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
-import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
-import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.settings.WindowState;
-import org.chs.camlauncher.backend.system.SystemMemoryInfo;
-import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.text.CrashText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.MainView;
 import org.chs.camlauncher.front.view.common.CrashWindow;
-import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.ui.theme.CamlMotion;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 
 import java.io.IOException;
-import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CountDownLatch;
@@ -67,56 +53,17 @@ public final class CAMLApplication extends Application {
     private Scene scene;
     private Stage stage;
     private Logger logger;
-    private List<ThemeInfo> themes = List.of();
-    private ThemeInfo activeTheme;
-    private SystemMemoryInfo systemMemory;
-    private Path defaultGameDirectory;
+    private StartupState startupState;
+    private ThemeSession themeSession;
     private List<GameLocation> gameLocations = List.of();
-    private LaunchSettings launchSettings;
     private LanguageSelectionMode languageSelectionMode = LanguageSelectionMode.AUTO;
     private String language = UiText.DEFAULT_LOCALE;
     private LanguageFallbackMode languageFallbackMode = LanguageFallbackMode.KEY;
     private String languageFallbackLocale = UiText.DEFAULT_LOCALE;
     private long languageChangeGeneration;
     private long languageFallbackChangeGeneration;
-    private WindowState savedWindowState;
-    private FadeTransition themeTransition;
     private FrontendCrash crash;
     private volatile boolean stopping;
-
-    private static Paint backgroundFill(Region region) {
-        if (region.getBackground() == null || region.getBackground().getFills().isEmpty()) {
-            return null;
-        }
-        return region.getBackground().getFills().getFirst().getFill();
-    }
-
-    private static Screen screenFor(WindowState state) {
-        Screen best = null;
-        double bestArea = 0;
-        for (Screen candidate : Screen.getScreens()) {
-            Rectangle2D bounds = candidate.getVisualBounds();
-            double width = Math.max(0, Math.min(state.x() + state.width(), bounds.getMaxX())
-                    - Math.max(state.x(), bounds.getMinX()));
-            double height = Math.max(0, Math.min(state.y() + state.height(), bounds.getMaxY())
-                    - Math.max(state.y(), bounds.getMinY()));
-            double area = width * height;
-            if (area > bestArea) {
-                bestArea = area;
-                best = candidate;
-            }
-        }
-        return bestArea >= 64 * 64 ? best : null;
-    }
-
-    private static WindowSizePlanner.WindowGeometry clampToScreen(
-            WindowState state, Rectangle2D screen, WindowSizePlanner.WindowMetrics metrics) {
-        double width = Math.clamp(state.width(), metrics.minWidth(), screen.getWidth());
-        double height = Math.clamp(state.height(), metrics.minHeight(), screen.getHeight());
-        double x = Math.clamp(state.x(), screen.getMinX(), screen.getMaxX() - width);
-        double y = Math.clamp(state.y(), screen.getMinY(), screen.getMaxY() - height);
-        return new WindowSizePlanner.WindowGeometry(x, y, width, height);
-    }
 
     public static void main(String[] args) {
         launch(args);
@@ -140,92 +87,16 @@ public final class CAMLApplication extends Application {
     }
 
     private void initializeBackendAndState() throws Exception {
-        // 1. 初始化后端。
-        // 注意：目录创建由 backend.start() 内部的 BackendPaths.ensure(...) 完成,
-        // 前端不再直接读写文件，符合前后端职责分离要求。
         BackendConfig config = BackendConfig.defaults();
-        defaultGameDirectory = config.gameDirectory();
         backend = new CAMLBackend(config);
-        backend.start();
-        var settingsApi = backend.settings();
-        var javaApi = backend.java();
-
-        UiText.initialize(settingsApi.languageService());
-        var languageState = settingsApi.languageSnapshot();
-        languageSelectionMode = settingsApi.languageSelectionMode();
-        language = languageState.activeLocale();
-        languageFallbackMode = languageState.fallbackMode();
-        languageFallbackLocale = languageState.fallbackLocale();
-
-        try {
-            themes = settingsApi.listThemes();
-            activeTheme = settingsApi.activeTheme();
-        } catch (IOException e) {
-            logger.warn("无法加载主题，将使用组件默认结构样式", e);
-        }
-        int initialMaxMemoryMb = BackendSettings.DEFAULT_MAX_MEMORY_MB;
-        try {
-            initialMaxMemoryMb = settingsApi.maxMemoryMb();
-        } catch (IOException e) {
-            logger.warn("无法读取内存设置，使用默认值 {}", BackendSettings.DEFAULT_MAX_MEMORY_MB, e);
-        }
-        Path initialGameDirectory = config.gameDirectory();
-        try {
-            initialGameDirectory = settingsApi.savedGameDirectory().orElse(config.gameDirectory());
-        } catch (IOException e) {
-            logger.warn("无法读取游戏位置设置，使用默认目录 {}", initialGameDirectory, e);
-        }
-        try {
-            gameLocations = settingsApi.gameLocations(config.gameDirectory());
-        } catch (IOException e) {
-            gameLocations = List.of(new GameLocation(null, initialGameDirectory));
-            logger.warn("无法读取游戏位置列表，将使用当前游戏位置", e);
-        }
-        boolean initialFullVersionIsolation = BackendSettings.DEFAULT_VERSION_ISOLATION
-                == VersionIsolationMode.FULL;
-        try {
-            initialFullVersionIsolation =
-                    settingsApi.versionIsolationMode() == VersionIsolationMode.FULL;
-        } catch (IOException e) {
-            logger.warn("无法读取版本隔离设置，使用默认值 {}", BackendSettings.DEFAULT_VERSION_ISOLATION, e);
-        }
-        String initialJvmArguments = BackendSettings.DEFAULT_JVM_ARGUMENTS;
-        try {
-            initialJvmArguments = settingsApi.jvmArguments();
-        } catch (IOException e) {
-            logger.warn("无法读取 JVM 参数设置，使用默认值", e);
-        }
-        boolean initialAutoGameLanguage = true;
-        try {
-            initialAutoGameLanguage = settingsApi.autoGameLanguage();
-        } catch (IOException e) {
-            logger.warn("无法读取自动游戏语言设置，使用默认值 true", e);
-        }
-        String initialLastInstance = "1.21.4";
-        try {
-            initialLastInstance = settingsApi.lastLaunchedInstanceId()
-                    .orElse(initialLastInstance);
-        } catch (IOException e) {
-            logger.warn("无法读取最后启动实例，使用默认实例 {}", initialLastInstance, e);
-        }
-        JavaSelectionMode initialJavaSelectionMode = JavaSelectionMode.AUTO;
-        Path initialJavaPath = null;
-        try {
-            initialJavaSelectionMode = javaApi.javaSelectionMode();
-            initialJavaPath = javaApi.selectedJavaPath().orElse(null);
-        } catch (IOException e) {
-            logger.warn("无法读取 Java 选择设置，使用自动选择", e);
-        }
-        try {
-            savedWindowState = settingsApi.savedWindowState().orElse(null);
-        } catch (IOException e) {
-            logger.warn("无法读取窗口状态，使用默认窗口位置", e);
-        }
-        systemMemory = settingsApi.systemMemory();
-        launchSettings = new LaunchSettings(
-                initialMaxMemoryMb, initialGameDirectory, initialFullVersionIsolation,
-                initialLastInstance, initialJavaSelectionMode, initialJavaPath,
-                initialAutoGameLanguage, initialJvmArguments);
+        startupState = new StartupStateLoader().load(backend, config, logger);
+        themeSession = new ThemeSession(
+                startupState.themes(), startupState.activeTheme(), logger);
+        languageSelectionMode = startupState.languageSelectionMode();
+        language = startupState.language();
+        languageFallbackMode = startupState.languageFallbackMode();
+        languageFallbackLocale = startupState.languageFallbackLocale();
+        gameLocations = startupState.gameLocations();
 
         logger.info("CAML frontend initialized");
     }
@@ -254,42 +125,27 @@ public final class CAMLApplication extends Application {
             HeaderBar.setPrefButtonHeight(stage, 0);
         }
         // 2. 组装 Controller 和 View
-        viewModel = new MainViewModel(backend, launchSettings, gameLocations);
+        viewModel = new MainViewModel(backend, startupState.launchSettings(), gameLocations);
         view = new MainView(
-                stage, viewModel, systemMemory, gameLocations,
+                stage, viewModel, startupState.systemMemory(), gameLocations,
                 languageSelectionMode, language,
                 languageFallbackMode, languageFallbackLocale,
                 this::changeLanguage, this::changeLanguageFallback, extendedWindow);
 
         // 3. 优先恢复上次窗口状态；状态失效时按主屏幕可用区域计算默认尺寸。
-        Rectangle2D screen = Screen.getPrimary().getVisualBounds();
-        WindowSizePlanner.WindowMetrics metrics = WindowSizePlanner.compute(
-                screen.getMinX(), screen.getMinY(), screen.getWidth(), screen.getHeight());
-        WindowSizePlanner.WindowGeometry window = metrics.window();
-        boolean restoreMaximized = false;
-        if (savedWindowState != null) {
-            Screen restoredScreen = screenFor(savedWindowState);
-            if (restoredScreen != null) {
-                screen = restoredScreen.getVisualBounds();
-                metrics = WindowSizePlanner.compute(
-                        screen.getMinX(), screen.getMinY(), screen.getWidth(), screen.getHeight());
-                window = clampToScreen(savedWindowState, screen, metrics);
-                restoreMaximized = savedWindowState.maximized();
-            }
-        }
+        WindowSupport.WindowPlacement placement =
+                WindowSupport.resolvePlacement(startupState.savedWindowState());
+        var screen = placement.screen();
+        var metrics = placement.metrics();
+        var window = placement.geometry();
+        boolean restoreMaximized = placement.maximized();
 
         // 4. 设置场景：结构样式内置，配色来自 <data>/themes/*.css
         Scene scene = new Scene(view, window.width(), window.height());
         this.scene = scene;
         CamlTheme.install(scene);
-        if (activeTheme != null) {
-            try {
-                CamlTheme.applyTheme(scene, activeTheme.file());
-            } catch (RuntimeException e) {
-                logger.warn("无法应用主题: {}", activeTheme.file(), e);
-            }
-        }
-        view.configureThemes(themes, activeTheme, theme -> switchTheme(scene, theme));
+        themeSession.applyInitial(scene);
+        themeSession.configure(scene, view, viewModel);
 
         // 加载全局样式；资源缺失时退化为内联样式，避免影响启动。
         try {
@@ -328,80 +184,7 @@ public final class CAMLApplication extends Application {
         }
         view.applyCss();
         Region header = view.windowHeader();
-        Paint fill = backgroundFill(header == null ? view : header);
-        if (fill != null) {
-            scene.setFill(fill);
-        }
-        if (header == null) {
-            return;
-        }
-    }
-
-    /**
-     * 应用主题，并把选择写入 ~/.caml/theme.txt；非减少动画模式下使用短暂的淡出/淡入。
-     */
-    private void switchTheme(Scene scene, ThemeInfo theme) {
-        if (CamlMotion.reduceMotion() || scene.getRoot() == null) {
-            if (themeTransition != null) {
-                themeTransition.stop();
-                themeTransition = null;
-                if (scene.getRoot() != null) {
-                    scene.getRoot().setOpacity(1);
-                }
-            }
-            applyTheme(scene, theme);
-            return;
-        }
-
-        if (themeTransition != null) {
-            themeTransition.stop();
-            themeTransition = null;
-        }
-        if (scene.getRoot() instanceof Region region) {
-            Paint fill = backgroundFill(region);
-            if (fill != null) {
-                scene.setFill(fill);
-            }
-        }
-        FadeTransition fadeOut = new FadeTransition(Duration.millis(90), scene.getRoot());
-        fadeOut.setToValue(0.6);
-        fadeOut.setInterpolator(Interpolator.EASE_IN);
-        fadeOut.setOnFinished(event -> {
-            if (!applyTheme(scene, theme)) {
-                scene.getRoot().setOpacity(1);
-                themeTransition = null;
-                return;
-            }
-            if (scene.getRoot() instanceof Region region) {
-                region.applyCss();
-                Paint fill = backgroundFill(region);
-                if (fill != null) {
-                    scene.setFill(fill);
-                }
-            }
-            FadeTransition fadeIn = new FadeTransition(Duration.millis(180), scene.getRoot());
-            fadeIn.setFromValue(0.6);
-            fadeIn.setToValue(1);
-            fadeIn.setInterpolator(Interpolator.EASE_OUT);
-            fadeIn.setOnFinished(finished -> themeTransition = null);
-            themeTransition = fadeIn;
-            fadeIn.play();
-        });
-        themeTransition = fadeOut;
-        fadeOut.play();
-    }
-
-    private boolean applyTheme(Scene scene, ThemeInfo theme) {
-        try {
-            CamlTheme.applyTheme(scene, theme.file());
-        } catch (RuntimeException e) {
-            logger.warn("无法应用主题: {}", theme.file(), e);
-            return false;
-        }
-        activeTheme = theme;
-
-        viewModel.settingsViewModel().saveThemeAsync(theme.id());
-        return true;
+        WindowSupport.applySceneFill(scene, header == null ? view : header);
     }
 
     private void applyStageIcon(Stage stage) {
@@ -484,7 +267,7 @@ public final class CAMLApplication extends Application {
         }
         MainView previous = view;
         view = previous.recreate(gameLocations);
-        view.configureThemes(themes, activeTheme, theme -> switchTheme(scene, theme));
+        themeSession.configure(scene, view, viewModel);
         previous.flushPendingSettings();
         previous.dispose();
         CamlTheme.markRoot(view);
@@ -496,11 +279,11 @@ public final class CAMLApplication extends Application {
     }
 
     private void reloadGameLocationsThen(Runnable continuation) {
-        if (defaultGameDirectory == null) {
+        if (startupState == null || startupState.defaultGameDirectory() == null) {
             continuation.run();
             return;
         }
-        viewModel.settingsViewModel().loadGameLocationsAsync(defaultGameDirectory,
+        viewModel.settingsViewModel().loadGameLocationsAsync(startupState.defaultGameDirectory(),
                 locations -> {
                     if (stopping) {
                         return;
@@ -527,9 +310,8 @@ public final class CAMLApplication extends Application {
         // 尤其是 backend.close()——它负责释放单实例锁。否则用户会遇到
         // "关了窗口但进程还在 / 下次启动提示 CAML 已在运行"。
         runQuietly("停止主题过渡", () -> {
-            if (themeTransition != null) {
-                themeTransition.stop();
-                themeTransition = null;
+            if (themeSession != null) {
+                themeSession.stop();
             }
         });
         runQuietly("保存窗口状态", () -> {
