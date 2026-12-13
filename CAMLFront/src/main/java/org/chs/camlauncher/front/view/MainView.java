@@ -1,13 +1,11 @@
 package org.chs.camlauncher.front.view;
 
-import javafx.application.Platform;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
-import javafx.scene.effect.GaussianBlur;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
 import org.chs.camlauncher.backend.api.BackendStatus;
@@ -42,14 +40,11 @@ import java.util.function.Consumer;
  *
  * <p>具体页面拆分到 {@link HomeView}、{@link DownloadsView}、{@link TasksView}、
  * {@link InstancesView} 和 {@link SettingsView}。跨页面状态由 {@link MainViewModel} 持有，
- * 本类只负责页面生命周期、JavaFX 绑定和覆盖层渲染。</p>
+ * 本类只负责页面生命周期、JavaFX 绑定和壳层编排；遮罩宿主与跨页对话框分别由
+ * {@link MainOverlayHost}、{@link MainOverlayDialogs} 承担。</p>
  */
 public final class MainView extends StackPane {
     private final BorderPane shell = new BorderPane();
-    private final StackPane overlayLayer = new StackPane();
-    private final Region overlayScrim = new Region();
-    private final StackPane overlayContent = new StackPane();
-    private final GaussianBlur overlayBlur = new GaussianBlur(12);
     private final Stage stage;
     private final MainViewModel viewModel;
     private final LaunchSettings launchSettings;
@@ -62,9 +57,10 @@ public final class MainView extends StackPane {
     private final InstancesView instancesView;
     private final SettingsView settingsView;
     private final CamlPageHost pageHost;
+    private final MainOverlayHost overlayHost;
+    private final MainOverlayDialogs overlayDialogs;
     private final boolean extendedWindow;
     private final List<GameLocation> gameLocations;
-    private Node overlayFocusOwner;
     private ChangeListener<AppPage> activePageListener;
     private ChangeListener<HomeViewModel.GameExitNotice> gameExitListener;
     private ChangeListener<InstallerApprovalRequest> installerApprovalListener;
@@ -159,24 +155,14 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         settingsViewModel.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
+        overlayHost = new MainOverlayHost(shell, pageHost);
+        overlayDialogs = new MainOverlayDialogs(viewModel, this::showOverlay);
 
         shell.setTop(buildTopBar());
         bindBackNavigation(homeView);
         shell.setCenter(pageHost);
         shell.setBottom(buildFooter());
-        overlayScrim.getStyleClass().add("app-overlay-scrim");
-        overlayScrim.setPickOnBounds(true);
-        overlayScrim.setOnMouseClicked(event -> {
-            if (!hasBlockingOverlay()) {
-                hideOverlay();
-            }
-        });
-        overlayContent.getStyleClass().add("app-overlay-content");
-        overlayLayer.getStyleClass().add("app-overlay");
-        overlayLayer.getChildren().addAll(overlayScrim, overlayContent);
-        overlayLayer.setVisible(false);
-        overlayLayer.setManaged(false);
-        getChildren().addAll(shell, overlayLayer);
+        getChildren().addAll(shell, overlayHost);
         bindViewModelState();
         // 根节点字号决定整个界面的缩放：CSS 中的 em 全部按根字号换算，
         // 需要代码计算的几何（模组页、工作区分栏）读取同一个 UiScale 因子。
@@ -184,7 +170,7 @@ public final class MainView extends StackPane {
     }
 
     static boolean blocksOverlayDismissal(Node node) {
-        return node.getStyleClass().contains("app-overlay-blocking");
+        return MainOverlayHost.blocksDismissal(node);
     }
 
     /**
@@ -428,13 +414,7 @@ public final class MainView extends StackPane {
     }
 
     private void showOverlay(Node content) {
-        if (!overlayLayer.isVisible() && getScene() != null) {
-            overlayFocusOwner = getScene().getFocusOwner();
-        }
-        overlayContent.getChildren().setAll(content);
-        shell.setEffect(overlayBlur);
-        overlayLayer.setVisible(true);
-        overlayLayer.setManaged(true);
+        overlayHost.show(content);
     }
 
     private void applyGameExitNotice(HomeViewModel.GameExitNotice notice) {
@@ -446,87 +426,7 @@ public final class MainView extends StackPane {
             return;
         }
         gameExitOverlayVisible = true;
-        HomeViewModel homeController = viewModel.homeViewModel();
-
-        Label title = new Label(UiText.tr("crash.exit.title"));
-        title.getStyleClass().add("app-launch-warning-title");
-
-        Label instance = new Label(UiText.tr("crash.exit.instance", notice.instanceId())
-                + " · " + notice.sessionId());
-        instance.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
-
-        Label message = new Label(notice.message());
-        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
-        message.setWrapText(true);
-
-        Label analysisTitle = new Label(UiText.tr("crash.exit.analysisTitle"));
-        analysisTitle.getStyleClass().add("caml-title-small");
-
-        String findingsText = notice.exit().crashAnalysis().findings().stream()
-                .map(finding -> UiText.tr(finding.code(), finding.args().toArray()))
-                .collect(java.util.stream.Collectors.joining("\n"));
-        Label findings = new Label(findingsText.isBlank()
-                ? UiText.tr("crash.exit.noFindings")
-                : findingsText);
-        findings.getStyleClass().addAll("caml-body-medium", "caml-on-surface");
-        findings.setWrapText(true);
-
-        Label status = new Label();
-        status.getStyleClass().addAll("caml-body-small", "field-hint-error");
-        status.setWrapText(true);
-
-        CamlButton openGameLogs = CamlButton.filled(UiText.tr("crash.exit.openLogs"));
-        openGameLogs.setOnAction(event -> {
-            openGameLogs.setDisable(true);
-            status.setText("");
-            homeController.openGameDataLogsFolder(
-                    notice.gameDataDirectory(),
-                    () -> openGameLogs.setDisable(false), failure -> {
-                        openGameLogs.setDisable(false);
-                        status.setText(UiText.tr("crash.exit.openLogsFailed", failure));
-                    });
-        });
-
-        CamlButton openCrashReports = CamlButton.outlined(
-                UiText.tr("crash.exit.openCrashReports"));
-        openCrashReports.setOnAction(event -> {
-            openCrashReports.setDisable(true);
-            status.setText("");
-            homeController.openGameDataCrashReportsFolder(
-                    notice.gameDataDirectory(),
-                    () -> openCrashReports.setDisable(false), failure -> {
-                        openCrashReports.setDisable(false);
-                        status.setText(UiText.tr(
-                                "crash.exit.openCrashReportsFailed", failure));
-                    });
-        });
-
-        CamlButton openLauncherLog = CamlButton.outlined(
-                UiText.tr("crash.exit.openLauncherLog"));
-        openLauncherLog.setOnAction(event -> {
-            openLauncherLog.setDisable(true);
-            status.setText("");
-            homeController.openLauncherLog(() -> openLauncherLog.setDisable(false), failure -> {
-                openLauncherLog.setDisable(false);
-                status.setText(UiText.tr("crash.exit.openLauncherLogFailed", failure));
-            });
-        });
-
-        CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
-        close.setOnAction(event -> viewModel.dismissGameExit(notice.sessionId()));
-
-        FlowPane actions = new FlowPane();
-        actions.setHgap(8);
-        actions.setVgap(8);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        actions.getStyleClass().add("app-launch-warning-actions");
-        actions.getChildren().addAll(openGameLogs, openCrashReports, openLauncherLog, close);
-
-        VBox dialog = new VBox(title, instance, message, analysisTitle, findings, status, actions);
-        dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
-        dialog.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay(dialog);
-        Platform.runLater(close::requestFocus);
+        overlayDialogs.showGameExit(notice);
     }
 
     private void applyInstallerApproval(InstallerApprovalRequest request) {
@@ -541,53 +441,11 @@ public final class MainView extends StackPane {
             return;
         }
         installerOverlayVisible = true;
-
-        Label title = new Label(UiText.tr("loader.installer.unverified.title"));
-        title.getStyleClass().add("app-launch-warning-title");
-
-        Label message = new Label(UiText.tr("loader.installer.unverified.message",
-                request.installer().loaderName(), request.installer().installerUri()));
-        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
-        message.setWrapText(true);
-
-        Label source = new Label(request.installer().installerUri().toString());
-        source.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
-        source.setWrapText(true);
-
-        CamlButton stop = CamlButton.outlined(
-                UiText.tr("loader.installer.unverified.stop"));
-        stop.setOnAction(event -> viewModel.completeInstallerApproval(request, false));
-        CamlButton proceed = CamlButton.filled(
-                UiText.tr("loader.installer.unverified.continue"));
-        proceed.setOnAction(event -> viewModel.completeInstallerApproval(request, true));
-
-        HBox actions = new HBox(stop, proceed);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        actions.getStyleClass().add("app-launch-warning-actions");
-
-        VBox content = new VBox(title, message, source, actions);
-        content.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
-        content.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay(content);
-        Platform.runLater(stop::requestFocus);
+        overlayDialogs.showInstallerApproval(request);
     }
 
     private void hideOverlay() {
-        boolean wasVisible = overlayLayer.isVisible();
-        Node restoreFocus = overlayFocusOwner;
-        overlayFocusOwner = null;
-        overlayLayer.setVisible(false);
-        overlayLayer.setManaged(false);
-        shell.setEffect(null);
-        overlayContent.getChildren().clear();
-        if (wasVisible) {
-            FocusSupport.restoreFocus(restoreFocus, pageHost);
-        }
-    }
-
-    private boolean hasBlockingOverlay() {
-        return overlayContent.getChildren().stream()
-                .anyMatch(MainView::blocksOverlayDismissal);
+        overlayHost.hide();
     }
 
     /**
