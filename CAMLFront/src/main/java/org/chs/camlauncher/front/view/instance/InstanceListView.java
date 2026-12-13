@@ -14,7 +14,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
-import org.chs.camlauncher.front.viewmodel.InstancesViewModel;
+import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;

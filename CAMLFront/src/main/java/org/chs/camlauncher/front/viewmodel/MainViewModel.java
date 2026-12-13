@@ -9,6 +9,11 @@ import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
+import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
+import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 
 import java.util.List;
 import java.util.Objects;

@@ -11,7 +11,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
-import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
+import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 

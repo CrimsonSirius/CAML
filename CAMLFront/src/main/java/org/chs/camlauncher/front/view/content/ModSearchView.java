@@ -16,7 +16,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.viewmodel.ContentSearchViewModel;
+import org.chs.camlauncher.front.viewmodel.content.ContentSearchViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;

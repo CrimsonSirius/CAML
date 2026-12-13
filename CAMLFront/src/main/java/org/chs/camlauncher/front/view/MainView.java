@@ -21,7 +21,7 @@ import org.chs.camlauncher.front.view.instance.InstancesView;
 import org.chs.camlauncher.front.view.settings.SettingsView;
 import org.chs.camlauncher.front.view.tasks.TasksView;
 import org.chs.camlauncher.front.viewmodel.AppPage;
-import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;

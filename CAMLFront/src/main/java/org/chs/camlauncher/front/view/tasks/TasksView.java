@@ -24,8 +24,8 @@ import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModViewSupport;
 import org.chs.camlauncher.front.view.download.DownloadProgressView;
-import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
-import org.chs.camlauncher.front.viewmodel.TasksViewModel;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.tasks.TasksViewModel;
 import org.chs.camlauncher.ui.control.CamlPageHost;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
 

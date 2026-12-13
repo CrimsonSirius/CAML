@@ -10,7 +10,7 @@ import javafx.util.Duration;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
-import org.chs.camlauncher.front.viewmodel.SettingsViewModel;
+import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlMemorySlider;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 

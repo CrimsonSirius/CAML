@@ -18,8 +18,8 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.viewmodel.DownloadCategory;
-import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.util.List;

@@ -21,11 +21,11 @@ import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDetailView;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModSearchView;
-import org.chs.camlauncher.front.viewmodel.ContentDetailViewModel;
-import org.chs.camlauncher.front.viewmodel.ContentSearchViewModel;
-import org.chs.camlauncher.front.viewmodel.DownloadCategory;
-import org.chs.camlauncher.front.viewmodel.DownloadRequest;
-import org.chs.camlauncher.front.viewmodel.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
+import org.chs.camlauncher.front.viewmodel.content.ContentSearchViewModel;
+import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
+import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.*;
 
