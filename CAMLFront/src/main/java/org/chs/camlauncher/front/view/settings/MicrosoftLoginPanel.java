@@ -1,6 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.input.Clipboard;
@@ -10,6 +9,7 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -20,7 +20,7 @@ import org.chs.camlauncher.ui.control.CamlButton;
 final class MicrosoftLoginPanel extends VBox {
     private final AccountViewModel viewModel;
     private final Runnable onLoginSucceeded;
-    private final AccountPanelSupport support = new AccountPanelSupport();
+    private final ViewScope scope = new ViewScope();
     private final Label microsoftStatus = ViewSupport.hintLabel();
     private final Label microsoftCode = ViewSupport.hintLabel();
     private final Label microsoftUrl = ViewSupport.hintLabel();
@@ -32,17 +32,6 @@ final class MicrosoftLoginPanel extends VBox {
             UiText.tr("account.microsoft.copyUrl"));
     private String microsoftUserCode = "";
     private String microsoftVerificationUri = "";
-
-    private final ChangeListener<MicrosoftDeviceCode> deviceCodeListener =
-            (observable, oldValue, newValue) -> {
-                if (newValue == null) {
-                    clearMicrosoftDeviceCode();
-                } else {
-                    showMicrosoftDeviceCode(newValue);
-                }
-            };
-    private final ChangeListener<Boolean> microsoftRunningListener =
-            (observable, oldValue, running) -> updateMicrosoftControls(running);
 
     MicrosoftLoginPanel(AccountViewModel viewModel, Runnable onLoginSucceeded) {
         this.viewModel = viewModel;
@@ -77,8 +66,14 @@ final class MicrosoftLoginPanel extends VBox {
 
         getChildren().addAll(heading, description, microsoftStatus,
                 microsoftCode, microsoftUrl, actions, microsoftLoginButton);
-        viewModel.microsoftDeviceCodeProperty().addListener(deviceCodeListener);
-        viewModel.microsoftLoginRunningProperty().addListener(microsoftRunningListener);
+        scope.listen(viewModel.microsoftDeviceCodeProperty(), newValue -> {
+            if (newValue == null) {
+                clearMicrosoftDeviceCode();
+            } else {
+                showMicrosoftDeviceCode(newValue);
+            }
+        });
+        scope.listen(viewModel.microsoftLoginRunningProperty(), this::updateMicrosoftControls);
         MicrosoftDeviceCode deviceCode = viewModel.microsoftDeviceCodeProperty().get();
         if (deviceCode != null) {
             showMicrosoftDeviceCode(deviceCode);
@@ -87,25 +82,20 @@ final class MicrosoftLoginPanel extends VBox {
     }
 
     void dispose() {
-        if (support.disposed()) {
-            return;
-        }
-        support.dispose();
-        viewModel.microsoftDeviceCodeProperty().removeListener(deviceCodeListener);
-        viewModel.microsoftLoginRunningProperty().removeListener(microsoftRunningListener);
+        scope.close();
     }
 
     private void loginMicrosoft() {
         clearMicrosoftDeviceCode();
         setMicrosoftStatus(UiText.tr("account.microsoft.running"), false);
 
-        support.track(viewModel.loginMicrosoft(null,
-                support.live(account -> {
+        scope.track(viewModel.loginMicrosoft(null,
+                scope.live(account -> {
                     setMicrosoftStatus(UiText.tr("account.login.success",
                             AccountChoice.label(account)), false);
                     onLoginSucceeded.run();
                 }),
-                support.live(message -> setMicrosoftStatus(message, true))));
+                scope.live(message -> setMicrosoftStatus(message, true))));
     }
 
     private void showMicrosoftDeviceCode(MicrosoftDeviceCode code) {
