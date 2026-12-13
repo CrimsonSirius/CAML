@@ -269,9 +269,10 @@ ViewModel；设置持久化、Java 选择和账号登录状态分别在 `Setting
 仍属于后续增强。
 
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
-`viewmodel/` 平铺应用级和功能 ViewModel/UI Model；`model/FrontendServices` 提供下载、设置、
-检查、元数据、图标、Java、启动线程池，并在
-`Platform.runLater` 回 UI。
+`viewmodel/` 根包保留 `MainViewModel`、`LaunchSettings`、`AppPage` 和
+`InstallerApprovalRequest`，其余按 `home`、`download`、`content`、`settings`、`account`、
+`instance`、`tasks` 分包；`model/FrontendServices` 提供下载、设置、检查、元数据、图标、
+Java、启动线程池，并在 `Platform.runLater` 回 UI。
 
 `FrontendCrash` 安装为 JVM 默认未捕获异常处理器：按"异常类 + 消息"去重、每次会话最多弹
 3 个窗口、忽略取消/中断，并写一条 `[FATAL]` 日志让 `LatestLogService` 归档本次日志。

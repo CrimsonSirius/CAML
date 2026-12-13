@@ -19,7 +19,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.viewmodel.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;

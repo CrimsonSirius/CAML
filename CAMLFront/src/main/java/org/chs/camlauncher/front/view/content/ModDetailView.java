@@ -14,7 +14,7 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.viewmodel.ContentDetailViewModel;
+import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;

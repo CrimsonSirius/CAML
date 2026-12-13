@@ -14,9 +14,9 @@ import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
-import org.chs.camlauncher.front.viewmodel.AccountViewModel;
-import org.chs.camlauncher.front.viewmodel.HomeViewModel;
-import org.chs.camlauncher.front.viewmodel.InstancesViewModel;
+import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.*;
 

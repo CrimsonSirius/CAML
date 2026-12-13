@@ -9,7 +9,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.viewmodel.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
