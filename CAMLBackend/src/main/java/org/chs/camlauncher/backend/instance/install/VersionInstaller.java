@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.instance.install;
 
 import org.chs.camlauncher.backend.download.*;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;

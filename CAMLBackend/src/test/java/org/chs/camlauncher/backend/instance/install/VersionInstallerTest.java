@@ -5,7 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;

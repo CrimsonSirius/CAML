@@ -1,6 +1,8 @@
-package org.chs.camlauncher.backend.download;
+package org.chs.camlauncher.backend.download.engine;
 
 import com.sun.net.httpserver.HttpServer;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.junit.jupiter.api.Test;

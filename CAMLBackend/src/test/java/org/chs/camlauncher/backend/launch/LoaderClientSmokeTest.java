@@ -9,7 +9,7 @@ import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
