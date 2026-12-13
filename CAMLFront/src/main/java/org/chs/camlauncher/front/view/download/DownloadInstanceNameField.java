@@ -1,7 +1,6 @@
 package org.chs.camlauncher.front.view.download;
 
 import javafx.animation.PauseTransition;
-import javafx.beans.value.ChangeListener;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -9,6 +8,7 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -29,9 +29,8 @@ final class DownloadInstanceNameField {
     private final String gameVersion;
     private final BooleanSupplier hasLoaderSelected;
     private final Consumer<Boolean> onAvailabilityChanged;
-    private final ChangeListener<Path> gameDirectoryListener;
+    private final ViewScope scope = new ViewScope();
     private final VBox input;
-    private boolean disposed;
     private String lastAutoName;
     private String availableInstanceName = "";
     private int generation;
@@ -60,8 +59,7 @@ final class DownloadInstanceNameField {
         debounce.setOnFinished(event -> checkNow());
         field.textProperty().addListener((observable, oldValue, newValue) ->
                 scheduleCheck());
-        gameDirectoryListener = (observable, oldValue, newValue) -> scheduleCheck();
-        launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
+        scope.listen(launchSettings.gameDirectoryProperty(), value -> scheduleCheck());
         scheduleCheck();
     }
 
@@ -85,6 +83,9 @@ final class DownloadInstanceNameField {
     }
 
     void scheduleCheck() {
+        if (scope.isClosed()) {
+            return;
+        }
         generation++;
         availableInstanceName = "";
         onAvailabilityChanged.accept(false);
@@ -100,16 +101,14 @@ final class DownloadInstanceNameField {
     }
 
     void dispose() {
-        disposed = true;
         debounce.stop();
-        if (task != null) {
-            task.cancel();
-            task = null;
-        }
-        launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
+        scope.close();
     }
 
     private void checkNow() {
+        if (scope.isClosed()) {
+            return;
+        }
         String name = field.getText().trim();
         Path gameDirectory = launchSettings.gameDirectory();
         int currentGeneration = generation;
@@ -127,7 +126,7 @@ final class DownloadInstanceNameField {
             task.cancel();
         }
         task = controller.checkInstanceName(gameDirectory, name, check -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             if (currentGeneration != generation
@@ -152,6 +151,7 @@ final class DownloadInstanceNameField {
             }
             showHint(UiText.tr("download.setup.checkNameFailed", message), true);
         });
+        scope.track(task);
     }
 
     private void showHint(String text, boolean error) {

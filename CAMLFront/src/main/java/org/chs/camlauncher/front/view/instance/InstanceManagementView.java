@@ -7,9 +7,9 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 
@@ -31,9 +31,8 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
             CamlButton.filled(UiText.tr("instances.manage.manageMods"));
     private final CamlButton manageResourcePacksButton =
             CamlButton.tonal(UiText.tr("instances.manage.manageResourcePacks"));
-    private AsyncTaskHandle<?> inspectTask;
+    private final ViewScope scope = new ViewScope();
     private InstanceDetails details;
-    private boolean disposed;
 
     public InstanceManagementView(HomeViewModel controller, Path gameDirectory, String instanceId,
                                   Runnable onManageMods, Runnable onManageResourcePacks) {
@@ -91,19 +90,13 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
 
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
         setStatus(UiText.tr("instances.manage.scanning"), false);
-        inspectTask = controller.inspectInstance(gameDirectory, instanceId,
-                this::applyDetails,
-                message -> {
-                    if (!disposed) {
-                        setStatus(UiText.tr("instances.manage.scanFailed", message), true);
-                    }
-                });
+        scope.track(controller.inspectInstance(gameDirectory, instanceId,
+                scope.live(this::applyDetails),
+                scope.live(message ->
+                        setStatus(UiText.tr("instances.manage.scanFailed", message), true))));
     }
 
     private void applyDetails(InstanceDetails details) {
-        if (disposed) {
-            return;
-        }
         this.details = details;
         instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
         pathLabel.setText(UiText.tr("instances.manage.folder", details.gameDataDirectory()));
@@ -117,20 +110,16 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
     private void openFolder() {
         openFolderButton.setDisable(true);
         setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
-        controller.openInstanceFolder(gameDirectory, instanceId,
-                () -> {
-                    if (!disposed) {
-                        openFolderButton.setDisable(false);
-                        setStatus(UiText.tr("instances.manage.summary",
-                                details.modCount(), details.resourcePackCount()), false);
-                    }
-                },
-                message -> {
-                    if (!disposed) {
-                        openFolderButton.setDisable(false);
-                        setStatus(UiText.tr("instances.manage.openFolder.failed", message), true);
-                    }
-                });
+        scope.track(controller.openInstanceFolder(gameDirectory, instanceId,
+                scope.live(() -> {
+                    openFolderButton.setDisable(false);
+                    setStatus(UiText.tr("instances.manage.summary",
+                            details.modCount(), details.resourcePackCount()), false);
+                }),
+                scope.live(message -> {
+                    openFolderButton.setDisable(false);
+                    setStatus(UiText.tr("instances.manage.openFolder.failed", message), true);
+                })));
     }
 
     private void setStatus(String text, boolean error) {
@@ -143,10 +132,6 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (inspectTask != null) {
-            inspectTask.cancel();
-            inspectTask = null;
-        }
+        scope.close();
     }
 }

@@ -16,6 +16,7 @@ import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.theme.CamlMetrics;
@@ -41,10 +42,9 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             CamlButton.outlined(UiText.tr("instances.manage.openModsFolder"));
     private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
     private final Map<String, ModRow> modRows = new LinkedHashMap<>();
-    private AsyncTaskHandle<?> inspectTask;
+    private final ViewScope scope = new ViewScope();
     private AsyncTaskHandle<?> updateTask;
     private int lastModCount;
-    private boolean disposed;
 
     public ManageInstancesView(HomeViewModel controller, Path gameDirectory, String instanceId) {
         this.controller = controller;
@@ -167,17 +167,17 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
         setContentVisible(true);
         setStatus(UiText.tr("instances.manage.mods.scanning"), false);
-        inspectTask = controller.inspectInstance(gameDirectory, instanceId,
+        scope.track(controller.inspectInstance(gameDirectory, instanceId,
                 this::applyDetails,
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         setStatus(UiText.tr("instances.manage.mods.scanFailed", message), true);
                     }
-                });
+                }));
     }
 
     private void applyDetails(InstanceDetails details) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
@@ -268,14 +268,15 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         updateTask = controller.checkInstanceModUpdates(gameDirectory, instanceId,
                 this::applyUpdates,
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
                     }
                 });
+        scope.track(updateTask);
     }
 
     private void applyUpdates(List<InstanceModUpdate> updates) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         Map<String, InstanceModUpdate> byFile = new LinkedHashMap<>();
@@ -302,19 +303,19 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     private void updateMod(ModRow row, InstanceModUpdate update) {
         row.updateButton().setDisable(true);
         setStatus(UiText.tr("instances.manage.mods.updating", row.mod().fileName()), false);
-        controller.updateInstanceMod(gameDirectory, instanceId, row.mod().fileName(),
+        scope.track(controller.updateInstanceMod(gameDirectory, instanceId, row.mod().fileName(),
                 update.latestFile(), DownloadListener.NONE,
                 result -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         loadInstance();
                     }
                 },
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         row.updateButton().setDisable(false);
                         setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
                     }
-                });
+                }));
     }
 
     private void openFolder() {
@@ -322,9 +323,9 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         if (lastModCount > 0) {
             setStatus(UiText.tr("instances.manage.openContentFolder.opening"), false);
         }
-        controller.openInstanceContentFolder(gameDirectory, instanceId, "mods",
+        scope.track(controller.openInstanceContentFolder(gameDirectory, instanceId, "mods",
                 () -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         openFolderButton.setDisable(false);
                         if (lastModCount > 0) {
                             setStatus(UiText.tr("instances.manage.mods.count", lastModCount), false);
@@ -332,20 +333,20 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                     }
                 },
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         openFolderButton.setDisable(false);
                         setStatus(UiText.tr(
                                 "instances.manage.openContentFolder.failed", message), true);
                     }
-                });
+                }));
     }
 
     private void toggleMod(ToggleButton button, InstanceMod mod, boolean[] enabledState) {
         boolean targetDisabled = button.isSelected();
         button.setDisable(true);
-        controller.setModDisabled(gameDirectory, instanceId, mod.fileName(), targetDisabled,
+        scope.track(controller.setModDisabled(gameDirectory, instanceId, mod.fileName(), targetDisabled,
                 () -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     enabledState[0] = !targetDisabled;
@@ -354,14 +355,14 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                     button.setDisable(false);
                 },
                 message -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     button.setSelected(!enabledState[0]);
                     updateModToggleText(button, enabledState[0]);
                     button.setDisable(false);
                     setStatus(UiText.tr("instances.manage.mods.toggleFailed", message), true);
-                });
+                }));
     }
 
     private void setStatus(String text, boolean error) {
@@ -392,16 +393,9 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
+        scope.close();
         cancelIconTasks();
-        if (updateTask != null) {
-            updateTask.cancel();
-            updateTask = null;
-        }
-        if (inspectTask != null) {
-            inspectTask.cancel();
-            inspectTask = null;
-        }
+        updateTask = null;
         modRows.clear();
     }
 

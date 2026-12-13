@@ -8,8 +8,8 @@ import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlComboBox;
@@ -28,10 +28,9 @@ public final class JavaSettingsView extends VBox {
     private final CamlRadioButton manual = new CamlRadioButton(UiText.tr("settings.game.java.manual"));
     private final CamlComboBox<JavaCandidate> javaBox = new CamlComboBox<>();
     private final Label detailLabel = new Label();
-    private AsyncTaskHandle<List<JavaCandidate>> scanTask;
+    private final ViewScope scope = new ViewScope();
     private boolean scanning;
     private boolean updatingMode;
-    private boolean disposed;
 
     public JavaSettingsView(LaunchSettings launchSettings, SettingsViewModel viewModel) {
         this.launchSettings = launchSettings;
@@ -106,37 +105,28 @@ public final class JavaSettingsView extends VBox {
     }
 
     private void scanJava() {
-        if (scanning || disposed) {
+        if (scanning || scope.isClosed()) {
             return;
         }
         scanning = true;
         javaBox.setPromptText(UiText.tr("settings.game.java.scanning"));
         detailLabel.setText(UiText.tr("settings.game.java.scanningAll"));
         detailLabel.getStyleClass().remove("field-hint-error");
-        scanTask = viewModel.scanJavaCandidates(candidates -> {
-            if (disposed) {
-                return;
-            }
-            applyCandidates(candidates);
-        }, message -> {
-            if (disposed) {
-                return;
-            }
+        scope.track(viewModel.scanJavaCandidates(scope.live(this::applyCandidates),
+                scope.live(message -> {
             scanning = false;
-            scanTask = null;
             javaBox.setPromptText(UiText.tr("settings.game.java.scanFailedPrompt"));
             detailLabel.setText(UiText.tr("settings.game.java.scanFailed", message));
             detailLabel.getStyleClass().remove("field-hint");
             detailLabel.getStyleClass().add("field-hint-error");
-        });
+        })));
     }
 
     private void applyCandidates(List<JavaCandidate> candidates) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         scanning = false;
-        scanTask = null;
         Path desired = launchSettings.selectedJavaPath();
         List<JavaCandidate> sorted = SettingsViewModel.selectableJavaCandidates(candidates);
 
@@ -223,10 +213,6 @@ public final class JavaSettingsView extends VBox {
     }
 
     public void dispose() {
-        disposed = true;
-        if (scanTask != null) {
-            scanTask.cancel();
-            scanTask = null;
-        }
+        scope.close();
     }
 }

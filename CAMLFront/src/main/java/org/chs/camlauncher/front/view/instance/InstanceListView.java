@@ -18,6 +18,7 @@ import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
 import java.nio.file.Path;
@@ -31,8 +32,8 @@ public final class InstanceListView extends VBox implements PageLifecycle {
     private final Path gameDirectory;
     private final Label statusLabel = new Label();
     private final ListView<String> instanceList;
+    private final ViewScope scope = new ViewScope();
     private AsyncTaskHandle<GameDirectoryInfo> scanTask;
-    private boolean disposed;
 
     public InstanceListView(InstancesViewModel viewModel, Path gameDirectory,
                             Consumer<String> onInstanceSelected) {
@@ -75,7 +76,7 @@ public final class InstanceListView extends VBox implements PageLifecycle {
     }
 
     public void reload() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         if (scanTask != null) {
@@ -91,13 +92,11 @@ public final class InstanceListView extends VBox implements PageLifecycle {
         }
         statusLabel.setText(UiText.tr("instances.picker.scanning"));
         scanTask = viewModel.inspectGameDirectory(gameDirectory,
-                this::showInstances, this::showError);
+                scope.live(this::showInstances), scope.live(this::showError));
+        scope.track(scanTask);
     }
 
     private void showInstances(GameDirectoryInfo info) {
-        if (disposed) {
-            return;
-        }
         scanTask = null;
         statusLabel.getStyleClass().removeAll("field-hint-error", "app-empty-state");
         statusLabel.getStyleClass().add("field-hint");
@@ -121,9 +120,6 @@ public final class InstanceListView extends VBox implements PageLifecycle {
     }
 
     private void showError(String message) {
-        if (disposed) {
-            return;
-        }
         scanTask = null;
         instanceList.getItems().clear();
         statusLabel.setText(UiText.tr("instances.picker.scanFailed", message));
@@ -133,11 +129,7 @@ public final class InstanceListView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (scanTask != null) {
-            scanTask.cancel();
-            scanTask = null;
-        }
+        scope.close();
         instanceList.getItems().clear();
     }
 

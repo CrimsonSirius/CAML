@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 
@@ -39,8 +40,8 @@ final class DownloadLoaderSelectors {
     private final BiConsumer<String, Boolean> onStatus;
     private final List<AsyncTaskHandle<?>> loaderTasks = new ArrayList<>();
     private final VBox options;
+    private final ViewScope scope = new ViewScope();
     private boolean updatingLoaders;
-    private boolean disposed;
 
     DownloadLoaderSelectors(String gameVersion, DownloadsViewModel controller,
                             Node versionInfoBar,
@@ -107,7 +108,7 @@ final class DownloadLoaderSelectors {
     }
 
     void refresh() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         cancelLoaderTasks();
@@ -127,8 +128,8 @@ final class DownloadLoaderSelectors {
     }
 
     void dispose() {
-        disposed = true;
         cancelLoaderTasks();
+        scope.close();
     }
 
     private void configureSelectors() {
@@ -430,7 +431,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showFabricLoaders(List<FabricLoaderVersion> loaders) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         fabricLoaderSelector.getItems().setAll(loaders);
@@ -441,7 +442,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showFabricApiVersions(List<FabricApiVersion> versions) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         fabricApiSelector.getItems().setAll(versions);
@@ -452,7 +453,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showForgeVersions(List<ForgeVersion> versions) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         forgeSelector.getItems().setAll(versions);
@@ -462,7 +463,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showNeoForgeVersions(List<NeoForgeVersion> versions) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         neoForgeSelector.getItems().setAll(versions);
@@ -472,7 +473,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showOptiFineVersions(List<OptiFineVersion> versions) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         optiFineSelector.getItems().setAll(versions);
@@ -483,7 +484,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showQuiltLoaders(List<QuiltLoaderVersion> loaders) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         quiltLoaderSelector.getItems().setAll(loaders);
@@ -494,7 +495,7 @@ final class DownloadLoaderSelectors {
     }
 
     private void showQuiltApiVersions(List<QuiltApiVersion> versions) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         quiltApiSelector.getItems().setAll(versions);
