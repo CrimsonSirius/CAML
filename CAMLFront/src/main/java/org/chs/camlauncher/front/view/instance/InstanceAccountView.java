@@ -10,10 +10,10 @@ import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.backend.auth.InstanceAccountMismatch;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
@@ -35,11 +35,10 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
     private final HBox mismatchRow = new HBox();
     private final Label mismatchLabel = ViewSupport.hintLabel();
     private final ScrollPane scroll = new ScrollPane();
-    private final List<AsyncTaskHandle<?>> tasks = new ArrayList<>();
+    private final ViewScope scope = new ViewScope();
 
     private List<AccountSummary> accounts = List.of();
     private List<String> instances = List.of();
-    private boolean disposed;
 
     public InstanceAccountView(AccountViewModel accountController, HomeViewModel homeController,
                                Path gameDirectory) {
@@ -91,10 +90,10 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
             return;
         }
 
-        tasks.add(accountController.loadAccounts(this::onAccountsLoaded,
+        scope.track(accountController.loadAccounts(this::onAccountsLoaded,
                 message -> statusLabel.setText(message)));
-        tasks.add(homeController.inspectGameDirectory(gameDirectory, info -> {
-            if (disposed) {
+        scope.track(homeController.inspectGameDirectory(gameDirectory, info -> {
+            if (scope.isClosed()) {
                 return;
             }
             if (!info.directoryExists()) {
@@ -110,7 +109,7 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
     }
 
     private void onAccountsLoaded(List<AccountSummary> loaded) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         accounts = loaded == null ? List.of() : loaded;
@@ -155,19 +154,19 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
             // 并把“已保存”提示刷到状态栏。
             boolean[] restoring = {true};
             choiceBox.valueProperty().addListener((observable, oldValue, value) -> {
-                if (restoring[0] || disposed || value == null || value.equals(oldValue)) {
+                if (restoring[0] || scope.isClosed() || value == null || value.equals(oldValue)) {
                     return;
                 }
                 String accountId = AccountChoice.DEFAULT.equals(value) ? null : value;
-                tasks.add(accountController.saveInstanceAccount(gameDirectory, instanceId,
+                scope.track(accountController.saveInstanceAccount(gameDirectory, instanceId,
                         accountId,
                         () -> statusLabel.setText(UiText.tr("account.instance.saved", instanceId)),
                         message -> statusLabel.setText(message)));
             });
 
-            tasks.add(accountController.loadInstanceAccount(gameDirectory, instanceId, accountId -> {
+            scope.track(accountController.loadInstanceAccount(gameDirectory, instanceId, accountId -> {
                 restoring[0] = false;
-                if (disposed) {
+                if (scope.isClosed()) {
                     return;
                 }
                 choiceBox.setValue(accountId == null ? AccountChoice.DEFAULT : accountId);
@@ -191,11 +190,11 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
      * 查询是否存在“绑定留在旧游戏位置”的实例，并据此显示或隐藏提示行。
      */
     private void refreshMismatch() {
-        if (disposed || gameDirectory == null || instances.isEmpty()) {
+        if (scope.isClosed() || gameDirectory == null || instances.isEmpty()) {
             hideMismatch();
             return;
         }
-        tasks.add(accountController.detectInstanceAccountMismatch(gameDirectory, instances,
+        scope.track(accountController.detectInstanceAccountMismatch(gameDirectory, instances,
                 this::applyMismatch, message -> {
                     hideMismatch();
                     statusLabel.setText(message);
@@ -203,7 +202,7 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
     }
 
     private void applyMismatch(InstanceAccountMismatch mismatch) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         if (mismatch == null || mismatch.isEmpty()) {
@@ -225,11 +224,11 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
      * 一键把旧位置的绑定套用到当前游戏位置，成功后重新读取每一行的绑定。
      */
     private void applyMismatch() {
-        if (disposed || gameDirectory == null || instances.isEmpty()) {
+        if (scope.isClosed() || gameDirectory == null || instances.isEmpty()) {
             return;
         }
-        tasks.add(accountController.reapplyInstanceAccounts(gameDirectory, instances, applied -> {
-            if (disposed) {
+        scope.track(accountController.reapplyInstanceAccounts(gameDirectory, instances, applied -> {
+            if (scope.isClosed()) {
                 return;
             }
             hideMismatch();
@@ -245,12 +244,6 @@ public final class InstanceAccountView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
-        for (AsyncTaskHandle<?> task : tasks) {
-            if (task != null) {
-                task.cancel();
-            }
-        }
-        tasks.clear();
+        scope.close();
     }
 }

@@ -14,9 +14,9 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
@@ -32,8 +32,7 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
     private final DownloadCategory category;
     private final Label statusLabel;
     private final ListView<VersionManifest.Version> versionList;
-    private AsyncTaskHandle<List<VersionManifest.Version>> loadTask;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public DownloadVersionsView(DownloadsViewModel controller,
                                 DownloadCategory category,
@@ -52,13 +51,13 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
         VBox.setVgrow(versionList, Priority.ALWAYS);
 
         getChildren().addAll(statusLabel, versionList);
-        Consumer<List<VersionManifest.Version>> onLoaded =
-                this::showVersions;
-        loadTask = switch (category) {
-            case RELEASE -> controller.fetchReleaseVersions(onLoaded, this::showError);
-            case SNAPSHOT -> controller.fetchSnapshotVersions(onLoaded, this::showError);
-            case OLD -> controller.fetchOldVersions(onLoaded, this::showError);
-        };
+        Consumer<List<VersionManifest.Version>> onLoaded = scope.live(this::showVersions);
+        Consumer<String> onError = scope.live(this::showError);
+        scope.track(switch (category) {
+            case RELEASE -> controller.fetchReleaseVersions(onLoaded, onError);
+            case SNAPSHOT -> controller.fetchSnapshotVersions(onLoaded, onError);
+            case OLD -> controller.fetchOldVersions(onLoaded, onError);
+        });
     }
 
     public static ListView<VersionManifest.Version> createVersionList(
@@ -85,9 +84,6 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
     }
 
     private void showVersions(List<VersionManifest.Version> versions) {
-        if (disposed) {
-            return;
-        }
         statusLabel.getStyleClass().remove("field-hint-error");
         if (versions.isEmpty()) {
             versionList.getItems().clear();
@@ -105,9 +101,6 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
     }
 
     private void showError(String message) {
-        if (disposed) {
-            return;
-        }
         versionList.getItems().clear();
         statusLabel.setText(UiText.tr("download.versions.error", category.label(), message));
         statusLabel.getStyleClass().removeAll("field-hint", "app-empty-state");
@@ -116,11 +109,7 @@ public final class DownloadVersionsView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (loadTask != null) {
-            loadTask.cancel();
-            loadTask = null;
-        }
+        scope.close();
         versionList.getItems().clear();
     }
 

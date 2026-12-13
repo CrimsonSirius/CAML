@@ -7,9 +7,9 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlIcon;
 
@@ -22,8 +22,7 @@ import java.util.function.Consumer;
 public final class InstancePickerView extends VBox implements PageLifecycle {
     private final Label statusLabel = new Label(UiText.tr("instances.picker.scanning"));
     private final ScrollPane scroll = new ScrollPane();
-    private AsyncTaskHandle<?> scanTask;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public InstancePickerView(HomeViewModel controller, Path gameDirectory,
                               Consumer<String> onSelected) {
@@ -61,10 +60,7 @@ public final class InstancePickerView extends VBox implements PageLifecycle {
             return;
         }
 
-        scanTask = controller.inspectGameDirectory(gameDirectory, info -> {
-            if (disposed) {
-                return;
-            }
+        scope.track(controller.inspectGameDirectory(gameDirectory, scope.live(info -> {
             if (!info.directoryExists()) {
                 statusLabel.setText(UiText.tr("instances.picker.missing", info.directory()));
                 return;
@@ -89,19 +85,12 @@ public final class InstancePickerView extends VBox implements PageLifecycle {
             scroll.setContent(list);
             statusLabel.setText(UiText.tr("instances.picker.count",
                     info.installedVersions().size()));
-        }, message -> {
-            if (!disposed) {
-                statusLabel.setText(UiText.tr("instances.picker.scanFailed", message));
-            }
-        });
+        }), scope.live(message ->
+                statusLabel.setText(UiText.tr("instances.picker.scanFailed", message)))));
     }
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (scanTask != null) {
-            scanTask.cancel();
-            scanTask = null;
-        }
+        scope.close();
     }
 }

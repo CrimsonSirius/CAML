@@ -4,8 +4,8 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -20,8 +20,7 @@ public final class JvmArgumentsSettingsView extends VBox {
     private final CamlTextArea argumentsArea;
     private final CamlButton saveButton;
     private final Label statusLabel;
-    private AsyncTaskHandle<String> saveTask;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public JvmArgumentsSettingsView(LaunchSettings launchSettings, SettingsViewModel viewModel) {
         this.launchSettings = launchSettings;
@@ -68,28 +67,20 @@ public final class JvmArgumentsSettingsView extends VBox {
     }
 
     private void save() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         saveButton.setDisable(true);
-        saveTask = viewModel.saveJvmArgumentsAsync(argumentsArea.getText(),
-                saved -> {
-                    if (disposed) {
-                        return;
-                    }
-                    saveTask = null;
+        scope.track(viewModel.saveJvmArgumentsAsync(argumentsArea.getText(),
+                scope.live(saved -> {
                     argumentsArea.setText(saved);
                     saveButton.setDisable(false);
                     showStatus(UiText.tr("settings.game.jvm.saved"), false);
-                },
-                message -> {
-                    if (disposed) {
-                        return;
-                    }
-                    saveTask = null;
+                }),
+                scope.live(message -> {
                     saveButton.setDisable(false);
                     showStatus(UiText.tr("settings.game.jvm.saveFailed", message), true);
-                });
+                })));
     }
 
     private void showStatus(String text, boolean error) {
@@ -101,10 +92,6 @@ public final class JvmArgumentsSettingsView extends VBox {
     }
 
     public void dispose() {
-        disposed = true;
-        if (saveTask != null) {
-            saveTask.cancel();
-            saveTask = null;
-        }
+        scope.close();
     }
 }

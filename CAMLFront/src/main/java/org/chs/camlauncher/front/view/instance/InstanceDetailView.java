@@ -15,6 +15,7 @@ import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlCard;
@@ -54,10 +55,8 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
             CamlButton.filled(UiText.tr("instances.manage.saves.title"));
     private final CamlComboBox<String> accountSelector = new CamlComboBox<>();
     private final List<AccountSummary> accounts = new ArrayList<>();
-    private final List<AsyncTaskHandle<?>> accountTasks = new ArrayList<>();
-    private AsyncTaskHandle<?> inspectTask;
+    private final ViewScope scope = new ViewScope();
     private InstanceDetails details;
-    private boolean disposed;
 
     public InstanceDetailView(HomeViewModel homeController, AccountViewModel accountController,
                               LaunchSettings launchSettings, Path gameDirectory, String instanceId,
@@ -172,7 +171,7 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
     private void loadAccounts() {
         boolean[] restoring = {true};
         accountSelector.valueProperty().addListener((observable, oldValue, value) -> {
-            if (restoring[0] || disposed || value == null || value.equals(oldValue)) {
+            if (restoring[0] || scope.isClosed() || value == null || value.equals(oldValue)) {
                 return;
             }
             String accountId = AccountChoice.DEFAULT.equals(value) ? null : value;
@@ -180,14 +179,14 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
             AsyncTaskHandle<Void> task = accountController.saveInstanceAccount(
                     gameDirectory, instanceId, accountId,
                     () -> {
-                        if (disposed) {
+                        if (scope.isClosed()) {
                             return;
                         }
                         accountSelector.setDisable(false);
                         setStatus(UiText.tr("account.instance.saved", instanceId), false);
                     },
                     message -> {
-                        if (disposed) {
+                        if (scope.isClosed()) {
                             return;
                         }
                         restoring[0] = true;
@@ -196,14 +195,12 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
                         accountSelector.setDisable(false);
                         setStatus(message, true);
                     });
-            if (task != null) {
-                accountTasks.add(task);
-            }
+            scope.track(task);
         });
 
         AsyncTaskHandle<List<AccountSummary>> task = accountController.loadAccounts(
                 loaded -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     accounts.clear();
@@ -221,7 +218,7 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
                             gameDirectory, instanceId,
                             accountId -> {
                                 restoring[0] = false;
-                                if (disposed) {
+                                if (scope.isClosed()) {
                                     return;
                                 }
                                 String value = accountId == null ? AccountChoice.DEFAULT : accountId;
@@ -233,23 +230,19 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
                             },
                             message -> {
                                 restoring[0] = false;
-                                if (!disposed) {
+                                if (!scope.isClosed()) {
                                     accountSelector.setDisable(false);
                                     setStatus(message, true);
                                 }
                             });
-                    if (bindingTask != null) {
-                        accountTasks.add(bindingTask);
-                    }
+                    scope.track(bindingTask);
                 },
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         setStatus(message, true);
                     }
                 });
-        if (task != null) {
-            accountTasks.add(task);
-        }
+        scope.track(task);
     }
 
     private void loadInstance() {
@@ -262,17 +255,17 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
             return;
         }
         setStatus(UiText.tr("instances.manage.scanning"), false);
-        inspectTask = homeController.inspectInstance(gameDirectory, instanceId,
+        scope.track(homeController.inspectInstance(gameDirectory, instanceId,
                 this::applyDetails,
                 message -> {
-                    if (!disposed) {
+                    if (!scope.isClosed()) {
                         setStatus(UiText.tr("instances.manage.scanFailed", message), true);
                     }
-                });
+                }));
     }
 
     private void applyDetails(InstanceDetails details) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         this.details = details;
@@ -292,9 +285,9 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
     private void openFolder() {
         openFolderButton.setDisable(true);
         setStatus(UiText.tr("instances.manage.openFolder.opening"), false);
-        homeController.openInstanceFolder(gameDirectory, instanceId,
+        scope.track(homeController.openInstanceFolder(gameDirectory, instanceId,
                 () -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     openFolderButton.setDisable(false);
@@ -304,12 +297,12 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
                     }
                 },
                 message -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     openFolderButton.setDisable(false);
                     setStatus(UiText.tr("instances.manage.openFolder.failed", message), true);
-                });
+                }));
     }
 
     private void setStatus(String text, boolean error) {
@@ -322,16 +315,6 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (inspectTask != null) {
-            inspectTask.cancel();
-            inspectTask = null;
-        }
-        for (AsyncTaskHandle<?> task : accountTasks) {
-            if (task != null) {
-                task.cancel();
-            }
-        }
-        accountTasks.clear();
+        scope.close();
     }
 }

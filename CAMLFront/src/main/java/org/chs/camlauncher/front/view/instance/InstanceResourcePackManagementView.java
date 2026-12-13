@@ -11,9 +11,9 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceResourcePack;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
-import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 
@@ -34,9 +34,8 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
     private final ScrollPane scroll = new ScrollPane(resourcePackList);
     private final CamlButton openFolderButton =
             CamlButton.outlined(UiText.tr("instances.manage.openResourcePacksFolder"));
-    private AsyncTaskHandle<?> inspectTask;
+    private final ViewScope scope = new ViewScope();
     private int lastCount;
-    private boolean disposed;
 
     public InstanceResourcePackManagementView(HomeViewModel controller, Path gameDirectory,
                                               String instanceId) {
@@ -111,20 +110,13 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
         setContentVisible(true);
         setStatus(UiText.tr("instances.manage.resourcePacks.scanning"), false);
-        inspectTask = controller.inspectInstance(gameDirectory, instanceId,
-                this::applyDetails,
-                message -> {
-                    if (!disposed) {
-                        setStatus(UiText.tr(
-                                "instances.manage.resourcePacks.scanFailed", message), true);
-                    }
-                });
+        scope.track(controller.inspectInstance(gameDirectory, instanceId,
+                scope.live(this::applyDetails),
+                scope.live(message -> setStatus(UiText.tr(
+                        "instances.manage.resourcePacks.scanFailed", message), true))));
     }
 
     private void applyDetails(InstanceDetails details) {
-        if (disposed) {
-            return;
-        }
         instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
         pathLabel.setText(UiText.tr("instances.manage.folder", details.gameDataDirectory()));
         openFolderButton.setDisable(false);
@@ -174,27 +166,21 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
                                     boolean[] enabledState) {
         boolean targetDisabled = button.isSelected();
         button.setDisable(true);
-        controller.setResourcePackDisabled(gameDirectory, instanceId,
+        scope.track(controller.setResourcePackDisabled(gameDirectory, instanceId,
                 pack.fileName(), targetDisabled,
-                () -> {
-                    if (disposed) {
-                        return;
-                    }
+                scope.live(() -> {
                     enabledState[0] = !targetDisabled;
                     button.setSelected(!enabledState[0]);
                     updateToggleText(button, enabledState[0]);
                     button.setDisable(false);
-                },
-                message -> {
-                    if (disposed) {
-                        return;
-                    }
+                }),
+                scope.live(message -> {
                     button.setSelected(!enabledState[0]);
                     updateToggleText(button, enabledState[0]);
                     button.setDisable(false);
                     setStatus(UiText.tr(
                             "instances.manage.resourcePacks.toggleFailed", message), true);
-                });
+                })));
     }
 
     private void openFolder() {
@@ -202,23 +188,19 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
         if (lastCount > 0) {
             setStatus(UiText.tr("instances.manage.openContentFolder.opening"), false);
         }
-        controller.openInstanceContentFolder(gameDirectory, instanceId, "resourcepacks",
-                () -> {
-                    if (!disposed) {
-                        openFolderButton.setDisable(false);
-                        if (lastCount > 0) {
-                            setStatus(UiText.tr(
-                                    "instances.manage.resourcePacks.count", lastCount), false);
-                        }
-                    }
-                },
-                message -> {
-                    if (!disposed) {
-                        openFolderButton.setDisable(false);
+        scope.track(controller.openInstanceContentFolder(gameDirectory, instanceId, "resourcepacks",
+                scope.live(() -> {
+                    openFolderButton.setDisable(false);
+                    if (lastCount > 0) {
                         setStatus(UiText.tr(
-                                "instances.manage.openContentFolder.failed", message), true);
+                                "instances.manage.resourcePacks.count", lastCount), false);
                     }
-                });
+                }),
+                scope.live(message -> {
+                    openFolderButton.setDisable(false);
+                    setStatus(UiText.tr(
+                            "instances.manage.openContentFolder.failed", message), true);
+                })));
     }
 
     private void setStatus(String text, boolean error) {
@@ -240,10 +222,6 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
 
     @Override
     public void dispose() {
-        disposed = true;
-        if (inspectTask != null) {
-            inspectTask.cancel();
-            inspectTask = null;
-        }
+        scope.close();
     }
 }
