@@ -1,6 +1,5 @@
 package org.chs.camlauncher.front.view.settings;
 
-import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
@@ -11,6 +10,7 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -31,18 +31,10 @@ final class AccountListPanel extends VBox {
     private final BiConsumer<String, Boolean> onStatus;
     private final Consumer<AccountSummary> onRelogin;
     private final Runnable onAccountsChanged;
-    private final AccountPanelSupport support = new AccountPanelSupport();
+    private final ViewScope scope = new ViewScope();
     private final VBox accountList = new VBox();
     private final ToggleGroup defaultGroup = new ToggleGroup();
     private boolean suppressDefaultEvents;
-
-    private final ChangeListener<List<AccountSummary>> accountsListener =
-            (observable, oldValue, newValue) -> {
-                rebuildAccountRows();
-                notifyAccountsChanged();
-            };
-    private final ChangeListener<String> defaultAccountListener =
-            (observable, oldValue, newValue) -> selectDefault(newValue);
 
     AccountListPanel(AccountViewModel viewModel, Label statusLabel,
                      BiConsumer<String, Boolean> onStatus,
@@ -74,11 +66,11 @@ final class AccountListPanel extends VBox {
                 showStatus(UiText.tr(validationError), true);
                 return;
             }
-            support.track(viewModel.addOfflineAccount(name, support.live(account -> {
+            scope.track(viewModel.addOfflineAccount(name, scope.live(account -> {
                 offlineField.clear();
                 showStatus(UiText.tr("account.offline.added", account.displayName()), false);
                 refresh();
-            }), support.live(message -> showStatus(message, true))));
+            }), scope.live(message -> showStatus(message, true))));
         });
 
         HBox offlineRow = new HBox(offlineField, addOffline);
@@ -89,25 +81,23 @@ final class AccountListPanel extends VBox {
         getChildren().addAll(heading, description, accountList,
                 ViewSupport.buildField(UiText.tr("account.offline.label"), offlineRow, null),
                 statusLabel);
-        viewModel.accountsProperty().addListener(accountsListener);
-        viewModel.defaultAccountIdProperty().addListener(defaultAccountListener);
+        scope.listen(viewModel.accountsProperty(), value -> {
+            rebuildAccountRows();
+            notifyAccountsChanged();
+        });
+        scope.listen(viewModel.defaultAccountIdProperty(), this::selectDefault);
         rebuildAccountRows();
     }
 
     void refresh() {
-        if (support.disposed()) {
+        if (scope.isClosed()) {
             return;
         }
-        support.track(viewModel.refreshAccounts(support.live(message -> showStatus(message, true))));
+        scope.track(viewModel.refreshAccounts(scope.live(message -> showStatus(message, true))));
     }
 
     void dispose() {
-        if (support.disposed()) {
-            return;
-        }
-        support.dispose();
-        viewModel.accountsProperty().removeListener(accountsListener);
-        viewModel.defaultAccountIdProperty().removeListener(defaultAccountListener);
+        scope.close();
     }
 
     private static String profileLabel(AccountSummary account, String profileId) {
@@ -166,10 +156,10 @@ final class AccountListPanel extends VBox {
             isDefault.setUserData(account.id());
             isDefault.selectedProperty().addListener((observable, oldValue, selected) -> {
                 if (selected && !suppressDefaultEvents) {
-                    support.track(viewModel.saveDefaultAccount(account.id(),
-                            support.live(() -> showStatus(UiText.tr("account.default.saved",
+                    scope.track(viewModel.saveDefaultAccount(account.id(),
+                            scope.live(() -> showStatus(UiText.tr("account.default.saved",
                                     AccountChoice.label(account)), false)),
-                            support.live(message -> showStatus(message, true))));
+                            scope.live(message -> showStatus(message, true))));
                 }
             });
 
@@ -225,12 +215,12 @@ final class AccountListPanel extends VBox {
                         return;
                     }
                     profileBox.setDisable(true);
-                    support.track(viewModel.switchProfile(account.id(), value, support.live(switched -> {
+                    scope.track(viewModel.switchProfile(account.id(), value, scope.live(switched -> {
                         profileBox.setDisable(false);
                         showStatus(UiText.tr("account.profile.switched",
                                 AccountChoice.label(switched)), false);
                         refresh();
-                    }), support.live(message -> {
+                    }), scope.live(message -> {
                         profileBox.setDisable(false);
                         profileBox.setValue(oldValue);
                         showStatus(message, true);
@@ -245,12 +235,12 @@ final class AccountListPanel extends VBox {
 
             CamlButton remove = CamlButton.outlined(UiText.tr("account.list.remove"));
             remove.getStyleClass().add("app-destructive-action");
-            remove.setOnAction(event -> support.track(
-                    viewModel.removeAccount(account.id(), support.live(() -> {
+            remove.setOnAction(event -> scope.track(
+                    viewModel.removeAccount(account.id(), scope.live(() -> {
                         showStatus(UiText.tr("account.removed",
                                 AccountChoice.label(account)), false);
                         refresh();
-                    }), support.live(message -> showStatus(message, true)))));
+                    }), scope.live(message -> showStatus(message, true)))));
             controls.getChildren().add(remove);
 
             rows.getChildren().add(row);

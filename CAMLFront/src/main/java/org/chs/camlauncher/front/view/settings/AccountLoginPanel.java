@@ -1,12 +1,12 @@
 package org.chs.camlauncher.front.view.settings;
 
-import javafx.beans.value.ChangeListener;
 import javafx.scene.control.CheckBox;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.auth.AccountSummary;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -26,7 +26,7 @@ final class AccountLoginPanel extends VBox {
     private final AccountViewModel viewModel;
     private final BiConsumer<String, Boolean> onStatus;
     private final Runnable onLoginSucceeded;
-    private final AccountPanelSupport support = new AccountPanelSupport();
+    private final ViewScope scope = new ViewScope();
     private final CamlComboBox<String> serverBox = new CamlComboBox<>();
     private final CamlTextField customServerField = new CamlTextField();
     private final CamlTextField usernameField = new CamlTextField();
@@ -34,9 +34,6 @@ final class AccountLoginPanel extends VBox {
     private final CheckBox rememberBox = new CheckBox(UiText.tr("account.login.remember"));
     private final CamlButton loginButton = CamlButton.filled(UiText.tr("account.login.submit"));
     private Map<String, String> presetNames = Map.of();
-
-    private final ChangeListener<Boolean> yggdrasilRunningListener =
-            (observable, oldValue, running) -> loginButton.setDisable(running);
 
     AccountLoginPanel(AccountViewModel viewModel, BiConsumer<String, Boolean> onStatus,
                       Runnable onLoginSucceeded) {
@@ -68,7 +65,7 @@ final class AccountLoginPanel extends VBox {
                         .orElse(null);
             }
         });
-        serverBox.valueProperty().addListener((observable, oldValue, value) ->
+        scope.listen(serverBox.valueProperty(), value ->
                 customServerField.setDisable(!AccountViewModel.CUSTOM_SERVER_ROOT.equals(value)));
 
         customServerField.setPromptText(UiText.tr("account.login.customServerPlaceholder"));
@@ -94,7 +91,7 @@ final class AccountLoginPanel extends VBox {
         mode.getStyleClass().add("app-fields");
 
         getChildren().addAll(heading, description, mode, loginButton);
-        viewModel.yggdrasilLoginRunningProperty().addListener(yggdrasilRunningListener);
+        scope.listen(viewModel.yggdrasilLoginRunningProperty(), loginButton::setDisable);
         loginButton.setDisable(viewModel.yggdrasilLoginRunningProperty().get());
     }
 
@@ -134,11 +131,7 @@ final class AccountLoginPanel extends VBox {
     }
 
     void dispose() {
-        if (support.disposed()) {
-            return;
-        }
-        support.dispose();
-        viewModel.yggdrasilLoginRunningProperty().removeListener(yggdrasilRunningListener);
+        scope.close();
     }
 
     /**
@@ -162,15 +155,15 @@ final class AccountLoginPanel extends VBox {
         }
 
         showStatus(UiText.tr("account.login.running"), false);
-        support.track(viewModel.loginYggdrasil(input.apiRoot(), input.username(), input.password(),
+        scope.track(viewModel.loginYggdrasil(input.apiRoot(), input.username(), input.password(),
                 rememberBox.isSelected(),
-                support.live(account -> {
+                scope.live(account -> {
                     passwordField.clear();
                     showStatus(UiText.tr("account.login.success",
                             AccountChoice.label(account)), false);
                     onLoginSucceeded.run();
                 }),
-                support.live(message -> {
+                scope.live(message -> {
                     passwordField.clear();
                     showStatus(message, true);
                 })));

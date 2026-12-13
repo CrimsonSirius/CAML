@@ -17,7 +17,7 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.view.common.ViewSubscriptions;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.*;
 
 import java.nio.file.Path;
@@ -45,7 +45,7 @@ public final class LaunchFormView extends BorderPane {
     private final Label managedUsernameHint = new Label();
     private final CamlButton launchBtn;
     private final Label statusLabel;
-    private final ViewSubscriptions subscriptions = new ViewSubscriptions();
+    private final ViewScope scope = new ViewScope();
 
     private javafx.scene.Node usernameFieldRow;
     private List<AccountSummary> accounts = List.of();
@@ -214,38 +214,38 @@ public final class LaunchFormView extends BorderPane {
                 showXrandrWarning();
             }
         });
-        subscriptions.listen(controller.launchPhaseProperty(), newValue -> {
+        scope.listen(controller.launchPhaseProperty(), newValue -> {
             if (!disposed) {
                 setLaunchState(toUiState(newValue));
             }
         });
-        subscriptions.listen(controller.currentStatusProperty(), newValue -> {
+        scope.listen(controller.currentStatusProperty(), newValue -> {
             if (!disposed) {
                 applyStatus(newValue);
             }
         });
-        subscriptions.listen(controller.javaWarningProperty(), newValue -> {
+        scope.listen(controller.javaWarningProperty(), newValue -> {
             if (!disposed && newValue != null) {
                 showJavaWarning(newValue);
             }
         });
-        subscriptions.listen(controller.gameDirectoryInfoProperty(), newValue ->
+        scope.listen(controller.gameDirectoryInfoProperty(), newValue ->
                 updateInstanceInfo());
 
-        subscriptions.listen(launchSettings.selectedVersionProperty(), newValue -> {
+        scope.listen(launchSettings.selectedVersionProperty(), newValue -> {
             updateInstanceInfo();
             syncSessionState();
         });
-        subscriptions.listen(launchSettings.fullVersionIsolationProperty(), newValue ->
+        scope.listen(launchSettings.fullVersionIsolationProperty(), newValue ->
                 updateInstanceInfo());
-        subscriptions.listen(launchSettings.gameDirectoryProperty(), newValue ->
+        scope.listen(launchSettings.gameDirectoryProperty(), newValue ->
                 syncSessionState());
-        subscriptions.listen(launchSettings.selectedAccountChoiceProperty(), newValue -> {
+        scope.listen(launchSettings.selectedAccountChoiceProperty(), newValue -> {
             if (newValue != null && !newValue.equals(accountBox.getValue())) {
                 accountBox.setValue(newValue);
             }
         });
-        subscriptions.listen(accountBox.valueProperty(), newValue -> {
+        scope.listen(accountBox.valueProperty(), newValue -> {
             if (newValue != null) {
                 launchSettings.setSelectedAccountChoice(newValue);
             }
@@ -589,7 +589,7 @@ public final class LaunchFormView extends BorderPane {
 
     public void dispose() {
         disposed = true;
-        subscriptions.close();
+        scope.close();
         shownJavaWarningSessionId = null;
         controller.deferJavaWarning();
     }
