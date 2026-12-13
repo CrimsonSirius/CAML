@@ -3,7 +3,7 @@ package org.chs.camlauncher.backend.loader;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.junit.jupiter.api.Test;

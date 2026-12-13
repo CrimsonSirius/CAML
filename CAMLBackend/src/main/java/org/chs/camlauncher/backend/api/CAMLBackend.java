@@ -10,7 +10,7 @@ import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerService;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.config.BackendPaths;
 import org.chs.camlauncher.backend.config.SingleInstanceLock;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;

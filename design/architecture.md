@@ -48,7 +48,8 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 | `api` | `CAMLBackend` 组合根、七个 facade、`BackendStatus` |
 | `auth` | 离线、微软、Yggdrasil、authlib-injector、账号存储 |
 | `config` | `BackendConfig`、`BackendPaths`、单实例锁 |
-| `download` | 下载模型、监听器、重试、单流/分片、续传、并发、下载源 |
+| `download` | 下载公共契约：取消、监听、策略、进度阶段、校验回调 |
+| `download.engine` | 单流/分片下载、重试、续传和本地写入 |
 | `download.plan` | 版本文件与资源对象下载计划 |
 | `error` | `BackendError`、`BackendException`、`BackendRuntimeException` |
 | `instance` | 名称、布局、安装、内容检查 |

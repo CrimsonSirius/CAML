@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.download;
+package org.chs.camlauncher.backend.download.engine;
 
 import java.io.FilterInputStream;
 import java.io.IOException;

@@ -6,7 +6,7 @@ import org.chs.camlauncher.backend.auth.injector.AuthlibInjectorService;
 import org.chs.camlauncher.backend.auth.store.AccountStore;
 import org.chs.camlauncher.backend.auth.store.AuthServerStore;
 import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerService;
-import org.chs.camlauncher.backend.download.FileDownloader;
+import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.error.BackendException;

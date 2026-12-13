@@ -1,5 +1,8 @@
-package org.chs.camlauncher.backend.download;
+package org.chs.camlauncher.backend.download.engine;
 
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 
 import java.io.IOException;
