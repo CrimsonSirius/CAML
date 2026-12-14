@@ -16,7 +16,6 @@ import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
@@ -33,16 +32,16 @@ final class VersionInstallViewModel {
     private static final Logger LOGGER = LogManager.getLogger(VersionInstallViewModel.class);
 
     private final FrontendServices context;
-    private final DownloadTaskList tasks;
     private final Supplier<LaunchSettings> launchSettings;
+    private final DownloadTaskRunner runner;
     private final GenerationGuard javaCheckGuard = new GenerationGuard();
     private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
 
     VersionInstallViewModel(FrontendServices context, DownloadTaskList tasks,
                             Supplier<LaunchSettings> launchSettings) {
         this.context = context;
-        this.tasks = tasks;
         this.launchSettings = launchSettings;
+        this.runner = new DownloadTaskRunner(tasks);
     }
 
     private static boolean needsJavaAdvice(DownloadRequest request) {
@@ -237,49 +236,45 @@ final class VersionInstallViewModel {
 
     void startVersionInstallNow(DownloadRequest request,
                                 Consumer<DownloadTask> onStarted) {
-        DownloadTelemetry telemetry = new DownloadTelemetry();
-        DownloadCancellationToken token = new DownloadCancellationToken();
-        DownloadTask task = new DownloadTask(
-                "download.progress.title",
-                new Object[]{request.instanceId()},
-                request.instanceId(),
-                telemetry,
-                token
-        );
-        tasks.register(task);
-        Runnable onSuccess = () -> {
-            task.complete();
-            applySelectedVersion(request.instanceId());
-        };
-        Consumer<String> onError = task::fail;
-
-        AsyncTaskHandle<?> running;
-        if (request.optiFine() != null) {
-            running = downloadForgeOptiFineVersion(request.version().id(), request.instanceId(),
-                    request.forge(), request.optiFine(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.forge() != null) {
-            running = downloadForgeVersion(request.version().id(), request.instanceId(),
-                    request.forge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
-        } else if (request.fabricLoader() != null) {
-            running = downloadFabricVersion(request.version().id(), request.instanceId(),
-                    request.fabricLoader().version(), request.fabricApi(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.quiltLoader() != null) {
-            running = downloadQuiltVersion(request.version().id(), request.instanceId(),
-                    request.quiltLoader().version(), request.quiltApi(), request.gameDirectory(),
-                    telemetry, token, onSuccess, onError);
-        } else if (request.neoForge() != null) {
-            running = downloadNeoForgeVersion(request.version().id(), request.instanceId(),
-                    request.neoForge(), request.gameDirectory(), telemetry, token, onSuccess, onError);
-        } else {
-            running = downloadVersion(request.version().id(), request.instanceId(),
-                    request.gameDirectory(), telemetry, token, onSuccess, onError);
-        }
-        task.attach(running::cancel);
-        if (onStarted != null) {
-            onStarted.accept(task);
-        }
+        DownloadTaskRunner.Start<InstalledVersion> starter =
+                (telemetry, token, success, failure) -> {
+                    Runnable done = () -> success.accept(null);
+                    if (request.optiFine() != null) {
+                        return downloadForgeOptiFineVersion(request.version().id(),
+                                request.instanceId(), request.forge(), request.optiFine(),
+                                request.gameDirectory(), telemetry, token, done, failure);
+                    }
+                    if (request.forge() != null) {
+                        return downloadForgeVersion(request.version().id(), request.instanceId(),
+                                request.forge(), request.gameDirectory(), telemetry, token,
+                                done, failure);
+                    }
+                    if (request.fabricLoader() != null) {
+                        return downloadFabricVersion(request.version().id(), request.instanceId(),
+                                request.fabricLoader().version(), request.fabricApi(),
+                                request.gameDirectory(), telemetry, token, done, failure);
+                    }
+                    if (request.quiltLoader() != null) {
+                        return downloadQuiltVersion(request.version().id(), request.instanceId(),
+                                request.quiltLoader().version(), request.quiltApi(),
+                                request.gameDirectory(), telemetry, token, done, failure);
+                    }
+                    if (request.neoForge() != null) {
+                        return downloadNeoForgeVersion(request.version().id(), request.instanceId(),
+                                request.neoForge(), request.gameDirectory(), telemetry, token,
+                                done, failure);
+                    }
+                    return downloadVersion(request.version().id(), request.instanceId(),
+                            request.gameDirectory(), telemetry, token, done, failure);
+                };
+        runner.start(new DownloadTaskRunner.Spec(
+                        "download.progress.title",
+                        new Object[]{request.instanceId()},
+                        request.instanceId()),
+                starter,
+                ignored -> applySelectedVersion(request.instanceId()),
+                null,
+                onStarted);
     }
 
     void cancelJavaCompatibilityCheck() {

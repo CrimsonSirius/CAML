@@ -13,7 +13,6 @@ import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
@@ -26,14 +25,14 @@ import java.util.function.Supplier;
  */
 final class ContentDownloadViewModel {
     private final FrontendServices context;
-    private final DownloadTaskList tasks;
     private final Supplier<LaunchSettings> launchSettings;
+    private final DownloadTaskRunner runner;
 
     ContentDownloadViewModel(FrontendServices context, DownloadTaskList tasks,
                              Supplier<LaunchSettings> launchSettings) {
         this.context = context;
-        this.tasks = tasks;
         this.launchSettings = launchSettings;
+        this.runner = new DownloadTaskRunner(tasks);
     }
 
     private static String contentOperation(ModContentType type,
@@ -179,8 +178,6 @@ final class ContentDownloadViewModel {
             }
             return null;
         }
-        DownloadTelemetry telemetry = new DownloadTelemetry();
-        DownloadCancellationToken token = new DownloadCancellationToken();
         String titleKey = switch (type) {
             case MOD -> "operation.downloadMod";
             case MODPACK -> "operation.installModpack";
@@ -188,37 +185,26 @@ final class ContentDownloadViewModel {
             case RESOURCE_PACK -> "operation.downloadResourcePack";
             case WORLD -> "operation.downloadMap";
         };
-        DownloadTask task = new DownloadTask(
-                titleKey,
-                new Object[]{file.name()},
-                file.name(),
-                telemetry,
-                token
-        );
-        tasks.register(task);
         boolean modpack = type == ModContentType.MODPACK;
-        Consumer<ModDownloadResult> success = result -> {
-            task.complete();
-            if (modpack) {
-                applySelectedVersion(instanceId);
-            }
-            if (onSuccess != null) {
-                onSuccess.accept(result);
-            }
-        };
-        Consumer<String> failure = message -> {
-            task.fail(message);
-            if (onError != null) {
-                onError.accept(message);
-            }
-        };
-        AsyncTaskHandle<ModDownloadResult> running = modpack
-                ? installModpack(file, settings.gameDirectory(), instanceId,
-                telemetry, token, success, failure)
-                : downloadContent(type, file, settings.gameDirectory(), instanceId,
-                settings.fullVersionIsolation(), telemetry, token, success, failure);
-        task.attach(running::cancel);
-        return task;
+        DownloadTaskRunner.Start<ModDownloadResult> starter =
+                (telemetry, token, success, failure) -> modpack
+                        ? installModpack(file, settings.gameDirectory(), instanceId,
+                        telemetry, token, success, failure)
+                        : downloadContent(type, file, settings.gameDirectory(), instanceId,
+                        settings.fullVersionIsolation(), telemetry, token, success, failure);
+        return runner.start(new DownloadTaskRunner.Spec(
+                        titleKey, new Object[]{file.name()}, file.name()),
+                starter,
+                result -> {
+                    if (modpack) {
+                        applySelectedVersion(instanceId);
+                    }
+                    if (onSuccess != null) {
+                        onSuccess.accept(result);
+                    }
+                },
+                onError,
+                null);
     }
 
     private void applySelectedVersion(String instanceId) {
