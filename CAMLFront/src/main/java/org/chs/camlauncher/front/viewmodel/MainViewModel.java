@@ -36,8 +36,8 @@ public final class MainViewModel {
             new SimpleObjectProperty<>(this, "installerApproval");
     private final ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> persistGameDirectory(newValue);
-    private final ChangeListener<String> selectedVersionListener =
-            (observable, oldValue, newValue) -> persistSelectedVersion(newValue);
+    private final ChangeListener<String> selectedInstanceIdListener =
+            (observable, oldValue, newValue) -> persistSelectedInstanceId(newValue);
     private volatile boolean shutdown;
 
     public MainViewModel(CAMLBackend backend, LaunchSettings launchSettings,
@@ -52,7 +52,7 @@ public final class MainViewModel {
                 homeViewModel, accountViewModel, launchSettings, initialGameLocations);
         settingsViewModel.bindLaunchSettings(launchSettings);
         launchSettings.gameDirectoryProperty().addListener(gameDirectoryListener);
-        launchSettings.selectedVersionProperty().addListener(selectedVersionListener);
+        launchSettings.selectedInstanceIdProperty().addListener(selectedInstanceIdListener);
         homeViewModel.attachLaunchSettings(launchSettings);
         downloadsViewModel.bindLaunchSettings(launchSettings);
         homeViewModel.setOnGameExited(gameExitNotice::set);
@@ -117,7 +117,7 @@ public final class MainViewModel {
         }
     }
 
-    private void persistSelectedVersion(String instanceId) {
+    private void persistSelectedInstanceId(String instanceId) {
         if (!shutdown) {
             settingsViewModel.saveLastInstanceAsync(instanceId);
         }
@@ -150,7 +150,7 @@ public final class MainViewModel {
     public void shutdown() {
         shutdown = true;
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
-        launchSettings.selectedVersionProperty().removeListener(selectedVersionListener);
+        launchSettings.selectedInstanceIdProperty().removeListener(selectedInstanceIdListener);
         InstallerApprovalRequest pending = installerApproval.get();
         installerApproval.set(null);
         if (pending != null) {

@@ -47,7 +47,7 @@ class HomeViewModelTest {
                 HomeViewModel viewModel = new HomeViewModel(services);
                 LaunchSettings settings = settings(game, "1.21.4",
                         AccountChoice.DEFAULT);
-                settings.setSelectedVersion("");
+                settings.setSelectedInstanceId("");
                 viewModel.attachLaunchSettings(settings);
 
                 viewModel.launchGame("player");

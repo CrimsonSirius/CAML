@@ -129,46 +129,46 @@ public class HomeViewModel {
     }
 
     public AsyncTaskHandle<Boolean> checkXrandrWarning(
-            String version, Path gameDirectory, Consumer<Boolean> onChecked) {
-        return launchSession.checkXrandrWarning(version, gameDirectory, onChecked);
+            String instanceId, Path gameDirectory, Consumer<Boolean> onChecked) {
+        return launchSession.checkXrandrWarning(instanceId, gameDirectory, onChecked);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, int memoryMb,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, int memoryMb,
                                                  Path gameDirectory, boolean fullVersionIsolation,
                                                  String jvmArguments) {
-        return launchSession.startGame(version, username, memoryMb, gameDirectory,
+        return launchSession.startGame(instanceId, username, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, String accountChoice,
                                                  int memoryMb, Path gameDirectory,
                                                  boolean fullVersionIsolation, String jvmArguments) {
-        return launchSession.startGame(version, username, accountChoice, memoryMb, gameDirectory,
+        return launchSession.startGame(instanceId, username, accountChoice, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, String accountChoice,
                                                  int memoryMb, Path gameDirectory,
                                                  boolean fullVersionIsolation, String jvmArguments,
                                                  boolean allowIncompatibleJava) {
-        return launchSession.startGame(version, username, accountChoice, memoryMb, gameDirectory,
+        return launchSession.startGame(instanceId, username, accountChoice, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments, allowIncompatibleJava);
     }
 
-    public Optional<GameSessionManager.Session> beginSession(String version, Path gameDirectory) {
-        return launchSession.beginSession(version, gameDirectory);
+    public Optional<GameSessionManager.Session> beginSession(String instanceId, Path gameDirectory) {
+        return launchSession.beginSession(instanceId, gameDirectory);
     }
 
-    public Optional<GameSessionManager.Session> sessionFor(String version, Path gameDirectory) {
-        return launchSession.sessionFor(version, gameDirectory);
+    public Optional<GameSessionManager.Session> sessionFor(String instanceId, Path gameDirectory) {
+        return launchSession.sessionFor(instanceId, gameDirectory);
     }
 
     public boolean isSessionActive(String sessionId) {
         return launchSession.isSessionActive(sessionId);
     }
 
-    public Optional<SessionStatus> statusFor(String version, Path gameDirectory) {
-        return launchSession.statusFor(version, gameDirectory);
+    public Optional<SessionStatus> statusFor(String instanceId, Path gameDirectory) {
+        return launchSession.statusFor(instanceId, gameDirectory);
     }
 
     public void requireJavaConfirmation(String sessionId, JavaCompatibilityCheck check) {
@@ -183,20 +183,20 @@ public class HomeViewModel {
         launchSession.clearJavaConfirmation(sessionId);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String sessionId, String version, String username,
+    public AsyncTaskHandle<GameLaunch> startGame(String sessionId, String instanceId, String username,
                                                  String accountChoice, int memoryMb,
                                                  Path gameDirectory, boolean fullVersionIsolation,
                                                  String jvmArguments,
                                                  boolean allowIncompatibleJava) {
-        return launchSession.startGame(sessionId, version, username, accountChoice, memoryMb,
+        return launchSession.startGame(sessionId, instanceId, username, accountChoice, memoryMb,
                 gameDirectory, fullVersionIsolation, jvmArguments, allowIncompatibleJava);
     }
 
     public AsyncTaskHandle<JavaCompatibilityCheck> checkJavaCompatibility(String sessionId,
-            String version, Path gameDirectory,
+            String instanceId, Path gameDirectory,
             Consumer<JavaCompatibilityCheck> onChecked, Consumer<String> onError) {
         return launchSession.checkJavaCompatibility(
-                sessionId, version, gameDirectory, onChecked, onError);
+                sessionId, instanceId, gameDirectory, onChecked, onError);
     }
 
     public void failSession(String sessionId, String message) {
@@ -316,7 +316,7 @@ public class HomeViewModel {
         RUNNING
     }
 
-    public record JavaWarning(String sessionId, String version, Path gameDirectory,
+    public record JavaWarning(String sessionId, String instanceId, Path gameDirectory,
                               JavaCompatibilityCheck check) {
     }
 

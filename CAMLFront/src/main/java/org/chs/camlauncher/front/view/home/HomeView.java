@@ -72,8 +72,8 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         InstancePickerView picker = new InstancePickerView(
                 controller,
                 launchSettings.gameDirectory(),
-                version -> {
-                    launchSettings.setSelectedVersion(version);
+                instanceId -> {
+                    launchSettings.setSelectedInstanceId(instanceId);
                     showWorkspace();
                 }
         );
@@ -82,19 +82,19 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
 
     private void showManageInstances() {
         setSubPage(new InstanceManagementView(controller, launchSettings.gameDirectory(),
-                launchSettings.selectedVersion(), this::showInstanceMods,
+                launchSettings.selectedInstanceId(), this::showInstanceMods,
                 this::showInstanceResourcePacks), this::showWorkspace);
     }
 
     private void showInstanceMods() {
         setSubPage(new ManageInstancesView(controller, launchSettings.gameDirectory(),
-                        launchSettings.selectedVersion()),
+                        launchSettings.selectedInstanceId()),
                 this::showManageInstances);
     }
 
     private void showInstanceResourcePacks() {
         setSubPage(new InstanceResourcePackManagementView(controller,
-                        launchSettings.gameDirectory(), launchSettings.selectedVersion()),
+                        launchSettings.gameDirectory(), launchSettings.selectedInstanceId()),
                 this::showManageInstances);
     }
 

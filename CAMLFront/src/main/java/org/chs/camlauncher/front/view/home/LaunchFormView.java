@@ -232,7 +232,7 @@ public final class LaunchFormView extends BorderPane {
         scope.listen(controller.gameDirectoryInfoProperty(), newValue ->
                 updateInstanceInfo());
 
-        scope.listen(launchSettings.selectedVersionProperty(), newValue -> {
+        scope.listen(launchSettings.selectedInstanceIdProperty(), newValue -> {
             updateInstanceInfo();
             syncSessionState();
         });
@@ -320,7 +320,7 @@ public final class LaunchFormView extends BorderPane {
 
     private boolean isCurrentInstance(String instanceId, Path gameDirectory) {
         Path currentDirectory = launchSettings.gameDirectory();
-        return Objects.equals(instanceId, launchSettings.selectedVersion())
+        return Objects.equals(instanceId, launchSettings.selectedInstanceId())
                 && currentDirectory != null
                 && gameDirectory != null
                 && currentDirectory.toAbsolutePath().normalize()
@@ -435,10 +435,10 @@ public final class LaunchFormView extends BorderPane {
         if (disposed) {
             return;
         }
-        String version = launchSettings.selectedVersion();
-        instanceLabel.setText(version == null || version.isBlank()
+        String instanceId = launchSettings.selectedInstanceId();
+        instanceLabel.setText(instanceId == null || instanceId.isBlank()
                 ? UiText.tr("home.instance.current.none")
-                : UiText.tr("home.instance.current", version));
+                : UiText.tr("home.instance.current", instanceId));
         Path gameDirectory = launchSettings.gameDirectory();
         if (gameDirectory == null) {
             gameLocationLabel.setText(UiText.tr("home.gameDirectory.none"));
@@ -460,7 +460,7 @@ public final class LaunchFormView extends BorderPane {
             styleDetail(saveLocationLabel, true);
             return;
         }
-        if (version == null || version.isBlank()) {
+        if (instanceId == null || instanceId.isBlank()) {
             saveLocationLabel.setText(UiText.tr("home.saveLocation.selectInstance"));
             styleDetail(saveLocationLabel, false);
             return;
@@ -468,7 +468,7 @@ public final class LaunchFormView extends BorderPane {
 
         boolean isolated = launchSettings.fullVersionIsolation();
         Path savePath = isolated
-                ? gameDirectory.resolve("versions").resolve(version).resolve("saves")
+                ? gameDirectory.resolve("versions").resolve(instanceId).resolve("saves")
                 : gameDirectory.resolve("saves");
         String suffix = isolated ? UiText.tr("home.saveLocation.isolated") : "";
         saveLocationLabel.setText(UiText.tr("home.saveLocation.value", savePath) + suffix);

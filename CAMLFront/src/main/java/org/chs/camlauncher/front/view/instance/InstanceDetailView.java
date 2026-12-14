@@ -95,7 +95,7 @@ public final class InstanceDetailView extends ScrollPane implements PageLifecycl
         titles.getStyleClass().add("app-instance-picker-titles");
 
         setCurrentButton.setOnAction(event -> {
-            launchSettings.setSelectedVersion(instanceId);
+            launchSettings.setSelectedInstanceId(instanceId);
             setStatus(UiText.tr("home.instance.current", instanceId), false);
         });
         openFolderButton.setDisable(true);
