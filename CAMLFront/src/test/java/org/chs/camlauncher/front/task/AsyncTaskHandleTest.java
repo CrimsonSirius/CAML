@@ -10,6 +10,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AsyncTaskHandleTest {
     @Test
+    void cancelledHandleIsAlreadyDoneAndCancelled() {
+        AsyncTaskHandle<String> task = AsyncTaskHandle.cancelled();
+
+        assertTrue(task.isDone());
+        assertTrue(task.isCancelled());
+        task.cancel();
+        assertTrue(task.isCancelled());
+    }
+
+    @Test
     void cancelsRunningTaskAndCompletion() {
         CompletableFuture<String> completion = new CompletableFuture<>();
         FutureTask<Void> running = new FutureTask<>(() -> null);
