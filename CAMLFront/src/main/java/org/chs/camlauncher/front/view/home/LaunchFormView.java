@@ -17,6 +17,10 @@ import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
+import org.chs.camlauncher.front.view.common.JavaWarningContent;
+import org.chs.camlauncher.front.view.common.LaunchErrorContent;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.*;
@@ -35,8 +39,7 @@ public final class LaunchFormView extends BorderPane {
     private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
     private final Runnable onLaunchStarted;
-    private final Consumer<Node> showOverlay;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
 
     private final Label instanceLabel;
     private final Label gameLocationLabel;
@@ -56,13 +59,12 @@ public final class LaunchFormView extends BorderPane {
     public LaunchFormView(HomeViewModel controller, AccountViewModel accountController,
                           LaunchSettings launchSettings, Runnable onLaunchStarted,
                           Runnable onChooseInstance, Runnable onManageInstances,
-                          Runnable onManageAccounts, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                          Runnable onManageAccounts, OverlayService overlays) {
         this.controller = Objects.requireNonNull(controller, "controller");
         this.accountController = Objects.requireNonNull(accountController, "accountController");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         this.onLaunchStarted = Objects.requireNonNull(onLaunchStarted, "onLaunchStarted");
-        this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
-        this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
+        this.overlays = Objects.requireNonNull(overlays, "overlays");
 
         getStyleClass().add("app-form-pane");
 
@@ -322,13 +324,11 @@ public final class LaunchFormView extends BorderPane {
         if (getScene() == null) {
             return;
         }
-        Dialog<ButtonType> dialog = LaunchErrorDialog.create(message);
-        dialog.initOwner(getScene().getWindow());
-        dialog.showAndWait().ifPresent(result -> {
-            if (result.getButtonData() == ButtonBar.ButtonData.OK_DONE) {
-                controller.launchGame(usernameField.getText());
-            }
-        });
+        Node content = LaunchErrorContent.create(message, () -> {
+            overlays.dismiss(OverlayOwner.LAUNCH_ERROR);
+            controller.launchGame(usernameField.getText());
+        }, () -> overlays.dismiss(OverlayOwner.LAUNCH_ERROR));
+        overlays.show(OverlayOwner.LAUNCH_ERROR, content, true);
     }
 
     private void showXrandrWarning() {
@@ -358,12 +358,12 @@ public final class LaunchFormView extends BorderPane {
         HBox actions = new HBox(copy, close);
         actions.setAlignment(Pos.CENTER_RIGHT);
         actions.getStyleClass().add("app-launch-warning-actions");
-        close.setOnAction(event -> hideOverlay.run());
+        close.setOnAction(event -> overlays.dismiss(OverlayOwner.XRANDR_WARNING));
 
         VBox dialog = new VBox(title, message, commands, actions);
         dialog.getStyleClass().add("app-launch-warning-dialog");
         dialog.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(dialog);
+        overlays.show(OverlayOwner.XRANDR_WARNING, dialog, true);
         Platform.runLater(close::requestFocus);
     }
 
@@ -373,42 +373,23 @@ public final class LaunchFormView extends BorderPane {
         }
         shownJavaWarningSessionId = warning.sessionId();
         JavaCompatibilityCheck check = warning.check();
-        Label title = new Label(UiText.tr("launch.warning.java.title"));
-        title.getStyleClass().add("app-launch-warning-title");
-
-        Label message = new Label(UiText.tr("launch.warning.java.message",
-                check.requiredMajorVersion(), check.selectedMajorVersion()));
-        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
-        message.setWrapText(true);
-
         String adviceText = check.advice().stream()
                 .map(advice -> ErrorText.translateCode(advice.code(), advice.args().toArray()))
                 .collect(java.util.stream.Collectors.joining("\n"));
-        CamlSelectableText advice = new CamlSelectableText(adviceText);
-        advice.setMaxWidth(Double.MAX_VALUE);
-        advice.getStyleClass().add("app-launch-warning-commands");
-
-        CamlButton stop = CamlButton.outlined(UiText.tr("launch.warning.java.stop"));
-        stop.setOnAction(event -> {
-            hideOverlay.run();
+        String messageText = UiText.tr("launch.warning.java.message",
+                check.requiredMajorVersion(), check.selectedMajorVersion());
+        Node dialog = JavaWarningContent.create(messageText, adviceText,
+                "launch.warning.java.stop", "launch.warning.java.force",
+                () -> {
+            overlays.dismiss(OverlayOwner.JAVA_WARNING);
             shownJavaWarningSessionId = null;
             controller.cancelJavaWarning();
-        });
-        CamlButton force = CamlButton.filled(UiText.tr("launch.warning.java.force"));
-        force.setOnAction(event -> {
-            hideOverlay.run();
+        }, () -> {
+            overlays.dismiss(OverlayOwner.JAVA_WARNING);
             shownJavaWarningSessionId = null;
             controller.forceJavaLaunch(usernameField.getText());
         });
-        HBox actions = new HBox(stop, force);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        actions.getStyleClass().add("app-launch-warning-actions");
-
-        VBox dialog = new VBox(title, message, advice, actions);
-        dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
-        dialog.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(dialog);
-        Platform.runLater(stop::requestFocus);
+        overlays.show(OverlayOwner.JAVA_WARNING, dialog, true);
     }
 
     private void updateInstanceInfo() {
@@ -543,6 +524,9 @@ public final class LaunchFormView extends BorderPane {
     }
 
     public void dispose() {
+        overlays.dismiss(OverlayOwner.JAVA_WARNING);
+        overlays.dismiss(OverlayOwner.XRANDR_WARNING);
+        overlays.dismiss(OverlayOwner.LAUNCH_ERROR);
         scope.close();
         shownJavaWarningSessionId = null;
         controller.deferJavaWarning();

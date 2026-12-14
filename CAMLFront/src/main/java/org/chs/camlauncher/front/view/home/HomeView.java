@@ -34,7 +34,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     private boolean disposed;
 
     public HomeView(HomeViewModel controller, AccountViewModel accountController,
-                    LaunchSettings launchSettings, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                    LaunchSettings launchSettings, OverlayService overlays) {
         this.controller = controller;
         this.accountController = accountController;
         this.launchSettings = launchSettings;
@@ -44,7 +44,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         controller.setOnLogReceived(logPane::append);
         formPane = new LaunchFormView(controller, accountController, launchSettings,
                 logPane::clear, this::showInstancePicker, this::showManageInstances,
-                this::showInstanceAccounts, showOverlay, hideOverlay);
+                this::showInstanceAccounts, overlays);
         gameDirectoryListener = (observable, oldValue, newValue) -> {
             if (!disposed && newValue != null) {
                 formPane.refreshGameDirectory(newValue);

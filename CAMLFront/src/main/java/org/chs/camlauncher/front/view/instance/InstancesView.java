@@ -37,8 +37,7 @@ public final class InstancesView extends StackPane
     private final AccountViewModel accountController;
     private final LaunchSettings launchSettings;
     private final InstancesViewModel viewModel;
-    private final Consumer<Node> showOverlay;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
     private final CamlSideNav sidebar = new CamlSideNav();
     private final Map<Path, CamlSideNavItem> items = new LinkedHashMap<>();
     private final CamlButton addLocationButton =
@@ -71,12 +70,11 @@ public final class InstancesView extends StackPane
     public InstancesView(InstancesViewModel viewModel, HomeViewModel homeController,
                          AccountViewModel accountController, LaunchSettings launchSettings,
                          List<GameLocation> initialLocations,
-                         Consumer<Node> showOverlay, Runnable hideOverlay) {
+                         OverlayService overlays) {
         this.homeController = Objects.requireNonNull(homeController, "homeController");
         this.accountController = Objects.requireNonNull(accountController, "accountController");
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
-        this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
-        this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
+        this.overlays = Objects.requireNonNull(overlays, "overlays");
         this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
         viewModel.synchronizeLocations(initialLocations);
 
@@ -304,7 +302,7 @@ public final class InstancesView extends StackPane
             updateAddState.run();
         });
 
-        cancel.setOnAction(event -> hideOverlay.run());
+        cancel.setOnAction(event -> overlays.dismiss(OverlayOwner.INSTANCE_DIALOG));
         add.setOnAction(event -> {
             Path path = selectedPath[0];
             if (path == null) {
@@ -321,7 +319,7 @@ public final class InstancesView extends StackPane
                         if (item != null) {
                             sidebar.select(item);
                         }
-                        hideOverlay.run();
+                        overlays.dismiss(OverlayOwner.INSTANCE_DIALOG);
                     }),
                     scope.live(message -> {
                         add.setDisable(false);
@@ -332,7 +330,7 @@ public final class InstancesView extends StackPane
                     }));
         });
 
-        showOverlay.accept(dialog);
+        overlays.show(OverlayOwner.INSTANCE_DIALOG, dialog, true);
         Platform.runLater(displayName::requestFocus);
     }
 
@@ -388,6 +386,7 @@ public final class InstancesView extends StackPane
             return;
         }
         disposed = true;
+        overlays.dismiss(OverlayOwner.INSTANCE_DIALOG);
         scope.close();
         viewModel.locations().removeListener(locationsListener);
         viewModel.routeProperty().removeListener(routeListener);

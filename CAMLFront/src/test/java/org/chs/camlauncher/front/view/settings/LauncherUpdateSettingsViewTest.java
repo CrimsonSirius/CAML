@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.version.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.FxTestSupport;
+import org.chs.camlauncher.front.view.common.OverlayController;
 import org.chs.camlauncher.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.BeforeAll;
@@ -177,8 +178,10 @@ class LauncherUpdateSettingsViewTest {
                                     Runnable openWebsite,
                                     LauncherUpdateSettingsView.UpdateCheckAction checkAction) {
         AtomicReference<Node> overlay = new AtomicReference<>();
+        OverlayController overlays = new OverlayController();
+        overlays.setListener(entry -> overlay.set(entry == null ? null : entry.content()));
         LauncherUpdateSettingsView view = new LauncherUpdateSettingsView(
-                mode, onModeChanged, openWebsite, checkAction, overlay::set, () -> { });
+                mode, onModeChanged, openWebsite, checkAction, overlays);
         VBox root = new VBox(view);
         root.setPrefSize(900, 700);
         Scene scene = new Scene(root, 900, 700);

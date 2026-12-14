@@ -16,6 +16,8 @@ import org.chs.camlauncher.backend.runtime.model.*;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
@@ -37,8 +39,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     private final SettingsViewModel viewModel;
     private final LaunchSettings launchSettings;
     private final Consumer<List<JavaCandidate>> onCandidatesChanged;
-    private final Consumer<Node> showOverlay;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
     private final Label statusLabel = new Label();
     private final VBox list = new VBox();
     private final CamlButton refreshButton = CamlButton.outlined(
@@ -57,12 +58,11 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
 
     public JavaManagementView(SettingsViewModel viewModel, LaunchSettings launchSettings,
                               Consumer<List<JavaCandidate>> onCandidatesChanged,
-                              boolean linux, Consumer<Node> showOverlay, Runnable hideOverlay) {
+                              boolean linux, OverlayService overlays) {
         this.viewModel = viewModel;
         this.launchSettings = launchSettings;
         this.onCandidatesChanged = onCandidatesChanged;
-        this.showOverlay = showOverlay;
-        this.hideOverlay = hideOverlay;
+        this.overlays = overlays;
 
         setMinWidth(0);
         setMaxWidth(Double.MAX_VALUE);
@@ -252,7 +252,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                 versionTask.cancel();
                 versionTask = null;
             }
-            hideOverlay.run();
+            overlays.dismiss(OverlayOwner.JAVA_DOWNLOAD);
         });
         download.setOnAction(event -> startJavaDownload(
                 versionBox.getValue(), nameFor(versionBox.getValue()),
@@ -264,7 +264,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         VBox dialog = new VBox(title, form, downloadStatus, spacer, actions);
         dialog.getStyleClass().add("app-java-download-dialog");
         dialog.setMaxWidth(Double.MAX_VALUE);
-        showOverlay.accept(dialog);
+        overlays.show(OverlayOwner.JAVA_DOWNLOAD, dialog, false);
         Platform.runLater(close::requestFocus);
     }
 
@@ -349,7 +349,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             installTask = null;
             viewModel.saveJavaSelectionAsync(
                     JavaSelectionMode.MANUAL, candidate.executable());
-            hideOverlay.run();
+            overlays.dismiss(OverlayOwner.JAVA_DOWNLOAD);
             statusLabel.setText(UiText.tr(
                     "settings.javaManagement.installed", candidate.executable()));
             scan();
@@ -379,6 +379,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
+        overlays.dismiss(OverlayOwner.JAVA_DOWNLOAD);
         scope.close();
         if (scanTask != null) {
             scanTask.cancel();
