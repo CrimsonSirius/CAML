@@ -1,6 +1,7 @@
 package org.chs.camlauncher.front.viewmodel.settings;
 
 import org.chs.camlauncher.front.model.FrontendServices;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.util.Objects;
@@ -11,7 +12,6 @@ import java.util.function.Consumer;
  */
 final class SettingsSaveSupport {
     private final FrontendServices services;
-    private volatile Runnable onDownloadSourceSaved;
     private volatile Consumer<String> onSaveFailed;
     private volatile Runnable onSaveSucceeded;
     private volatile String failedSaveOperation;
@@ -21,10 +21,15 @@ final class SettingsSaveSupport {
     }
 
     void save(String operation, FrontendServices.IoAction action) {
-        save(operation, action, null);
+        save(operation, action, null, null);
     }
 
     void save(String operation, FrontendServices.IoAction action, Runnable onSaved) {
+        save(operation, action, onSaved, null);
+    }
+
+    void save(String operation, FrontendServices.IoAction action, Runnable onSaved,
+              Consumer<String> onError) {
         services.executeSettings(operation, action,
                 () -> {
                     notifySaveSucceeded(operation);
@@ -32,16 +37,62 @@ final class SettingsSaveSupport {
                         onSaved.run();
                     }
                 },
-                message -> notifySaveFailed(operation, message));
+                message -> {
+                    notifySaveFailed(operation, message);
+                    if (onError != null) {
+                        onError.accept(message);
+                    }
+                });
+    }
+
+    /**
+     * 不触发全局保存提示的静默写入，仍使用同一设置线程。
+     */
+    void saveSilently(String operation, FrontendServices.IoAction action) {
+        services.executeSettings(operation, action);
     }
 
     void saveWithRollback(String operation, FrontendServices.IoAction action,
                           Runnable rollback) {
+        saveWithRollback(operation, action, rollback, null);
+    }
+
+    void saveWithRollback(String operation, FrontendServices.IoAction action,
+                          Runnable rollback, Consumer<String> onError) {
         services.executeSettings(operation, action,
                 () -> notifySaveSucceeded(operation),
                 message -> {
-                    rollback.run();
+                    if (rollback != null) {
+                        rollback.run();
+                    }
                     notifySaveFailed(operation, message);
+                    if (onError != null) {
+                        onError.accept(message);
+                    }
+                });
+    }
+
+    <T> AsyncTaskHandle<T> saveAsync(String operation, FrontendServices.IoSupplier<T> action,
+                                     Runnable onSaved, Consumer<T> onLoaded,
+                                     Runnable rollback, Consumer<String> onError) {
+        return services.runSettings(operation, action,
+                value -> {
+                    notifySaveSucceeded(operation);
+                    if (onSaved != null) {
+                        onSaved.run();
+                    }
+                    if (onLoaded != null) {
+                        onLoaded.accept(value);
+                    }
+                },
+                message -> {
+                    if (rollback != null) {
+                        rollback.run();
+                    }
+                    notifySaveFailed(operation, message);
+                    if (onError != null) {
+                        onError.accept(message);
+                    }
                 });
     }
 
@@ -62,17 +113,6 @@ final class SettingsSaveSupport {
         if (listener != null) {
             listener.accept(UiText.tr("log.error.operationFailed", operation, message));
         }
-    }
-
-    void runDownloadSourceSaved() {
-        Runnable listener = onDownloadSourceSaved;
-        if (listener != null) {
-            listener.run();
-        }
-    }
-
-    void setOnDownloadSourceSaved(Runnable listener) {
-        onDownloadSourceSaved = listener;
     }
 
     void setOnSaveFailed(Consumer<String> listener) {
