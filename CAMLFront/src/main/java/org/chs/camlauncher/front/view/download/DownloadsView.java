@@ -16,6 +16,7 @@ import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDetailView;
@@ -289,7 +290,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
 
     private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {
         String adviceText = check.advice().stream()
-                .map(advice -> UiText.tr(advice.code(), advice.args().toArray()))
+                .map(advice -> ErrorText.translateCode(advice.code(), advice.args().toArray()))
                 .collect(Collectors.joining("\n"));
         showInstallJavaPrompt(
                 UiText.tr("launch.warning.java.message",

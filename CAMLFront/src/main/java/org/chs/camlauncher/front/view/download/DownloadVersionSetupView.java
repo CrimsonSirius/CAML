@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
@@ -126,7 +127,7 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             return;
         }
         if (optiFine != null && !OptiFineCompatibility.isForgeCompatible(forge, optiFine)) {
-            showStatus(DownloadSetupUi.translate(
+            showStatus(ErrorText.translate(
                     OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
             return;
         }

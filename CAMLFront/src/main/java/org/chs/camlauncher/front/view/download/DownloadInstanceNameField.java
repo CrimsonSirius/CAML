@@ -8,6 +8,7 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.GenerationGuard;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
@@ -137,7 +138,7 @@ final class DownloadInstanceNameField {
                 return;
             }
             if (!check.available()) {
-                showHint(DownloadSetupUi.translate(check.error()), true);
+                showHint(ErrorText.translate(check.error()), true);
                 return;
             }
             if (hasLoaderSelected.getAsBoolean() && name.equals(gameVersion)) {

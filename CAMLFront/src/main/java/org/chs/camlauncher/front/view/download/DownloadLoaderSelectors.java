@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
@@ -209,7 +210,7 @@ final class DownloadLoaderSelectors {
                         optiFineSelector, UiText.tr("download.setup.optifineIncompatibleForge"));
                 updateOptiFineState();
                 onAutoName.accept(forge.versionId());
-                onStatus.accept(DownloadSetupUi.translate(
+                onStatus.accept(ErrorText.translate(
                         OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
                 return;
             }
@@ -266,7 +267,7 @@ final class DownloadLoaderSelectors {
                 if (compatible == null) {
                     DownloadSetupUi.clearSelection(
                             optiFineSelector, UiText.tr("download.setup.noCompatibleOptiFine"));
-                    onStatus.accept(DownloadSetupUi.translate(
+                    onStatus.accept(ErrorText.translate(
                             OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
                     return;
                 }

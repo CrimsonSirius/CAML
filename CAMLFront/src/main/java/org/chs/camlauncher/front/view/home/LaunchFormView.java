@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.text.AccountChoice;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
@@ -381,7 +382,7 @@ public final class LaunchFormView extends BorderPane {
         message.setWrapText(true);
 
         String adviceText = check.advice().stream()
-                .map(advice -> UiText.tr(advice.code(), advice.args().toArray()))
+                .map(advice -> ErrorText.translateCode(advice.code(), advice.args().toArray()))
                 .collect(java.util.stream.Collectors.joining("\n"));
         CamlSelectableText advice = new CamlSelectableText(adviceText);
         advice.setMaxWidth(Double.MAX_VALUE);
