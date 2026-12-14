@@ -8,8 +8,10 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.UiScale;
 
+import java.nio.file.Path;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
+import java.util.Locale;
 
 /**
  * 跨页面复用的轻量布局工具。
@@ -99,5 +101,51 @@ public final class ViewSupport {
         } catch (DateTimeParseException ignored) {
             return releaseTime.length() >= 10 ? releaseTime.substring(0, 10) : releaseTime;
         }
+    }
+
+    /**
+     * 统一的字节数展示：B/KB/MB/GB/TB，100 以上省略小数。
+     */
+    public static String formatBytes(long bytes) {
+        if (bytes < 1024) {
+            return bytes + " B";
+        }
+        double value = bytes;
+        String[] units = {"KB", "MB", "GB", "TB"};
+        int unit = -1;
+        do {
+            value /= 1024.0;
+            unit++;
+        } while (value >= 1024 && unit < units.length - 1);
+        return String.format(Locale.ROOT, value >= 100 ? "%.0f %s" : "%.1f %s",
+                value, units[unit]);
+    }
+
+    public static String versionLabel(String version) {
+        return version == null || version.isBlank() ? "?" : version;
+    }
+
+    public static String pathText(Path path) {
+        return path == null ? "" : path.toString();
+    }
+
+    /**
+     * 统一状态提示：普通提示使用 field-hint，错误使用 field-hint-error。
+     */
+    public static void showStatus(Label label, String text, boolean error) {
+        label.setText(text == null ? "" : text);
+        label.getStyleClass().removeAll(
+                "field-hint", "field-hint-error", "status-error", "app-download-status-error");
+        label.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+    }
+
+    public static void showStatus(Label label, String text, boolean error, boolean visible) {
+        showStatus(label, text, error);
+        label.setVisible(visible);
+        label.setManaged(visible);
+    }
+
+    public static void hideStatus(Label label) {
+        showStatus(label, "", false, false);
     }
 }

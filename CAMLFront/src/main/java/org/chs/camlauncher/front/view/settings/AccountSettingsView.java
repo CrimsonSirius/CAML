@@ -68,8 +68,6 @@ public final class AccountSettingsView extends VBox implements PageLifecycle {
     }
 
     private void showStatus(String message, boolean error) {
-        statusLabel.setText(message == null ? "" : message);
-        statusLabel.getStyleClass().removeAll("field-hint", "field-hint-error");
-        statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+        ViewSupport.showStatus(statusLabel, message, error);
     }
 }

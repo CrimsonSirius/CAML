@@ -53,5 +53,37 @@ public final class AccountChoice {
         }
         return choice;
     }
+
+    /**
+     * 默认账号选择在已知默认账号 id 时回落到该账号的显示名。
+     */
+    public static String label(String choice, Iterable<AccountSummary> accounts,
+                               String defaultAccountId) {
+        if ((choice == null || choice.equals(DEFAULT)) && defaultAccountId != null) {
+            for (AccountSummary account : accounts) {
+                if (account.id().equals(defaultAccountId)) {
+                    return label(account);
+                }
+            }
+        }
+        return label(choice, accounts);
+    }
+
+    /**
+     * 账号行副标题：账号类型与是否需要重新登录，不重复 username 标签里的服务器名。
+     */
+    public static String meta(AccountSummary account) {
+        if (account == null) {
+            return "";
+        }
+        String kind = switch (account.type()) {
+            case OFFLINE -> UiText.tr("account.choice.offline");
+            case YGGDRASIL -> UiText.tr("settings.account.login.title");
+            case MICROSOFT -> UiText.tr("settings.account.microsoft.title");
+        };
+        return account.needsLogin()
+                ? kind + " · " + UiText.tr("account.list.needsLogin")
+                : kind;
+    }
 }
 

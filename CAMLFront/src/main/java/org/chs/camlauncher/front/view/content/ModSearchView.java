@@ -598,9 +598,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private void setStatus(String text, boolean error) {
-        statusLabel.getStyleClass().removeAll("field-hint", "field-hint-error");
-        statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
-        statusLabel.setText(text);
+        ViewSupport.showStatus(statusLabel, text, error);
     }
 
     @Override

@@ -153,8 +153,6 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     }
 
     private void showStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.getStyleClass().removeAll("field-hint", "field-hint-error");
-        statusLabel.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+        ViewSupport.showStatus(statusLabel, text, error);
     }
 }

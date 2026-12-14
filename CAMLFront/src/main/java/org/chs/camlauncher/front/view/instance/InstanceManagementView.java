@@ -123,11 +123,7 @@ public final class InstanceManagementView extends VBox implements PageLifecycle 
     }
 
     private void setStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.getStyleClass().remove("field-hint-error");
-        if (error) {
-            statusLabel.getStyleClass().add("field-hint-error");
-        }
+        ViewSupport.showStatus(statusLabel, text, error);
     }
 
     @Override

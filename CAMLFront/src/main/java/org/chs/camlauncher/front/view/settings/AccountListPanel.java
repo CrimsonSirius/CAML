@@ -111,19 +111,6 @@ final class AccountListPanel extends VBox {
                 .orElse(profileId);
     }
 
-    private static String accountMeta(AccountSummary account) {
-        String kind = switch (account.type()) {
-            case OFFLINE -> UiText.tr("account.choice.offline");
-            case YGGDRASIL -> account.serverName().isBlank()
-                    ? UiText.tr("settings.account.login.title")
-                    : account.serverName();
-            case MICROSOFT -> UiText.tr("settings.account.microsoft.title");
-        };
-        return account.needsLogin()
-                ? kind + " · " + UiText.tr("account.list.needsLogin")
-                : kind;
-    }
-
     private void rebuildAccountRows() {
         accountList.getChildren().clear();
         List<AccountSummary> accounts = viewModel.cachedAccounts();
@@ -165,7 +152,7 @@ final class AccountListPanel extends VBox {
 
             Label name = new Label(AccountChoice.label(account));
             name.getStyleClass().add("app-account-name");
-            Label meta = new Label(accountMeta(account));
+            Label meta = new Label(AccountChoice.meta(account));
             meta.getStyleClass().add("app-account-meta");
             if (account.needsLogin()) {
                 meta.getStyleClass().add("app-account-meta-error");

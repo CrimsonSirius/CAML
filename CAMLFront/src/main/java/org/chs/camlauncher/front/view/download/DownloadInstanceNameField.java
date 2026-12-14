@@ -10,6 +10,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -157,11 +158,6 @@ final class DownloadInstanceNameField {
     }
 
     private void showHint(String text, boolean error) {
-        hint.setText(text == null ? "" : text);
-        boolean visible = text != null && !text.isBlank();
-        hint.setVisible(visible);
-        hint.setManaged(visible);
-        hint.getStyleClass().removeAll("field-hint", "field-hint-error");
-        hint.getStyleClass().add(error ? "field-hint-error" : "field-hint");
+        ViewSupport.showStatus(hint, text, error, text != null && !text.isBlank());
     }
 }
