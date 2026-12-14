@@ -10,6 +10,7 @@ import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
 import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
@@ -27,6 +28,7 @@ public final class ContentDetailViewModel {
     private final ModProjectSummary summary;
     private final ObjectProperty<ModProjectDetail> project = new SimpleObjectProperty<>();
     private final StringProperty error = new SimpleStringProperty("");
+    private final GenerationGuard loadGuard = new GenerationGuard();
     private AsyncTaskHandle<ModProjectDetail> loadTask;
     private boolean disposed;
 
@@ -75,15 +77,16 @@ public final class ContentDetailViewModel {
         if (loadTask != null) {
             loadTask.cancel();
         }
+        long generation = loadGuard.next();
         error.set("");
         loadTask = downloads.fetchContentProject(type, summary.source(), summary.projectId(),
                 loaded -> {
-                    if (!disposed) {
+                    if (!disposed && loadGuard.isCurrent(generation)) {
                         project.set(loaded);
                     }
                 },
                 message -> {
-                    if (!disposed) {
+                    if (!disposed && loadGuard.isCurrent(generation)) {
                         error.set(message);
                     }
                 });
@@ -109,6 +112,7 @@ public final class ContentDetailViewModel {
 
     public void dispose() {
         disposed = true;
+        loadGuard.invalidate();
         if (loadTask != null) {
             loadTask.cancel();
             loadTask = null;

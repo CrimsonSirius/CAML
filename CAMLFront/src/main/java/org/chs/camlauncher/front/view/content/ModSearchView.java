@@ -13,6 +13,7 @@ import javafx.scene.shape.Rectangle;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
@@ -68,7 +69,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     private ModDownloadLayout.Plan appliedPlan;
     private List<ModProjectSummary> lastItems = List.of();
     private final ViewScope scope = new ViewScope();
-    private long iconGeneration;
+    private final GenerationGuard iconGuard = new GenerationGuard();
 
     public ModSearchView(ContentSearchViewModel viewModel,
                          Consumer<ModProjectSummary> onProjectSelected) {
@@ -245,13 +246,13 @@ public final class ModSearchView extends VBox implements PageLifecycle {
             return;
         }
         cancelIconTasks();
-        iconGeneration++;
+        iconGuard.invalidate();
         resultsBox.getChildren().clear();
         List<IconTarget> iconTargets = new ArrayList<>();
         for (ModProjectSummary project : lastItems) {
             resultsBox.getChildren().add(projectRow(project, iconTargets));
         }
-        loadIcons(iconTargets, iconGeneration);
+        loadIcons(iconTargets, iconGuard.current());
     }
 
     private Pane buildForm(ModDownloadLayout.Plan plan) {
@@ -327,7 +328,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
             return;
         }
         cancelIconTasks();
-        iconGeneration++;
+        iconGuard.invalidate();
         viewModel.searchFirstPage(new ModSearchQuery(
                 queryField.getText(),
                 sourceBox.getValue() == null ? null : sourceBox.getValue().value(),
@@ -346,7 +347,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
             return;
         }
         cancelIconTasks();
-        iconGeneration++;
+        iconGuard.invalidate();
         viewModel.changePage(delta);
     }
 
@@ -357,7 +358,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         setControlsDisabled(false);
         lastItems = page.items();
         resultsBox.getChildren().clear();
-        long generation = iconGeneration;
+        long generation = iconGuard.current();
         List<IconTarget> iconTargets = new ArrayList<>();
         if (page.items().isEmpty()) {
             setStatus(text("search.empty"), false);
@@ -551,7 +552,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private boolean isCurrent(long generation) {
-        return !scope.isClosed() && generation == iconGeneration;
+        return !scope.isClosed() && iconGuard.isCurrent(generation);
     }
 
     private void reset() {
@@ -605,6 +606,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     @Override
     public void dispose() {
         scope.close();
+        iconGuard.invalidate();
         cancelIconTasks();
         viewModel.dispose();
     }

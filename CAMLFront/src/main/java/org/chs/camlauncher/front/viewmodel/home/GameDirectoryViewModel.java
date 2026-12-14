@@ -7,13 +7,13 @@ import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
 import java.nio.file.Path;
 import java.util.Comparator;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
 /**
@@ -23,7 +23,7 @@ final class GameDirectoryViewModel {
     private final FrontendServices context;
     private final ObjectProperty<GameDirectoryInfo> gameDirectoryInfo =
             new SimpleObjectProperty<>(this, "gameDirectoryInfo");
-    private final AtomicLong directoryScanGeneration = new AtomicLong();
+    private final GenerationGuard scanGuard = new GenerationGuard();
     private Comparator<String> newestVersionFirst = Comparator.naturalOrder();
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
     private LaunchSettings launchSettings;
@@ -57,9 +57,9 @@ final class GameDirectoryViewModel {
      */
     AsyncTaskHandle<GameDirectoryInfo> inspectHomeDirectory(
             Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
-        long generation = directoryScanGeneration.incrementAndGet();
+        long generation = scanGuard.next();
         return context.inspectGameDirectory(directory, info -> {
-            if (generation != directoryScanGeneration.get()) {
+            if (!scanGuard.isCurrent(generation)) {
                 return;
             }
             applyGameDirectoryInfo(info);
@@ -67,7 +67,7 @@ final class GameDirectoryViewModel {
                 callback.accept(info);
             }
         }, message -> {
-            if (generation == directoryScanGeneration.get() && onError != null) {
+            if (scanGuard.isCurrent(generation) && onError != null) {
                 onError.accept(message);
             }
         });

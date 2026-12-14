@@ -10,6 +10,7 @@ import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModSearchPage;
 import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 
 import java.util.Objects;
@@ -26,7 +27,7 @@ public final class ContentSearchViewModel {
     private final StringProperty error = new SimpleStringProperty("");
     private ModSearchQuery lastQuery;
     private AsyncTaskHandle<ModSearchPage> loadTask;
-    private long generation;
+    private final GenerationGuard loadGuard = new GenerationGuard();
     private boolean disposed;
 
     public ContentSearchViewModel(DownloadsViewModel downloads, ModContentType type) {
@@ -106,20 +107,20 @@ public final class ContentSearchViewModel {
         if (loadTask != null) {
             loadTask.cancel();
         }
-        long currentGeneration = ++generation;
+        long currentGeneration = loadGuard.next();
         lastQuery = query;
         loading.set(true);
         error.set("");
         loadTask = downloads.searchMods(query,
                 loaded -> {
-                    if (disposed || currentGeneration != generation) {
+                    if (disposed || !loadGuard.isCurrent(currentGeneration)) {
                         return;
                     }
                     loading.set(false);
                     page.set(loaded);
                 },
                 message -> {
-                    if (disposed || currentGeneration != generation) {
+                    if (disposed || !loadGuard.isCurrent(currentGeneration)) {
                         return;
                     }
                     loading.set(false);
@@ -129,7 +130,7 @@ public final class ContentSearchViewModel {
 
     public void dispose() {
         disposed = true;
-        generation++;
+        loadGuard.invalidate();
         if (loadTask != null) {
             loadTask.cancel();
             loadTask = null;
