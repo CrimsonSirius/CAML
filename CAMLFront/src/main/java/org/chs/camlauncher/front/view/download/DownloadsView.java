@@ -43,6 +43,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private final Consumer<Node> showOverlay;
     private final Runnable hideOverlay;
     private final CamlSideNav sidebar;
+    private final ViewScope scope = new ViewScope();
     private final CamlSideNavItem releaseItem;
     private final CamlSideNavItem snapshotItem;
     private final CamlSideNavItem oldItem;
@@ -280,20 +281,12 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void startDownload(DownloadRequest request) {
         viewModel.startVersionInstall(request,
                 task -> showDownloadProgress(request, task),
-                check -> {
-                    if (!disposed) {
-                        showInstallJavaWarning(check,
-                                () -> viewModel.startVersionInstallNow(request,
-                                        task -> showDownloadProgress(request, task)));
-                    }
-                },
-                message -> {
-                    if (!disposed) {
-                        showInstallJavaFailure(message,
-                                () -> viewModel.startVersionInstallNow(request,
-                                        task -> showDownloadProgress(request, task)));
-                    }
-                });
+                scope.live(check -> showInstallJavaWarning(check,
+                        () -> viewModel.startVersionInstallNow(request,
+                                task -> showDownloadProgress(request, task)))),
+                scope.live(message -> showInstallJavaFailure(message,
+                        () -> viewModel.startVersionInstallNow(request,
+                                task -> showDownloadProgress(request, task)))));
     }
 
     private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {
@@ -414,6 +407,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     @Override
     public void dispose() {
         disposed = true;
+        scope.close();
         viewModel.cancelJavaCompatibilityCheck();
         contentNavigator.dispose();
         for (DownloadVersionsView view : versionsViews.values()) {

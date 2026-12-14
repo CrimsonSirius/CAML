@@ -16,6 +16,7 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
@@ -49,7 +50,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     private final DownloadTask task;
     private final CamlButton cancelButton;
     private final Timeline refreshTimeline;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public DownloadProgressView(DownloadRequest request, DownloadTelemetry telemetry) {
         this(UiText.tr("download.progress.title", request.instanceId()),
@@ -169,7 +170,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     }
 
     public void refreshNow() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         DownloadTelemetry.Snapshot snapshot = telemetry.snapshot();
@@ -193,13 +194,13 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
+        scope.close();
         refreshTimeline.stop();
     }
 
     @Override
     public void onShow() {
-        if (!disposed && refreshTimeline.getStatus() != Animation.Status.RUNNING) {
+        if (!scope.isClosed() && refreshTimeline.getStatus() != Animation.Status.RUNNING) {
             refreshNow();
             refreshTimeline.play();
         }

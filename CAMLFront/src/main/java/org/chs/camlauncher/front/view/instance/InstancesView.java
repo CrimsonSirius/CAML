@@ -45,6 +45,7 @@ public final class InstancesView extends StackPane
             CamlButton.outlined(UiText.tr("settings.game.location.add"));
     private final CamlPageHost contentHost = new CamlPageHost(new Pane());
     private final PageNavigator<Node> contentNavigator = new PageNavigator<>(contentHost::setPage);
+    private final ViewScope scope = new ViewScope();
     private final ListChangeListener<GameLocation> locationsListener = change -> {
         while (change.next()) {
             if (change.wasAdded()) {
@@ -316,26 +317,20 @@ public final class InstancesView extends StackPane
             viewModel.addGameLocation(
                     path,
                     displayName.getText(),
-                    location -> {
-                        if (disposed) {
-                            return;
-                        }
+                    scope.live(location -> {
                         CamlSideNavItem item = items.get(normalized(location.path()));
                         if (item != null) {
                             sidebar.select(item);
                         }
                         hideOverlay.run();
-                    },
-                    message -> {
-                        if (disposed) {
-                            return;
-                        }
+                    }),
+                    scope.live(message -> {
                         add.setDisable(false);
                         choose.setDisable(false);
                         cancel.setDisable(false);
                         showHint(hint,
                                 UiText.tr("settings.game.location.addFailed", message), true);
-                    });
+                    }));
         });
 
         showOverlay.accept(dialog);
@@ -396,6 +391,7 @@ public final class InstancesView extends StackPane
             return;
         }
         disposed = true;
+        scope.close();
         viewModel.locations().removeListener(locationsListener);
         viewModel.routeProperty().removeListener(routeListener);
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
