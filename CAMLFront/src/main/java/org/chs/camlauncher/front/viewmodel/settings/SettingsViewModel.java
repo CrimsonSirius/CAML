@@ -275,7 +275,7 @@ public class SettingsViewModel {
     }
 
     public void setOnDownloadSourceSaved(Runnable listener) {
-        saves.setOnDownloadSourceSaved(listener);
+        generalSettings.setOnDownloadSourceSaved(listener);
     }
 
     public void setOnSaveFailed(Consumer<String> listener) {

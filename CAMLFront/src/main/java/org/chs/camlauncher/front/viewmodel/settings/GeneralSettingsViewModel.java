@@ -23,6 +23,7 @@ final class GeneralSettingsViewModel {
     private final FrontendServices services;
     private final Supplier<LaunchSettings> launchSettings;
     private final SettingsSaveSupport saves;
+    private volatile Runnable onDownloadSourceSaved;
 
     GeneralSettingsViewModel(FrontendServices services, Supplier<LaunchSettings> launchSettings,
                              SettingsSaveSupport saves) {
@@ -55,22 +56,20 @@ final class GeneralSettingsViewModel {
         if (settings != null) {
             settings.setJvmArguments(normalized);
         }
-        return services.runSettings(UiText.tr("operation.saveJvmArguments"), () -> {
-            services.settings().setJvmArguments(normalized);
-            return normalized;
-        }, onSaved, message -> {
+        Runnable rollback = () -> {
             if (settings != null && Objects.equals(settings.jvmArguments(), normalized)) {
                 settings.setJvmArguments(previous);
             }
-            if (onError != null) {
-                onError.accept(message);
-            }
-        });
+        };
+        return saves.saveAsync(UiText.tr("operation.saveJvmArguments"), () -> {
+            services.settings().setJvmArguments(normalized);
+            return normalized;
+        }, null, onSaved, rollback, onError);
     }
 
     void saveWindowStateAsync(WindowState state) {
         Objects.requireNonNull(state, "state");
-        services.executeSettings(UiText.tr("operation.saveWindowState"),
+        saves.saveSilently(UiText.tr("operation.saveWindowState"),
                 () -> services.settings().saveWindowState(state));
     }
 
@@ -105,7 +104,7 @@ final class GeneralSettingsViewModel {
         String normalizedApi = customApi == null ? "" : customApi.trim();
         saves.save(UiText.tr("operation.saveDownloadSource"),
                 () -> services.downloads().setDownloadSource(mode, normalizedApi),
-                saves::runDownloadSourceSaved);
+                onDownloadSourceSaved);
     }
 
     void saveArchiveExtractionLimitsAsync(int maxEntries, long maxEntryMiB,
@@ -125,39 +124,21 @@ final class GeneralSettingsViewModel {
             LanguageSelectionMode mode, String locale,
             Consumer<LanguageSnapshot> onLoaded, Consumer<String> onError) {
         String operation = UiText.tr("operation.saveLanguage");
-        return services.runSettings(operation,
+        return saves.saveAsync(operation,
                 () -> services.settings().setLanguage(mode, locale),
-                snapshot -> {
-                    saves.notifySaveSucceeded(operation);
-                    if (onLoaded != null) {
-                        onLoaded.accept(snapshot);
-                    }
-                },
-                message -> {
-                    saves.notifySaveFailed(operation, message);
-                    if (onError != null) {
-                        onError.accept(message);
-                    }
-                });
+                null, onLoaded, null, onError);
     }
 
     AsyncTaskHandle<LanguageSnapshot> switchLanguageFallbackAsync(
             LanguageFallbackMode mode, String locale,
             Consumer<LanguageSnapshot> onLoaded, Consumer<String> onError) {
         String operation = UiText.tr("operation.saveLanguageFallback");
-        return services.runSettings(operation,
+        return saves.saveAsync(operation,
                 () -> services.settings().setLanguageFallback(mode, locale),
-                snapshot -> {
-                    saves.notifySaveSucceeded(operation);
-                    if (onLoaded != null) {
-                        onLoaded.accept(snapshot);
-                    }
-                },
-                message -> {
-                    saves.notifySaveFailed(operation, message);
-                    if (onError != null) {
-                        onError.accept(message);
-                    }
-                });
+                null, onLoaded, null, onError);
+    }
+
+    void setOnDownloadSourceSaved(Runnable listener) {
+        onDownloadSourceSaved = listener;
     }
 }

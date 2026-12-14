@@ -64,9 +64,9 @@ final class GameLocationSettingsViewModel {
     AsyncTaskHandle<GameLocation> addGameLocationAsync(
             Path gameDirectory, String displayName,
             Consumer<GameLocation> onSaved, Consumer<String> onError) {
-        return services.runSettings(UiText.tr("operation.addGameLocation"),
+        return saves.saveAsync(UiText.tr("operation.addGameLocation"),
                 () -> services.settings().addGameLocation(gameDirectory, displayName),
-                onSaved, onError);
+                null, onSaved, null, onError);
     }
 
     AsyncTaskHandle<List<GameLocation>> loadGameLocationsAsync(
