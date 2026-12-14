@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.auth.microsoft.MicrosoftDeviceCode;
 import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerInfo;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.nio.file.Path;
@@ -41,10 +42,10 @@ public class AccountViewModel {
             new ReadOnlyBooleanWrapper(this, "microsoftLoginRunning");
     private final ReadOnlyBooleanWrapper yggdrasilLoginRunning =
             new ReadOnlyBooleanWrapper(this, "yggdrasilLoginRunning");
-    private int refreshGeneration;
-    private int defaultAccountGeneration;
-    private int yggdrasilLoginGeneration;
-    private int microsoftLoginGeneration;
+    private final GenerationGuard refreshGuard = new GenerationGuard();
+    private final GenerationGuard defaultAccountGuard = new GenerationGuard();
+    private final GenerationGuard yggdrasilLoginGuard = new GenerationGuard();
+    private final GenerationGuard microsoftLoginGuard = new GenerationGuard();
     private AsyncTaskHandle<AccountSummary> microsoftLoginTask;
     private AsyncTaskHandle<AccountSummary> yggdrasilLoginTask;
 
@@ -106,47 +107,52 @@ public class AccountViewModel {
 
     public AsyncTaskHandle<List<AccountSummary>> loadAccounts(
             Consumer<List<AccountSummary>> onLoaded, Consumer<String> onError) {
-        int generation = ++refreshGeneration;
+        long generation = refreshGuard.next();
         return context.runSettings(UiText.tr("operation.loadAccounts"),
                 () -> context.accounts().listAccounts(), accounts -> {
-                    if (generation == refreshGeneration) {
-                        applyAccounts(accounts);
+                    if (!refreshGuard.isCurrent(generation)) {
+                        return;
                     }
+                    applyAccounts(accounts);
                     if (onLoaded != null) {
                         onLoaded.accept(accounts);
                     }
-                }, onError);
+                }, message -> {
+                    if (refreshGuard.isCurrent(generation) && onError != null) {
+                        onError.accept(message);
+                    }
+                });
     }
 
     /**
      * 刷新账号列表并同步默认账号。旧请求的结果由代次号丢弃，避免覆盖较新的页面状态。
      */
     public AsyncTaskHandle<List<AccountSummary>> refreshAccounts(Consumer<String> onError) {
-        int generation = ++refreshGeneration;
+        long generation = refreshGuard.next();
         return context.runSettings(UiText.tr("operation.loadAccounts"),
                 () -> context.accounts().listAccounts(), loaded -> {
-                    if (generation != refreshGeneration) {
+                    if (!refreshGuard.isCurrent(generation)) {
                         return;
                     }
                     applyAccounts(loaded);
-                    int defaultGeneration = ++defaultAccountGeneration;
+                    long defaultGeneration = defaultAccountGuard.next();
                     context.runSettings(UiText.tr("operation.loadAccounts"),
                             () -> context.accounts().defaultAccount()
                                     .map(AccountSummary::id).orElse(null),
                             id -> {
-                                if (generation == refreshGeneration
-                                        && defaultGeneration == defaultAccountGeneration) {
+                                if (refreshGuard.isCurrent(generation)
+                                        && defaultAccountGuard.isCurrent(defaultGeneration)) {
                                     applyDefaultAccountId(id);
                                 }
                             }, message -> {
-                                if (generation == refreshGeneration
-                                        && defaultGeneration == defaultAccountGeneration
+                                if (refreshGuard.isCurrent(generation)
+                                        && defaultAccountGuard.isCurrent(defaultGeneration)
                                         && onError != null) {
                                     onError.accept(message);
                                 }
                             });
                 }, message -> {
-                    if (generation == refreshGeneration && onError != null) {
+                    if (refreshGuard.isCurrent(generation) && onError != null) {
                         onError.accept(message);
                     }
                 });
@@ -155,13 +161,13 @@ public class AccountViewModel {
     public AsyncTaskHandle<AccountSummary> loginYggdrasil(
             String apiRoot, String username, String password, boolean remember,
             Consumer<AccountSummary> onLoaded, Consumer<String> onError) {
-        int generation = ++yggdrasilLoginGeneration;
+        long generation = yggdrasilLoginGuard.next();
         yggdrasilLoginRunning.set(true);
         AsyncTaskHandle<AccountSummary> task = context.runMetadata(
                 UiText.tr("operation.loginAccount"),
                 () -> context.accounts().loginYggdrasil(apiRoot, username, password, remember),
                 account -> {
-                    if (generation != yggdrasilLoginGeneration) {
+                    if (!yggdrasilLoginGuard.isCurrent(generation)) {
                         return;
                     }
                     yggdrasilLoginRunning.set(false);
@@ -171,7 +177,7 @@ public class AccountViewModel {
                     }
                 },
                 message -> {
-                    if (generation != yggdrasilLoginGeneration) {
+                    if (!yggdrasilLoginGuard.isCurrent(generation)) {
                         return;
                     }
                     yggdrasilLoginRunning.set(false);
@@ -195,14 +201,14 @@ public class AccountViewModel {
     public AsyncTaskHandle<AccountSummary> loginMicrosoft(
             Consumer<MicrosoftDeviceCode> onDeviceCode,
             Consumer<AccountSummary> onLoaded, Consumer<String> onError) {
-        int generation = ++microsoftLoginGeneration;
+        long generation = microsoftLoginGuard.next();
         microsoftDeviceCode.set(null);
         microsoftLoginRunning.set(true);
         AsyncTaskHandle<AccountSummary> task = context.runMetadata(
                 UiText.tr("operation.loginMicrosoftAccount"),
                 () -> context.accounts().loginMicrosoft(code -> {
                     Platform.runLater(() -> {
-                        if (generation != microsoftLoginGeneration) {
+                        if (!microsoftLoginGuard.isCurrent(generation)) {
                             return;
                         }
                         microsoftDeviceCode.set(code);
@@ -211,7 +217,7 @@ public class AccountViewModel {
                         }
                     });
                 }), account -> {
-                    if (generation != microsoftLoginGeneration) {
+                    if (!microsoftLoginGuard.isCurrent(generation)) {
                         return;
                     }
                     microsoftLoginRunning.set(false);
@@ -221,7 +227,7 @@ public class AccountViewModel {
                         onLoaded.accept(account);
                     }
                 }, message -> {
-                    if (generation != microsoftLoginGeneration) {
+                    if (!microsoftLoginGuard.isCurrent(generation)) {
                         return;
                     }
                     microsoftLoginRunning.set(false);
@@ -253,15 +259,15 @@ public class AccountViewModel {
 
     public AsyncTaskHandle<String> loadDefaultAccountId(
             Consumer<String> onLoaded, Consumer<String> onError) {
-        int generation = ++defaultAccountGeneration;
+        long generation = defaultAccountGuard.next();
         return context.runSettings(UiText.tr("operation.loadAccounts"),
                 () -> context.accounts().defaultAccount().map(AccountSummary::id).orElse(null),
                 id -> {
-                    if (generation == defaultAccountGeneration) {
+                    if (defaultAccountGuard.isCurrent(generation)) {
                         applyDefaultAccountId(id);
-                    }
-                    if (onLoaded != null) {
-                        onLoaded.accept(id);
+                        if (onLoaded != null) {
+                            onLoaded.accept(id);
+                        }
                     }
                 }, onError);
     }
@@ -272,7 +278,7 @@ public class AccountViewModel {
             context.accounts().setDefaultAccountId(accountId);
             return null;
         }, ignored -> {
-            defaultAccountGeneration++;
+            defaultAccountGuard.invalidate();
             applyDefaultAccountId(accountId);
             run(onSaved);
         }, onError);
@@ -282,8 +288,8 @@ public class AccountViewModel {
      * 取消仍在进行的登录，并复位登录状态。供页面销毁时调用。
      */
     public void cancelLogins() {
-        yggdrasilLoginGeneration++;
-        microsoftLoginGeneration++;
+        yggdrasilLoginGuard.invalidate();
+        microsoftLoginGuard.invalidate();
         if (microsoftLoginTask != null) {
             microsoftLoginTask.cancel();
             microsoftLoginTask = null;

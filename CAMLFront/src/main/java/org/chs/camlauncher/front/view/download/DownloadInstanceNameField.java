@@ -7,6 +7,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
@@ -33,7 +34,7 @@ final class DownloadInstanceNameField {
     private final VBox input;
     private String lastAutoName;
     private String availableInstanceName = "";
-    private int generation;
+    private final GenerationGuard checkGuard = new GenerationGuard();
     private AsyncTaskHandle<?> task;
 
     DownloadInstanceNameField(String initialName, String gameVersion,
@@ -86,7 +87,7 @@ final class DownloadInstanceNameField {
         if (scope.isClosed()) {
             return;
         }
-        generation++;
+        checkGuard.invalidate();
         availableInstanceName = "";
         onAvailabilityChanged.accept(false);
         String name = field.getText().trim();
@@ -102,6 +103,7 @@ final class DownloadInstanceNameField {
 
     void dispose() {
         debounce.stop();
+        checkGuard.invalidate();
         scope.close();
     }
 
@@ -111,7 +113,7 @@ final class DownloadInstanceNameField {
         }
         String name = field.getText().trim();
         Path gameDirectory = launchSettings.gameDirectory();
-        int currentGeneration = generation;
+        long currentGeneration = checkGuard.current();
         if (name.isEmpty()) {
             showHint(UiText.tr("download.setup.nameEmpty"), true);
             return;
@@ -129,7 +131,7 @@ final class DownloadInstanceNameField {
             if (scope.isClosed()) {
                 return;
             }
-            if (currentGeneration != generation
+            if (!checkGuard.isCurrent(currentGeneration)
                     || !name.equals(field.getText().trim())) {
                 return;
             }
@@ -145,7 +147,7 @@ final class DownloadInstanceNameField {
             onAvailabilityChanged.accept(true);
             showHint(UiText.tr("download.setup.nameAvailable"), false);
         }, message -> {
-            if (currentGeneration != generation
+            if (!checkGuard.isCurrent(currentGeneration)
                     || !name.equals(field.getText().trim())) {
                 return;
             }

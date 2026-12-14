@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
@@ -34,6 +35,7 @@ final class VersionInstallViewModel {
     private final FrontendServices context;
     private final DownloadTaskList tasks;
     private final Supplier<LaunchSettings> launchSettings;
+    private final GenerationGuard javaCheckGuard = new GenerationGuard();
     private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
 
     VersionInstallViewModel(FrontendServices context, DownloadTaskList tasks,
@@ -209,8 +211,12 @@ final class VersionInstallViewModel {
         if (javaCheckTask != null && !javaCheckTask.isDone()) {
             return;
         }
+        long generation = javaCheckGuard.next();
         javaCheckTask = inspectJavaForInstall(request.version().id(), true,
                 check -> {
+                    if (!javaCheckGuard.isCurrent(generation)) {
+                        return;
+                    }
                     javaCheckTask = null;
                     if (check.compatible()) {
                         startVersionInstallNow(request, onStarted);
@@ -219,6 +225,9 @@ final class VersionInstallViewModel {
                     }
                 },
                 message -> {
+                    if (!javaCheckGuard.isCurrent(generation)) {
+                        return;
+                    }
                     javaCheckTask = null;
                     if (onCheckError != null) {
                         onCheckError.accept(message);
@@ -274,6 +283,7 @@ final class VersionInstallViewModel {
     }
 
     void cancelJavaCompatibilityCheck() {
+        javaCheckGuard.invalidate();
         if (javaCheckTask != null) {
             javaCheckTask.cancel();
             javaCheckTask = null;

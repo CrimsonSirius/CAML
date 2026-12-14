@@ -20,6 +20,7 @@ import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.front.text.CrashText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.MainView;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.view.common.CrashWindow;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.language.contract.LanguageFallbackMode;
@@ -60,8 +61,8 @@ public final class CAMLApplication extends Application {
     private String language = UiText.DEFAULT_LOCALE;
     private LanguageFallbackMode languageFallbackMode = LanguageFallbackMode.KEY;
     private String languageFallbackLocale = UiText.DEFAULT_LOCALE;
-    private long languageChangeGeneration;
-    private long languageFallbackChangeGeneration;
+    private final GenerationGuard languageChangeGuard = new GenerationGuard();
+    private final GenerationGuard languageFallbackChangeGuard = new GenerationGuard();
     private FrontendCrash crash;
     private volatile boolean stopping;
 
@@ -206,22 +207,22 @@ public final class CAMLApplication extends Application {
         String previousLanguage = language;
         languageSelectionMode = mode;
         language = nextLanguage;
-        long generation = ++languageChangeGeneration;
+        long generation = languageChangeGuard.next();
         viewModel.settingsViewModel().switchLanguageAsync(mode, nextLanguage,
                 snapshot -> {
-                    if (stopping || generation != languageChangeGeneration) {
+                    if (stopping || !languageChangeGuard.isCurrent(generation)) {
                         return;
                     }
                     language = snapshot.activeLocale();
                     reloadGameLocationsThen(() -> {
-                        if (stopping || generation != languageChangeGeneration) {
+                        if (stopping || !languageChangeGuard.isCurrent(generation)) {
                             return;
                         }
                         rebuildView(false);
                     });
                 },
                 message -> {
-                    if (generation == languageChangeGeneration) {
+                    if (languageChangeGuard.isCurrent(generation)) {
                         languageSelectionMode = previousMode;
                         language = previousLanguage;
                     }
@@ -238,22 +239,22 @@ public final class CAMLApplication extends Application {
         String previousLocale = languageFallbackLocale;
         languageFallbackMode = mode;
         languageFallbackLocale = nextLocale;
-        long generation = ++languageFallbackChangeGeneration;
+        long generation = languageFallbackChangeGuard.next();
         viewModel.settingsViewModel().switchLanguageFallbackAsync(mode, nextLocale,
                 snapshot -> {
-                    if (stopping || generation != languageFallbackChangeGeneration) {
+                    if (stopping || !languageFallbackChangeGuard.isCurrent(generation)) {
                         return;
                     }
                     languageFallbackLocale = snapshot.fallbackLocale();
                     reloadGameLocationsThen(() -> {
-                        if (stopping || generation != languageFallbackChangeGeneration) {
+                        if (stopping || !languageFallbackChangeGuard.isCurrent(generation)) {
                             return;
                         }
                         rebuildView(true);
                     });
                 },
                 message -> {
-                    if (generation == languageFallbackChangeGeneration) {
+                    if (languageFallbackChangeGuard.isCurrent(generation)) {
                         languageFallbackMode = previousMode;
                         languageFallbackLocale = previousLocale;
                     }
