@@ -82,20 +82,20 @@ public final class GameLaunchService {
      * <p>目录由前端选择，但安装、登录、Java 选择、natives 解压和进程启动都在后端完成。</p>
      */
     public GameLaunch launch(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+        return launch(LaunchContext.defaults(), instanceId, gameDirectory, username, options,
                 VersionIsolationMode.FULL, downloadListener, processListener);
     }
 
     public GameLaunch launch(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -104,7 +104,7 @@ public final class GameLaunchService {
     ) throws IOException, InterruptedException {
         return launch(
                 context,
-                versionId,
+                instanceId,
                 gameDirectory,
                 username,
                 options,
@@ -118,7 +118,7 @@ public final class GameLaunchService {
      * 使用指定游戏目录和隔离策略启动游戏。
      */
     public GameLaunch launch(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -126,13 +126,13 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+        return launch(LaunchContext.defaults(), instanceId, gameDirectory, username, options,
                 isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -140,12 +140,12 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(context, versionId, gameDirectory, username, options, isolationMode,
+        return launch(context, instanceId, gameDirectory, username, options, isolationMode,
                 false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -154,13 +154,13 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(LaunchContext.defaults(), versionId, gameDirectory, username, options,
+        return launch(LaunchContext.defaults(), instanceId, gameDirectory, username, options,
                 isolationMode, allowIncompatibleJava, downloadListener, processListener);
     }
 
     public GameLaunch launch(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -169,7 +169,7 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(context, versionId, gameDirectory, new OfflineAccount(username).login(),
+        return launch(context, instanceId, gameDirectory, new OfflineAccount(username).login(),
                 Optional.empty(), options, isolationMode, allowIncompatibleJava,
                 downloadListener, processListener);
     }
@@ -181,7 +181,7 @@ public final class GameLaunchService {
      * 登录本身由调用方（{@code AccountService}）完成；这里只负责启动编排。</p>
      */
     public GameLaunch launch(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             AuthSession auth,
             Optional<AuthlibInjector> injector,
@@ -190,13 +190,13 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(LaunchContext.defaults(), versionId, gameDirectory, auth, injector,
+        return launch(LaunchContext.defaults(), instanceId, gameDirectory, auth, injector,
                 options, isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             AuthSession auth,
             Optional<AuthlibInjector> injector,
@@ -205,12 +205,12 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(context, versionId, gameDirectory, auth, injector, options, isolationMode,
+        return launch(context, instanceId, gameDirectory, auth, injector, options, isolationMode,
                 false, downloadListener, processListener);
     }
 
     public GameLaunch launch(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             AuthSession auth,
             Optional<AuthlibInjector> injector,
@@ -220,13 +220,13 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launch(LaunchContext.defaults(), versionId, gameDirectory, auth, injector,
+        return launch(LaunchContext.defaults(), instanceId, gameDirectory, auth, injector,
                 options, isolationMode, allowIncompatibleJava, downloadListener, processListener);
     }
 
     public GameLaunch launch(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             AuthSession auth,
             Optional<AuthlibInjector> injector,
@@ -240,14 +240,14 @@ public final class GameLaunchService {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(auth, "auth");
         Objects.requireNonNull(isolationMode, "isolationMode");
-        gameSessions.claim(context.sessionId(), versionId, gameDirectory)
+        gameSessions.claim(context.sessionId(), instanceId, gameDirectory)
                 .orElseThrow(() -> new BackendException(
-                        BackendError.of("launch.sessionAlreadyActive", versionId)));
+                        BackendError.of("launch.sessionAlreadyActive", instanceId)));
         try {
-            GameLaunch launch = InstallationCoordinator.withInstance(gameDirectory, versionId, () ->
+            GameLaunch launch = InstallationCoordinator.withInstance(gameDirectory, instanceId, () ->
                     launchLocked(
                             context,
-                            versionId,
+                            instanceId,
                             gameDirectory,
                             auth,
                             injector,
@@ -302,7 +302,7 @@ public final class GameLaunchService {
 
     private GameLaunch launchLocked(
             LaunchContext context,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             AuthSession auth,
             Optional<AuthlibInjector> injector,
@@ -313,7 +313,7 @@ public final class GameLaunchService {
             ProcessListener processListener
     ) throws IOException, InterruptedException {
         InstalledVersion installed = versionInstaller.install(
-                versionId,
+                instanceId,
                 gameDirectory,
                 manifestUri,
                 manifestCacheFile,

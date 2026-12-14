@@ -57,11 +57,11 @@ public final class BackendLaunch {
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
     }
 
-    public boolean needsXrandrWarning(String versionId, Path gameDirectory) {
+    public boolean needsXrandrWarning(String instanceId, Path gameDirectory) {
         try {
-            return launchCompatibilityService.needsXrandrWarning(gameDirectory, versionId);
+            return launchCompatibilityService.needsXrandrWarning(gameDirectory, instanceId);
         } catch (IOException | RuntimeException e) {
-            LOGGER.debug("无法完成 Linux 启动环境预检: {}", versionId, e);
+            LOGGER.debug("无法完成 Linux 启动环境预检: {}", instanceId, e);
             return false;
         }
     }
@@ -103,32 +103,32 @@ public final class BackendLaunch {
     }
 
     public GameLaunch launchGame(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+        return launchGame(LaunchContext.newSessionId(), instanceId, gameDirectory, username, options,
                 settingsService.versionIsolationMode(), downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
             String sessionId,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(sessionId, versionId, gameDirectory, username, options,
+        return launchGame(sessionId, instanceId, gameDirectory, username, options,
                 settingsService.versionIsolationMode(), downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -136,13 +136,13 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+        return launchGame(LaunchContext.newSessionId(), instanceId, gameDirectory, username, options,
                 isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
             String sessionId,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -150,12 +150,12 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(sessionId, versionId, gameDirectory, username, options, isolationMode,
+        return launchGame(sessionId, instanceId, gameDirectory, username, options, isolationMode,
                 false, downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -164,13 +164,13 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGame(LaunchContext.newSessionId(), versionId, gameDirectory, username, options,
+        return launchGame(LaunchContext.newSessionId(), instanceId, gameDirectory, username, options,
                 isolationMode, allowIncompatibleJava, downloadListener, processListener);
     }
 
     public GameLaunch launchGame(
             String sessionId,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String username,
             LaunchOptions options,
@@ -181,7 +181,7 @@ public final class BackendLaunch {
     ) throws IOException, InterruptedException {
         return gameLaunchService.launch(
                 launchContext(sessionId),
-                versionId,
+                instanceId,
                 gameDirectory,
                 username,
                 options,
@@ -191,7 +191,7 @@ public final class BackendLaunch {
     }
 
     public GameLaunch launchGameWithAccount(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String accountId,
             LaunchOptions options,
@@ -199,13 +199,13 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGameWithAccount(LaunchContext.newSessionId(), versionId, gameDirectory,
+        return launchGameWithAccount(LaunchContext.newSessionId(), instanceId, gameDirectory,
                 accountId, options, isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launchGameWithAccount(
             String sessionId,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String accountId,
             LaunchOptions options,
@@ -213,12 +213,12 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGameWithAccount(sessionId, versionId, gameDirectory, accountId, options,
+        return launchGameWithAccount(sessionId, instanceId, gameDirectory, accountId, options,
                 isolationMode, false, downloadListener, processListener);
     }
 
     public GameLaunch launchGameWithAccount(
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String accountId,
             LaunchOptions options,
@@ -227,14 +227,14 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        return launchGameWithAccount(LaunchContext.newSessionId(), versionId, gameDirectory,
+        return launchGameWithAccount(LaunchContext.newSessionId(), instanceId, gameDirectory,
                 accountId, options, isolationMode, allowIncompatibleJava,
                 downloadListener, processListener);
     }
 
     public GameLaunch launchGameWithAccount(
             String sessionId,
-            String versionId,
+            String instanceId,
             Path gameDirectory,
             String accountId,
             LaunchOptions options,
@@ -244,14 +244,14 @@ public final class BackendLaunch {
             ProcessListener processListener
     ) throws IOException, InterruptedException {
         AccountService.ResolvedAccount resolved = accountId == null
-                ? accountService.resolve(gameDirectory, versionId)
+                ? accountService.resolve(gameDirectory, instanceId)
                 : accountService.resolveById(accountId);
         if (resolved == null) {
             throw new BackendException(BackendError.of("auth.error.noAccount"));
         }
         return gameLaunchService.launch(
                 launchContext(sessionId),
-                versionId,
+                instanceId,
                 gameDirectory,
                 resolved.session(),
                 resolved.injector(),
@@ -263,10 +263,10 @@ public final class BackendLaunch {
         );
     }
 
-    public JavaCompatibilityCheck checkJavaCompatibility(String versionId, Path gameDirectory)
+    public JavaCompatibilityCheck checkJavaCompatibility(String instanceId, Path gameDirectory)
             throws IOException, InterruptedException {
         InstalledVersion installed = versionInstaller.install(
-                versionId,
+                instanceId,
                 gameDirectory,
                 VersionManifestService.DEFAULT_MANIFEST_URI,
                 dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),

@@ -20,6 +20,7 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.BackNavigable;
+import org.chs.camlauncher.front.view.common.BackNavigationSupport;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.PageNavigator;
 import org.chs.camlauncher.front.view.common.ViewScope;
@@ -63,9 +64,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
             new KeyFrame(REFRESH_INTERVAL, event -> refreshRows()));
     private ModDownloadLayout.Plan appliedPlan;
     private DownloadProgressView detailView;
-    private Runnable backAction;
-    private Runnable backStateListener = () -> {
-    };
+    private final BackNavigationSupport backNavigation = new BackNavigationSupport();
     private boolean shown;
     private final ViewScope scope = new ViewScope();
 
@@ -206,7 +205,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         }
         detailView = new DownloadProgressView(task);
         contentNavigator.show(detailView, PageNavigator.Retention.DISPOSE);
-        setBackAction(this::showList);
+        backNavigation.setBackAction(this::showList);
     }
 
     public void showList() {
@@ -219,32 +218,23 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     private void showListPage() {
         detailView = null;
         contentNavigator.show(taskScroll, PageNavigator.Retention.RETAIN);
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         refreshRows();
-    }
-
-    private void setBackAction(Runnable action) {
-        backAction = action;
-        backStateListener.run();
     }
 
     @Override
     public boolean canGoBack() {
-        return backAction != null;
+        return backNavigation.canGoBack();
     }
 
     @Override
     public void goBack() {
-        if (backAction != null) {
-            backAction.run();
-        }
+        backNavigation.goBack();
     }
 
     @Override
     public void setBackStateListener(Runnable listener) {
-        backStateListener = listener == null ? () -> {
-        } : listener;
-        backStateListener.run();
+        backNavigation.setBackStateListener(listener);
     }
 
     private void updateLayout() {
