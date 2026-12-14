@@ -18,7 +18,6 @@ import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.nio.file.Path;
-import java.util.Locale;
 
 /**
  * 管理实例资源包：显示版本号并切换启用状态。
@@ -83,20 +82,6 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
                 : "instances.manage.resourcePacks.disabled"));
     }
 
-    private static String displayVersion(String version) {
-        return version == null || version.isBlank() ? "?" : version;
-    }
-
-    private static String formatSize(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " B";
-        }
-        if (bytes < 1024L * 1024L) {
-            return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
-        }
-        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
-    }
-
     private void loadInstance() {
         if (gameDirectory == null) {
             setStatus(UiText.tr("instances.manage.noGameDirectory"), true);
@@ -139,11 +124,12 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
             HBox.setHgrow(name, Priority.ALWAYS);
 
             Label version = new Label(UiText.tr(
-                    "instances.manage.resourcePacks.version", displayVersion(pack.version())));
+                    "instances.manage.resourcePacks.version",
+                    ViewSupport.versionLabel(pack.version())));
             version.getStyleClass().add("app-instance-pack-version");
             version.setMinWidth(Region.USE_PREF_SIZE);
 
-            Label size = new Label(formatSize(pack.sizeBytes()));
+            Label size = new Label(ViewSupport.formatBytes(pack.sizeBytes()));
             size.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
 
             boolean[] enabledState = {pack.enabled()};
@@ -204,13 +190,7 @@ public final class InstanceResourcePackManagementView extends VBox implements Pa
     }
 
     private void setStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.setVisible(true);
-        statusLabel.setManaged(true);
-        statusLabel.getStyleClass().remove("field-hint-error");
-        if (error) {
-            statusLabel.getStyleClass().add("field-hint-error");
-        }
+        ViewSupport.showStatus(statusLabel, text, error, true);
     }
 
     private void setContentVisible(boolean visible) {

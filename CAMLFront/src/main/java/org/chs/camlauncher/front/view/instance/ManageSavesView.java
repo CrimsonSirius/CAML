@@ -145,13 +145,7 @@ public final class ManageSavesView extends VBox implements PageLifecycle {
     }
 
     private void setStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.setVisible(true);
-        statusLabel.setManaged(true);
-        statusLabel.getStyleClass().remove("field-hint-error");
-        if (error) {
-            statusLabel.getStyleClass().add("field-hint-error");
-        }
+        ViewSupport.showStatus(statusLabel, text, error, true);
     }
 
     private void setContentVisible(boolean visible) {

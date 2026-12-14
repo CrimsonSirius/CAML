@@ -6,6 +6,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -84,11 +85,7 @@ public final class JvmArgumentsSettingsView extends VBox {
     }
 
     private void showStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.getStyleClass().removeAll("field-hint", "status-error");
-        statusLabel.getStyleClass().add(error ? "status-error" : "field-hint");
-        statusLabel.setVisible(true);
-        statusLabel.setManaged(true);
+        ViewSupport.showStatus(statusLabel, text, error, true);
     }
 
     public void dispose() {

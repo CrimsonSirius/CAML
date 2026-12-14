@@ -298,7 +298,7 @@ public final class InstancesView extends StackPane
                 return;
             }
             selectedPath[0] = chosen.toPath().toAbsolutePath().normalize();
-            selectedPathLabel.setText(selectedPath[0].toString());
+            selectedPathLabel.setText(ViewSupport.pathText(selectedPath[0]));
             if (displayName.getText().isBlank()) {
                 displayName.setText(GameLocation.defaultName(selectedPath[0]));
             }

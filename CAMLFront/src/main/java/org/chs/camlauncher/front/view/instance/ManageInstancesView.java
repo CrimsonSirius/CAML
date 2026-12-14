@@ -93,23 +93,9 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                 : "instances.manage.mods.disabled"));
     }
 
-    private static String formatSize(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " B";
-        }
-        if (bytes < 1024L * 1024L) {
-            return String.format(Locale.ROOT, "%.1f KB", bytes / 1024.0);
-        }
-        return String.format(Locale.ROOT, "%.1f MB", bytes / (1024.0 * 1024.0));
-    }
-
-    private static String displayVersion(String version) {
-        return version == null || version.isBlank() ? "?" : version;
-    }
-
     private static String versionText(InstanceModUpdate update) {
-        String current = displayVersion(update.currentVersion());
-        String latest = displayVersion(update.latestVersion());
+        String current = ViewSupport.versionLabel(update.currentVersion());
+        String latest = ViewSupport.versionLabel(update.latestVersion());
         return update.updateAvailable() && !current.equals(latest)
                 ? current + " → " + latest
                 : current;
@@ -225,7 +211,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             name.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(name, Priority.ALWAYS);
 
-            Label version = new Label(displayVersion(mod.version()));
+            Label version = new Label(ViewSupport.versionLabel(mod.version()));
             version.getStyleClass().add("app-instance-mod-version");
             version.setMinWidth(Region.USE_PREF_SIZE);
 
@@ -235,7 +221,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             title.setMaxWidth(Double.MAX_VALUE);
             HBox.setHgrow(name, Priority.ALWAYS);
 
-            Label size = new Label(formatSize(mod.sizeBytes()));
+            Label size = new Label(ViewSupport.formatBytes(mod.sizeBytes()));
             size.getStyleClass().addAll("caml-body-small", "caml-on-surface-muted");
 
             CamlButton update = CamlButton.filled(UiText.tr("instances.manage.mods.update"));
@@ -366,13 +352,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     }
 
     private void setStatus(String text, boolean error) {
-        statusLabel.setText(text);
-        statusLabel.setVisible(true);
-        statusLabel.setManaged(true);
-        statusLabel.getStyleClass().remove("field-hint-error");
-        if (error) {
-            statusLabel.getStyleClass().add("field-hint-error");
-        }
+        ViewSupport.showStatus(statusLabel, text, error, true);
     }
 
     private void setContentVisible(boolean visible) {

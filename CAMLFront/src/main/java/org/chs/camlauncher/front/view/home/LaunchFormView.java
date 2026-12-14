@@ -484,25 +484,9 @@ public final class LaunchFormView extends BorderPane {
         managedUsernameHint.setVisible(!offline);
         managedUsernameHint.setManaged(!offline);
         if (!offline) {
-            managedUsernameHint.setText(UiText.tr("home.username.managed", describeChoice(choice)));
+            managedUsernameHint.setText(UiText.tr("home.username.managed",
+                    AccountChoice.label(choice, accounts, defaultAccountId)));
         }
-    }
-
-    private String describeChoice(String choice) {
-        if (AccountChoice.DEFAULT.equals(choice)) {
-            for (AccountSummary account : accounts) {
-                if (account.id().equals(defaultAccountId)) {
-                    return AccountChoice.label(account);
-                }
-            }
-            return UiText.tr("account.choice.default");
-        }
-        for (AccountSummary account : accounts) {
-            if (account.id().equals(choice)) {
-                return AccountChoice.label(account);
-            }
-        }
-        return choice;
     }
 
     private void refreshAccounts() {

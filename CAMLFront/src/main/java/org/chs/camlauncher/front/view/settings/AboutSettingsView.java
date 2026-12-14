@@ -10,6 +10,7 @@ import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewSupport;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -138,7 +139,9 @@ public final class AboutSettingsView extends VBox {
     }
 
     private static String pathText(Path path) {
-        return path == null ? UiText.tr("settings.about.unknown") : path.toString();
+        return path == null
+                ? UiText.tr("settings.about.unknown")
+                : ViewSupport.pathText(path);
     }
 
     private static String listText(List<String> values) {
