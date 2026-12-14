@@ -25,6 +25,7 @@ class ViewSupportTest {
     @Test
     void pathTextHandlesNull() {
         assertEquals("", ViewSupport.pathText(null));
-        assertEquals("games/.minecraft", ViewSupport.pathText(Path.of("games/.minecraft")));
+        Path path = Path.of("games", ".minecraft");
+        assertEquals(path.toString(), ViewSupport.pathText(path));
     }
 }
