@@ -57,9 +57,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private ModSearchView shadersView;
     private ModSearchView resourcePacksView;
     private ModSearchView mapsView;
-    private Runnable backAction;
-    private Runnable backStateListener = () -> {
-    };
+    private final BackNavigationSupport backNavigation = new BackNavigationSupport();
     private boolean disposed;
 
     public DownloadsView(DownloadsViewModel viewModel, LaunchSettings launchSettings,
@@ -138,7 +136,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         }
         versionsViews.clear();
         if (showingVersionList) {
-            setBackAction(null);
+            backNavigation.setBackAction(null);
             setContentPage(versionsView(currentCategory()));
         } else if (contentNavigator.current() instanceof DownloadVersionSetupView setupPage) {
             setupPage.refreshLoaderVersions();
@@ -148,7 +146,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showVersionSetupPage(VersionManifest.Version version) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(() -> showVersions(currentCategory()));
+        backNavigation.setBackAction(() -> showVersions(currentCategory()));
         setContentPage(new DownloadVersionSetupView(
                 version,
                 viewModel,
@@ -161,7 +159,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         setDownloadNavigationVisible(true);
         showingVersionList = true;
         viewModel.showCategory(category);
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         setContentPage(versionsView(category));
     }
 
@@ -183,7 +181,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showMods() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         if (modsView == null) {
             modsView = new ModSearchView(
                     new ContentSearchViewModel(viewModel, ModContentType.MOD), this::showModDetail);
@@ -194,7 +192,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showModpacks() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         if (modpacksView == null) {
             modpacksView = new ModSearchView(
                     new ContentSearchViewModel(viewModel, ModContentType.MODPACK),
@@ -206,7 +204,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showShaders() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         if (shadersView == null) {
             shadersView = new ModSearchView(
                     new ContentSearchViewModel(viewModel, ModContentType.SHADER),
@@ -218,7 +216,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showResourcePacks() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         if (resourcePacksView == null) {
             resourcePacksView = new ModSearchView(
                     new ContentSearchViewModel(viewModel, ModContentType.RESOURCE_PACK),
@@ -230,7 +228,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showMaps() {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(null);
+        backNavigation.setBackAction(null);
         if (mapsView == null) {
             mapsView = new ModSearchView(
                     new ContentSearchViewModel(viewModel, ModContentType.WORLD), this::showMapDetail);
@@ -241,7 +239,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showModDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(this::showMods);
+        backNavigation.setBackAction(this::showMods);
         setContentPage(new ModDetailView(
                 new ContentDetailViewModel(viewModel, ModContentType.MOD, project)));
     }
@@ -249,7 +247,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showModpackDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(this::showModpacks);
+        backNavigation.setBackAction(this::showModpacks);
         setContentPage(new ModDetailView(
                 new ContentDetailViewModel(viewModel, ModContentType.MODPACK, project)));
     }
@@ -257,7 +255,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showShaderDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(this::showShaders);
+        backNavigation.setBackAction(this::showShaders);
         setContentPage(new ModDetailView(
                 new ContentDetailViewModel(viewModel, ModContentType.SHADER, project)));
     }
@@ -265,7 +263,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showResourcePackDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(this::showResourcePacks);
+        backNavigation.setBackAction(this::showResourcePacks);
         setContentPage(new ModDetailView(
                 new ContentDetailViewModel(viewModel, ModContentType.RESOURCE_PACK, project)));
     }
@@ -273,7 +271,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private void showMapDetail(ModProjectSummary project) {
         setDownloadNavigationVisible(true);
         showingVersionList = false;
-        setBackAction(this::showMaps);
+        backNavigation.setBackAction(this::showMaps);
         setContentPage(new ModDetailView(
                 new ContentDetailViewModel(viewModel, ModContentType.WORLD, project)));
     }
@@ -348,7 +346,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         );
         setDownloadNavigationVisible(false);
         showingVersionList = false;
-        setBackAction(this::backFromProgress);
+        backNavigation.setBackAction(this::backFromProgress);
         setContentPage(page);
     }
 
@@ -361,7 +359,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
             return;
         }
         contentNavigator.show(next, retentionFor(next));
-        backStateListener.run();
+        backNavigation.notifyStateChanged();
     }
 
     private static PageNavigator.Retention retentionFor(Node page) {
@@ -370,28 +368,19 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                 : PageNavigator.Retention.DISPOSE;
     }
 
-    private void setBackAction(Runnable action) {
-        backAction = action;
-        backStateListener.run();
-    }
-
     @Override
     public boolean canGoBack() {
-        return backAction != null;
+        return backNavigation.canGoBack();
     }
 
     @Override
     public void goBack() {
-        if (backAction != null) {
-            backAction.run();
-        }
+        backNavigation.goBack();
     }
 
     @Override
     public void setBackStateListener(Runnable listener) {
-        backStateListener = listener == null ? () -> {
-        } : listener;
-        backStateListener.run();
+        backNavigation.setBackStateListener(listener);
     }
 
     @Override

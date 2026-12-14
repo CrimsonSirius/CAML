@@ -30,9 +30,7 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     private final PageNavigator<Node> subPageNavigator;
     private final ChangeListener<Path> gameDirectoryListener;
     private WorkspaceLayout.Plan appliedLayout;
-    private Runnable subPageBack;
-    private Runnable backStateListener = () -> {
-    };
+    private final BackNavigationSupport backNavigation = new BackNavigationSupport();
     private boolean disposed;
 
     public HomeView(HomeViewModel controller, AccountViewModel accountController,
@@ -120,27 +118,22 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         subPageNavigator.show(next, next == workspace
                 ? PageNavigator.Retention.RETAIN
                 : PageNavigator.Retention.DISPOSE);
-        subPageBack = backAction;
-        backStateListener.run();
+        backNavigation.setBackAction(backAction);
     }
 
     @Override
     public boolean canGoBack() {
-        return subPageBack != null;
+        return backNavigation.canGoBack();
     }
 
     @Override
     public void goBack() {
-        if (subPageBack != null) {
-            subPageBack.run();
-        }
+        backNavigation.goBack();
     }
 
     @Override
     public void setBackStateListener(Runnable listener) {
-        backStateListener = listener == null ? () -> {
-        } : listener;
-        backStateListener.run();
+        backNavigation.setBackStateListener(listener);
     }
 
     @Override

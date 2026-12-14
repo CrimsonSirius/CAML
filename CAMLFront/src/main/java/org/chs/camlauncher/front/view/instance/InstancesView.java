@@ -58,14 +58,13 @@ public final class InstancesView extends StackPane
     private final javafx.beans.value.ChangeListener<InstancesViewModel.Route> routeListener =
             (observable, oldValue, newValue) -> handleRouteChange(newValue);
     private InstanceListView instanceListView;
-    private Runnable backStateListener = () -> {
-    };
+    private final BackNavigationSupport backNavigation = new BackNavigationSupport();
     private boolean disposed;
 
     private void handleRouteChange(InstancesViewModel.Route route) {
         if (!disposed) {
             showRoute(route);
-            backStateListener.run();
+            backNavigation.notifyStateChanged();
         }
     }
 
@@ -380,9 +379,7 @@ public final class InstancesView extends StackPane
 
     @Override
     public void setBackStateListener(Runnable listener) {
-        backStateListener = listener == null ? () -> {
-        } : listener;
-        backStateListener.run();
+        backNavigation.setBackStateListener(listener);
     }
 
     @Override
