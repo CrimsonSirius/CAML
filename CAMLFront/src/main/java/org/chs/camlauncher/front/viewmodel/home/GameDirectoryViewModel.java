@@ -97,15 +97,15 @@ final class GameDirectoryViewModel {
             if (!info.directoryExists()) {
                 // 保留当前选择，只让界面显示目录缺失。
             } else if (info.hasInstalledVersions()) {
-                String current = launchSettings.selectedVersion();
-                if (current == null || current.isBlank()
-                        || !info.installedVersions().contains(current)) {
+                String currentInstanceId = launchSettings.selectedInstanceId();
+                if (currentInstanceId == null || currentInstanceId.isBlank()
+                        || !info.installedVersions().contains(currentInstanceId)) {
                     info.installedVersions().stream()
                             .min(newestVersionFirst)
-                            .ifPresent(launchSettings::setSelectedVersion);
+                            .ifPresent(launchSettings::setSelectedInstanceId);
                 }
             } else {
-                launchSettings.setSelectedVersion("");
+                launchSettings.setSelectedInstanceId("");
             }
         }
         if (onGameDirectoryInspected != null) {

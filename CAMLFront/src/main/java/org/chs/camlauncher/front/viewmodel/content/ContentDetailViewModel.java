@@ -65,7 +65,7 @@ public final class ContentDetailViewModel {
 
     public String selectedInstance() {
         LaunchSettings settings = downloads.boundLaunchSettings();
-        return settings == null ? "" : settings.selectedVersion();
+        return settings == null ? "" : settings.selectedInstanceId();
     }
 
     public void load() {

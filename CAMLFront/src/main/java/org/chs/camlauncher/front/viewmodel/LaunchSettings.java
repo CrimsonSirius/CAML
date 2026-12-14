@@ -11,7 +11,8 @@ import java.nio.file.Path;
  */
 public class LaunchSettings {
     private final ObjectProperty<Path> gameDirectory = new SimpleObjectProperty<>(this, "gameDirectory");
-    private final StringProperty selectedVersion = new SimpleStringProperty(this, "selectedVersion");
+    private final StringProperty selectedInstanceId =
+            new SimpleStringProperty(this, "selectedInstanceId");
     private final BooleanProperty fullVersionIsolation =
             new SimpleBooleanProperty(this, "fullVersionIsolation");
     private final ObjectProperty<JavaSelectionMode> javaSelectionMode =
@@ -29,7 +30,7 @@ public class LaunchSettings {
             new SimpleIntegerProperty(this, "maxMemoryMb", 4096);
 
     public LaunchSettings(int maxMemoryMb, Path gameDirectory, boolean fullVersionIsolation,
-                          String selectedVersion, JavaSelectionMode javaSelectionMode,
+                          String selectedInstanceId, JavaSelectionMode javaSelectionMode,
                           Path selectedJavaPath, boolean autoGameLanguage, String jvmArguments) {
         this.maxMemoryMb.set(maxMemoryMb);
         this.gameDirectory.set(gameDirectory);
@@ -40,9 +41,9 @@ public class LaunchSettings {
         this.selectedJavaPath.set(selectedJavaPath);
         this.autoGameLanguage.set(autoGameLanguage);
         this.jvmArguments.set(jvmArguments == null ? "" : jvmArguments);
-        this.selectedVersion.set(selectedVersion == null || selectedVersion.isBlank()
+        this.selectedInstanceId.set(selectedInstanceId == null || selectedInstanceId.isBlank()
                 ? "1.21.4"
-                : selectedVersion);
+                : selectedInstanceId);
     }
 
     public int maxMemoryMb() {
@@ -69,16 +70,16 @@ public class LaunchSettings {
         return gameDirectory;
     }
 
-    public String selectedVersion() {
-        return selectedVersion.get();
+    public String selectedInstanceId() {
+        return selectedInstanceId.get();
     }
 
-    public void setSelectedVersion(String selectedVersion) {
-        this.selectedVersion.set(selectedVersion);
+    public void setSelectedInstanceId(String selectedInstanceId) {
+        this.selectedInstanceId.set(selectedInstanceId);
     }
 
-    public StringProperty selectedVersionProperty() {
-        return selectedVersion;
+    public StringProperty selectedInstanceIdProperty() {
+        return selectedInstanceId;
     }
 
     public boolean fullVersionIsolation() {
@@ -170,7 +171,7 @@ public class LaunchSettings {
                 maxMemoryMb(),
                 gameDirectory(),
                 fullVersionIsolation(),
-                selectedVersion(),
+                selectedInstanceId(),
                 javaSelectionMode(),
                 selectedJavaPath(),
                 autoGameLanguage(),

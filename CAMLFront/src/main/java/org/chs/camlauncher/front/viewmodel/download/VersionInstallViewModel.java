@@ -283,7 +283,7 @@ final class VersionInstallViewModel {
     private void applySelectedVersion(String instanceId) {
         LaunchSettings settings = launchSettings.get();
         if (settings != null) {
-            settings.setSelectedVersion(instanceId);
+            settings.setSelectedInstanceId(instanceId);
         }
     }
 

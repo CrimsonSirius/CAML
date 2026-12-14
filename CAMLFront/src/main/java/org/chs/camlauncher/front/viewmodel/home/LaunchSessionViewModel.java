@@ -137,7 +137,7 @@ final class LaunchSessionViewModel {
             return;
         }
         Path gameDirectory = settings.gameDirectory();
-        String version = settings.selectedVersion();
+        String instanceId = settings.selectedInstanceId();
         String accountChoice = settings.selectedAccountChoice();
         String trimmedUsername = username == null ? "" : username.trim();
         boolean offline = accountChoice == null || AccountChoice.OFFLINE.equals(accountChoice);
@@ -151,7 +151,7 @@ final class LaunchSessionViewModel {
             setCurrentStatus(UiText.tr("home.error.missingGameDirectory"), true);
             return;
         }
-        if (version == null || version.isBlank()) {
+        if (instanceId == null || instanceId.isBlank()) {
             setCurrentStatus(UiText.tr("home.error.noInstance"), true);
             return;
         }
@@ -159,19 +159,19 @@ final class LaunchSessionViewModel {
             setCurrentStatus(UiText.tr("home.error.noUsername"), true);
             return;
         }
-        if (sessionFor(version, gameDirectory).isPresent()) {
+        if (sessionFor(instanceId, gameDirectory).isPresent()) {
             syncSessionState();
             return;
         }
 
-        GameSessionManager.Session session = beginSession(version, gameDirectory).orElse(null);
+        GameSessionManager.Session session = beginSession(instanceId, gameDirectory).orElse(null);
         if (session == null) {
             syncSessionState();
             return;
         }
         launchPhase.set(HomeLaunchPhase.PREPARING);
 
-        checkJavaCompatibility(session.sessionId(), version, gameDirectory, check -> {
+        checkJavaCompatibility(session.sessionId(), instanceId, gameDirectory, check -> {
             if (!isSessionActive(session.sessionId())) {
                 return;
             }
@@ -180,7 +180,7 @@ final class LaunchSessionViewModel {
                         gameDirectory, false);
             } else if (check.hasJava()) {
                 javaWarning.set(new JavaWarning(
-                        session.sessionId(), version, gameDirectory, check));
+                        session.sessionId(), instanceId, gameDirectory, check));
             } else {
                 failSession(session.sessionId(), UiText.tr(
                         "launch.javaRequirementNotFound", check.requiredMajorVersion()));
@@ -237,9 +237,9 @@ final class LaunchSessionViewModel {
         if (launchSettings == null) {
             return;
         }
-        String version = launchSettings.selectedVersion();
+        String instanceId = launchSettings.selectedInstanceId();
         Path gameDirectory = launchSettings.gameDirectory();
-        GameSessionManager.State state = sessionFor(version, gameDirectory)
+        GameSessionManager.State state = sessionFor(instanceId, gameDirectory)
                 .map(GameSessionManager.Session::state)
                 .orElse(null);
         launchPhase.set(state == GameSessionManager.State.RUNNING
@@ -248,9 +248,9 @@ final class LaunchSessionViewModel {
                 || state == GameSessionManager.State.LAUNCHING
                 ? HomeLaunchPhase.PREPARING
                 : HomeLaunchPhase.IDLE);
-        currentStatus.set(statusFor(version, gameDirectory).orElse(null));
+        currentStatus.set(statusFor(instanceId, gameDirectory).orElse(null));
 
-        sessionFor(version, gameDirectory).ifPresent(session -> {
+        sessionFor(instanceId, gameDirectory).ifPresent(session -> {
             if (session.state() != GameSessionManager.State.STARTING) {
                 return;
             }
@@ -259,7 +259,7 @@ final class LaunchSessionViewModel {
                 return;
             }
             pendingJavaWarning(session.sessionId()).ifPresent(check -> javaWarning.set(
-                    new JavaWarning(session.sessionId(), version, gameDirectory, check)));
+                    new JavaWarning(session.sessionId(), instanceId, gameDirectory, check)));
         });
     }
 
@@ -289,9 +289,9 @@ final class LaunchSessionViewModel {
      * 异步检查 Linux 启动环境；检查结果不参与是否启动游戏的判断。
      */
     public AsyncTaskHandle<Boolean> checkXrandrWarning(
-            String version, Path gameDirectory, Consumer<Boolean> onChecked) {
-        return context.runCheck(UiText.tr("operation.launchGame", version),
-                () -> context.launch().needsXrandrWarning(version, gameDirectory),
+            String instanceId, Path gameDirectory, Consumer<Boolean> onChecked) {
+        return context.runCheck(UiText.tr("operation.launchGame", instanceId),
+                () -> context.launch().needsXrandrWarning(instanceId, gameDirectory),
                 onChecked, null);
     }
 
@@ -301,10 +301,10 @@ final class LaunchSessionViewModel {
      * <p>这里只负责组装参数和派发后台任务；真正的安装、登录、Java 选择和进程启动
      * 都由 {@code CAMLBackend#launchGame} 在后端完成。</p>
      */
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, int memoryMb,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, int memoryMb,
                                                  Path gameDirectory, boolean fullVersionIsolation,
                                                  String jvmArguments) {
-        return startGame(version, username, AccountChoice.OFFLINE, memoryMb, gameDirectory,
+        return startGame(instanceId, username, AccountChoice.OFFLINE, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments, false);
     }
 
@@ -315,33 +315,33 @@ final class LaunchSessionViewModel {
      *                      {@link AccountChoice#DEFAULT} 走“实例账号 → 全局账号”。
      *                      其他值作为账号 id 直接使用
      */
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, String accountChoice,
                                                  int memoryMb, Path gameDirectory,
                                                  boolean fullVersionIsolation, String jvmArguments) {
-        return startGame(version, username, accountChoice, memoryMb, gameDirectory,
+        return startGame(instanceId, username, accountChoice, memoryMb, gameDirectory,
                 fullVersionIsolation, jvmArguments, false);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String version, String username, String accountChoice,
+    public AsyncTaskHandle<GameLaunch> startGame(String instanceId, String username, String accountChoice,
                                                  int memoryMb, Path gameDirectory,
                                                  boolean fullVersionIsolation, String jvmArguments,
                                                  boolean allowIncompatibleJava) {
-        Optional<GameSessionManager.Session> session = beginSession(version, gameDirectory);
-        return session.map(value -> startGame(value.sessionId(), version, username, accountChoice,
+        Optional<GameSessionManager.Session> session = beginSession(instanceId, gameDirectory);
+        return session.map(value -> startGame(value.sessionId(), instanceId, username, accountChoice,
                         memoryMb, gameDirectory, fullVersionIsolation, jvmArguments,
                         allowIncompatibleJava))
                 .orElse(null);
     }
 
-    public Optional<GameSessionManager.Session> beginSession(String version, Path gameDirectory) {
-        if (version == null || version.isBlank() || gameDirectory == null) {
+    public Optional<GameSessionManager.Session> beginSession(String instanceId, Path gameDirectory) {
+        if (instanceId == null || instanceId.isBlank() || gameDirectory == null) {
             return Optional.empty();
         }
         Optional<GameSessionManager.Session> session;
         synchronized (sessionStateLock) {
-            session = context.launch().beginSession(version, gameDirectory);
+            session = context.launch().beginSession(instanceId, gameDirectory);
             session.ifPresent(value -> setSessionStatus(
-                    value.instance(), UiText.tr("status.starting", version), false));
+                    value.instance(), UiText.tr("status.starting", instanceId), false));
         }
         session.ifPresent(value -> {
             notifySessionsChanged();
@@ -349,23 +349,23 @@ final class LaunchSessionViewModel {
         return session;
     }
 
-    public Optional<GameSessionManager.Session> sessionFor(String version, Path gameDirectory) {
-        if (version == null || version.isBlank() || gameDirectory == null) {
+    public Optional<GameSessionManager.Session> sessionFor(String instanceId, Path gameDirectory) {
+        if (instanceId == null || instanceId.isBlank() || gameDirectory == null) {
             return Optional.empty();
         }
-        return context.launch().currentSession(version, gameDirectory);
+        return context.launch().currentSession(instanceId, gameDirectory);
     }
 
     public boolean isSessionActive(String sessionId) {
         return context.launch().activeSession(sessionId).isPresent();
     }
 
-    public Optional<SessionStatus> statusFor(String version, Path gameDirectory) {
-        if (version == null || version.isBlank() || gameDirectory == null) {
+    public Optional<SessionStatus> statusFor(String instanceId, Path gameDirectory) {
+        if (instanceId == null || instanceId.isBlank() || gameDirectory == null) {
             return Optional.empty();
         }
         return Optional.ofNullable(sessionStatuses.get(
-                new GameSessionManager.InstanceKey(gameDirectory, version)));
+                new GameSessionManager.InstanceKey(gameDirectory, instanceId)));
     }
 
     public void requireJavaConfirmation(String sessionId, JavaCompatibilityCheck check) {
@@ -384,7 +384,7 @@ final class LaunchSessionViewModel {
         pendingJavaWarnings.remove(sessionId);
     }
 
-    public AsyncTaskHandle<GameLaunch> startGame(String sessionId, String version, String username,
+    public AsyncTaskHandle<GameLaunch> startGame(String sessionId, String instanceId, String username,
                                                  String accountChoice, int memoryMb,
                                                  Path gameDirectory, boolean fullVersionIsolation,
                                                  String jvmArguments,
@@ -393,7 +393,7 @@ final class LaunchSessionViewModel {
         Optional<GameSessionManager.Session> active = context.launch().activeSession(sessionId);
         if (active.isEmpty()
                 || active.get().state() != GameSessionManager.State.STARTING
-                || !active.get().instance().instanceId().equals(version)
+                || !active.get().instance().instanceId().equals(instanceId)
                 || !active.get().instance().gameDirectory().equals(
                 gameDirectory.toAbsolutePath().normalize())) {
             return null;
@@ -409,8 +409,8 @@ final class LaunchSessionViewModel {
         VersionIsolationMode isolationMode = isolationMode(fullVersionIsolation);
 
         AsyncTaskHandle<GameLaunch> task = context.runLaunch(
-                UiText.tr("operation.launchGame", version),
-                () -> launch(session, version, gameDirectory, username, accountChoice,
+                UiText.tr("operation.launchGame", instanceId),
+                () -> launch(session, instanceId, gameDirectory, username, accountChoice,
                         options, isolationMode, allowIncompatibleJava,
                         downloadListener, processListener),
                 launch -> handleLaunchSuccess(session, launch),
@@ -422,7 +422,7 @@ final class LaunchSessionViewModel {
     }
 
     private GameLaunch launch(GameSessionManager.Session session,
-                              String version, Path gameDirectory, String username,
+                              String instanceId, Path gameDirectory, String username,
                               String accountChoice, LaunchOptions options,
                               VersionIsolationMode isolationMode,
                               boolean allowIncompatibleJava,
@@ -431,24 +431,24 @@ final class LaunchSessionViewModel {
             throws IOException, InterruptedException {
         if (accountChoice == null || AccountChoice.OFFLINE.equals(accountChoice)) {
             return context.launch().launchGame(session.sessionId(),
-                    version, gameDirectory, username, options,
+                    instanceId, gameDirectory, username, options,
                     isolationMode, allowIncompatibleJava, downloadListener, processListener);
         }
         String accountId = AccountChoice.DEFAULT.equals(accountChoice) ? null : accountChoice;
         return context.launch().launchGameWithAccount(session.sessionId(),
-                version, gameDirectory, accountId,
+                instanceId, gameDirectory, accountId,
                 options, isolationMode, allowIncompatibleJava, downloadListener, processListener);
     }
 
     public AsyncTaskHandle<JavaCompatibilityCheck> checkJavaCompatibility(String sessionId,
-            String version, Path gameDirectory,
+            String instanceId, Path gameDirectory,
             Consumer<JavaCompatibilityCheck> onChecked, Consumer<String> onError) {
         if (!isSessionActive(sessionId)) {
             return null;
         }
         AsyncTaskHandle<JavaCompatibilityCheck> task = context.runLaunchCheck(
-                UiText.tr("operation.launchGame", version),
-                () -> context.launch().checkJavaCompatibility(version, gameDirectory),
+                UiText.tr("operation.launchGame", instanceId),
+                () -> context.launch().checkJavaCompatibility(instanceId, gameDirectory),
                 onChecked, onError);
         if (task != null) {
             sessionTasks.put(sessionId, task);
