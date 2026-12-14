@@ -50,7 +50,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private final Map<DownloadCategory, DownloadVersionsView> versionsViews =
             new EnumMap<>(DownloadCategory.class);
     private boolean showingVersionList = true;
-    private PageLifecycle activeContentPage;
+    private final PageNavigator<Node> contentNavigator;
     private ModSearchView modpacksView;
     private ModSearchView modsView;
     private ModSearchView shadersView;
@@ -98,8 +98,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
 
         DownloadVersionsView initialView = versionsView(initialCategory);
         contentHost = new CamlPageHost(initialView);
-        activeContentPage = initialView;
-        initialView.onShow();
+        contentNavigator = new PageNavigator<>(contentHost::setPage);
+        contentNavigator.show(initialView, PageNavigator.Retention.CACHE);
         contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         VBox.setVgrow(contentHost, Priority.ALWAYS);
         HBox.setHgrow(contentHost, Priority.ALWAYS);
@@ -133,12 +133,13 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         for (DownloadVersionsView view : versionsViews.values()) {
             view.onHide();
             view.dispose();
+            contentNavigator.forget(view);
         }
         versionsViews.clear();
         if (showingVersionList) {
             setBackAction(null);
             setContentPage(versionsView(currentCategory()));
-        } else if (activeContentPage instanceof DownloadVersionSetupView setupPage) {
+        } else if (contentNavigator.current() instanceof DownloadVersionSetupView setupPage) {
             setupPage.refreshLoaderVersions();
         }
     }
@@ -348,8 +349,6 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         if (disposed) {
             return;
         }
-        DownloadProgressView previousProgress =
-                activeContentPage instanceof DownloadProgressView page ? page : null;
         DownloadProgressView page = new DownloadProgressView(
                 request,
                 downloadTask
@@ -358,41 +357,24 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         showingVersionList = false;
         setBackAction(this::backFromProgress);
         setContentPage(page);
-        if (previousProgress != null && previousProgress != page) {
-            previousProgress.dispose();
-        }
     }
 
     private void backFromProgress() {
-        DownloadProgressView page = activeContentPage instanceof DownloadProgressView current
-                ? current
-                : null;
         showVersions(currentCategory());
-        if (page != null && page != activeContentPage) {
-            page.dispose();
-        }
     }
 
     private void setContentPage(Node next) {
         if (disposed) {
             return;
         }
-        PageLifecycle previous = activeContentPage;
-        if (previous != null) {
-            previous.onHide();
-        }
-        contentHost.setPage(next);
-        if (previous != null
-                && !(previous instanceof DownloadVersionsView)
-                && !(previous instanceof ModSearchView)
-                && !(previous instanceof DownloadProgressView)) {
-            previous.dispose();
-        }
-        activeContentPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
-        if (activeContentPage != null) {
-            activeContentPage.onShow();
-        }
+        contentNavigator.show(next, retentionFor(next));
         backStateListener.run();
+    }
+
+    private static PageNavigator.Retention retentionFor(Node page) {
+        return page instanceof DownloadVersionsView || page instanceof ModSearchView
+                ? PageNavigator.Retention.CACHE
+                : PageNavigator.Retention.DISPOSE;
     }
 
     private void setBackAction(Runnable action) {
@@ -421,27 +403,19 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
 
     @Override
     public void onShow() {
-        if (activeContentPage != null) {
-            activeContentPage.onShow();
-        }
+        contentNavigator.resume();
     }
 
     @Override
     public void onHide() {
-        if (activeContentPage != null) {
-            activeContentPage.onHide();
-        }
+        contentNavigator.hide();
     }
 
     @Override
     public void dispose() {
         disposed = true;
         viewModel.cancelJavaCompatibilityCheck();
-        if (activeContentPage != null) {
-            activeContentPage.onHide();
-            activeContentPage.dispose();
-            activeContentPage = null;
-        }
+        contentNavigator.dispose();
         for (DownloadVersionsView view : versionsViews.values()) {
             view.dispose();
         }

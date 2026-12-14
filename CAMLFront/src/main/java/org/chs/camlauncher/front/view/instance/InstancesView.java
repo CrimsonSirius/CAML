@@ -44,6 +44,7 @@ public final class InstancesView extends StackPane
     private final CamlButton addLocationButton =
             CamlButton.outlined(UiText.tr("settings.game.location.add"));
     private final CamlPageHost contentHost = new CamlPageHost(new Pane());
+    private final PageNavigator<Node> contentNavigator = new PageNavigator<>(contentHost::setPage);
     private final ListChangeListener<GameLocation> locationsListener = change -> {
         while (change.next()) {
             if (change.wasAdded()) {
@@ -56,7 +57,6 @@ public final class InstancesView extends StackPane
     private final javafx.beans.value.ChangeListener<InstancesViewModel.Route> routeListener =
             (observable, oldValue, newValue) -> handleRouteChange(newValue);
     private InstanceListView instanceListView;
-    private PageLifecycle activeContentPage;
     private Runnable backStateListener = () -> {
     };
     private boolean disposed;
@@ -210,18 +210,7 @@ public final class InstancesView extends StackPane
         if (disposed) {
             return;
         }
-        PageLifecycle previous = activeContentPage;
-        if (previous != null) {
-            previous.onHide();
-        }
-        contentHost.setPage(next);
-        if (previous != null && previous != next) {
-            previous.dispose();
-        }
-        activeContentPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
-        if (activeContentPage != null) {
-            activeContentPage.onShow();
-        }
+        contentNavigator.show(next, PageNavigator.Retention.DISPOSE);
     }
 
     private void showAddLocationDialog() {
@@ -375,9 +364,13 @@ public final class InstancesView extends StackPane
                 && viewModel.route().section() == InstancesViewModel.Section.LIST
                 && instanceListView != null) {
             instanceListView.reload();
-        } else if (activeContentPage != null) {
-            activeContentPage.onShow();
         }
+        contentNavigator.resume();
+    }
+
+    @Override
+    public void onHide() {
+        contentNavigator.hide();
     }
 
     @Override
@@ -406,11 +399,9 @@ public final class InstancesView extends StackPane
         viewModel.locations().removeListener(locationsListener);
         viewModel.routeProperty().removeListener(routeListener);
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
-        if (activeContentPage != null) {
-            activeContentPage.onHide();
-            activeContentPage.dispose();
-            activeContentPage = null;
-        } else if (instanceListView != null) {
+        boolean listManaged = contentNavigator.current() == instanceListView;
+        contentNavigator.dispose();
+        if (instanceListView != null && !listManaged) {
             instanceListView.dispose();
         }
         instanceListView = null;

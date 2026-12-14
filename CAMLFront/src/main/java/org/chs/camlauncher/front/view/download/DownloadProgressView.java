@@ -146,7 +146,6 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
 
         refreshTimeline = new Timeline(new KeyFrame(REFRESH_INTERVAL, event -> refreshNow()));
         refreshTimeline.setCycleCount(Animation.INDEFINITE);
-        refreshTimeline.play();
         refreshNow();
     }
 

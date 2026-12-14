@@ -27,9 +27,9 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
     private final LogPaneView logPane;
     private final SplitPane workspace;
     private final CamlPageHost pageHost;
+    private final PageNavigator<Node> subPageNavigator;
     private final ChangeListener<Path> gameDirectoryListener;
     private WorkspaceLayout.Plan appliedLayout;
-    private PageLifecycle activeSubPage;
     private Runnable subPageBack;
     private Runnable backStateListener = () -> {
     };
@@ -58,6 +58,8 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         workspace.getStyleClass().add("app-workspace");
         pageHost = new CamlPageHost(workspace);
         pageHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        subPageNavigator = new PageNavigator<>(page -> pageHost.setPage(page));
+        subPageNavigator.show(workspace, PageNavigator.Retention.RETAIN);
         getChildren().setAll(pageHost);
 
         // 首帧宽度与缩放尚未确定，先按宽屏规则摆放；尺寸可用后由 updateWorkspaceLayout 校正。
@@ -115,20 +117,11 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         if (disposed) {
             return;
         }
-        PageLifecycle previous = activeSubPage;
-        if (previous != null) {
-            previous.onHide();
-        }
-        pageHost.setPage(next);
-        if (previous != null) {
-            previous.dispose();
-        }
-        activeSubPage = next instanceof PageLifecycle lifecycle ? lifecycle : null;
+        subPageNavigator.show(next, next == workspace
+                ? PageNavigator.Retention.RETAIN
+                : PageNavigator.Retention.DISPOSE);
         subPageBack = backAction;
         backStateListener.run();
-        if (activeSubPage != null) {
-            activeSubPage.onShow();
-        }
     }
 
     @Override
@@ -155,12 +148,10 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         if (disposed) {
             return;
         }
-        if (activeSubPage == workspace) {
+        if (subPageNavigator.current() == workspace) {
             formPane.reloadAccounts();
         }
-        if (activeSubPage != null) {
-            activeSubPage.onShow();
-        }
+        subPageNavigator.resume();
     }
 
     @Override
@@ -168,21 +159,15 @@ public final class HomeView extends StackPane implements PageLifecycle, BackNavi
         if (disposed) {
             return;
         }
-        if (activeSubPage != null) {
-            activeSubPage.onHide();
-        }
+        subPageNavigator.hide();
     }
 
     @Override
     public void dispose() {
         disposed = true;
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
+        subPageNavigator.dispose();
         formPane.dispose();
-        if (activeSubPage != null) {
-            activeSubPage.onHide();
-            activeSubPage.dispose();
-            activeSubPage = null;
-        }
     }
 
     private void updateWorkspaceLayout() {

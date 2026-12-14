@@ -7,6 +7,7 @@ import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
@@ -20,6 +21,7 @@ import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.BackNavigable;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.PageNavigator;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModViewSupport;
@@ -51,6 +53,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     private final Label emptyLabel = new Label(UiText.tr("tasks.empty"));
     private final ScrollPane taskScroll = new ScrollPane(listPage);
     private final CamlPageHost contentHost;
+    private final PageNavigator<Node> contentNavigator;
     private final Map<DownloadTask, TaskRow> taskRows = new LinkedHashMap<>();
     private final ListChangeListener<DownloadTask> taskListListener = change -> rebuildRows();
     private final ChangeListener<DownloadTask> selectedTaskListener =
@@ -101,6 +104,8 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         VBox.setVgrow(taskScroll, Priority.ALWAYS);
 
         contentHost = new CamlPageHost(taskScroll);
+        contentNavigator = new PageNavigator<>(contentHost::setPage);
+        contentNavigator.show(taskScroll, PageNavigator.Retention.RETAIN);
         contentHost.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         VBox.setVgrow(contentHost, Priority.ALWAYS);
         getChildren().setAll(contentHost);
@@ -198,11 +203,8 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
             showListPage();
             return;
         }
-        if (detailView != null) {
-            detailView.dispose();
-        }
         detailView = new DownloadProgressView(task);
-        contentHost.setPage(detailView);
+        contentNavigator.show(detailView, PageNavigator.Retention.DISPOSE);
         setBackAction(this::showList);
     }
 
@@ -214,11 +216,8 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     private void showListPage() {
-        if (detailView != null) {
-            detailView.dispose();
-            detailView = null;
-        }
-        contentHost.setPage(taskScroll);
+        detailView = null;
+        contentNavigator.show(taskScroll, PageNavigator.Retention.RETAIN);
         setBackAction(null);
         refreshRows();
     }
@@ -379,9 +378,8 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     @Override
     public void onShow() {
         shown = true;
-        if (detailView != null) {
-            detailView.onShow();
-        } else {
+        contentNavigator.resume();
+        if (detailView == null) {
             refreshRows();
         }
     }
@@ -390,9 +388,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     public void onHide() {
         shown = false;
         refreshTimeline.stop();
-        if (detailView != null) {
-            detailView.onHide();
-        }
+        contentNavigator.hide();
     }
 
     @Override
@@ -404,10 +400,8 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         refreshTimeline.stop();
         tasks.removeListener(taskListListener);
         viewModel.selectedTaskProperty().removeListener(selectedTaskListener);
-        if (detailView != null) {
-            detailView.dispose();
-            detailView = null;
-        }
+        contentNavigator.dispose();
+        detailView = null;
     }
 
     private record TaskRow(

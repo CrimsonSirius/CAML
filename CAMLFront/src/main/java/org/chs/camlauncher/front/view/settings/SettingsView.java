@@ -17,6 +17,7 @@ import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.FocusSupport;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.PageNavigator;
 import org.chs.camlauncher.front.view.common.SidebarPage;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
@@ -57,6 +58,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private final CamlSideNavItem accountItem;
     private final CamlSideNavItem aboutItem;
     private final ScrollPane contentScroll = new ScrollPane();
+    private final PageNavigator<Node> contentNavigator = new PageNavigator<>(this::setContent);
     private final Label saveErrorLabel = new Label();
     private final StackPane contentHost;
     private final Runnable hideOverlay;
@@ -141,8 +143,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         contentScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
         contentScroll.setVbarPolicy(ScrollPane.ScrollBarPolicy.AS_NEEDED);
         contentScroll.getStyleClass().add("app-settings-scroll");
-        contentScroll.setContent(gameSettings);
-        currentContent = gameSettings;
+        contentNavigator.show(gameSettings, PageNavigator.Retention.RETAIN);
 
         saveErrorLabel.getStyleClass().addAll("caml-body-small", "app-settings-save-error");
         saveErrorLabel.setWrapText(true);
@@ -174,7 +175,6 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                 showContent(aboutSettings);
             } else if (selected == javaItem) {
                 viewModel.showSection(SettingsSection.JAVA);
-                javaManagement.onShow();
                 showContent(javaManagement);
             } else if (selected == launcherItem) {
                 viewModel.showSection(SettingsSection.APPEARANCE);
@@ -264,14 +264,13 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     @Override
     public void onShow() {
         viewModel.startMemoryMonitor(this);
-        if (currentContent == accountSettings) {
-            accountSettings.reload();
-        }
+        contentNavigator.resume();
     }
 
     @Override
     public void onHide() {
         viewModel.stopMemoryMonitor(this);
+        contentNavigator.hide();
     }
 
     @Override
@@ -286,6 +285,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         }
         focusLanguageWhenContentReady = false;
         hideOverlay.run();
+        contentNavigator.dispose();
         gameSettings.dispose();
         downloadSettings.dispose();
         launcherUpdateSettings.dispose();
@@ -305,7 +305,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             focusLanguageWhenContentReady = false;
         }
         if (CamlMotion.reduceMotion()) {
-            setContent(next);
+            contentNavigator.show(next, PageNavigator.Retention.RETAIN);
             if (focusInsideContent) {
                 FocusSupport.focusFirst(next, contentHost);
             }
@@ -319,7 +319,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
         FadeTransition fadeOut = new FadeTransition(Duration.millis(80), contentScroll);
         fadeOut.setToValue(0);
         fadeOut.setOnFinished(event -> {
-            setContent(next);
+            contentNavigator.show(next, PageNavigator.Retention.RETAIN);
             if (focusInsideContent) {
                 FocusSupport.focusFirst(next, contentHost);
             }
