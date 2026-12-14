@@ -11,6 +11,7 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.version.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
 
@@ -31,7 +32,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     private UpdateCheckMode mode;
     private boolean checking;
     private boolean startupCheckStarted;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public LauncherUpdateSettingsView(UpdateCheckMode initialMode,
                                       Consumer<UpdateCheckMode> onModeChanged,
@@ -105,7 +106,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     public void checkForUpdatesOnStartup() {
-        if (startupCheckStarted || disposed) {
+        if (startupCheckStarted || scope.isClosed()) {
             return;
         }
         startupCheckStarted = true;
@@ -115,7 +116,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     private void runUpdateCheck() {
-        if (checking || disposed) {
+        if (checking || scope.isClosed()) {
             return;
         }
         checking = true;
@@ -123,10 +124,7 @@ public final class LauncherUpdateSettingsView extends VBox {
         setStatus(UiText.tr("settings.launcher.update.checking"), "field-hint");
         try {
             checkForUpdatesAction.check(
-                    result -> {
-                        if (disposed) {
-                            return;
-                        }
+                    scope.live(result -> {
                         checking = false;
                         checkButton.setDisable(false);
                         clearStatus();
@@ -135,17 +133,14 @@ public final class LauncherUpdateSettingsView extends VBox {
                         if (result.status() == UpdateCheckResult.Status.UPDATE_AVAILABLE) {
                             showUpdateAvailable(result);
                         }
-                    },
-                    error -> {
-                        if (disposed) {
-                            return;
-                        }
+                    }),
+                    scope.live(error -> {
                         checking = false;
                         checkButton.setDisable(false);
                         setStatus(UiText.tr("settings.launcher.update.failed"), "field-hint-error");
-                    });
+                    }));
         } catch (RuntimeException e) {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             checking = false;
@@ -155,7 +150,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     private void showUpdateAvailable(UpdateCheckResult result) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         Label title = new Label(UiText.tr("settings.launcher.update.availableTitle"));
@@ -196,7 +191,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     public void dispose() {
-        disposed = true;
+        scope.close();
         checking = false;
     }
 

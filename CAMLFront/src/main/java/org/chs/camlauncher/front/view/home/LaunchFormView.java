@@ -51,7 +51,6 @@ public final class LaunchFormView extends BorderPane {
     private List<AccountSummary> accounts = List.of();
     private String defaultAccountId;
     private String shownJavaWarningSessionId;
-    private boolean disposed;
 
     public LaunchFormView(HomeViewModel controller, AccountViewModel accountController,
                           LaunchSettings launchSettings, Runnable onLaunchStarted,
@@ -204,28 +203,13 @@ public final class LaunchFormView extends BorderPane {
         controller.setNewestVersionFirst(MinecraftVersionComparator.NEWEST_FIRST);
         controller.setOnSessionsChanged(this::syncSessionState);
         controller.setOnLaunchFailed(this::handleLaunchFailure);
-        controller.setOnLaunchStarted(() -> {
-            if (!disposed) {
-                onLaunchStarted.run();
-            }
-        });
-        controller.setOnXrandrWarning(() -> {
-            if (!disposed) {
-                showXrandrWarning();
-            }
-        });
-        scope.listen(controller.launchPhaseProperty(), newValue -> {
-            if (!disposed) {
-                setLaunchState(toUiState(newValue));
-            }
-        });
-        scope.listen(controller.currentStatusProperty(), newValue -> {
-            if (!disposed) {
-                applyStatus(newValue);
-            }
-        });
+        controller.setOnLaunchStarted(scope.live(onLaunchStarted));
+        controller.setOnXrandrWarning(scope.live(this::showXrandrWarning));
+        scope.listen(controller.launchPhaseProperty(), newValue ->
+                setLaunchState(toUiState(newValue)));
+        scope.listen(controller.currentStatusProperty(), this::applyStatus);
         scope.listen(controller.javaWarningProperty(), newValue -> {
-            if (!disposed && newValue != null) {
+            if (newValue != null) {
                 showJavaWarning(newValue);
             }
         });
@@ -271,19 +255,14 @@ public final class LaunchFormView extends BorderPane {
             updateInstanceInfo();
             return;
         }
-        controller.inspectHomeDirectory(gameDirectory, info -> {
-            if (!disposed) {
-                updateInstanceInfo();
-            }
-        }, message -> {
-            if (!disposed) {
-                showStatus(UiText.tr("home.error.inspectDirectory", message), true);
-            }
-        });
+        controller.inspectHomeDirectory(gameDirectory,
+                scope.live(info -> updateInstanceInfo()),
+                scope.live(message ->
+                        showStatus(UiText.tr("home.error.inspectDirectory", message), true)));
     }
 
     private void syncSessionState() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         controller.syncSessionState();
@@ -308,7 +287,7 @@ public final class LaunchFormView extends BorderPane {
     }
 
     private void handleLaunchFailure(HomeViewModel.LaunchFailureNotice notice) {
-        if (disposed || !isCurrentInstance(notice.instanceId(), notice.gameDirectory())
+        if (scope.isClosed() || !isCurrentInstance(notice.instanceId(), notice.gameDirectory())
                 || controller.sessionFor(notice.instanceId(), notice.gameDirectory())
                 .filter(session -> !session.sessionId().equals(notice.sessionId()))
                 .isPresent()) {
@@ -432,7 +411,7 @@ public final class LaunchFormView extends BorderPane {
     }
 
     private void updateInstanceInfo() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         String instanceId = launchSettings.selectedInstanceId();
@@ -527,21 +506,15 @@ public final class LaunchFormView extends BorderPane {
     }
 
     private void refreshAccounts() {
-        accountController.loadAccounts(loaded -> {
-            if (disposed) {
-                return;
-            }
+        accountController.loadAccounts(scope.live(loaded -> {
             this.accounts = loaded == null ? List.of() : loaded;
             rebuildAccountChoices();
             loadDefaultAccount();
-        }, error -> {
-            if (disposed) {
-                return;
-            }
+        }), scope.live(error -> {
             showStatus(UiText.tr("home.error.loadAccounts", error), true);
             this.accounts = List.of();
             rebuildAccountChoices();
-        });
+        }));
     }
 
     /**
@@ -570,13 +543,10 @@ public final class LaunchFormView extends BorderPane {
      * 读取全局默认账号，用于在“跟随默认账号”时显示具体账号名。
      */
     private void loadDefaultAccount() {
-        accountController.loadDefaultAccountId(id -> {
-            if (disposed) {
-                return;
-            }
+        accountController.loadDefaultAccountId(scope.live(id -> {
             defaultAccountId = id;
             applyAccountMode();
-        }, error -> {
+        }), error -> {
         });
     }
 
@@ -588,7 +558,6 @@ public final class LaunchFormView extends BorderPane {
     }
 
     public void dispose() {
-        disposed = true;
         scope.close();
         shownJavaWarningSessionId = null;
         controller.deferJavaWarning();

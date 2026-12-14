@@ -16,6 +16,7 @@ import org.chs.camlauncher.backend.runtime.model.*;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -52,7 +53,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     private boolean scanning;
     private boolean adding;
     private boolean loaded;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public JavaManagementView(SettingsViewModel viewModel, LaunchSettings launchSettings,
                               Consumer<List<JavaCandidate>> onCandidatesChanged,
@@ -156,7 +157,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     }
 
     private void showJavaDownloadDialog() {
-        if (getScene() == null || disposed) {
+        if (getScene() == null || scope.isClosed()) {
             return;
         }
         Label title = new Label(UiText.tr("settings.javaManagement.download"));
@@ -289,7 +290,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         ensureHintStyle(status);
         versionTask = viewModel.listJavaDownloadOptions(distribution.id(), packageType,
                 options -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     versionTask = null;
@@ -303,7 +304,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                     }
                 },
                 message -> {
-                    if (disposed) {
+                    if (scope.isClosed()) {
                         return;
                     }
                     versionTask = null;
@@ -319,7 +320,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                                    CamlComboBox<JavaPackageType> packageTypeBox,
                                    CamlComboBox<JavaDownloadOption> versionBox,
                                    Label status, CamlButton download, CamlButton close) {
-        if (option == null || disposed) {
+        if (option == null || scope.isClosed()) {
             return;
         }
         distributionBox.setDisable(true);
@@ -331,7 +332,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         ensureHintStyle(status);
         status.setText(UiText.tr("settings.javaManagement.downloading"));
         DownloadListener listener = progress -> Platform.runLater(() -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             if (progress.total() > 0) {
@@ -342,7 +343,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             }
         });
         installTask = viewModel.downloadJava(option, name, listener, candidate -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             installTask = null;
@@ -353,7 +354,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
                     "settings.javaManagement.installed", candidate.executable()));
             scan();
         }, message -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             installTask = null;
@@ -378,7 +379,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
+        scope.close();
         if (scanTask != null) {
             scanTask.cancel();
             scanTask = null;
@@ -398,7 +399,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     }
 
     private void scan() {
-        if (scanning || adding || disposed) {
+        if (scanning || adding || scope.isClosed()) {
             return;
         }
         scanning = true;
@@ -406,7 +407,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.getStyleClass().removeAll("field-hint-error", "app-empty-state");
         ensureHintStyle();
         scanTask = viewModel.scanJavaCandidates(this::applyCandidates, message -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             scanning = false;
@@ -418,7 +419,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     }
 
     private void applyCandidates(List<JavaCandidate> loadedCandidates) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         scanning = false;
@@ -519,7 +520,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         boolean target = !candidate.disabled();
         button.setDisable(true);
         viewModel.setJavaDisabled(candidate.executable(), target, () -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             int index = candidates.indexOf(candidate);
@@ -533,7 +534,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             rebuildList();
             onCandidatesChanged.accept(List.copyOf(candidates));
         }, message -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             button.setDisable(false);
@@ -549,7 +550,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.getStyleClass().remove("field-hint-error");
         ensureHintStyle();
         viewModel.openJavaFolder(candidate.executable(), () -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             button.setDisable(false);
@@ -557,7 +558,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             statusLabel.getStyleClass().remove("field-hint-error");
             ensureHintStyle();
         }, message -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             button.setDisable(false);
@@ -569,7 +570,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     }
 
     private void chooseJavaFile() {
-        if (getScene() == null || disposed || adding || scanning) {
+        if (getScene() == null || scope.isClosed() || adding || scanning) {
             return;
         }
         adding = true;
@@ -586,7 +587,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
     }
 
     private void showJavaChooser(Path initialDirectory) {
-        if (getScene() == null || disposed) {
+        if (getScene() == null || scope.isClosed()) {
             adding = false;
             return;
         }
@@ -605,7 +606,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
         statusLabel.getStyleClass().remove("field-hint-error");
         ensureHintStyle();
         addTask = viewModel.addManualJava(selected.toPath(), candidate -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             addTask = null;
@@ -620,7 +621,7 @@ public final class JavaManagementView extends VBox implements PageLifecycle {
             rebuildList();
             onCandidatesChanged.accept(List.copyOf(candidates));
         }, message -> {
-            if (disposed) {
+            if (scope.isClosed()) {
                 return;
             }
             addTask = null;

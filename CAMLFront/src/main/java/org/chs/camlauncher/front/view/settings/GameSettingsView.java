@@ -9,6 +9,7 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 import org.chs.camlauncher.ui.control.CamlMemorySlider;
@@ -33,7 +34,7 @@ public final class GameSettingsView extends VBox {
     private long availableMemoryMb;
     private int usedMemoryMb;
     private boolean savePending;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public GameSettingsView(LaunchSettings launchSettings, IntConsumer onMemoryChanged,
                             Consumer<Boolean> onVersionIsolationChanged,
@@ -65,8 +66,8 @@ public final class GameSettingsView extends VBox {
             savePending = false;
             onMemoryChanged.accept(memorySlider.getValue());
         });
-        launchSettings.maxMemoryMbProperty().addListener((observable, oldValue, newValue) -> {
-            if (!disposed && memorySlider.getValue() != newValue.intValue()) {
+        scope.listen(launchSettings.maxMemoryMbProperty(), newValue -> {
+            if (memorySlider.getValue() != newValue.intValue()) {
                 memorySlider.setValue(newValue.intValue());
             }
         });
@@ -84,7 +85,7 @@ public final class GameSettingsView extends VBox {
      * 由 500ms 内存监视器在 JavaFX 线程调用。
      */
     public void updateSystemMemory(SystemMemoryInfo systemMemory) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         totalMemoryMb = systemMemory.totalMb();
@@ -99,7 +100,7 @@ public final class GameSettingsView extends VBox {
      * 关闭前立即提交仍在防抖窗口内的内存修改。
      */
     public void flushPendingSave() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         if (savePending) {
@@ -114,7 +115,7 @@ public final class GameSettingsView extends VBox {
     }
 
     public void dispose() {
-        disposed = true;
+        scope.close();
         saveDebounce.stop();
         javaSettings.dispose();
     }

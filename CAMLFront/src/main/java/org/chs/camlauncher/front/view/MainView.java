@@ -81,7 +81,7 @@ public final class MainView extends StackPane {
     private LanguageFallbackMode languageFallbackMode;
     private String languageFallbackLocale;
     private double appliedFontPx = -1;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public MainView(Stage stage, MainViewModel viewModel,
                     SystemMemoryInfo systemMemory, List<GameLocation> initialGameLocations,
@@ -390,7 +390,7 @@ public final class MainView extends StackPane {
     }
 
     public void dispose() {
-        disposed = true;
+        scope.close();
         viewModel.activePageProperty().removeListener(activePageListener);
         viewModel.gameExitNoticeProperty().removeListener(gameExitListener);
         viewModel.installerApprovalProperty().removeListener(installerApprovalListener);
@@ -411,8 +411,8 @@ public final class MainView extends StackPane {
     }
 
     private void applyGameExitNotice(HomeViewModel.GameExitNotice notice) {
-        if (disposed || notice == null) {
-            if (!disposed && gameExitOverlayVisible) {
+        if (scope.isClosed() || notice == null) {
+            if (!scope.isClosed() && gameExitOverlayVisible) {
                 gameExitOverlayVisible = false;
                 hideOverlay();
             }
@@ -423,7 +423,7 @@ public final class MainView extends StackPane {
     }
 
     private void applyInstallerApproval(InstallerApprovalRequest request) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         if (request == null) {

@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.content.ContentSearchViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -66,7 +67,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     private final List<PauseTransition> iconTimeouts = new ArrayList<>();
     private ModDownloadLayout.Plan appliedPlan;
     private List<ModProjectSummary> lastItems = List.of();
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
     private long iconGeneration;
 
     public ModSearchView(ContentSearchViewModel viewModel,
@@ -155,18 +156,18 @@ public final class ModSearchView extends VBox implements PageLifecycle {
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
 
-        viewModel.pageProperty().addListener((observable, oldValue, newValue) -> {
+        scope.listen(viewModel.pageProperty(), newValue -> {
             if (newValue != null) {
                 showPage(newValue);
             }
         });
-        viewModel.loadingProperty().addListener((observable, oldValue, loading) -> {
+        scope.listen(viewModel.loadingProperty(), loading -> {
             if (Boolean.TRUE.equals(loading)) {
                 setControlsDisabled(true);
                 setStatus(text("search.loading"), false);
             }
         });
-        viewModel.errorProperty().addListener((observable, oldValue, message) -> {
+        scope.listen(viewModel.errorProperty(), message -> {
             if (message != null && !message.isBlank()) {
                 setControlsDisabled(false);
                 setStatus(text("search.failed", message), true);
@@ -322,7 +323,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private void searchFirstPage() {
-        if (disposed || viewModel.loadingProperty().get()) {
+        if (scope.isClosed() || viewModel.loadingProperty().get()) {
             return;
         }
         cancelIconTasks();
@@ -350,7 +351,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private void showPage(ModSearchPage page) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         setControlsDisabled(false);
@@ -550,7 +551,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
     }
 
     private boolean isCurrent(long generation) {
-        return !disposed && generation == iconGeneration;
+        return !scope.isClosed() && generation == iconGeneration;
     }
 
     private void reset() {
@@ -603,7 +604,7 @@ public final class ModSearchView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
+        scope.close();
         cancelIconTasks();
         viewModel.dispose();
     }

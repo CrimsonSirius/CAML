@@ -22,6 +22,7 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.BackNavigable;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.PageNavigator;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModViewSupport;
@@ -66,7 +67,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     private Runnable backStateListener = () -> {
     };
     private boolean shown;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
 
     public TasksView(DownloadsViewModel downloads) {
         this(new TasksViewModel(downloads));
@@ -189,14 +190,14 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     public void showTask(DownloadTask task) {
-        if (disposed || task == null) {
+        if (scope.isClosed() || task == null) {
             return;
         }
         viewModel.selectTask(task);
     }
 
     private void renderSelection(DownloadTask task) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         if (task == null) {
@@ -209,7 +210,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     public void showList() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         viewModel.clearSelection();
@@ -271,7 +272,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     private void rebuildRows() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         taskList.getChildren().clear();
@@ -342,7 +343,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     private void refreshRows() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         boolean anyRunning = false;
@@ -393,10 +394,10 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
 
     @Override
     public void dispose() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
-        disposed = true;
+        scope.close();
         refreshTimeline.stop();
         tasks.removeListener(taskListListener);
         viewModel.selectedTaskProperty().removeListener(selectedTaskListener);

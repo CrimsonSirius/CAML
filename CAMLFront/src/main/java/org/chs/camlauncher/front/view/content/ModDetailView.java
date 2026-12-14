@@ -13,6 +13,7 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
+import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
@@ -43,7 +44,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     private final ScrollPane scroll = new ScrollPane(groupsBox);
     private final Map<DownloadTask, Runnable> downloadTaskListeners = new LinkedHashMap<>();
     private ModDownloadLayout.Plan appliedPlan;
-    private boolean disposed;
+    private final ViewScope scope = new ViewScope();
     private List<ModFile> files = List.of();
 
     public ModDetailView(ContentDetailViewModel viewModel) {
@@ -108,13 +109,13 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         applyPlan(ModDownloadLayout.WIDE);
         ViewSupport.onLayoutMetricsChanged(this, this::updateLayout);
 
-        viewModel.projectProperty().addListener((observable, oldValue, project) -> {
-            if (project != null && !disposed) {
+        scope.listen(viewModel.projectProperty(), project -> {
+            if (project != null) {
                 showProject(project);
             }
         });
-        viewModel.errorProperty().addListener((observable, oldValue, message) -> {
-            if (message != null && !message.isBlank() && !disposed) {
+        scope.listen(viewModel.errorProperty(), message -> {
+            if (message != null && !message.isBlank()) {
                 setStatus(UiText.tr("mods.detail.failed", message), true);
             }
         });
@@ -215,7 +216,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     }
 
     private void showProject(ModProjectDetail project) {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         files = project.files();
@@ -252,7 +253,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     }
 
     private void rebuildGroups() {
-        if (disposed) {
+        if (scope.isClosed()) {
             return;
         }
         String versionFilter = selectedValue(versionBox);
@@ -436,31 +437,20 @@ public final class ModDetailView extends VBox implements PageLifecycle {
                 ? "modpacks.detail.installing"
                 : "mods.detail.downloading", file.name()), false);
         DownloadTask task = viewModel.install(file, instance,
-                result -> {
-                    if (!disposed) {
-                        setStatus(UiText.tr(modpack
-                                ? "modpacks.detail.installed"
-                                : "mods.detail.downloaded", result.path()), false);
-                    }
-                },
-                message -> {
-                    if (!disposed) {
-                        setStatus(text("search.failed", message), true);
-                    }
-                });
+                scope.live(result -> setStatus(UiText.tr(modpack
+                        ? "modpacks.detail.installed"
+                        : "mods.detail.downloaded", result.path()), false)),
+                scope.live(message -> setStatus(text("search.failed", message), true)));
         if (task == null) {
             button.setDisable(false);
             return;
         }
-        Runnable listener = () -> {
-            if (disposed) {
-                return;
-            }
+        Runnable listener = scope.live(() -> {
             button.setDisable(false);
             if (task.snapshot().cancelled()) {
                 setStatus(UiText.tr("download.progress.failedHint"), false);
             }
-        };
+        });
         task.addListener(listener);
         downloadTaskListeners.put(task, listener);
     }
@@ -484,7 +474,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
-        disposed = true;
+        scope.close();
         for (Map.Entry<DownloadTask, Runnable> entry : downloadTaskListeners.entrySet()) {
             entry.getKey().removeListener(entry.getValue());
         }
