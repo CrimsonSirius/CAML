@@ -100,12 +100,6 @@ public class FrontendServices {
         }
     }
 
-    private static <T> AsyncTaskHandle<T> cancelledTask() {
-        CompletableFuture<T> completion = new CompletableFuture<>();
-        completion.cancel(false);
-        return new AsyncTaskHandle<>(completion, completion);
-    }
-
     private static Throwable unwrap(Throwable cause) {
         Throwable current = cause;
         while ((current instanceof CompletionException
@@ -188,26 +182,22 @@ public class FrontendServices {
 
     public <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, downloadExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.DOWNLOAD, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
                                     Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, checkExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.CHECK, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runMetadata(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, metadataExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.METADATA, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runIcon(String operation, IoSupplier<T> supplier,
                                    Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, iconExecutor, supplier, onSuccess, onError,
-                false, FailureMode.LOG_WARN);
+        return run(TaskLane.ICON, operation, supplier, onSuccess, onError);
     }
 
     /**
@@ -215,6 +205,13 @@ public class FrontendServices {
      */
     public <T> AsyncTaskHandle<T> runIconRetry(String operation, long delayMillis, IoSupplier<T> supplier,
                                         Consumer<T> onSuccess, Consumer<String> onError) {
+        return submitScheduled(operation, delayMillis, supplier, onSuccess, onError);
+    }
+
+    private <T> AsyncTaskHandle<T> submitScheduled(String operation, long delayMillis,
+                                                   IoSupplier<T> supplier,
+                                                   Consumer<T> onSuccess,
+                                                   Consumer<String> onError) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
         ScheduledFuture<?> running;
@@ -225,7 +222,7 @@ public class FrontendServices {
                     TimeUnit.MILLISECONDS
             );
         } catch (RejectedExecutionException e) {
-            return cancelledTask();
+            return AsyncTaskHandle.cancelled();
         }
         return newTask(operation, completion, running, onSuccess, onError,
                 false, FailureMode.LOG_DEBUG);
@@ -233,26 +230,38 @@ public class FrontendServices {
 
     public <T> AsyncTaskHandle<T> runJava(String operation, IoSupplier<T> supplier,
                                    Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, javaExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.JAVA, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runSettings(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, settingsExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.SETTINGS, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runLaunch(String operation, IoSupplier<T> supplier,
                                      Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, launchExecutor, supplier, onSuccess, onError,
-                true, FailureMode.REPORT);
+        return run(TaskLane.LAUNCH, operation, supplier, onSuccess, onError);
     }
 
     public <T> AsyncTaskHandle<T> runLaunchCheck(String operation, IoSupplier<T> supplier,
                                           Consumer<T> onSuccess, Consumer<String> onError) {
-        return submit(operation, launchExecutor, supplier, onSuccess, onError,
-                false, FailureMode.REPORT);
+        return run(TaskLane.LAUNCH_CHECK, operation, supplier, onSuccess, onError);
+    }
+
+    public <T> AsyncTaskHandle<T> run(TaskLane lane, String operation, IoSupplier<T> supplier,
+                                      Consumer<T> onSuccess, Consumer<String> onError) {
+        Objects.requireNonNull(lane, "lane");
+        ExecutorService executor = switch (lane) {
+            case DOWNLOAD -> downloadExecutor;
+            case CHECK -> checkExecutor;
+            case METADATA -> metadataExecutor;
+            case ICON -> iconExecutor;
+            case JAVA -> javaExecutor;
+            case SETTINGS -> settingsExecutor;
+            case LAUNCH, LAUNCH_CHECK -> launchExecutor;
+        };
+        return submit(operation, executor, supplier, onSuccess, onError,
+                lane.fatal, lane.failureMode);
     }
 
     private <T> AsyncTaskHandle<T> submit(String operation, ExecutorService executor,
@@ -267,7 +276,7 @@ public class FrontendServices {
         } catch (RejectedExecutionException e) {
             // 应用退出时线程池已经 shutdownNow()，此时仍可能有 Platform.runLater 回调进来。
             // 按“已取消”处理，避免把 RejectedExecutionException 抛到 JavaFX 线程上。
-            return cancelledTask();
+            return AsyncTaskHandle.cancelled();
         }
         return newTask(operation, completion, running, onSuccess, onError, fatal, failureMode);
     }
@@ -325,26 +334,21 @@ public class FrontendServices {
         }
     }
 
-    public void executeSettings(String operation, IoAction task) {
-        executeSettings(operation, task, null, null);
+    public AsyncTaskHandle<Void> executeSettings(String operation, IoAction task) {
+        return executeSettings(operation, task, null, null);
     }
 
-    public void executeSettings(String operation, IoAction task,
-                         Runnable onSuccess, Consumer<String> onError) {
-        try {
-            settingsExecutor.execute(() -> {
-                try {
-                    task.run();
-                    if (onSuccess != null) {
-                        Platform.runLater(onSuccess);
-                    }
-                } catch (IOException | RuntimeException e) {
-                    reportError(operation, e, false, onError);
-                }
-            });
-        } catch (RejectedExecutionException ignored) {
-            // 应用正在退出，不再接受新的持久化任务。
-        }
+    public AsyncTaskHandle<Void> executeSettings(String operation, IoAction task,
+                                                 Runnable onSuccess, Consumer<String> onError) {
+        Objects.requireNonNull(task, "task");
+        return runSettings(operation, () -> {
+            task.run();
+            return null;
+        }, ignored -> {
+            if (onSuccess != null) {
+                onSuccess.run();
+            }
+        }, onError);
     }
 
     /**
@@ -359,7 +363,7 @@ public class FrontendServices {
                                                             Consumer<GameDirectoryInfo> callback,
                                                             Consumer<String> onError) {
         if (directory == null) {
-            return null;
+            return AsyncTaskHandle.cancelled();
         }
 
         return runDownload(UiText.tr("operation.inspectGameDirectory"),
@@ -369,7 +373,7 @@ public class FrontendServices {
     public AsyncTaskHandle<Boolean> checkDirectory(Path directory, Consumer<Boolean> callback,
                                             Consumer<String> onError) {
         if (directory == null) {
-            return null;
+            return AsyncTaskHandle.cancelled();
         }
         return runCheck(UiText.tr("operation.inspectGameDirectory"),
                 () -> settings().directoryExists(directory), callback, onError);
@@ -421,6 +425,25 @@ public class FrontendServices {
         REPORT,
         LOG_WARN,
         LOG_DEBUG
+    }
+
+    public enum TaskLane {
+        DOWNLOAD(FailureMode.REPORT, false),
+        CHECK(FailureMode.REPORT, false),
+        METADATA(FailureMode.REPORT, false),
+        ICON(FailureMode.LOG_WARN, false),
+        JAVA(FailureMode.REPORT, false),
+        SETTINGS(FailureMode.REPORT, false),
+        LAUNCH(FailureMode.REPORT, true),
+        LAUNCH_CHECK(FailureMode.REPORT, false);
+
+        private final FailureMode failureMode;
+        private final boolean fatal;
+
+        TaskLane(FailureMode failureMode, boolean fatal) {
+            this.failureMode = failureMode;
+            this.fatal = fatal;
+        }
     }
 
     @FunctionalInterface

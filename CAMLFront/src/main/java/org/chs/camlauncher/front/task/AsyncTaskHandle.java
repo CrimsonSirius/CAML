@@ -22,6 +22,15 @@ public final class AsyncTaskHandle<T> {
     }
 
     /**
+     * 统一的“未提交任务”表示：已完成取消，不再执行任何回调。
+     */
+    public static <T> AsyncTaskHandle<T> cancelled() {
+        CompletableFuture<T> completion = new CompletableFuture<>();
+        completion.cancel(false);
+        return new AsyncTaskHandle<>(completion, completion);
+    }
+
+    /**
      * 请求取消任务。
      *
      * @return 是否成功取消；任务已完成或已取消时返回 {@code false}
