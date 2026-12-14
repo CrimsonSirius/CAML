@@ -10,13 +10,14 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.ErrorText;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.util.Objects;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -27,11 +28,11 @@ import java.util.stream.Collectors;
  */
 final class MainOverlayDialogs {
     private final MainViewModel viewModel;
-    private final Consumer<Node> showOverlay;
+    private final OverlayService overlays;
 
-    MainOverlayDialogs(MainViewModel viewModel, Consumer<Node> showOverlay) {
+    MainOverlayDialogs(MainViewModel viewModel, OverlayService overlays) {
         this.viewModel = Objects.requireNonNull(viewModel, "viewModel");
-        this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
+        this.overlays = Objects.requireNonNull(overlays, "overlays");
     }
 
     void showGameExit(HomeViewModel.GameExitNotice notice) {
@@ -102,7 +103,10 @@ final class MainOverlayDialogs {
         });
 
         CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
-        close.setOnAction(event -> viewModel.dismissGameExit(notice.sessionId()));
+        close.setOnAction(event -> {
+            overlays.dismiss(OverlayOwner.GAME_EXIT);
+            viewModel.dismissGameExit(notice.sessionId());
+        });
 
         FlowPane actions = new FlowPane();
         actions.setHgap(8);
@@ -114,7 +118,7 @@ final class MainOverlayDialogs {
         VBox dialog = new VBox(title, instance, message, analysisTitle, findings, status, actions);
         dialog.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
         dialog.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(dialog);
+        overlays.show(OverlayOwner.GAME_EXIT, dialog, true);
         Platform.runLater(close::requestFocus);
     }
 
@@ -133,10 +137,16 @@ final class MainOverlayDialogs {
 
         CamlButton stop = CamlButton.outlined(
                 UiText.tr("loader.installer.unverified.stop"));
-        stop.setOnAction(event -> viewModel.completeInstallerApproval(request, false));
+        stop.setOnAction(event -> {
+            overlays.dismiss(OverlayOwner.INSTALLER_APPROVAL);
+            viewModel.completeInstallerApproval(request, false);
+        });
         CamlButton proceed = CamlButton.filled(
                 UiText.tr("loader.installer.unverified.continue"));
-        proceed.setOnAction(event -> viewModel.completeInstallerApproval(request, true));
+        proceed.setOnAction(event -> {
+            overlays.dismiss(OverlayOwner.INSTALLER_APPROVAL);
+            viewModel.completeInstallerApproval(request, true);
+        });
 
         HBox actions = new HBox(stop, proceed);
         actions.setAlignment(Pos.CENTER_RIGHT);
@@ -145,7 +155,7 @@ final class MainOverlayDialogs {
         VBox content = new VBox(title, message, source, actions);
         content.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
         content.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(content);
+        overlays.show(OverlayOwner.INSTALLER_APPROVAL, content, true);
         Platform.runLater(stop::requestFocus);
     }
 }

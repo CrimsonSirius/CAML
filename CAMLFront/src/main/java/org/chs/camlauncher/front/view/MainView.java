@@ -74,8 +74,7 @@ public final class MainView extends StackPane {
     private CamlButton backButton;
     private BackNavigable activeBackPage;
     private final PageNavigator<Node> pageNavigator;
-    private boolean installerOverlayVisible;
-    private boolean gameExitOverlayVisible;
+    private final OverlayController overlays;
     private LanguageSelectionMode languageMode;
     private String language;
     private LanguageFallbackMode languageFallbackMode;
@@ -101,6 +100,7 @@ public final class MainView extends StackPane {
         this.onLanguageChanged = Objects.requireNonNull(onLanguageChanged, "onLanguageChanged");
         this.onLanguageFallbackChanged = Objects.requireNonNull(
                 onLanguageFallbackChanged, "onLanguageFallbackChanged");
+        this.overlays = new OverlayController();
         this.languageMode = initialLanguageMode == null
                 ? LanguageSelectionMode.AUTO
                 : initialLanguageMode;
@@ -142,25 +142,24 @@ public final class MainView extends StackPane {
                             : locale;
                     this.onLanguageFallbackChanged.accept(mode, this.languageFallbackLocale);
                 },
-                this::showOverlay,
-                this::hideOverlay
+                overlays
         );
         homeView = new HomeView(homeViewModel, accountViewModel, launchSettings,
-                this::showOverlay, this::hideOverlay);
+                overlays);
         downloadsView = new DownloadsView(downloadsViewModel, launchSettings,
-                this::showOverlay, this::hideOverlay);
+                overlays);
         tasksView = new TasksView(downloadsViewModel);
         instancesView = new InstancesView(instancesViewModel, homeViewModel,
                 accountViewModel, launchSettings, gameLocations,
-                this::showOverlay, this::hideOverlay);
+                overlays);
         settingsViewModel.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
         pageNavigator = new PageNavigator<>(page -> {
             Node sidebar = page instanceof SidebarPage sidebarPage ? sidebarPage.sidebar() : null;
             pageHost.setPage(page, sidebar);
         });
-        overlayHost = new MainOverlayHost(shell, pageHost);
-        overlayDialogs = new MainOverlayDialogs(viewModel, this::showOverlay);
+        overlayHost = new MainOverlayHost(overlays, shell, pageHost);
+        overlayDialogs = new MainOverlayDialogs(viewModel, overlays);
 
         shell.setTop(buildTopBar());
         bindBackNavigation(homeView);
@@ -398,6 +397,8 @@ public final class MainView extends StackPane {
             activeBackPage.setBackStateListener(null);
             activeBackPage = null;
         }
+        overlays.clear();
+        overlayHost.dispose();
         pageNavigator.dispose();
         homeView.dispose();
         downloadsView.dispose();
@@ -406,20 +407,15 @@ public final class MainView extends StackPane {
         settingsView.dispose();
     }
 
-    private void showOverlay(Node content) {
-        overlayHost.show(content);
-    }
-
     private void applyGameExitNotice(HomeViewModel.GameExitNotice notice) {
-        if (scope.isClosed() || notice == null) {
-            if (!scope.isClosed() && gameExitOverlayVisible) {
-                gameExitOverlayVisible = false;
-                hideOverlay();
-            }
+        if (scope.isClosed()) {
             return;
         }
-        gameExitOverlayVisible = true;
-        overlayDialogs.showGameExit(notice);
+        if (notice == null) {
+            overlays.dismiss(OverlayOwner.GAME_EXIT);
+        } else {
+            overlayDialogs.showGameExit(notice);
+        }
     }
 
     private void applyInstallerApproval(InstallerApprovalRequest request) {
@@ -427,18 +423,10 @@ public final class MainView extends StackPane {
             return;
         }
         if (request == null) {
-            if (installerOverlayVisible) {
-                installerOverlayVisible = false;
-                hideOverlay();
-            }
+            overlays.dismiss(OverlayOwner.INSTALLER_APPROVAL);
             return;
         }
-        installerOverlayVisible = true;
         overlayDialogs.showInstallerApproval(request);
-    }
-
-    private void hideOverlay() {
-        overlayHost.hide();
     }
 
     /**

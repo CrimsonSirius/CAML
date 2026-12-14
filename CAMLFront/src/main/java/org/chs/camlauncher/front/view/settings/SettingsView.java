@@ -16,6 +16,8 @@ import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.UiScale;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.FocusSupport;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.PageNavigator;
 import org.chs.camlauncher.front.view.common.SidebarPage;
@@ -61,7 +63,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
     private final PageNavigator<Node> contentNavigator = new PageNavigator<>(this::setContent);
     private final Label saveErrorLabel = new Label();
     private final StackPane contentHost;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
     private final Consumer<String> saveFailedListener = this::showSaveError;
     private final Runnable saveSucceededListener = this::clearSaveError;
     private Consumer<SystemMemoryInfo> memoryListener;
@@ -77,16 +79,16 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                         LanguageFallbackMode initialFallbackMode, String initialFallbackLocale,
                         BiConsumer<LanguageSelectionMode, String> onLanguageChanged,
                         BiConsumer<LanguageFallbackMode, String> onLanguageFallbackChanged,
-                        Consumer<Node> showOverlay, Runnable hideOverlay) {
+                        OverlayService overlays) {
         this.viewModel = viewModel;
-        this.hideOverlay = hideOverlay;
+        this.overlays = overlays;
         gameSettings = new GameSettingsView(
                 launchSettings, onMemoryChanged, onVersionIsolationChanged, systemMemory, viewModel);
         memoryListener = gameSettings::updateSystemMemory;
         viewModel.setOnSystemMemoryUpdated(memoryListener);
         javaManagement = new JavaManagementView(
                 viewModel, launchSettings, gameSettings.javaSettings()::setCandidates,
-                viewModel.systemInfo().isLinux(), showOverlay, hideOverlay);
+                viewModel.systemInfo().isLinux(), overlays);
         downloadSettings = new DownloadSettingsView(viewModel);
         accountSettings = new AccountSettingsView(accountViewModel);
         launcherSettings = new LauncherSettingsView(
@@ -98,8 +100,7 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
                 viewModel::saveUpdateCheckModeAsync,
                 viewModel::openProjectWebsite,
                 (onChecked, onError) -> viewModel.checkForUpdate(onChecked, onError),
-                showOverlay,
-                hideOverlay);
+                overlays);
         aboutSettings = new AboutSettingsView(
                 viewModel.backendStatus(), viewModel.systemInfo(), viewModel.deviceInfo(),
                 viewModel.projectDependencies(),
@@ -284,7 +285,8 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             contentTransition = null;
         }
         focusLanguageWhenContentReady = false;
-        hideOverlay.run();
+        overlays.dismiss(OverlayOwner.JAVA_DOWNLOAD);
+        overlays.dismiss(OverlayOwner.UPDATE_PROMPT);
         contentNavigator.dispose();
         gameSettings.dispose();
         downloadSettings.dispose();
@@ -298,7 +300,8 @@ public final class SettingsView extends VBox implements SidebarPage, PageLifecyc
             return;
         }
         boolean focusBeforeOverlay = FocusSupport.containsFocus(currentContent, getScene());
-        hideOverlay.run();
+        overlays.dismiss(OverlayOwner.JAVA_DOWNLOAD);
+        overlays.dismiss(OverlayOwner.UPDATE_PROMPT);
         final boolean focusInsideContent = focusBeforeOverlay
                 || FocusSupport.containsFocus(currentContent, getScene());
         if (next != launcherSettings) {

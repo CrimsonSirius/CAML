@@ -2,7 +2,6 @@ package org.chs.camlauncher.front.view.settings;
 
 import javafx.application.Platform;
 import javafx.geometry.Pos;
-import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.HBox;
@@ -11,6 +10,8 @@ import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.settings.UpdateCheckMode;
 import org.chs.camlauncher.version.update.UpdateCheckResult;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlRadioButton;
@@ -25,8 +26,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     private final UpdateCheckAction checkForUpdatesAction;
     private final Runnable openWebsiteAction;
     private final Consumer<UpdateCheckMode> onModeChanged;
-    private final Consumer<Node> showOverlay;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
     private final Label updateStatus = new Label();
     private final CamlButton checkButton;
     private UpdateCheckMode mode;
@@ -38,15 +38,13 @@ public final class LauncherUpdateSettingsView extends VBox {
                                       Consumer<UpdateCheckMode> onModeChanged,
                                       Runnable openWebsiteAction,
                                       UpdateCheckAction checkForUpdatesAction,
-                                      Consumer<Node> showOverlay,
-                                      Runnable hideOverlay) {
+                                      OverlayService overlays) {
         this.mode = initialMode == null ? UpdateCheckMode.AUTO : initialMode;
         this.onModeChanged = Objects.requireNonNull(onModeChanged, "onModeChanged");
         this.openWebsiteAction = Objects.requireNonNull(openWebsiteAction, "openWebsiteAction");
         this.checkForUpdatesAction = Objects.requireNonNull(
                 checkForUpdatesAction, "checkForUpdatesAction");
-        this.showOverlay = Objects.requireNonNull(showOverlay, "showOverlay");
-        this.hideOverlay = Objects.requireNonNull(hideOverlay, "hideOverlay");
+        this.overlays = Objects.requireNonNull(overlays, "overlays");
 
         VBox updateModeGroup = buildUpdateModeGroup();
 
@@ -162,7 +160,7 @@ public final class LauncherUpdateSettingsView extends VBox {
         message.setWrapText(true);
 
         CamlButton close = CamlButton.outlined(UiText.tr("common.close"));
-        close.setOnAction(event -> hideOverlay.run());
+        close.setOnAction(event -> overlays.dismiss(OverlayOwner.UPDATE_PROMPT));
         CamlButton update = CamlButton.filled(UiText.tr("settings.launcher.update.updateAction"));
         HBox actions = new HBox(close, update);
         actions.setAlignment(Pos.CENTER_RIGHT);
@@ -171,7 +169,7 @@ public final class LauncherUpdateSettingsView extends VBox {
         VBox dialog = new VBox(title, message, actions);
         dialog.getStyleClass().add("app-launch-warning-dialog");
         dialog.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(dialog);
+        overlays.show(OverlayOwner.UPDATE_PROMPT, dialog, false);
         Platform.runLater(close::requestFocus);
     }
 
@@ -191,6 +189,7 @@ public final class LauncherUpdateSettingsView extends VBox {
     }
 
     public void dispose() {
+        overlays.dismiss(OverlayOwner.UPDATE_PROMPT);
         scope.close();
         checking = false;
     }

@@ -22,6 +22,7 @@ import org.chs.camlauncher.front.view.common.*;
 import org.chs.camlauncher.front.view.content.ModDetailView;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModSearchView;
+import org.chs.camlauncher.front.view.common.JavaWarningContent;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.front.viewmodel.content.ContentSearchViewModel;
 import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
@@ -41,8 +42,7 @@ import java.util.stream.Collectors;
 public final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
     private final DownloadsViewModel viewModel;
     private final LaunchSettings launchSettings;
-    private final Consumer<Node> showOverlay;
-    private final Runnable hideOverlay;
+    private final OverlayService overlays;
     private final CamlSideNav sidebar;
     private final ViewScope scope = new ViewScope();
     private final CamlSideNavItem releaseItem;
@@ -62,12 +62,11 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private boolean disposed;
 
     public DownloadsView(DownloadsViewModel viewModel, LaunchSettings launchSettings,
-                         Consumer<Node> showOverlay, Runnable hideOverlay) {
+                         OverlayService overlays) {
         this.viewModel = viewModel;
         this.launchSettings = launchSettings;
         viewModel.bindLaunchSettings(launchSettings);
-        this.showOverlay = showOverlay;
-        this.hideOverlay = hideOverlay;
+        this.overlays = overlays;
         sidebar = new CamlSideNav();
         sidebar.getStyleClass().add("app-sidebar");
         sidebar.setMaxHeight(Double.MAX_VALUE);
@@ -305,36 +304,13 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
 
     private void showInstallJavaPrompt(String messageText, String adviceText,
                                        Runnable forceInstall) {
-        Label title = new Label(UiText.tr("launch.warning.java.title"));
-        title.getStyleClass().add("app-launch-warning-title");
-
-        Label message = new Label(messageText);
-        message.getStyleClass().addAll("caml-body-large", "caml-on-surface");
-        message.setWrapText(true);
-
-        VBox content = new VBox(title, message);
-        content.getStyleClass().addAll("app-launch-warning-dialog", "app-overlay-blocking");
-        if (!adviceText.isBlank()) {
-            CamlSelectableText advice = new CamlSelectableText(adviceText);
-            advice.setMaxWidth(Double.MAX_VALUE);
-            advice.getStyleClass().add("app-launch-warning-commands");
-            content.getChildren().add(advice);
-        }
-
-        CamlButton stop = CamlButton.outlined(UiText.tr("launch.warning.java.stop"));
-        stop.setOnAction(event -> hideOverlay.run());
-        CamlButton force = CamlButton.filled(UiText.tr("launch.warning.java.forceInstall"));
-        force.setOnAction(event -> {
-            hideOverlay.run();
+        Node content = JavaWarningContent.create(messageText, adviceText,
+                "launch.warning.java.stop", "launch.warning.java.forceInstall",
+                () -> overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING), () -> {
+            overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
             forceInstall.run();
         });
-        HBox actions = new HBox(stop, force);
-        actions.setAlignment(Pos.CENTER_RIGHT);
-        actions.getStyleClass().add("app-launch-warning-actions");
-        content.getChildren().add(actions);
-        content.setMaxHeight(Region.USE_PREF_SIZE);
-        showOverlay.accept(content);
-        Platform.runLater(stop::requestFocus);
+        overlays.show(OverlayOwner.DOWNLOAD_JAVA_WARNING, content, true);
     }
 
     private void showDownloadProgress(DownloadRequest request, DownloadTask downloadTask) {
@@ -397,6 +373,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     @Override
     public void dispose() {
         disposed = true;
+        overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
         scope.close();
         viewModel.cancelJavaCompatibilityCheck();
         contentNavigator.dispose();
