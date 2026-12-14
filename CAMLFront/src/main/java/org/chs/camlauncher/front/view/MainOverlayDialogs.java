@@ -9,6 +9,7 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
@@ -51,7 +52,7 @@ final class MainOverlayDialogs {
         analysisTitle.getStyleClass().add("caml-title-small");
 
         String findingsText = notice.exit().crashAnalysis().findings().stream()
-                .map(finding -> UiText.tr(finding.code(), finding.args().toArray()))
+                .map(finding -> ErrorText.translateCode(finding.code(), finding.args().toArray()))
                 .collect(Collectors.joining("\n"));
         Label findings = new Label(findingsText.isBlank()
                 ? UiText.tr("crash.exit.noFindings")

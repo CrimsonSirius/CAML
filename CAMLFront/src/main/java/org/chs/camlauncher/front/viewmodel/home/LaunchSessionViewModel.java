@@ -16,6 +16,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.AccountChoice;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel.GameExitNotice;
@@ -515,7 +516,7 @@ final class LaunchSessionViewModel {
         context.sendLog(logPrefix(session) + message);
         for (var finding : exit.crashAnalysis().findings()) {
             context.sendLog(logPrefix(session) + UiText.tr("crash.analysis.finding",
-                    UiText.tr(finding.code(), finding.args().toArray())));
+                    ErrorText.translateCode(finding.code(), finding.args().toArray())));
         }
         notifySessionsChanged();
         if (exit.isFailure()) {

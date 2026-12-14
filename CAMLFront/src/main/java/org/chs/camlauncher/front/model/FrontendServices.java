@@ -4,10 +4,9 @@ import javafx.application.Platform;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.api.*;
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
@@ -79,7 +78,7 @@ public class FrontendServices {
         if (onError == null || root instanceof CancellationException) {
             return;
         }
-        String message = userMessage(root);
+        String message = ErrorText.translate(root);
         Platform.runLater(() -> {
             if (!task.isCancelled()) {
                 onError.accept(message);
@@ -108,28 +107,6 @@ public class FrontendServices {
             current = current.getCause();
         }
         return current;
-    }
-
-    private static String userMessage(Throwable cause) {
-        BackendError error = backendError(cause);
-        return error == null
-                ? UiText.tr("error.unknown")
-                : UiText.tr(error.code(), error.args().toArray());
-    }
-
-    private static BackendError backendError(Throwable cause) {
-        Throwable current = cause;
-        while (current != null) {
-            if (current instanceof BackendErrorCarrier carrier) {
-                return carrier.error();
-            }
-            Throwable next = current.getCause();
-            if (next == current) {
-                break;
-            }
-            current = next;
-        }
-        return null;
     }
 
     public CAMLBackend backend() {
@@ -391,7 +368,7 @@ public class FrontendServices {
         if (root instanceof CancellationException) {
             return;
         }
-        String message = userMessage(root);
+        String message = ErrorText.translate(root);
         LOGGER.warn("{}失败", operation, root);
         if (fatal) {
             markFailure();

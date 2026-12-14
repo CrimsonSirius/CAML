@@ -8,7 +8,6 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 
@@ -50,12 +49,6 @@ final class DownloadSetupUi {
         selector.getItems().clear();
         selector.setPromptText(prompt);
         selector.refreshDisplay();
-    }
-
-    static String translate(BackendError error) {
-        return error == null
-                ? UiText.tr("error.unknown")
-                : UiText.tr(error.code(), error.args().toArray());
     }
 
     static HBox optionBar(String title, Node control) {
