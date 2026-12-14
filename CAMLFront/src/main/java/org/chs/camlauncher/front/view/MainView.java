@@ -73,7 +73,7 @@ public final class MainView extends StackPane {
     private Region windowHeader;
     private CamlButton backButton;
     private BackNavigable activeBackPage;
-    private PageLifecycle activePage;
+    private final PageNavigator<Node> pageNavigator;
     private boolean installerOverlayVisible;
     private boolean gameExitOverlayVisible;
     private LanguageSelectionMode languageMode;
@@ -155,6 +155,10 @@ public final class MainView extends StackPane {
                 this::showOverlay, this::hideOverlay);
         settingsViewModel.setOnDownloadSourceSaved(downloadsView::refreshVersions);
         pageHost = new CamlPageHost(homeView);
+        pageNavigator = new PageNavigator<>(page -> {
+            Node sidebar = page instanceof SidebarPage sidebarPage ? sidebarPage.sidebar() : null;
+            pageHost.setPage(page, sidebar);
+        });
         overlayHost = new MainOverlayHost(shell, pageHost);
         overlayDialogs = new MainOverlayDialogs(viewModel, this::showOverlay);
 
@@ -291,15 +295,7 @@ public final class MainView extends StackPane {
         if (navItem != null && navigation.selectedItemProperty().get() != navItem) {
             navigation.select(navItem);
         }
-        if (activePage != null) {
-            activePage.onHide();
-        }
-        Node sidebar = page instanceof SidebarPage sidebarPage ? sidebarPage.sidebar() : null;
-        pageHost.setPage(page, sidebar);
-        activePage = page instanceof PageLifecycle lifecycle ? lifecycle : null;
-        if (activePage != null) {
-            activePage.onShow();
-        }
+        pageNavigator.show(page, PageNavigator.Retention.RETAIN);
         bindBackNavigation(page);
     }
 
@@ -384,7 +380,7 @@ public final class MainView extends StackPane {
      * 语言重建后把焦点交回设置页，避免焦点落回顶栏第一个导航胶囊。
      */
     public void focusAfterRebuild(boolean fallbackChange) {
-        if (activePage == settingsView) {
+        if (pageNavigator.current() == settingsView) {
             settingsView.focusLanguageSetting(fallbackChange);
         }
     }
@@ -402,10 +398,7 @@ public final class MainView extends StackPane {
             activeBackPage.setBackStateListener(null);
             activeBackPage = null;
         }
-        if (activePage != null) {
-            activePage.onHide();
-            activePage = null;
-        }
+        pageNavigator.dispose();
         homeView.dispose();
         downloadsView.dispose();
         tasksView.dispose();

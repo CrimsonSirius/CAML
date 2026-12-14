@@ -3,6 +3,7 @@ package org.chs.camlauncher.front.view.settings;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 
@@ -11,7 +12,7 @@ import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
  *
  * <p>账号密码只在本次登录时使用：密码不落盘，accessToken 由后端加密保存。</p>
  */
-public final class AccountSettingsView extends VBox {
+public final class AccountSettingsView extends VBox implements PageLifecycle {
     private final AccountViewModel viewModel;
     private final Label statusLabel = ViewSupport.hintLabel();
     private final AccountListPanel accountListPanel;
@@ -41,6 +42,11 @@ public final class AccountSettingsView extends VBox {
      */
     public void reload() {
         refreshAccounts();
+    }
+
+    @Override
+    public void onShow() {
+        reload();
     }
 
     public void dispose() {
