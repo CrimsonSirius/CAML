@@ -11,7 +11,7 @@ import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 
 import java.io.IOException;
 import java.nio.file.Path;

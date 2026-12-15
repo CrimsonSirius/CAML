@@ -1,4 +1,4 @@
-package org.chs.camlauncher.language.contract;
+package org.chs.camlauncher.backend.language.contract;
 
 /**
  * 语言加载与切换的稳定错误码。

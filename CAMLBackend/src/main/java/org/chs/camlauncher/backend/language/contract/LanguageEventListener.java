@@ -1,4 +1,4 @@
-package org.chs.camlauncher.language.contract;
+package org.chs.camlauncher.backend.language.contract;
 
 /**
  * 语言事件的只读监听器。

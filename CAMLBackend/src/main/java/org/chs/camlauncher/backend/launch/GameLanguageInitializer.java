@@ -3,7 +3,7 @@ package org.chs.camlauncher.backend.launch;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.io.AtomicFiles;
-import org.chs.camlauncher.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

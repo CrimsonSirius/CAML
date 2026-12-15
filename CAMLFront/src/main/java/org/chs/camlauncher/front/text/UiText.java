@@ -2,8 +2,8 @@ package org.chs.camlauncher.front.text;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.language.contract.LanguageConstants;
-import org.chs.camlauncher.language.contract.LanguageTextProvider;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageTextProvider;
 
 import java.util.List;
 import java.util.Objects;

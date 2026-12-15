@@ -12,7 +12,7 @@ import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;

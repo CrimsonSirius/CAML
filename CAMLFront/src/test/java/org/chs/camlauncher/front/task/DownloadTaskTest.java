@@ -4,7 +4,7 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;

@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.launch;
 
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
 
 import java.nio.file.Path;
 import java.util.Objects;

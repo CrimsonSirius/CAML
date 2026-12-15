@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.settings;
 
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 
 import java.io.IOException;
 import java.util.Locale;

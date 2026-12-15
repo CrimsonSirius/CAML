@@ -3,8 +3,8 @@ package org.chs.camlauncher.backend.settings;import org.chs.camlauncher.backend.
 
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

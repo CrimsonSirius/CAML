@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.language;
 
-import org.chs.camlauncher.language.contract.LanguageDescriptor;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageDescriptor;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
 
 import java.util.List;
 import java.util.Map;

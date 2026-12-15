@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -11,7 +11,8 @@ CAML 把协议、下载、安装、认证、Java、实例和进程启动集中�
 - `CAMLBackend` 不 import JavaFX，不依赖 `CAMLFront`。
 - `CAMLFront` 不直接读写文件、不直接发 HTTP、不直接启动进程。
 - `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端。
-- `CAMLLanguage` 只包含语言契约、生成器和 JSON，运行时语言逻辑在 `LanguageService`。
+- `CAMLLanguage` 只包含语言生成器和构建期工具；语言契约、`LanguageService` 和 11 套 JSON
+  位于 `CAMLBackend` 的 `language` 包及资源中。
 - `CAMLVersion` 负责版本、更新检查与发布打包编排；其 Java 代码不依赖应用模块，
   更新服务使用 Gson 与 Log4j API；打包上下文（版本、目录、JDK、运行时模块）由
   `camlPackaging` 扩展统一提供。
@@ -19,19 +20,20 @@ CAML 把协议、下载、安装、认证、Java、实例和进程启动集中�
 ## 2. 模块与依赖
 
 ```text
-CAMLFront ──> CAMLBackend ──> CAMLLanguage
+CAMLFront ──> CAMLBackend ──> CAMLVersion
     │              │
-    │              ├───────> CAMLVersion
     └──────────────┴──────> CAMLUI
+
+CAMLLanguage（构建期生成器）──> 生成 CAMLBackend 的 lang/*.json
 ```
 
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
-| `CAMLLanguage` | 语言标识、文本契约、生成器、11 套 JSON | Gson |
+| `CAMLLanguage` | 语言生成器与构建期工具 | Gson |
 | `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排、AUR 预发布包 | Gson、Log4j API；打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 插件实现 |
-| `CAMLBackend` | 元数据、下载、安装、账号、Java、实例、内容、启动、更新入口 | CAMLLanguage、CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
+| `CAMLBackend` | 元数据、下载、安装、账号、语言运行时、Java、实例、内容、启动、更新入口 | CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
-| `CAMLFront` | 应用入口、View、ViewModel、异步任务、日志展示 | CAMLBackend、CAMLUI、CAMLLanguage、JavaFX |
+| `CAMLFront` | 应用入口、View、ViewModel、异步任务、日志展示 | CAMLBackend、CAMLUI、JavaFX |
 
 `CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
 Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应用模块和 Gson/Log4j 以外的
@@ -55,7 +57,12 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 | `instance` | 名称、布局、安装、内容检查 |
 | `io` | `SafePaths`、`ArchiveExtractionGuard` |
 | `json` | Gson 文件读写 |
-| `language` | 语言发现、加载、回退、格式化与事件 |
+| `language` | 语言运行时编排与状态快照 |
+| `language.contract` | 语言标识、文本契约、事件与错误码 |
+| `language.catalog` | 内置资源、JSON 解析、文件加载、语言发现与 locale |
+| `language.install` | 内置语言文件同步 |
+| `language.event` | 语言事件监听器分发 |
+| `language.render` | 文案占位符渲染 |
 | `launch` | 启动计划、classpath、参数、natives、virtual assets、进程、崩溃、预检 |
 | `loader` | Fabric/Quilt/Forge/NeoForge/OptiFine |
 | `log` | UI 日志 `latest.log` 与失败归档 |

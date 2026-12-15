@@ -1,4 +1,4 @@
-package org.chs.camlauncher.language.contract;
+package org.chs.camlauncher.backend.language.contract;
 
 /**
  * 一个可用界面语言的描述。

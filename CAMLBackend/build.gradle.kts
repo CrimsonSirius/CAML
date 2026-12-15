@@ -1,7 +1,6 @@
 plugins {
-    // java-library 用来把 CAMLLanguage 暴露成 api 依赖：BackendSettings 的公开签名
-    // 直接返回 LanguageSelectionMode / LanguageFallbackMode / LanguageService，
-    // 用 implementation 会让消费者拿不到这些类型（现在只是靠 CAMLFront 自己也声明了一遍）。
+    // java-library 用来把 CAMLVersion 暴露成 api 依赖：BackendStatus 等公开签名
+    // 直接使用其中的类型。
     `java-library`
     id("caml.build-properties")
 }
@@ -20,9 +19,6 @@ tasks.processResources {
 }
 
 dependencies {
-    // CAMLLanguage 的类型出现在公开 API 签名里（BackendSettings 的 language* 方法），
-    // 必须是 api 依赖，否则消费者拿不到其中的枚举与 LanguageTextProvider。
-    api(project(":CAMLLanguage"))
     // 版本号同样出现在公开签名里（BackendStatus.version、启动占位符、User-Agent），
     // 用 api 让 CAMLFront 与打包脚本无需重复声明。
     api(project(":CAMLVersion"))
@@ -31,6 +27,7 @@ dependencies {
     implementation(libs.twelvemonkeys.imageio.webp)
 
     testImplementation(libs.junit.jupiter)
+    testImplementation(project(":CAMLLanguage"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

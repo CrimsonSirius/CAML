@@ -12,9 +12,9 @@ import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.*;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.backend.theme.ThemeService;
-import org.chs.camlauncher.language.contract.LanguageEventListener;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageEventListener;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 
 import java.io.IOException;
 import java.nio.file.Files;

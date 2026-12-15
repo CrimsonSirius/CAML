@@ -2,8 +2,22 @@ package org.chs.camlauncher.backend.language;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.language.catalog.LanguageCatalogLoader;
+import org.chs.camlauncher.backend.language.catalog.LanguageDiscovery;
+import org.chs.camlauncher.backend.language.catalog.LanguageLocales;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageDescriptor;
+import org.chs.camlauncher.backend.language.contract.LanguageErrorCode;
+import org.chs.camlauncher.backend.language.contract.LanguageEvent;
+import org.chs.camlauncher.backend.language.contract.LanguageEventListener;
+import org.chs.camlauncher.backend.language.contract.LanguageException;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageTextProvider;
+import org.chs.camlauncher.backend.language.event.LanguageEventPublisher;
+import org.chs.camlauncher.backend.language.install.BuiltinLanguageInstaller;
+import org.chs.camlauncher.backend.language.render.TranslationRenderer;
 import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.language.contract.*;
 
 import java.io.IOException;
 import java.nio.file.Files;

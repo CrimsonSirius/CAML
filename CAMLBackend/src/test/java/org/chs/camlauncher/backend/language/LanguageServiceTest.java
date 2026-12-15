@@ -1,10 +1,10 @@
 package org.chs.camlauncher.backend.language;
 
 import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.language.contract.LanguageConstants;
-import org.chs.camlauncher.language.contract.LanguageEvent;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageEvent;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
