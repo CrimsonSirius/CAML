@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.download.engine;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadValidator;
+import org.chs.camlauncher.backend.download.ProgressSink;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 
@@ -35,6 +36,7 @@ final class SingleStreamDownload {
             throws IOException, InterruptedException {
         token.throwIfCancelled();
         DownloadIo.clearPartial(item);
+        ProgressSink progress = new ProgressSink(listener, item.label());
         Path destination = item.destination();
         Path part = DownloadIo.partialPath(destination);
         boolean moved = false;
@@ -75,11 +77,11 @@ final class SingleStreamDownload {
                         token.throwIfCancelled();
                         output.write(buffer, 0, read);
                         downloaded += read;
-                        listener.onProgress(new DownloadListener.DownloadProgress(
-                                item.label(), downloaded, total));
+                        progress.report(downloaded, total);
                     }
                 }
 
+                progress.finish(downloaded, total);
                 token.throwIfCancelled();
                 if (contentLength >= 0 && downloaded != contentLength) {
                     throw new IOException("Incomplete response for " + item.label()

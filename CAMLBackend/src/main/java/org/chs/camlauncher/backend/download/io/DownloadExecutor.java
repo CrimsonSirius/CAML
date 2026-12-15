@@ -5,9 +5,11 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.ExecutorShutdown;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -65,6 +67,7 @@ public final class DownloadExecutor {
         long[] aggregateDownloaded = {0L};
         int[] completedItems = {0};
         Object summaryLock = new Object();
+        Object progressLock = new Object();
         List<Future<Void>> futures = new ArrayList<>();
 
         try {
@@ -79,7 +82,9 @@ public final class DownloadExecutor {
                 futures.add(completion.submit(() -> {
                     token.throwIfCancelled();
                     task.run(item, progress -> {
-                        actualListener.onProgress(progress);
+                        synchronized (progressLock) {
+                            actualListener.onProgress(progress);
+                        }
 
                         synchronized (summaryLock) {
                             long previous = itemDownloaded[index];
@@ -138,28 +143,10 @@ public final class DownloadExecutor {
     }
 
     private static void shutdown(ExecutorService executor, List<Future<Void>> futures) {
-        for (Future<Void> future : futures) {
-            future.cancel(true);
-        }
-        executor.shutdownNow();
-        boolean interrupted = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(WORKER_SHUTDOWN_SECONDS);
-        while (true) {
-            try {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0) {
-                    LOGGER.warn("下载线程未在 {} 秒内结束", WORKER_SHUTDOWN_SECONDS);
-                    break;
-                }
-                if (executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
-                    break;
-                }
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
+        boolean terminated = ExecutorShutdown.shutdownNow(
+                executor, futures, Duration.ofSeconds(WORKER_SHUTDOWN_SECONDS));
+        if (!terminated) {
+            LOGGER.warn("下载线程未在 {} 秒内结束", WORKER_SHUTDOWN_SECONDS);
         }
     }
 

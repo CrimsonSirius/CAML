@@ -2,13 +2,14 @@ package org.chs.camlauncher.backend.download.plan;
 
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
+import org.chs.camlauncher.backend.download.DownloadUrl;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
 import org.chs.camlauncher.backend.metadata.model.AssetObject;
 
+import java.net.URI;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -17,22 +18,29 @@ import java.util.Objects;
 
 public final class AssetDownloadPlanner {
     private static final String DEFAULT_BASE_URL = "https://resources.download.minecraft.net/";
-    private final String baseUrl;
-    private volatile List<DownloadSource> sources;
+    private final URI baseUri;
+    private final DownloadSourceProvider sourceProvider;
 
     public AssetDownloadPlanner() {
-        this(List.of(OfficialDownloadSource.INSTANCE), DEFAULT_BASE_URL);
+        this(DownloadSourceProvider.defaults(), DEFAULT_BASE_URL);
     }
 
     public AssetDownloadPlanner(List<DownloadSource> sources, String baseUrl) {
-        this.sources = List.copyOf(sources);
-        this.baseUrl = Objects.requireNonNull(baseUrl, "baseUrl").endsWith("/")
-                ? baseUrl
-                : baseUrl + "/";
+        this(DownloadSourceProvider.ofSources(sources), baseUrl);
+    }
+
+    public AssetDownloadPlanner(DownloadSourceProvider sourceProvider) {
+        this(sourceProvider, DEFAULT_BASE_URL);
+    }
+
+    public AssetDownloadPlanner(DownloadSourceProvider sourceProvider, String baseUrl) {
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        String value = Objects.requireNonNull(baseUrl, "baseUrl");
+        this.baseUri = URI.create(value.endsWith("/") ? value : value + "/");
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public DownloadPlan plan(AssetIndexFile index, Path assetsDirectory) {
@@ -47,10 +55,11 @@ public final class AssetDownloadPlanner {
                     assetsDirectory.resolve("objects"),
                     hash.substring(0, 2) + "/" + hash,
                     "asset object");
-            String url = baseUrl + hash.substring(0, 2) + "/" + hash;
+            String url = DownloadUrl.resolve(
+                    baseUri, hash.substring(0, 2) + "/" + hash).toString();
             items.putIfAbsent(destination.toAbsolutePath().normalize(), new DownloadItem(
                     "asset " + hash,
-                    DownloadSources.candidates(sources, url),
+                    sourceProvider.candidates(url),
                     destination,
                     hash,
                     object.size() == null ? -1 : object.size()

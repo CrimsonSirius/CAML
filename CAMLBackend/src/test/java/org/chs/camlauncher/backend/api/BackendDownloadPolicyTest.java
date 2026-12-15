@@ -21,6 +21,7 @@ class BackendDownloadPolicyTest {
                 new BackendConfig(dataDirectory, root.resolve("game")))) {
             backend.start();
             BackendDownloads downloads = backend.downloads();
+            assertEquals(DownloadSourceMode.OFFICIAL, downloads.downloadSourceMode());
 
             downloads.setDownloadConcurrency(3);
             downloads.setArchiveExtractionLimits(12, 4, 8);

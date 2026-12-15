@@ -5,6 +5,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.annotations.SerializedName;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -35,11 +36,23 @@ public final class QuiltService {
     private final URI modrinthBase;
 
     public QuiltService() {
-        this(defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE);
+        this(defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE,
+                DownloadSourceProvider.defaults());
+    }
+
+    public QuiltService(DownloadSourceProvider sourceProvider) {
+        this(defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE, sourceProvider);
     }
 
     public QuiltService(HttpClient httpClient, Gson gson, URI metaBase, URI modrinthBase) {
-        this.httpClient = new SourceAwareHttpClient(Objects.requireNonNull(httpClient, "httpClient"));
+        this(httpClient, gson, metaBase, modrinthBase, DownloadSourceProvider.defaults());
+    }
+
+    public QuiltService(HttpClient httpClient, Gson gson, URI metaBase, URI modrinthBase,
+                        DownloadSourceProvider sourceProvider) {
+        this.httpClient = new SourceAwareHttpClient(
+                Objects.requireNonNull(httpClient, "httpClient"),
+                Objects.requireNonNull(sourceProvider, "sourceProvider"));
         this.gson = Objects.requireNonNull(gson, "gson");
         this.metaBase = ensureTrailingSlash(metaBase);
         this.modrinthBase = ensureTrailingSlash(modrinthBase);

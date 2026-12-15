@@ -9,6 +9,7 @@ class DownloadPolicyTest {
     @Test
     void normalizesValuesAndPreservesOtherFieldsOnUpdate() {
         DownloadPolicy defaults = DownloadPolicy.defaults();
+        assertEquals(DownloadSourceMode.OFFICIAL, defaults.sourceMode());
         DownloadPolicy updated = defaults
                 .withConcurrency(Integer.MAX_VALUE)
                 .withArchiveLimits(12, 4, 8)

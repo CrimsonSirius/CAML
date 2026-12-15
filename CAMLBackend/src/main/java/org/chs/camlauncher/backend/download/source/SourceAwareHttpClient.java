@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.source;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.download.RetryPolicy;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
@@ -27,15 +28,26 @@ import java.util.concurrent.TimeoutException;
  */
 public final class SourceAwareHttpClient {
     private final HttpClient httpClient;
-
-    private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
+    private final DownloadSourceProvider sourceProvider;
+    private final RetryPolicy retryPolicy;
 
     public SourceAwareHttpClient(HttpClient httpClient) {
+        this(httpClient, DownloadSourceProvider.defaults(), RetryPolicy.SINGLE_ATTEMPT);
+    }
+
+    public SourceAwareHttpClient(HttpClient httpClient, DownloadSourceProvider sourceProvider) {
+        this(httpClient, sourceProvider, RetryPolicy.SINGLE_ATTEMPT);
+    }
+
+    public SourceAwareHttpClient(HttpClient httpClient, DownloadSourceProvider sourceProvider,
+                                 RetryPolicy retryPolicy) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy");
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public String getText(URI uri, Duration timeout, String accept) throws IOException, InterruptedException {
@@ -70,12 +82,17 @@ public final class SourceAwareHttpClient {
             throws IOException, InterruptedException {
         IOException lastFailure = null;
         URI lastUri = null;
-        for (URI candidate : DownloadSources.candidates(sources, original.toString())) {
-            lastUri = candidate;
-            try {
-                return send(candidate, timeout, accept, bodyHandler);
-            } catch (IOException e) {
-                lastFailure = e;
+        for (int round = 1; round <= retryPolicy.maxAttempts(); round++) {
+            for (URI candidate : sourceProvider.candidates(original)) {
+                lastUri = candidate;
+                try {
+                    return send(candidate, timeout, accept, bodyHandler);
+                } catch (IOException e) {
+                    lastFailure = e;
+                }
+            }
+            if (round < retryPolicy.maxAttempts()) {
+                retryPolicy.sleepAfterRound(round, null);
             }
         }
         throw new BackendException(BackendError.of(
@@ -93,22 +110,27 @@ public final class SourceAwareHttpClient {
         IOException lastFailure = null;
         URI lastUri = null;
         boolean lastWasEmpty = false;
-        for (URI candidate : DownloadSources.candidates(sources, original.toString())) {
-            lastUri = candidate;
-            try {
-                Optional<R> parsed = parser.parse(send(candidate, timeout, accept, bodyHandler));
-                if (parsed.isPresent()) {
-                    return parsed;
+        for (int round = 1; round <= retryPolicy.maxAttempts(); round++) {
+            for (URI candidate : sourceProvider.candidates(original)) {
+                lastUri = candidate;
+                try {
+                    Optional<R> parsed = parser.parse(send(candidate, timeout, accept, bodyHandler));
+                    if (parsed.isPresent()) {
+                        return parsed;
+                    }
+                    lastFailure = null;
+                    lastWasEmpty = true;
+                } catch (IOException e) {
+                    lastFailure = e;
+                    lastWasEmpty = false;
+                } catch (RuntimeException e) {
+                    lastFailure = new BackendException(
+                            BackendError.of("network.responseInvalid", candidate), e);
+                    lastWasEmpty = false;
                 }
-                lastFailure = null;
-                lastWasEmpty = true;
-            } catch (IOException e) {
-                lastFailure = e;
-                lastWasEmpty = false;
-            } catch (RuntimeException e) {
-                lastFailure = new BackendException(
-                        BackendError.of("network.responseInvalid", candidate), e);
-                lastWasEmpty = false;
+            }
+            if (round < retryPolicy.maxAttempts()) {
+                retryPolicy.sleepAfterRound(round, null);
             }
         }
         if (lastWasEmpty) {

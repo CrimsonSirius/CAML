@@ -7,6 +7,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.version.VersionOrder;
 
@@ -31,24 +32,35 @@ public final class OptiFineService {
 
     private final SourceAwareHttpClient httpClient;
     private final Gson gson;
+    private final URI defaultMirrorBase;
     private final URI officialDownloadsUri;
-    private volatile URI mirrorBase;
-    private volatile DownloadSourceMode sourceMode = DownloadSourceMode.MIRROR;
-    private volatile String customApi = "";
+    private final DownloadSourceProvider sourceProvider;
 
     public OptiFineService() {
-        this(defaultClient(), new Gson(), DEFAULT_BASE);
+        this(defaultClient(), new Gson(), DEFAULT_BASE, OFFICIAL_DOWNLOADS,
+                DownloadSourceProvider.defaults());
     }
 
     public OptiFineService(HttpClient httpClient, Gson gson, URI base) {
-        this(httpClient, gson, base, OFFICIAL_DOWNLOADS);
+        this(httpClient, gson, base, OFFICIAL_DOWNLOADS, DownloadSourceProvider.defaults());
+    }
+
+    public OptiFineService(DownloadSourceProvider sourceProvider) {
+        this(defaultClient(), new Gson(), DEFAULT_BASE, OFFICIAL_DOWNLOADS, sourceProvider);
     }
 
     OptiFineService(HttpClient httpClient, Gson gson, URI base, URI officialDownloadsUri) {
-        this.httpClient = new SourceAwareHttpClient(Objects.requireNonNull(httpClient, "httpClient"));
+        this(httpClient, gson, base, officialDownloadsUri, DownloadSourceProvider.defaults());
+    }
+
+    OptiFineService(HttpClient httpClient, Gson gson, URI base, URI officialDownloadsUri,
+                    DownloadSourceProvider sourceProvider) {
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        this.httpClient = new SourceAwareHttpClient(
+                Objects.requireNonNull(httpClient, "httpClient"), sourceProvider);
         this.gson = Objects.requireNonNull(gson, "gson");
         String value = Objects.requireNonNull(base, "base").toString();
-        this.mirrorBase = URI.create(value.endsWith("/") ? value : value + "/");
+        this.defaultMirrorBase = URI.create(value.endsWith("/") ? value : value + "/");
         this.officialDownloadsUri = Objects.requireNonNull(officialDownloadsUri, "officialDownloadsUri");
     }
 
@@ -130,27 +142,17 @@ public final class OptiFineService {
     }
 
     public void setSources(List<DownloadSource> sources) {
-        httpClient.setSources(sources);
+        sourceProvider.replaceSources(sources);
     }
 
     public void setSourceMode(DownloadSourceMode mode, String customApi) {
-        sourceMode = mode == null ? DownloadSourceMode.MIRROR : mode;
-        this.customApi = customApi == null ? "" : customApi.trim();
-        if (sourceMode == DownloadSourceMode.CUSTOM
-                && DownloadSourceFactory.isValidCustomApi(this.customApi)) {
-            String value = this.customApi.endsWith("/")
-                    ? this.customApi.substring(0, this.customApi.length() - 1)
-                    : this.customApi;
-            mirrorBase = URI.create(value + "/optifine/");
-        } else {
-            mirrorBase = DEFAULT_BASE;
-        }
+        sourceProvider.update(mode, customApi);
     }
 
     public List<OptiFineVersion> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
         return switch (effectiveMode()) {
-            case OFFICIAL -> fetchOfficialVersions(gameVersion);
+            case OFFICIAL -> fetchOfficialVersionsWithFallback(gameVersion);
             case MIRROR, CUSTOM -> fetchMirrorVersionsWithFallback(gameVersion);
         };
     }
@@ -159,9 +161,6 @@ public final class OptiFineService {
             throws IOException, InterruptedException {
         Objects.requireNonNull(version, "version");
         URI downloadUri = version.downloadUri();
-        if (effectiveMode() == DownloadSourceMode.OFFICIAL) {
-            return resolveOfficialDownload(version);
-        }
         if (!"optifine.net".equalsIgnoreCase(downloadUri.getHost())) {
             return downloadUri;
         }
@@ -197,11 +196,24 @@ public final class OptiFineService {
         return fetchOfficialVersions(gameVersion);
     }
 
+    private List<OptiFineVersion> fetchOfficialVersionsWithFallback(String gameVersion)
+            throws IOException, InterruptedException {
+        try {
+            List<OptiFineVersion> versions = fetchOfficialVersions(gameVersion);
+            if (!versions.isEmpty()) {
+                return versions;
+            }
+        } catch (IOException | RuntimeException e) {
+            LOGGER.warn("OptiFine 官方源查询失败，尝试镜像源: {}", gameVersion, e);
+        }
+        return fetchMirrorVersions(gameVersion);
+    }
+
     private List<OptiFineVersion> fetchMirrorVersions(String gameVersion)
             throws IOException, InterruptedException {
         String lookupVersion = toLookupVersion(gameVersion);
         String game = encodePath(lookupVersion);
-        URI uri = mirrorBase.resolve(game);
+        URI uri = mirrorBase().resolve(game);
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
                         text -> parseMirrorVersions(gameVersion, lookupVersion, text))
                 .orElse(List.of());
@@ -227,7 +239,7 @@ public final class OptiFineService {
             String filename = blank(entry.filename())
                     ? "OptiFine_" + gameVersion + "_" + entry.type() + "_" + entry.patch() + ".jar"
                     : entry.filename();
-            URI download = mirrorBase.resolve(
+            URI download = mirrorBase().resolve(
                     game + "/" + encodePath(entry.type()) + "/" + encodePath(entry.patch()));
             result.add(new OptiFineVersion(
                     gameVersion,
@@ -288,11 +300,23 @@ public final class OptiFineService {
     }
 
     private DownloadSourceMode effectiveMode() {
-        if (sourceMode == DownloadSourceMode.CUSTOM
-                && !DownloadSourceFactory.isValidCustomApi(customApi)) {
+        DownloadSourceMode mode = sourceProvider.mode();
+        if (mode == DownloadSourceMode.CUSTOM
+                && !DownloadSourceFactory.isValidCustomApi(sourceProvider.customApi())) {
             return DownloadSourceMode.OFFICIAL;
         }
-        return sourceMode;
+        return mode;
+    }
+
+    private URI mirrorBase() {
+        if (effectiveMode() == DownloadSourceMode.CUSTOM) {
+            String root = sourceProvider.customApi().trim();
+            if (root.endsWith("/")) {
+                root = root.substring(0, root.length() - 1);
+            }
+            return URI.create(root + "/optifine/");
+        }
+        return defaultMirrorBase;
     }
 
     private record Entry(

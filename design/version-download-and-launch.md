@@ -13,8 +13,9 @@
 - 官方清单：`https://piston-meta.mojang.com/mc/game/version_manifest_v2.json`。
 - 官方资源：`https://resources.download.minecraft.net/`。
 - 镜像：BMCLAPI；候选顺序由 `DownloadSource` 决定。
-- 下载源模式：`MIRROR`、`OFFICIAL`、`CUSTOM`，默认 `MIRROR`。
-- 自定义根地址只校验 scheme/host；非法地址当前会静默回退官方源，属于待修复项。
+- 下载源模式：`OFFICIAL`、`MIRROR`、`CUSTOM`，默认 `OFFICIAL`。
+- 官方模式按“官方 → 镜像”排序回退；只有用户显式选择 `MIRROR` 时才按“镜像 → 官方”排序。
+- 自定义根地址只校验 scheme/host；非法地址回退官方优先链路。
 
 ## 3. 版本清单与版本 JSON
 

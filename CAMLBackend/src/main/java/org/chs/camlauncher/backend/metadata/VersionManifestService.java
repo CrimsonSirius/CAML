@@ -4,8 +4,7 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.AtomicFiles;
@@ -42,21 +41,36 @@ public final class VersionManifestService {
     private final MetadataService metadata;
     private final Duration requestTimeout;
     private final int sourceAttempts;
-    private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
+    private final DownloadSourceProvider sourceProvider;
 
     public VersionManifestService() {
-        this(defaultClient(), new MetadataService(), DEFAULT_REQUEST_TIMEOUT, DEFAULT_SOURCE_ATTEMPTS);
+        this(defaultClient(), new MetadataService(), DEFAULT_REQUEST_TIMEOUT,
+                DEFAULT_SOURCE_ATTEMPTS, DownloadSourceProvider.defaults());
     }
 
     public VersionManifestService(HttpClient httpClient, MetadataService metadata) {
-        this(httpClient, metadata, DEFAULT_REQUEST_TIMEOUT, DEFAULT_SOURCE_ATTEMPTS);
+        this(httpClient, metadata, DEFAULT_REQUEST_TIMEOUT, DEFAULT_SOURCE_ATTEMPTS,
+                DownloadSourceProvider.defaults());
+    }
+
+    public VersionManifestService(DownloadSourceProvider sourceProvider) {
+        this(defaultClient(), new MetadataService(), DEFAULT_REQUEST_TIMEOUT,
+                DEFAULT_SOURCE_ATTEMPTS, sourceProvider);
     }
 
     VersionManifestService(HttpClient httpClient, MetadataService metadata,
                            Duration requestTimeout, int sourceAttempts) {
+        this(httpClient, metadata, requestTimeout, sourceAttempts,
+                DownloadSourceProvider.defaults());
+    }
+
+    VersionManifestService(HttpClient httpClient, MetadataService metadata,
+                           Duration requestTimeout, int sourceAttempts,
+                           DownloadSourceProvider sourceProvider) {
         this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
         this.metadata = Objects.requireNonNull(metadata, "metadata");
         this.requestTimeout = Objects.requireNonNull(requestTimeout, "requestTimeout");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
         if (requestTimeout.isZero() || requestTimeout.isNegative()) {
             throw new IllegalArgumentException("requestTimeout must be positive");
         }
@@ -103,7 +117,7 @@ public final class VersionManifestService {
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public VersionManifest fetchManifest(URI uri) throws IOException, InterruptedException {
@@ -134,7 +148,7 @@ public final class VersionManifestService {
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile)
             throws IOException, InterruptedException {
         IOException lastFailure = null;
-        for (URI candidate : DownloadSources.candidates(sources, uri.toString())) {
+        for (URI candidate : sourceProvider.candidates(uri)) {
             try {
                 String text = fetchText(candidate);
                 VersionManifest manifest = parseManifest(text);
@@ -273,7 +287,7 @@ public final class VersionManifestService {
     private <T> T fetchParsedFromSources(URI uri, TextParser<T> parser)
             throws IOException, InterruptedException {
         IOException lastFailure = null;
-        for (URI candidate : DownloadSources.candidates(sources, uri.toString())) {
+        for (URI candidate : sourceProvider.candidates(uri)) {
             try {
                 return parser.parse(fetchText(candidate));
             } catch (IOException e) {
@@ -299,7 +313,7 @@ public final class VersionManifestService {
     private <T> T fetchParsedFromSourcesBytes(URI uri, ByteParser<T> parser)
             throws IOException, InterruptedException {
         IOException lastFailure = null;
-        for (URI candidate : DownloadSources.candidates(sources, uri.toString())) {
+        for (URI candidate : sourceProvider.candidates(uri)) {
             try {
                 return parser.parse(fetchBytes(candidate));
             } catch (IOException e) {

@@ -5,11 +5,12 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
+import org.chs.camlauncher.backend.download.RetryPolicy;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.SafePaths;
@@ -23,7 +24,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.concurrent.TimeUnit;
 
 /**
  * 预下载 installer 依赖库；优先使用 installer 内嵌文件，失败后按固定轮次重试远程源。
@@ -42,7 +42,7 @@ final class InstallerLibraryDownloader {
     private final FileDownloader fileDownloader;
     private final Duration retryDelay;
     private final int concurrency;
-    private final List<DownloadSource> sources;
+    private final DownloadSourceProvider sourceProvider;
     private final InstallerArchive archive;
     private final int maxRetryRounds;
 
@@ -53,7 +53,8 @@ final class InstallerLibraryDownloader {
             List<DownloadSource> sources,
             InstallerArchive archive
     ) {
-        this(fileDownloader, retryDelay, concurrency, sources, archive,
+        this(fileDownloader, retryDelay, concurrency, DownloadSourceProvider.ofSources(sources),
+                archive,
                 DEFAULT_MAX_RETRY_ROUNDS);
     }
 
@@ -65,10 +66,33 @@ final class InstallerLibraryDownloader {
             InstallerArchive archive,
             int maxRetryRounds
     ) {
+        this(fileDownloader, retryDelay, concurrency, DownloadSourceProvider.ofSources(sources),
+                archive, maxRetryRounds);
+    }
+
+    InstallerLibraryDownloader(
+            FileDownloader fileDownloader,
+            Duration retryDelay,
+            int concurrency,
+            DownloadSourceProvider sourceProvider,
+            InstallerArchive archive
+    ) {
+        this(fileDownloader, retryDelay, concurrency, sourceProvider, archive,
+                DEFAULT_MAX_RETRY_ROUNDS);
+    }
+
+    InstallerLibraryDownloader(
+            FileDownloader fileDownloader,
+            Duration retryDelay,
+            int concurrency,
+            DownloadSourceProvider sourceProvider,
+            InstallerArchive archive,
+            int maxRetryRounds
+    ) {
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.retryDelay = Objects.requireNonNull(retryDelay, "retryDelay");
         this.concurrency = concurrency;
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
         this.archive = Objects.requireNonNull(archive, "archive");
         if (maxRetryRounds < 0) {
             throw new IllegalArgumentException("maxRetryRounds must not be negative");
@@ -167,7 +191,7 @@ final class InstallerLibraryDownloader {
             }
             items.putIfAbsent(destination.toAbsolutePath().normalize(), new DownloadItem(
                     library.name(),
-                    DownloadSources.candidates(sources, url),
+                    sourceProvider.candidates(url),
                     destination,
                     sha1,
                     size == null ? -1 : size
@@ -177,13 +201,6 @@ final class InstallerLibraryDownloader {
     }
 
     private void awaitRetry(DownloadCancellationToken token) throws InterruptedException {
-        long remaining = retryDelay.toNanos();
-        while (remaining > 0) {
-            token.throwIfCancelled();
-            long slice = Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(200));
-            TimeUnit.NANOSECONDS.sleep(slice);
-            remaining -= slice;
-        }
-        token.throwIfCancelled();
+        RetryPolicy.sleep(retryDelay, token);
     }
 }

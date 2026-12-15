@@ -7,9 +7,8 @@ import com.google.gson.JsonParser;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
 import org.chs.camlauncher.version.VersionInfo;
 import org.chs.camlauncher.version.VersionOrder;
@@ -40,16 +39,26 @@ public final class ForgeService {
     private final URI metadataUri;
     private final String mavenBase;
     private final HttpClient httpClient;
-    private volatile String apiRoot;
+    private final DownloadSourceProvider sourceProvider;
 
     public ForgeService() {
-        this(new MavenMetadataClient(), METADATA_URI, MAVEN_BASE);
+        this(DownloadSourceProvider.defaults());
+    }
+
+    public ForgeService(DownloadSourceProvider sourceProvider) {
+        this(new MavenMetadataClient(sourceProvider), METADATA_URI, MAVEN_BASE, sourceProvider);
     }
 
     public ForgeService(MavenMetadataClient metadataClient, URI metadataUri, String mavenBase) {
+        this(metadataClient, metadataUri, mavenBase, DownloadSourceProvider.defaults());
+    }
+
+    public ForgeService(MavenMetadataClient metadataClient, URI metadataUri, String mavenBase,
+                        DownloadSourceProvider sourceProvider) {
         this.metadataClient = metadataClient;
         this.metadataUri = metadataUri;
         this.mavenBase = mavenBase.endsWith("/") ? mavenBase : mavenBase + "/";
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
         this.httpClient = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_2)
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -85,30 +94,21 @@ public final class ForgeService {
         return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
     }
 
-    private static String trimTrailingSlash(String value) {
-        String result = value.trim();
-        return result.endsWith("/") ? result.substring(0, result.length() - 1) : result;
-    }
-
     public void setSources(List<DownloadSource> sources) {
+        sourceProvider.replaceSources(sources);
         metadataClient.setSources(sources);
     }
 
     public void setSourceMode(DownloadSourceMode mode, String customApi) {
-        apiRoot = switch (Objects.requireNonNull(mode, "mode")) {
-            case MIRROR -> MirrorDownloadSource.BMCLAPI_ROOT;
-            case CUSTOM -> DownloadSourceFactory.isValidCustomApi(customApi)
-                    ? trimTrailingSlash(customApi)
-                    : null;
-            case OFFICIAL -> null;
-        };
+        sourceProvider.update(Objects.requireNonNull(mode, "mode"), customApi);
     }
 
     public List<ForgeVersion> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
+        String apiRoot = sourceProvider.mirrorApiRoot();
         if (apiRoot != null) {
             try {
-                return fetchApiVersions(gameVersion);
+                return fetchApiVersions(apiRoot, gameVersion);
             } catch (IOException | RuntimeException e) {
                 LOGGER.warn("从 {} 获取 Forge 版本失败，回退 Maven 元数据", apiRoot, e);
             }
@@ -140,7 +140,7 @@ public final class ForgeService {
         return List.copyOf(result);
     }
 
-    private List<ForgeVersion> fetchApiVersions(String gameVersion)
+    private List<ForgeVersion> fetchApiVersions(String apiRoot, String gameVersion)
             throws IOException, InterruptedException {
         URI uri = URI.create(apiRoot + "/forge/minecraft/" + encodePath(gameVersion));
         HttpRequest request = HttpRequest.newBuilder(uri)

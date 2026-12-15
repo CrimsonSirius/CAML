@@ -43,5 +43,9 @@ class MirrorDownloadSourceTest {
         assertTrue(DownloadSourceFactory.create(DownloadSourceMode.CUSTOM, "not a url")
                 .get(0) instanceof OfficialDownloadSource);
         assertTrue(DownloadSourceFactory.isValidCustomApi("https://mirror.example/api"));
+        assertTrue(DownloadSourceFactory.create(DownloadSourceMode.OFFICIAL, "").stream()
+                .anyMatch(source -> source instanceof MirrorDownloadSource));
+        assertTrue(DownloadSourceFactory.create(DownloadSourceMode.MIRROR, "").stream()
+                .anyMatch(source -> source instanceof OfficialDownloadSource));
     }
 }

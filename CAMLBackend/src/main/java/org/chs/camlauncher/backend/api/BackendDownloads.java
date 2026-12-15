@@ -8,9 +8,9 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadPolicy;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
-import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -80,6 +80,7 @@ public final class BackendDownloads {
     private final OptiFineInstaller optiFineInstaller;
     private final ExternalLoaderInstaller externalLoaderInstaller;
     private final InstallerApprovalService installerApprovalService;
+    private final DownloadSourceProvider sourceProvider;
     private final Object policyLock = new Object();
     private volatile DownloadPolicy downloadPolicy = DownloadPolicy.defaults();
     private volatile CachedVersionManifest cachedVersionManifest;
@@ -103,7 +104,8 @@ public final class BackendDownloads {
             OptiFineService optiFineService,
             OptiFineInstaller optiFineInstaller,
             ExternalLoaderInstaller externalLoaderInstaller,
-            InstallerApprovalService installerApprovalService
+            InstallerApprovalService installerApprovalService,
+            DownloadSourceProvider sourceProvider
     ) {
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
@@ -128,6 +130,7 @@ public final class BackendDownloads {
                 externalLoaderInstaller, "externalLoaderInstaller");
         this.installerApprovalService = Objects.requireNonNull(
                 installerApprovalService, "installerApprovalService");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
     }
 
     public void setInstallerApproval(InstallerApproval approval) {
@@ -474,23 +477,7 @@ public final class BackendDownloads {
                 policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
         modpackInstaller.setArchiveExtractionLimits(policy.archiveMaxEntries(),
                 policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
-        List<DownloadSource> sources = DownloadSourceFactory.create(
-                policy.sourceMode(), policy.customDownloadApi());
-        versionManifestService.setSources(sources);
-        downloadPlanner.setSources(sources);
-        assetDownloadPlanner.setSources(sources);
-        externalLoaderInstaller.setSources(sources);
-        fabricInstaller.setSources(sources);
-        fabricService.setSources(sources);
-        forgeService.setSources(sources);
-        forgeService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
-        neoForgeService.setSources(sources);
-        neoForgeService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
-        quiltInstaller.setSources(sources);
-        quiltService.setSources(sources);
-        optiFineService.setSources(sources);
-        optiFineService.setSourceMode(policy.sourceMode(), policy.customDownloadApi());
-        optiFineInstaller.setSources(sources);
+        sourceProvider.update(policy.sourceMode(), policy.customDownloadApi());
     }
 
     private record CachedVersionManifest(VersionManifest manifest, Instant expiresAt) {

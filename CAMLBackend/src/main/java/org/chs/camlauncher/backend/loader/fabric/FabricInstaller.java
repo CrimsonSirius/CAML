@@ -7,8 +7,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.instance.install.*;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.AtomicFiles;
@@ -31,7 +30,7 @@ public final class FabricInstaller {
     private final FileDownloader fileDownloader;
     private final URI manifestUri;
     private final Path manifestCacheFile;
-    private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
+    private final DownloadSourceProvider sourceProvider;
 
     public FabricInstaller(
             VersionInstaller versionInstaller,
@@ -40,11 +39,24 @@ public final class FabricInstaller {
             URI manifestUri,
             Path manifestCacheFile
     ) {
+        this(versionInstaller, fabricService, fileDownloader, manifestUri, manifestCacheFile,
+                DownloadSourceProvider.defaults());
+    }
+
+    public FabricInstaller(
+            VersionInstaller versionInstaller,
+            FabricService fabricService,
+            FileDownloader fileDownloader,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadSourceProvider sourceProvider
+    ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.fabricService = Objects.requireNonNull(fabricService, "fabricService");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
     }
 
     private static void copyIfDifferent(Path source, Path target) throws IOException {
@@ -74,7 +86,7 @@ public final class FabricInstaller {
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public InstalledVersion install(
@@ -244,7 +256,7 @@ public final class FabricInstaller {
 
         DownloadExecutor.downloadSingle(new DownloadItem(
                         apiVersion.name(),
-                        DownloadSources.candidates(sources, apiVersion.downloadUri().toString()),
+                        sourceProvider.candidates(apiVersion.downloadUri()),
                         destination,
                         apiVersion.sha1(),
                         apiVersion.size()

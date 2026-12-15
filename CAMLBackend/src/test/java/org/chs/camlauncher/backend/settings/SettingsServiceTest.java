@@ -331,9 +331,9 @@ class SettingsServiceTest {
     }
 
     @Test
-    void defaultsToMirrorDownloadSource() throws Exception {
+    void defaultsToOfficialDownloadSource() throws Exception {
         assertEquals(
-                DownloadSourceMode.MIRROR,
+                DownloadSourceMode.OFFICIAL,
                 new SettingsService(dataDirectory).downloadSourceMode()
         );
         assertEquals("", new SettingsService(dataDirectory).customDownloadApi());

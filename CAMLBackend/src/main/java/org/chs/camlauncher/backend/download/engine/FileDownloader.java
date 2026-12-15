@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.download.engine;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadValidator;
+import org.chs.camlauncher.backend.download.RetryPolicy;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -19,26 +20,34 @@ import java.util.Objects;
  * 按候选地址执行下载重试，并把单次下载委托给 {@link DownloadAttempt}。
  */
 public final class FileDownloader {
-    private static final int DEFAULT_MAX_ATTEMPTS = 6;
     private static final Duration DEFAULT_READ_TIMEOUT = Duration.ofSeconds(30);
 
-    private final int maxAttempts;
+    private final RetryPolicy retryPolicy;
     private final DownloadAttempt attempt;
 
     public FileDownloader() {
-        this(DownloadIo.defaultClient(), DEFAULT_MAX_ATTEMPTS, DEFAULT_READ_TIMEOUT);
+        this(DownloadIo.defaultClient(), RetryPolicy.DOWNLOAD, DEFAULT_READ_TIMEOUT);
     }
 
     public FileDownloader(HttpClient httpClient, int maxAttempts) {
-        this(httpClient, maxAttempts, DEFAULT_READ_TIMEOUT);
+        this(httpClient, new RetryPolicy(
+                maxAttempts,
+                RetryPolicy.DOWNLOAD.initialDelay(),
+                RetryPolicy.DOWNLOAD.maxDelay()
+        ), DEFAULT_READ_TIMEOUT);
     }
 
     public FileDownloader(HttpClient httpClient, int maxAttempts, Duration readTimeout) {
+        this(httpClient, new RetryPolicy(
+                maxAttempts,
+                RetryPolicy.DOWNLOAD.initialDelay(),
+                RetryPolicy.DOWNLOAD.maxDelay()
+        ), readTimeout);
+    }
+
+    public FileDownloader(HttpClient httpClient, RetryPolicy retryPolicy, Duration readTimeout) {
         Objects.requireNonNull(httpClient, "httpClient");
-        if (maxAttempts < 1) {
-            throw new IllegalArgumentException("maxAttempts must be positive");
-        }
-        this.maxAttempts = maxAttempts;
+        this.retryPolicy = Objects.requireNonNull(retryPolicy, "retryPolicy");
         Objects.requireNonNull(readTimeout, "readTimeout");
         if (readTimeout.isZero() || readTimeout.isNegative()) {
             throw new IllegalArgumentException("readTimeout must be positive");
@@ -60,7 +69,7 @@ public final class FileDownloader {
     public void download(DownloadItem item, DownloadListener listener,
                          DownloadValidator validator, DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        download(item, listener, validator, token, maxAttempts);
+        download(item, listener, validator, token, retryPolicy.maxAttempts());
     }
 
     /**
@@ -84,8 +93,9 @@ public final class FileDownloader {
         DownloadListener progress = listener == null ? DownloadListener.NONE : listener;
         if (item.existsAndValid()
                 && DownloadIo.validatesExistingFile(item.destination(), validator)) {
+            long actualSize = item.size() > 0 ? item.size() : Files.size(item.destination());
             progress.onProgress(new DownloadListener.DownloadProgress(
-                    item.label(), item.size(), item.size()));
+                    item.label(), actualSize, actualSize));
             return;
         }
 
@@ -116,8 +126,7 @@ public final class FileDownloader {
             }
             round++;
             if (attempted < attemptLimit) {
-                Thread.sleep(200L * round);
-                token.throwIfCancelled();
+                retryPolicy.sleepAfterRound(round, token);
             }
         }
 
