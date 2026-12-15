@@ -7,6 +7,9 @@
  *   - 其余属性中的 em 相对“本节点字号”。
  * 因此根节点只需改一个字号，整棵组件树（字号、内边距、圆角、最小尺寸）就等比缩放，
  * 大屏与小屏的界面比例与设计稿一致。1em = 16px 是设计基准，与 UiScale.BASE_FONT_PX 对应。
+ *
+ * 作用域纪律：通用 JavaFX 类选择器（.scroll-pane、.scroll-bar、.tooltip、.combo-box-popup）
+ * 必须限定在 .caml-root 下；.caml-* 选择器通过专有命名空间隔离，不改变优先级以保留 app.css 覆盖关系。
  */
 
 .caml-root {
@@ -283,23 +286,23 @@
 }
 
 /* Combo box popup. */
-.combo-box-popup .list-view {
+.caml-root .combo-box-popup .list-view {
     -fx-background-color: -caml-surface-lowest;
     -fx-background-radius: 0.375em;
     -fx-effect: dropshadow(gaussian, -caml-shadow-color, 12, 0, 0, 3);
 }
 
-.combo-box-popup .list-cell {
+.caml-root .combo-box-popup .list-cell {
     -fx-background-color: transparent;
     -fx-text-fill: -caml-on-surface;
     -fx-padding: 0.625em 1em;
 }
 
-.combo-box-popup .list-cell:hover {
+.caml-root .combo-box-popup .list-cell:hover {
     -fx-background-color: -caml-surface-high;
 }
 
-.combo-box-popup .list-cell:filled:selected {
+.caml-root .combo-box-popup .list-cell:filled:selected {
     -fx-background-color: -caml-accent-container;
     -fx-text-fill: -caml-on-accent-container;
 }
@@ -766,30 +769,30 @@
 }
 
 /* Scroll pane and scrollbar. */
-.scroll-pane {
+.caml-root .scroll-pane {
     -fx-background-color: transparent;
 }
 
-.scroll-pane > .viewport {
+.caml-root .scroll-pane > .viewport {
     -fx-background-color: transparent;
 }
 
-.scroll-bar:vertical,
-.scroll-bar:horizontal {
+.caml-root .scroll-bar:vertical,
+.caml-root .scroll-bar:horizontal {
     -fx-background-color: transparent;
 }
 
-.scroll-bar .thumb {
+.caml-root .scroll-bar .thumb {
     -fx-background-color: -caml-border-subtle;
     -fx-background-radius: 100;
 }
 
-.scroll-bar .track {
+.caml-root .scroll-bar .track {
     -fx-background-color: transparent;
 }
 
 /* Tooltip uses theme-provided inverse colors（设计字号 12px）。 */
-.tooltip {
+.caml-root .tooltip {
     -fx-background-color: -caml-inverse-surface;
     -fx-text-fill: -caml-inverse-on-surface;
     -fx-background-radius: 0.333333em;

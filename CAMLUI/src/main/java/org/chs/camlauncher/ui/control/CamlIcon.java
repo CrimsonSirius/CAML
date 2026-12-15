@@ -1,11 +1,9 @@
 package org.chs.camlauncher.ui.control;
 
-import javafx.beans.value.ChangeListener;
-import javafx.beans.value.WeakChangeListener;
 import javafx.scene.Group;
 import javafx.scene.layout.StackPane;
 import javafx.scene.shape.*;
-import org.chs.camlauncher.ui.theme.CamlMetrics;
+import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 
 /**
  * CAML 内置矢量图标；使用 JavaFX 几何图元，不依赖第三方图标库。
@@ -14,8 +12,7 @@ public final class CamlIcon extends StackPane {
     private static final double DESIGN_SIZE = 24;
     private final double designSize;
     private final Group shapeGroup;
-    private final ChangeListener<Number> metricsListener;
-    private final WeakChangeListener<Number> weakMetricsListener;
+    private final CamlMetricsScope metrics;
     public CamlIcon(Glyph glyph) {
         this(glyph, 18);
     }
@@ -37,9 +34,7 @@ public final class CamlIcon extends StackPane {
         shapeGroup = new Group(createShapes(glyph));
         getChildren().add(shapeGroup);
 
-        metricsListener = (observable, oldValue, newValue) -> applyMetrics();
-        weakMetricsListener = new WeakChangeListener<>(metricsListener);
-        CamlMetrics.scaleProperty().addListener(weakMetricsListener);
+        metrics = new CamlMetricsScope(this, this::applyMetrics);
         applyMetrics();
     }
 
@@ -162,7 +157,7 @@ public final class CamlIcon extends StackPane {
     }
 
     private void applyMetrics() {
-        double actualSize = CamlMetrics.size(designSize);
+        double actualSize = metrics.size(designSize);
         setMinSize(actualSize, actualSize);
         setPrefSize(actualSize, actualSize);
         setMaxSize(actualSize, actualSize);

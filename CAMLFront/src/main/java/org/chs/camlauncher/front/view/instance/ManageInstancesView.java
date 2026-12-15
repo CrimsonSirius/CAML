@@ -19,7 +19,7 @@ import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.ui.control.CamlButton;
-import org.chs.camlauncher.ui.theme.CamlMetrics;
+import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 
 import java.io.ByteArrayInputStream;
 import java.nio.file.Path;
@@ -43,6 +43,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
     private final Map<String, ModRow> modRows = new LinkedHashMap<>();
     private final ViewScope scope = new ViewScope();
+    private final CamlMetricsScope metricsScope;
     private AsyncTaskHandle<?> updateTask;
     private int lastModCount;
 
@@ -53,6 +54,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
 
         getStyleClass().add("app-instance-picker");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
+        metricsScope = new CamlMetricsScope(this, this::requestLayout);
 
         Label title = new Label(UiText.tr("instances.manage.mods.pageTitle"));
         title.getStyleClass().add("caml-headline-small");
@@ -108,17 +110,17 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         return fileName.substring(0, 1).toUpperCase(Locale.ROOT);
     }
 
-    private static void applyModIcon(StackPane frame, byte[] bytes) {
+    private void applyModIcon(StackPane frame, byte[] bytes) {
         if (bytes == null || bytes.length == 0) {
             return;
         }
-        double decodeSize = CamlMetrics.size(36);
+        double decodeSize = metricsScope.size(36);
         Image image = new Image(new ByteArrayInputStream(bytes), decodeSize, decodeSize, true, true);
         if (image.isError() || image.getWidth() <= 0) {
             return;
         }
         ImageView view = new ImageView(image);
-        DoubleBinding size = CamlMetrics.scaleProperty().multiply(36);
+        DoubleBinding size = metricsScope.scaleProperty().multiply(36);
         view.fitWidthProperty().bind(size);
         view.fitHeightProperty().bind(size);
         view.setPreserveRatio(true);
@@ -126,8 +128,8 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         frame.getChildren().setAll(view);
     }
 
-    private static void bindSquare(Region region, double designPx) {
-        DoubleBinding size = CamlMetrics.scaleProperty().multiply(designPx);
+    private void bindSquare(Region region, double designPx) {
+        DoubleBinding size = metricsScope.scaleProperty().multiply(designPx);
         region.minWidthProperty().bind(size);
         region.minHeightProperty().bind(size);
         region.prefWidthProperty().bind(size);

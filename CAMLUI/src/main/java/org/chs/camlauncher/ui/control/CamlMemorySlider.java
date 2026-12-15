@@ -4,13 +4,11 @@ import javafx.animation.Interpolator;
 import javafx.animation.ScaleTransition;
 import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.SimpleIntegerProperty;
-import javafx.beans.value.ChangeListener;
-import javafx.beans.value.WeakChangeListener;
 import javafx.scene.AccessibleRole;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.util.Duration;
-import org.chs.camlauncher.ui.theme.CamlMetrics;
+import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
 /**
@@ -33,8 +31,7 @@ public final class CamlMemorySlider extends Pane {
     private final Region usedGameBar = new Region();
     private final Region fill = new Region();
     private final Region thumb = new Region();
-    private final ChangeListener<Number> metricsListener;
-    private final WeakChangeListener<Number> weakMetricsListener;
+    private final CamlMetricsScope metrics;
     private int usedMemoryMb;
     private ScaleTransition thumbScale;
     private double thickBarHeight = THICK_BAR_HEIGHT;
@@ -75,9 +72,7 @@ public final class CamlMemorySlider extends Pane {
         // 从下到上：淡灰未使用底线 -> 灰色已使用+游戏分配 -> 黄色分配前景 -> 小球。
         getChildren().addAll(freeTrack, usedGameBar, fill, thumb);
 
-        metricsListener = (observable, oldValue, newValue) -> applyMetrics();
-        weakMetricsListener = new WeakChangeListener<>(metricsListener);
-        CamlMetrics.scaleProperty().addListener(weakMetricsListener);
+        metrics = new CamlMetricsScope(this, this::applyMetrics);
         applyMetrics();
 
         value.addListener((observable, oldValue, newValue) -> requestLayout());
@@ -165,11 +160,11 @@ public final class CamlMemorySlider extends Pane {
     }
 
     private void applyMetrics() {
-        thickBarHeight = CamlMetrics.size(THICK_BAR_HEIGHT);
-        thinBarHeight = CamlMetrics.size(THIN_BAR_HEIGHT);
-        thumbSize = CamlMetrics.size(THUMB_SIZE);
-        setMinHeight(CamlMetrics.size(28));
-        setPrefHeight(CamlMetrics.size(28));
+        thickBarHeight = metrics.size(THICK_BAR_HEIGHT);
+        thinBarHeight = metrics.size(THIN_BAR_HEIGHT);
+        thumbSize = metrics.size(THUMB_SIZE);
+        setMinHeight(metrics.size(28));
+        setPrefHeight(metrics.size(28));
         requestLayout();
     }
 

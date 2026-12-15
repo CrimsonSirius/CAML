@@ -3,6 +3,7 @@ package org.chs.camlauncher.front.view;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
+import javafx.scene.Scene;
 import javafx.scene.control.ContentDisplay;
 import javafx.scene.control.Label;
 import javafx.scene.control.Tooltip;
@@ -435,6 +436,10 @@ public final class MainView extends StackPane {
      * <p>只在字号真正变化时写入内联样式，避免每次窗口拖动都触发整棵场景的 CSS 重算。</p>
      */
     private void updateUiScale() {
+        Scene scene = getScene();
+        if (scene == null) {
+            return;
+        }
         double width = getWidth();
         double height = getHeight();
         if (width <= 0 || height <= 0) {
@@ -445,7 +450,7 @@ public final class MainView extends StackPane {
             return;
         }
         appliedFontPx = fontPx;
-        CamlMetrics.setScale(fontPx / UiScale.BASE_FONT_PX);
+        CamlMetrics.of(scene).setScale(fontPx / UiScale.BASE_FONT_PX);
         setStyle("-fx-font-size: " + (int) fontPx + "px;");
     }
 

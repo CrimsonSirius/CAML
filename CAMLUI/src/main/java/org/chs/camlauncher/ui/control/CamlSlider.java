@@ -2,12 +2,10 @@ package org.chs.camlauncher.ui.control;
 
 import javafx.beans.property.IntegerProperty;
 import javafx.beans.property.SimpleIntegerProperty;
-import javafx.beans.value.ChangeListener;
-import javafx.beans.value.WeakChangeListener;
 import javafx.scene.AccessibleRole;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
-import org.chs.camlauncher.ui.theme.CamlMetrics;
+import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 
 /**
  * CAML 整数滑块：一条轨道、一个填充段和一个圆形滑球。
@@ -23,8 +21,7 @@ public final class CamlSlider extends Pane {
     private final Region track = new Region();
     private final Region fill = new Region();
     private final Region thumb = new Region();
-    private final ChangeListener<Number> metricsListener;
-    private final WeakChangeListener<Number> weakMetricsListener;
+    private final CamlMetricsScope metrics;
     private double trackHeight = TRACK_HEIGHT;
     private double thumbSize = THUMB_SIZE;
 
@@ -50,9 +47,7 @@ public final class CamlSlider extends Pane {
         thumb.setMouseTransparent(true);
         getChildren().addAll(track, fill, thumb);
 
-        metricsListener = (observable, oldValue, newValue) -> applyMetrics();
-        weakMetricsListener = new WeakChangeListener<>(metricsListener);
-        CamlMetrics.scaleProperty().addListener(weakMetricsListener);
+        metrics = new CamlMetricsScope(this, this::applyMetrics);
         applyMetrics();
 
         value.addListener((observable, oldValue, newValue) -> requestLayout());
@@ -128,10 +123,10 @@ public final class CamlSlider extends Pane {
     }
 
     private void applyMetrics() {
-        trackHeight = CamlMetrics.size(TRACK_HEIGHT);
-        thumbSize = CamlMetrics.size(THUMB_SIZE);
-        setMinHeight(CamlMetrics.size(28));
-        setPrefHeight(CamlMetrics.size(28));
+        trackHeight = metrics.size(TRACK_HEIGHT);
+        thumbSize = metrics.size(THUMB_SIZE);
+        setMinHeight(metrics.size(28));
+        setPrefHeight(metrics.size(28));
         requestLayout();
     }
 }
