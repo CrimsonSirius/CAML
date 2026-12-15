@@ -11,6 +11,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSources;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
 import org.chs.camlauncher.backend.instance.install.*;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 
@@ -52,19 +53,7 @@ public final class FabricInstaller {
                 && Files.mismatch(source, target) == -1) {
             return;
         }
-        Files.createDirectories(target.getParent());
-        Path temporary = Files.createTempFile(target.getParent(), ".caml-fabric-mod-", ".part");
-        try {
-            Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-            try {
-                Files.move(temporary, target, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.copyReplacing(source, target);
     }
 
     private static void deleteRecursively(Path root) {

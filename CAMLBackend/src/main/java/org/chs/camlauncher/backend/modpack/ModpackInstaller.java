@@ -17,6 +17,7 @@ import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
@@ -112,42 +113,16 @@ public final class ModpackInstaller {
             manifest.addProperty("jar", finalId);
         }
 
-        writeAtomically(stagedJson, new Gson().toJson(manifest));
+        AtomicFiles.writeString(stagedJson, new Gson().toJson(manifest), StandardCharsets.UTF_8);
         Path finalJson = SafePaths.resolveChild(
                 versionDirectory, finalId + ".json", "final version json");
-        move(stagedJson, finalJson);
+        AtomicFiles.createOnly(stagedJson, finalJson);
 
         Path stagedJar = SafePaths.resolveChild(
                 versionDirectory, stagedId + ".jar", "staged client jar");
         if (Files.isRegularFile(stagedJar)) {
-            move(stagedJar, SafePaths.resolveChild(
+            AtomicFiles.createOnly(stagedJar, SafePaths.resolveChild(
                     versionDirectory, finalId + ".jar", "final client jar"));
-        }
-    }
-
-    private static void writeAtomically(Path target, String text) throws IOException {
-        Path parent = target.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-modpack-json-", ".tmp");
-        try {
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, target,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
         }
     }
 

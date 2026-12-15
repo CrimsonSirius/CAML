@@ -2,14 +2,13 @@ package org.chs.camlauncher.backend.launch;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -48,10 +47,11 @@ final class GameLanguageInitializer {
                         || content.endsWith("\r")
                         ? ""
                         : System.lineSeparator();
-                writeAtomically(options, content + separator
-                        + LANGUAGE_PREFIX + language + System.lineSeparator());
+                AtomicFiles.writeString(options, content + separator
+                        + LANGUAGE_PREFIX + language + System.lineSeparator(), StandardCharsets.UTF_8);
             } else {
-                writeAtomically(options, LANGUAGE_PREFIX + language + System.lineSeparator());
+                AtomicFiles.writeString(options,
+                        LANGUAGE_PREFIX + language + System.lineSeparator(), StandardCharsets.UTF_8);
             }
             LOGGER.info("首次启动自动设置游戏语言: {} -> {}", launcherLocale, language);
         } catch (IOException e) {
@@ -80,21 +80,4 @@ final class GameLanguageInitializer {
         return content.lines().anyMatch(line -> line.trim().startsWith(LANGUAGE_PREFIX));
     }
 
-    private static void writeAtomically(Path target, String content) throws IOException {
-        Path parent = target.getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-options-", ".tmp");
-        try {
-            Files.writeString(temporary, content, StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, target,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
 }

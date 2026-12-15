@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.auth.store;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import javax.crypto.Cipher;
 import javax.crypto.SecretKey;
@@ -11,7 +12,6 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.PosixFilePermission;
 import java.security.SecureRandom;
 import java.util.Base64;
@@ -109,11 +109,7 @@ final class SecretCipher {
         if (raw == null) {
             raw = new byte[KEY_BYTES];
             random.nextBytes(raw);
-            Path parent = keyFile.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Files.write(keyFile, raw);
+            AtomicFiles.writeBytes(keyFile, raw);
             restrictPermissions(keyFile);
         }
         key = new SecretKeySpec(raw, "AES");
@@ -155,7 +151,7 @@ final class SecretCipher {
         Path backup = keyFile.resolveSibling(
                 "secret.key.corrupt-" + System.currentTimeMillis());
         try {
-            Files.move(keyFile, backup, StandardCopyOption.REPLACE_EXISTING);
+            AtomicFiles.createOnly(keyFile, backup);
         } catch (IOException e) {
             // 改名失败也不能阻止重建密钥：账号体系必须保持可写。
             LOGGER.warn("无法隔离损坏的账号密钥 {}，将直接覆盖", keyFile, e);

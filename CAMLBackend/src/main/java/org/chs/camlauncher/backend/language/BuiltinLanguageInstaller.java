@@ -1,12 +1,11 @@
 package org.chs.camlauncher.backend.language;
 
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -32,7 +31,7 @@ final class BuiltinLanguageInstaller {
             if (repair == null) {
                 continue;
             }
-            writeAtomically(installed, bundled);
+            AtomicFiles.writeBytes(installed, bundled);
             repairs.add(repair);
         }
         return List.copyOf(repairs);
@@ -50,23 +49,6 @@ final class BuiltinLanguageInstaller {
                     : new Repair(locale, installed.getFileName().toString(), "content-differs", null);
         } catch (IOException | RuntimeException e) {
             return new Repair(locale, installed.getFileName().toString(), "invalid-json", e);
-        }
-    }
-
-    private void writeAtomically(Path target, byte[] content) throws IOException {
-        Path temporary = Files.createTempFile(languageDirectory, "caml-lang-", ".tmp");
-        try {
-            Files.write(temporary, content);
-            LanguageCatalogParser.parse(Files.readAllBytes(temporary), temporary.getFileName().toString());
-            try {
-                Files.move(temporary, target,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
         }
     }
 

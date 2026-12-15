@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.version.VersionInfo;
 
 import java.io.IOException;
@@ -180,7 +181,7 @@ public final class AuthlibInjectorService {
             throw new BackendException(BackendError.of(
                     "auth.error.injectorChecksum", jar.toString()));
         }
-        Files.writeString(checksumFile, actual, StandardCharsets.UTF_8);
+        AtomicFiles.writeString(checksumFile, actual, StandardCharsets.UTF_8);
         LOGGER.info("已下载 authlib-injector {}: {}", VERSION, jar);
     }
 

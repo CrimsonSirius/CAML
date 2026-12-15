@@ -161,16 +161,21 @@ public final class UpdateService {
             if (parent != null) {
                 Files.createDirectories(parent);
             }
-            Path temporary = cacheFile.resolveSibling(cacheFile.getFileName() + ".tmp");
-            Files.writeString(temporary,
-                    GSON.toJson(new CacheEntry(clock.instant().getEpochSecond(), latestVersion))
-                            + System.lineSeparator(),
-                    StandardCharsets.UTF_8);
+            Path temporary = Files.createTempFile(
+                    cacheFile.toAbsolutePath().getParent(), "caml-update-", ".tmp");
             try {
-                Files.move(temporary, cacheFile, StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, cacheFile, StandardCopyOption.REPLACE_EXISTING);
+                Files.writeString(temporary,
+                        GSON.toJson(new CacheEntry(clock.instant().getEpochSecond(), latestVersion))
+                                + System.lineSeparator(),
+                        StandardCharsets.UTF_8);
+                try {
+                    Files.move(temporary, cacheFile, StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                } catch (AtomicMoveNotSupportedException e) {
+                    Files.move(temporary, cacheFile, StandardCopyOption.REPLACE_EXISTING);
+                }
+            } finally {
+                Files.deleteIfExists(temporary);
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.debug("无法写入更新检查缓存: {}", cacheFile, e);

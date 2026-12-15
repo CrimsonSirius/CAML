@@ -21,6 +21,7 @@ import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
@@ -37,7 +38,6 @@ import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -358,27 +358,22 @@ public final class OptiFineInstaller {
 
     private static void removeZipEntry(Path jar, String entryName) throws IOException {
         Path temporary = Files.createTempFile(jar.getParent(), "caml-optifine-lib-", ".jar");
-        try (ZipInputStream input = new ZipInputStream(Files.newInputStream(jar));
-             ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(temporary))) {
-            ZipEntry entry;
-            while ((entry = input.getNextEntry()) != null) {
-                if (entryName.equals(entry.getName())) {
-                    continue;
-                }
-                output.putNextEntry(new ZipEntry(entry.getName()));
-                input.transferTo(output);
-                output.closeEntry();
-            }
-        }
-        move(temporary, jar);
-    }
-
-    private static void move(Path source, Path target) throws IOException {
         try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
+            try (ZipInputStream input = new ZipInputStream(Files.newInputStream(jar));
+                 ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(temporary))) {
+                ZipEntry entry;
+                while ((entry = input.getNextEntry()) != null) {
+                    if (entryName.equals(entry.getName())) {
+                        continue;
+                    }
+                    output.putNextEntry(new ZipEntry(entry.getName()));
+                    input.transferTo(output);
+                    output.closeEntry();
+                }
+            }
+            AtomicFiles.replace(temporary, jar);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 

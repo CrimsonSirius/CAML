@@ -3,17 +3,13 @@ package org.chs.camlauncher.backend.instance.install;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
-
-
+import org.chs.camlauncher.backend.io.AtomicFiles;
+import org.chs.camlauncher.backend.io.DurableFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.nio.file.StandardOpenOption;
 import java.util.List;
 import java.util.Objects;
 import java.util.stream.Stream;
@@ -121,7 +117,7 @@ public final class VersionDirectoryStage implements AutoCloseable {
                 deleteRecursively(entry);
             }
         }
-        forceDirectory(versionsDirectory);
+        DurableFiles.forceDirectory(versionsDirectory);
     }
 
     private static void recoverJournal(Path versionsDirectory, Path journal) throws IOException {
@@ -141,7 +137,7 @@ public final class VersionDirectoryStage implements AutoCloseable {
         boolean published = Files.exists(target);
         deleteRecursively(staged);
         Files.deleteIfExists(journal);
-        forceDirectory(versionsDirectory);
+        DurableFiles.forceDirectory(versionsDirectory);
         LOGGER.info("恢复版本安装记录 instance={} published={}", instance, published);
     }
 
@@ -150,26 +146,7 @@ public final class VersionDirectoryStage implements AutoCloseable {
     }
 
     private void writeJournal(String instance) throws IOException {
-        Files.writeString(journal, instance + "\n", StandardOpenOption.CREATE_NEW);
-        forceFile(journal);
-        forceDirectory(journal.getParent());
-    }
-
-    private static void forceFile(Path path) throws IOException {
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
-            channel.force(true);
-        }
-    }
-
-    private static void forceDirectory(Path directory) {
-        if (directory == null) {
-            return;
-        }
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        } catch (IOException e) {
-            LOGGER.debug("无法 fsync 目录 {}（当前平台可能不支持）", directory, e);
-        }
+        DurableFiles.writeStringCreateOnly(journal, instance + "\n");
     }
 
     public Path directory() {
@@ -192,13 +169,9 @@ public final class VersionDirectoryStage implements AutoCloseable {
             throw new IOException("版本目录已存在: " + target);
         }
         Files.createDirectories(target.getParent());
-        try {
-            Files.move(directory, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(directory, target);
-        }
+        AtomicFiles.createOnly(directory, target);
         committed = true;
-        forceDirectory(target.getParent());
+        DurableFiles.forceDirectory(target.getParent());
         deleteJournal();
         return target;
     }
@@ -210,7 +183,7 @@ public final class VersionDirectoryStage implements AutoCloseable {
     private void deleteJournal() {
         try {
             Files.deleteIfExists(journal);
-            forceDirectory(journal.getParent());
+            DurableFiles.forceDirectory(journal.getParent());
         } catch (IOException e) {
             LOGGER.warn("无法清理版本安装恢复记录，将在下次启动重试: {}", journal, e);
         }

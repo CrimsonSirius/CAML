@@ -2,10 +2,10 @@ package org.chs.camlauncher.backend.json;
 
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
 import java.lang.reflect.Type;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -34,13 +34,6 @@ public final class JsonService {
     }
 
     public void write(Path file, Object value) throws IOException {
-        Path parent = file.getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
-        try (Writer writer = Files.newBufferedWriter(file, StandardCharsets.UTF_8)) {
-            gson.toJson(value, writer);
-        }
+        AtomicFiles.writeString(file, gson.toJson(value), StandardCharsets.UTF_8);
     }
 }
