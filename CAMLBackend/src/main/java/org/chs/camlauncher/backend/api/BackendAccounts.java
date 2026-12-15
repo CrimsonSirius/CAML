@@ -47,10 +47,6 @@ public final class BackendAccounts {
         }
     }
 
-    public AuthSession loginOffline(String username) {
-        return new OfflineAccount(username).login();
-    }
-
     public List<AccountSummary> listAccounts() throws IOException {
         return accountService.list();
     }
