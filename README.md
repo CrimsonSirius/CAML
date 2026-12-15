@@ -5,7 +5,7 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 许可证：[GPL-3.0-only](LICENSE)。
 
-> 文档基线：2026-12-11。全局基线只在此处维护；各文档只记录最后核对时间。当前事实以代码、测试和 `design/architecture.md` 为准；
+> 文档基线：2026-12-15。全局基线只在此处维护；各文档只记录最后核对时间。当前事实以代码、测试和 `design/architecture.md` 为准；
 > 尚未实现的能力统一维护在 [design/roadmap.md](design/roadmap.md)。
 
 ## 模块
@@ -25,8 +25,9 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 - 原版、Fabric、Quilt、Forge、NeoForge、OptiFine（仅 Forge）安装。
 - 官方版本清单与单版本 JSON、`inheritsFrom`、`arguments`、`rules`、`libraries`、`assetIndex`、
   `javaVersion`、`downloads` 和 Log4j 配置。
-- 镜像 / 官方 / 自定义下载源；SHA-1 校验、临时文件、`.part` 续传、Range 分片、取消、
-  并发限制；`ATOMIC_MOVE` 不支持时降级为普通移动。
+- 官方 / BMCLAPI 镜像 / 自定义下载源：默认官方优先并回退镜像，只有用户显式选择镜像模式时
+  才镜像优先并回退官方；SHA-1 校验、临时文件、`.part` 续传、Range 分片、取消、并发限制；
+  `ATOMIC_MOVE` 不支持时降级为普通移动。
 - 新实例 staging 后发布；实例锁、共享库写事务与读租约、Mod 更新备份与回滚。
 - Forge/NeoForge 缺 `.sha1`、OptiFine installer 无哈希时，写盘前弹出高斯模糊停止/继续确认；
   停止不留下版本、staging 或安装器文件。
@@ -145,8 +146,9 @@ AUR 发布步骤见 [packaging/aur/README.md](packaging/aur/README.md)。
 ## 安全与边界
 
 - Microsoft 登录只使用官方 OAuth 设备码，不收集密码。
-- refresh token 加密保存；access token 不写入日志。`AuthSession`、`LaunchPlan`、`LaunchCommand`
-  和 `GameLaunch` 已做脱敏输出，前端公开启动结果不包含认证会话或完整启动计划。
+- refresh token 加密保存；access token 不写入日志。`AuthSession`、`YggdrasilSession`、
+  `LaunchPlan`、`LaunchCommand` 和 `GameLaunch` 已做脱敏输出；账号 facade 只返回不含 token 的
+  `AccountSummary`，前端公开启动结果不包含认证会话或完整启动计划。
 - 启动命令使用 `List<String>` 构建，不拼接 shell 字符串；未知占位符会在启动前失败。
 - Forge/NeoForge/OptiFine installer 是外部 Java 子进程；其内部网络不继承 CAML 的镜像、代理、
   重试和超时设置。
