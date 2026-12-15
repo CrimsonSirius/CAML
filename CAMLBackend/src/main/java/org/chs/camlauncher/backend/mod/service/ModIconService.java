@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.mod.service;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
@@ -14,10 +15,8 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.time.Duration;
 
 /**
@@ -122,22 +121,6 @@ public final class ModIconService {
     }
 
     private void writeCache(Path cached, byte[] bytes) throws IOException {
-        Path temporary = Files.createTempFile(
-                cacheDirectory,
-                cached.getFileName().toString() + "-",
-                ".tmp"
-        );
-        try {
-            Files.write(temporary, bytes);
-            try {
-                Files.move(temporary, cached,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, cached, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.writeBytes(cached, bytes);
     }
 }

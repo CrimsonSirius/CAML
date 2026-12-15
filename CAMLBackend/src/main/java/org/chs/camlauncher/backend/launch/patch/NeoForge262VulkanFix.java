@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.launch.patch;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
@@ -110,8 +111,7 @@ public final class NeoForge262VulkanFix {
             }
             content += EARLY_WINDOW_CONTROL + " = false" + LINE_SEPARATOR;
         }
-        Files.createDirectories(configFile.getParent());
-        Files.writeString(configFile, content, StandardCharsets.UTF_8);
+        AtomicFiles.writeString(configFile, content, StandardCharsets.UTF_8);
         return true;
     }
 

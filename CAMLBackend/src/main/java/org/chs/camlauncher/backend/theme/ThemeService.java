@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.theme;
 
+import org.chs.camlauncher.backend.io.AtomicFiles;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.*;
@@ -47,31 +49,7 @@ public final class ThemeService {
      * @return 本次调用是否真正创建了目标文件
      */
     static boolean copyAtomically(InputStream input, Path target) throws IOException {
-        Path parent = target.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-theme-", ".part");
-        try {
-            Files.copy(input, temporary, StandardCopyOption.REPLACE_EXISTING);
-            try {
-                Files.move(temporary, target);
-                return true;
-            } catch (FileAlreadyExistsException alreadyCreated) {
-                // 并发实例或并发调用已经建好了同一个文件：保留它，本次视为未创建。
-                return false;
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-    }
-
-    private static void moveAtomically(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        return AtomicFiles.copyCreateOnly(input, target);
     }
 
     private static boolean isCssFile(Path file) {
@@ -109,8 +87,7 @@ public final class ThemeService {
             return;
         }
         try {
-            // 仅当 coffee.css 不存在时才迁移；不带 REPLACE_EXISTING，避免并发实例互相覆盖。
-            Files.move(legacy, renamed);
+            AtomicFiles.createOnly(legacy, renamed);
         } catch (FileAlreadyExistsException conflict) {
             // 目标已被另一个实例迁移或由用户创建：保留两份，交给用户决定，不删也不覆盖。
             return;
@@ -209,16 +186,7 @@ public final class ThemeService {
     }
 
     private void writeConfiguredId(String id) throws IOException {
-        Path parent = configFile.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-theme-", ".tmp");
-        try {
-            Files.writeString(temporary, id + System.lineSeparator(),
-                    StandardOpenOption.TRUNCATE_EXISTING);
-            moveAtomically(temporary, configFile);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        AtomicFiles.writeString(configFile, id + System.lineSeparator());
     }
 
     private ThemeInfo toThemeInfo(Path file) {

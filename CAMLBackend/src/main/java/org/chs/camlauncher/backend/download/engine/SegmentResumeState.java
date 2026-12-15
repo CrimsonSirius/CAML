@@ -2,13 +2,13 @@ package org.chs.camlauncher.backend.download.engine;
 
 import com.google.gson.Gson;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
 import java.io.RandomAccessFile;
-import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -140,23 +140,7 @@ final class SegmentResumeState {
 
     void persist(Path metaPath) throws IOException {
         synchronized (this) {
-            Path parent = metaPath.toAbsolutePath().getParent();
-            if (parent != null) {
-                Files.createDirectories(parent);
-            }
-            Path temporary = Files.createTempFile(parent, "caml-resume-", ".tmp");
-            try {
-                Files.writeString(temporary, GSON.toJson(this));
-                try {
-                    Files.move(temporary, metaPath,
-                            StandardCopyOption.ATOMIC_MOVE,
-                            StandardCopyOption.REPLACE_EXISTING);
-                } catch (AtomicMoveNotSupportedException e) {
-                    Files.move(temporary, metaPath, StandardCopyOption.REPLACE_EXISTING);
-                }
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
+            AtomicFiles.writeString(metaPath, GSON.toJson(this), StandardCharsets.UTF_8);
         }
     }
 

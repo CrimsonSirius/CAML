@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
@@ -19,10 +20,8 @@ import org.chs.camlauncher.backend.metadata.resolve.ManifestResolver;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -117,27 +116,6 @@ public final class VersionInstaller {
             throw new IOException("版本 staging 目录越界: " + versionDirectory);
         }
         return staged;
-    }
-
-    private static void writeAtomically(Path file, String text) throws IOException {
-        Path parent = file.toAbsolutePath().getParent();
-        if (parent != null) {
-            Files.createDirectories(parent);
-        }
-
-        Path temporary = Files.createTempFile(parent, "caml-version-", ".part");
-        try {
-            Files.writeString(temporary, text, StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, file,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
     }
 
     /**
@@ -420,7 +398,7 @@ public final class VersionInstaller {
         if (writeVersionJson) {
             token.throwIfCancelled();
             DownloadListener.notifyStage(listener, DownloadStage.of("version.writeJson"));
-            writeAtomically(versionFile, versionJson);
+            AtomicFiles.writeString(versionFile, versionJson, StandardCharsets.UTF_8);
         }
 
         return new InstalledVersion(

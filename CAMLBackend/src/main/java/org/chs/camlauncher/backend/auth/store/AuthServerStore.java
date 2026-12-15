@@ -6,10 +6,8 @@ import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerInfo;
 import org.chs.camlauncher.backend.json.JsonService;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.*;
 
 /**
@@ -100,21 +98,7 @@ public final class AuthServerStore {
 
     private void write(ServersFile data) throws IOException {
         data.version = FILE_VERSION;
-        Path parent = file.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-servers-", ".tmp");
-        try {
-            json.write(temporary, data);
-            try {
-                Files.move(temporary, file,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, file, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        json.write(file, data);
     }
 
     private static final class ServersFile {

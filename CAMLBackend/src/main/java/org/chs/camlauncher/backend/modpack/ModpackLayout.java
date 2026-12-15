@@ -2,12 +2,13 @@ package org.chs.camlauncher.backend.modpack;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardOpenOption;
 
 /**
  * 整合包实例标记与目录约定。
@@ -48,11 +49,7 @@ public final class ModpackLayout {
         marker.addProperty("name", name == null || name.isBlank() ? file.name() : name);
         marker.addProperty("version", version == null ? "" : version);
         marker.addProperty("file", file.fileName());
-        Files.writeString(
-                instanceDirectory.resolve(MARKER_FILE),
-                new Gson().toJson(marker),
-                StandardOpenOption.CREATE,
-                StandardOpenOption.TRUNCATE_EXISTING
-        );
+        AtomicFiles.writeString(instanceDirectory.resolve(MARKER_FILE),
+                new Gson().toJson(marker), StandardCharsets.UTF_8);
     }
 }

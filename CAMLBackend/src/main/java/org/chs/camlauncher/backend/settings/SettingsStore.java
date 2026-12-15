@@ -2,15 +2,14 @@ package org.chs.camlauncher.backend.settings;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.Properties;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -74,28 +73,14 @@ final class SettingsStore {
     private void quarantineCorruptFile(Throwable cause) throws IOException {
         Path backup = settingsFile.resolveSibling(
                 "settings.properties.corrupt-" + System.currentTimeMillis());
-        Files.move(settingsFile, backup);
+        AtomicFiles.createOnly(settingsFile, backup);
         LOGGER.warn("设置文件损坏，已备份到 {} 并使用默认值", backup, cause);
     }
 
     private void storeLocked(Properties properties) throws IOException {
-        Path parent = settingsFile.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-settings-", ".tmp");
-        try {
-            try (OutputStream output = Files.newOutputStream(temporary)) {
-                properties.store(output, "CAML settings");
-            }
-            try {
-                Files.move(temporary, settingsFile,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, settingsFile, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        properties.store(output, "CAML settings");
+        AtomicFiles.writeBytes(settingsFile, output.toByteArray());
     }
 
     record Computed<T>(T value, boolean writeBack) {

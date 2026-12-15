@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.runtime.install;
 
 import org.chs.camlauncher.backend.json.JsonService;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.locator.JavaPlatform;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
@@ -8,10 +9,8 @@ import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -85,20 +84,8 @@ public final class ManagedJavaRepository {
     private static void moveChildren(Path source, Path target) throws IOException {
         try (Stream<Path> children = Files.list(source)) {
             for (Path child : children.toList()) {
-                move(child, target.resolve(child.getFileName().toString()));
+                AtomicFiles.replace(child, target.resolve(child.getFileName().toString()));
             }
-        }
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        if (target.getParent() != null) {
-            Files.createDirectories(target.getParent());
-        }
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
@@ -147,7 +134,7 @@ public final class ManagedJavaRepository {
             JavaArchiveExtractor.extract(archive, extractRoot, option.fileName());
             Path contentRoot = singleChildDirectory(extractRoot);
             if (contentRoot != null) {
-                move(contentRoot, target);
+                AtomicFiles.replace(contentRoot, target);
             } else {
                 Files.createDirectories(target);
                 moveChildren(extractRoot, target);

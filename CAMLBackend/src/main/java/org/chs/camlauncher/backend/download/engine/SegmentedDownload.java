@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.engine.SegmentResumeState.Segment;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -180,7 +181,7 @@ final class SegmentedDownload {
         try {
             token.throwIfCancelled();
             DownloadIo.verify(part, item, validator);
-            DownloadIo.move(part, destination);
+            AtomicFiles.replace(part, destination);
             Files.deleteIfExists(metaPath);
         } catch (IOException | RuntimeException | InterruptedException e) {
             DownloadIo.clearPartialQuietly(item, e);

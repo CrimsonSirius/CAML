@@ -11,6 +11,7 @@ import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
@@ -23,7 +24,6 @@ import org.chs.camlauncher.backend.system.DirectoryOpener;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -98,24 +98,6 @@ public final class BackendInstances {
         return value;
     }
 
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
-        }
-    }
-
-    private static void moveReplacing(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
     private static Map<Path, Path> backupCandidates(List<Path> candidates, Path backupDirectory)
             throws IOException {
         Files.createDirectories(backupDirectory);
@@ -148,7 +130,7 @@ public final class BackendInstances {
         }
         for (Map.Entry<Path, Path> backup : backups.entrySet()) {
             try {
-                moveReplacing(backup.getValue(), backup.getKey());
+                AtomicFiles.replace(backup.getValue(), backup.getKey());
             } catch (IOException | RuntimeException e) {
                 complete = false;
                 failure.addSuppressed(e);
@@ -285,7 +267,7 @@ public final class BackendInstances {
                 if (Files.exists(target)) {
                     throw new IOException("目标 Mod 文件已存在: " + target);
                 }
-                move(source, target);
+                AtomicFiles.createOnly(source, target);
                 moved = true;
             } else if (!Files.isRegularFile(target)) {
                 throw new IOException("Mod 文件不存在: " + source);
@@ -297,7 +279,7 @@ public final class BackendInstances {
             } catch (IOException | RuntimeException e) {
                 if (moved) {
                     try {
-                        move(target, source);
+                        AtomicFiles.createOnly(target, source);
                     } catch (IOException rollbackFailure) {
                         LOGGER.warn("回滚 Mod 文件状态失败: {}", target, rollbackFailure);
                     }
@@ -335,7 +317,7 @@ public final class BackendInstances {
             if (Files.exists(target)) {
                 throw new IOException("目标资源包已存在: " + target);
             }
-            move(source, target);
+            AtomicFiles.createOnly(source, target);
         }
     }
 
@@ -470,7 +452,7 @@ public final class BackendInstances {
                 );
                 Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
                 try {
-                    moveReplacing(downloaded, target);
+                    AtomicFiles.replace(downloaded, target);
                     deleteOtherCandidates(candidates, target);
                     settingsService.replaceModState(
                             normalizedGameDirectory, instance, oldBase, newBase, wasDisabled);

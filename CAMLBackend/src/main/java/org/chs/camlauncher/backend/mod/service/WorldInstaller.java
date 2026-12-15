@@ -4,6 +4,7 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
@@ -141,7 +142,7 @@ final class WorldInstaller {
                     : sanitize(worldRoot.getFileName().toString());
             Path target = uniqueTarget(savesDirectory, name);
             token.throwIfCancelled();
-            Files.move(worldRoot, target);
+            AtomicFiles.createOnly(worldRoot, target);
             return target;
         } finally {
             deleteRecursively(temporary);

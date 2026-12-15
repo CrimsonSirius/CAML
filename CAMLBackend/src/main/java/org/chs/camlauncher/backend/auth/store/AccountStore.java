@@ -4,13 +4,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.auth.AccountType;
 import org.chs.camlauncher.backend.auth.yggdrasil.YggdrasilProfile;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.json.JsonService;
 
 import java.io.IOException;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -173,21 +172,7 @@ public final class AccountStore {
             file.accounts.add(entry);
         }
 
-        Path parent = accountsFile.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        Path temporary = Files.createTempFile(parent, "caml-accounts-", ".tmp");
-        try {
-            json.write(temporary, file);
-            try {
-                Files.move(temporary, accountsFile,
-                        StandardCopyOption.ATOMIC_MOVE,
-                        StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException e) {
-                Files.move(temporary, accountsFile, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        json.write(accountsFile, file);
     }
 
     /**
@@ -201,9 +186,7 @@ public final class AccountStore {
         Path backup = accountsFile.resolveSibling(
                 "accounts.json.corrupt-" + System.currentTimeMillis());
         try {
-            Files.move(accountsFile, backup, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(accountsFile, backup);
+            AtomicFiles.createOnly(accountsFile, backup);
         } catch (IOException e) {
             e.addSuppressed(cause);
             throw e;

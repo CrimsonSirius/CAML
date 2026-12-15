@@ -4,6 +4,7 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -89,7 +90,7 @@ final class SingleStreamDownload {
                             + ": expected " + expectedSize + " bytes, got " + downloaded);
                 }
                 DownloadIo.verify(part, item, validator);
-                DownloadIo.move(part, destination);
+                AtomicFiles.replace(part, destination);
                 moved = true;
             }
         } finally {

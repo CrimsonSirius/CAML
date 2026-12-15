@@ -1,10 +1,10 @@
 package org.chs.camlauncher.backend.loader;
 
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -58,35 +58,24 @@ final class LoaderInstallFiles {
             String instanceId
     ) throws IOException {
         Files.createDirectories(target.getParent());
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target);
-        }
+        AtomicFiles.createOnly(source, target);
 
         if (!installedVersionId.equals(instanceId)) {
             Path json = target.resolve(installedVersionId + ".json");
             if (!Files.isRegularFile(json)) {
                 throw new IOException("安装器生成的版本 JSON 不存在: " + json);
             }
-            Files.move(json, target.resolve(instanceId + ".json"),
-                    StandardCopyOption.REPLACE_EXISTING);
+            AtomicFiles.replace(json, target.resolve(instanceId + ".json"));
 
             Path jar = target.resolve(installedVersionId + ".jar");
             if (Files.isRegularFile(jar)) {
-                Files.move(jar, target.resolve(instanceId + ".jar"),
-                        StandardCopyOption.REPLACE_EXISTING);
+                AtomicFiles.replace(jar, target.resolve(instanceId + ".jar"));
             }
         }
     }
 
     static void moveFile(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target, StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
-        }
+        AtomicFiles.replace(source, target);
     }
 
     static void deleteRecursively(Path root) {

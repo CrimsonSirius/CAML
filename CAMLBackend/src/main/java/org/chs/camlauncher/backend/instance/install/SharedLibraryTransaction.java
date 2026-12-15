@@ -2,9 +2,9 @@ package org.chs.camlauncher.backend.instance.install;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.io.DurableFiles;
 
 import java.io.IOException;
-import java.nio.channels.FileChannel;
 import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
@@ -185,9 +185,7 @@ public final class SharedLibraryTransaction implements AutoCloseable {
         ensureOpen();
         materialize();
         ensureWriteLock();
-        Files.writeString(committedFile, "committed\n", StandardOpenOption.CREATE_NEW);
-        forceFile(committedFile);
-        forceDirectory(backupRoot);
+        DurableFiles.writeStringCreateOnly(committedFile, "committed\n");
         committed = true;
     }
 
@@ -298,18 +296,7 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             }
 
             recordChange(destination);
-            Files.createDirectories(destination.getParent());
-            Path temporary = Files.createTempFile(
-                    destination.getParent(), ".caml-library-", ".part");
-            try {
-                Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-                forceFile(temporary);
-                move(temporary, destination);
-                forceFile(destination);
-                forceDirectory(destination.getParent());
-            } finally {
-                Files.deleteIfExists(temporary);
-            }
+            DurableFiles.copyReplacing(source, destination);
         }
     }
 
@@ -337,10 +324,7 @@ public final class SharedLibraryTransaction implements AutoCloseable {
         Path backup = exists ? backupRoot.resolve(relative).normalize() : null;
         if (backup != null) {
             ensureWithinBackup(backup);
-            Files.createDirectories(backup.getParent());
-            Files.copy(destination, backup, StandardCopyOption.REPLACE_EXISTING);
-            forceFile(backup);
-            forceDirectory(backup.getParent());
+            DurableFiles.copyReplacing(destination, backup);
         }
         appendJournal(exists ? "R\t" + relative : "C\t" + relative);
         changes.put(destination, new Change(destination, backup));
@@ -404,19 +388,9 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             try {
                 if (change.backup() == null) {
                     Files.deleteIfExists(change.destination());
-                    forceDirectory(change.destination().getParent());
+                    DurableFiles.forceDirectory(change.destination().getParent());
                 } else {
-                    Path temporary = Files.createTempFile(
-                            change.destination().getParent(), ".caml-library-restore-", ".part");
-                    try {
-                        Files.copy(change.backup(), temporary, StandardCopyOption.REPLACE_EXISTING);
-                        forceFile(temporary);
-                        move(temporary, change.destination());
-                        forceFile(change.destination());
-                        forceDirectory(change.destination().getParent());
-                    } finally {
-                        Files.deleteIfExists(temporary);
-                    }
+                    DurableFiles.copyReplacing(change.backup(), change.destination());
                 }
             } catch (IOException e) {
                 LOGGER.error("回滚共享库失败: {}", change.destination(), e);
@@ -447,25 +421,8 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     private void appendJournal(String line) throws IOException {
         Files.writeString(journalFile, line + "\n",
                 StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        forceFile(journalFile);
-        forceDirectory(backupRoot);
-    }
-
-    private static void forceFile(Path path) throws IOException {
-        try (FileChannel channel = FileChannel.open(path, StandardOpenOption.WRITE)) {
-            channel.force(true);
-        }
-    }
-
-    private static void forceDirectory(Path directory) {
-        if (directory == null) {
-            return;
-        }
-        try (FileChannel channel = FileChannel.open(directory, StandardOpenOption.READ)) {
-            channel.force(true);
-        } catch (IOException e) {
-            LOGGER.debug("无法 fsync 目录 {}（当前平台可能不支持）", directory, e);
-        }
+        DurableFiles.forceFile(journalFile);
+        DurableFiles.forceDirectory(backupRoot);
     }
 
     private static void recoverStaleTransactions(Path librariesRoot) throws IOException {
@@ -489,7 +446,7 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             }
             deleteRecursively(backupRoot);
         }
-        forceDirectory(librariesRoot);
+        DurableFiles.forceDirectory(librariesRoot);
     }
 
     private static void recoverEntry(Path librariesRoot, Path backupRoot, String line)
@@ -505,37 +462,16 @@ public final class SharedLibraryTransaction implements AutoCloseable {
         switch (line.charAt(0)) {
             case 'C' -> {
                 Files.deleteIfExists(destination);
-                forceDirectory(destination.getParent());
+                DurableFiles.forceDirectory(destination.getParent());
             }
             case 'R' -> {
                 Path backup = backupRoot.resolve(relative).normalize();
                 if (!backup.startsWith(backupRoot) || !Files.isRegularFile(backup)) {
                     throw new IOException("共享库事务 journal 缺少备份: " + line);
                 }
-                Files.createDirectories(destination.getParent());
-                Path temporary = Files.createTempFile(
-                        destination.getParent(), ".caml-library-recover-", ".part");
-                try {
-                    Files.copy(backup, temporary, StandardCopyOption.REPLACE_EXISTING);
-                    forceFile(temporary);
-                    move(temporary, destination);
-                    forceFile(destination);
-                    forceDirectory(destination.getParent());
-                } finally {
-                    Files.deleteIfExists(temporary);
-                }
+                DurableFiles.copyReplacing(backup, destination);
             }
             default -> throw new IOException("共享库事务 journal 动作未知: " + line);
-        }
-    }
-
-    private static void move(Path source, Path target) throws IOException {
-        try {
-            Files.move(source, target,
-                    StandardCopyOption.ATOMIC_MOVE,
-                    StandardCopyOption.REPLACE_EXISTING);
-        } catch (AtomicMoveNotSupportedException e) {
-            Files.move(source, target, StandardCopyOption.REPLACE_EXISTING);
         }
     }
 
