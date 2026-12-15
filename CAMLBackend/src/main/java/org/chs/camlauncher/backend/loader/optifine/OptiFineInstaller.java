@@ -7,8 +7,6 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
-import org.chs.camlauncher.backend.download.io.DownloadExecutor;
-import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.error.BackendError;
@@ -21,8 +19,12 @@ import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.AtomicFiles;
+import org.chs.camlauncher.backend.loader.ExternalInstallerProcess;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
+import org.chs.camlauncher.backend.loader.InstallerArtifact;
+import org.chs.camlauncher.backend.loader.InstallerDownloader;
+import org.chs.camlauncher.backend.loader.LoaderInstallFiles;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
@@ -31,10 +33,8 @@ import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
-import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.InputStreamReader;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -125,20 +125,6 @@ public final class OptiFineInstaller {
         this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
     }
 
-    private static void prepareStaging(Path staging, String gameVersion, InstalledVersion base)
-            throws IOException {
-        Path versionDirectory = staging.resolve("versions").resolve(gameVersion);
-        Files.createDirectories(versionDirectory);
-        Files.copy(base.versionJson(), versionDirectory.resolve(gameVersion + ".json"),
-                StandardCopyOption.REPLACE_EXISTING);
-        if (Files.isRegularFile(base.clientJar())) {
-            Files.copy(base.clientJar(), versionDirectory.resolve(gameVersion + ".jar"),
-                    StandardCopyOption.REPLACE_EXISTING);
-        }
-        Files.writeString(staging.resolve("launcher_profiles.json"),
-                "{\"profiles\":{},\"settings\":{}}\n", StandardCharsets.UTF_8);
-    }
-
     private static void validateInstallerArchive(Path installer) throws IOException {
         try (ZipFile zip = new ZipFile(installer.toFile())) {
             if (zip.getEntry("optifine/Installer.class") == null) {
@@ -161,39 +147,16 @@ public final class OptiFineInstaller {
             command.add(installer.toString());
             command.add(staging.toString());
 
-            ProcessBuilder builder = new ProcessBuilder(command);
-            builder.directory(staging.toFile());
-            builder.redirectErrorStream(true);
-            Process process = builder.start();
-            StringBuilder output = new StringBuilder();
-            Thread reader = new Thread(() -> captureOutput(process, output), "caml-optifine-installer");
-            reader.setDaemon(true);
-            reader.start();
-
-            boolean finished = false;
-            long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(INSTALL_TIMEOUT_MINUTES);
-            try {
-                while (!(finished = process.waitFor(200, TimeUnit.MILLISECONDS))) {
-                    token.throwIfCancelled();
-                    if (System.nanoTime() >= deadline) {
-                        break;
-                    }
-                }
-            } catch (InterruptedException e) {
-                process.destroyForcibly();
-                throw e;
-            }
-            if (!finished) {
-                process.destroyForcibly();
-                throw new IOException("OptiFine 安装器超时");
-            }
-            reader.join(5000);
-            if (process.exitValue() != 0) {
-                throw new IOException("OptiFine 安装器失败，退出码 " + process.exitValue()
-                        + "\n" + output);
-            }
+            ExternalInstallerProcess.runCommand(
+                    command,
+                    staging,
+                    "caml-optifine-installer",
+                    "OptiFine",
+                    TimeUnit.MINUTES.toNanos(INSTALL_TIMEOUT_MINUTES),
+                    token
+            );
         } finally {
-            deleteRecursively(bridgeDirectory);
+            LoaderInstallFiles.deleteRecursively(bridgeDirectory);
         }
     }
 
@@ -210,7 +173,7 @@ public final class OptiFineInstaller {
             Files.copy(input, classFile);
             return directory;
         } catch (IOException | RuntimeException e) {
-            deleteRecursively(directory);
+            LoaderInstallFiles.deleteRecursively(directory);
             throw e;
         }
     }
@@ -394,34 +357,6 @@ public final class OptiFineInstaller {
         }
     }
 
-    private static void captureOutput(Process process, StringBuilder output) {
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                process.getInputStream(), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                synchronized (output) {
-                    if (output.length() > 64 * 1024) {
-                        output.delete(0, output.length() - 64 * 1024);
-                    }
-                    output.append(line).append('\n');
-                }
-            }
-        } catch (IOException ignored) {
-        }
-    }
-
-    private static void deleteRecursively(Path root) {
-        if (root == null || !Files.exists(root)) {
-            return;
-        }
-        try (Stream<Path> paths = Files.walk(root)) {
-            for (Path path : paths.sorted((left, right) -> right.compareTo(left)).toList()) {
-                Files.deleteIfExists(path);
-            }
-        } catch (IOException ignored) {
-        }
-    }
-
     public void setSources(List<DownloadSource> sources) {
         sourceProvider.replaceSources(sources);
     }
@@ -533,19 +468,17 @@ public final class OptiFineInstaller {
         Path installer = installerDirectory.resolve("installer.jar");
         Path staging = null;
         try {
-            DownloadListener.notifyStage(listener, DownloadStage.of("optifine.installer.download"));
-            token.throwIfCancelled();
-            DownloadExecutor.downloadSingle(new DownloadItem(
-                            "OptiFine installer",
-                            sourceProvider.candidates(installerUri),
-                            installer,
-                            null,
-                            -1
-                    ),
+            InstallerDownloader.download(
+                    new InstallerArtifact("OptiFine", installerUri, null,
+                            OptiFineInstaller::validateInstallerArchive),
+                    installer,
+                    "optifine.installer.download",
+                    null,
+                    fileDownloader,
+                    sourceProvider,
                     listener,
-                    (item, itemListener) -> fileDownloader.download(
-                            item, itemListener, OptiFineInstaller::validateInstallerArchive, token),
-                    token);
+                    token
+            );
 
             token.throwIfCancelled();
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.installer.run"));
@@ -557,7 +490,7 @@ public final class OptiFineInstaller {
                         gameDirectory, ".caml-optifine-install-");
                 boolean keepCandidate = false;
                 try {
-                    prepareStaging(candidate, gameVersion, base);
+                    LoaderInstallFiles.prepareStaging(candidate, gameVersion, base);
                     runInstaller(java, installer, candidate, token);
                     generated = findGeneratedVersion(candidate, gameVersion);
                     staging = candidate;
@@ -571,7 +504,7 @@ public final class OptiFineInstaller {
                     }
                 } finally {
                     if (!keepCandidate) {
-                        deleteRecursively(candidate);
+                        LoaderInstallFiles.deleteRecursively(candidate);
                     }
                 }
             }
@@ -606,8 +539,8 @@ public final class OptiFineInstaller {
             token.throwIfCancelled();
             return installed;
         } finally {
-            deleteRecursively(installerDirectory);
-            deleteRecursively(staging);
+            LoaderInstallFiles.deleteRecursively(installerDirectory);
+            LoaderInstallFiles.deleteRecursively(staging);
         }
     }
 

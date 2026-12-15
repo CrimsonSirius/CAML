@@ -3,33 +3,20 @@ package org.chs.camlauncher.backend.loader.neoforge;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.loader.MavenLoaderService;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
-import org.chs.camlauncher.version.VersionInfo;
 import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;
-import java.net.URLEncoder;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Objects;
 
 /**
  * 从 NeoForge Maven/API 获取与 Minecraft 版本匹配的 NeoForge 版本。
  */
-public final class NeoForgeService {
-    private static final Logger LOGGER = LogManager.getLogger(NeoForgeService.class);
+public final class NeoForgeService extends MavenLoaderService<NeoForgeVersion> {
     private static final String LEGACY_GAME_VERSION = "1.20.1";
     private static final URI METADATA_URI = URI.create(
             "https://maven.neoforged.net/releases/net/neoforged/neoforge/maven-metadata.xml"
@@ -41,12 +28,6 @@ public final class NeoForgeService {
     );
     private static final String LEGACY_MAVEN_BASE =
             "https://maven.neoforged.net/releases/net/neoforged/forge/";
-
-    private final MavenMetadataClient metadataClient;
-    private final URI metadataUri;
-    private final String mavenBase;
-    private final HttpClient httpClient;
-    private final DownloadSourceProvider sourceProvider;
 
     public NeoForgeService() {
         this(DownloadSourceProvider.defaults());
@@ -62,15 +43,7 @@ public final class NeoForgeService {
 
     public NeoForgeService(MavenMetadataClient metadataClient, URI metadataUri, String mavenBase,
                            DownloadSourceProvider sourceProvider) {
-        this.metadataClient = Objects.requireNonNull(metadataClient, "metadataClient");
-        this.metadataUri = Objects.requireNonNull(metadataUri, "metadataUri");
-        this.mavenBase = mavenBase.endsWith("/") ? mavenBase : mavenBase + "/";
-        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
-        this.httpClient = HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
+        super("NeoForge", metadataClient, metadataUri, mavenBase, sourceProvider);
     }
 
     private static boolean isLegacy(String gameVersion) {
@@ -140,47 +113,11 @@ public final class NeoForgeService {
         }
     }
 
-    private static String encodePath(String value) {
-        return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
-    }
-
-    public void setSources(List<DownloadSource> sources) {
-        sourceProvider.replaceSources(sources);
-        metadataClient.setSources(sources);
-    }
-
-    public void setSourceMode(DownloadSourceMode mode, String customApi) {
-        sourceProvider.update(Objects.requireNonNull(mode, "mode"), customApi);
-    }
-
-    public List<NeoForgeVersion> fetchVersions(String gameVersion)
-            throws IOException, InterruptedException {
-        String apiRoot = sourceProvider.mirrorApiRoot();
-        if (apiRoot != null) {
-            try {
-                return fetchApiVersions(apiRoot, gameVersion);
-            } catch (IOException | RuntimeException e) {
-                LOGGER.warn("从 {} 获取 NeoForge 版本失败，回退 Maven 元数据", apiRoot, e);
-            }
-        }
-        return fetchMetadataVersions(gameVersion);
-    }
-
-    private List<NeoForgeVersion> fetchApiVersions(String apiRoot, String gameVersion)
+    @Override
+    protected List<NeoForgeVersion> fetchApiVersions(String apiRoot, String gameVersion)
             throws IOException, InterruptedException {
         URI uri = URI.create(apiRoot + "/neoforge/list/" + encodePath(gameVersion));
-        HttpRequest request = HttpRequest.newBuilder(uri)
-                .timeout(Duration.ofSeconds(20))
-                .header("User-Agent", VersionInfo.userAgent())
-                .GET()
-                .build();
-        HttpResponse<String> response = httpClient.send(
-                request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-        if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("HTTP " + response.statusCode() + " for " + uri);
-        }
-
-        JsonArray entries = JsonParser.parseString(response.body()).getAsJsonArray();
+        JsonArray entries = fetchApiJson(uri);
         List<NeoForgeVersion> result = new ArrayList<>();
         boolean legacy = isLegacy(gameVersion);
         for (JsonElement element : entries) {
@@ -213,7 +150,8 @@ public final class NeoForgeService {
         return List.copyOf(result);
     }
 
-    private List<NeoForgeVersion> fetchMetadataVersions(String gameVersion)
+    @Override
+    protected List<NeoForgeVersion> fetchMetadataVersions(String gameVersion)
             throws IOException, InterruptedException {
         boolean legacy = isLegacy(gameVersion);
         URI metadata = legacy ? LEGACY_METADATA_URI : metadataUri;

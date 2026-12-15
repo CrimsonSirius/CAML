@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.loader.optifine;
 
+import org.chs.camlauncher.backend.loader.LoaderVersion;
+
 import java.net.URI;
 import java.util.Objects;
 
@@ -13,7 +15,7 @@ public record OptiFineVersion(
         String filename,
         String forgeVersion,
         URI downloadUri
-) {
+) implements LoaderVersion {
     public OptiFineVersion {
         Objects.requireNonNull(gameVersion, "gameVersion");
         Objects.requireNonNull(type, "type");

@@ -13,11 +13,11 @@ import java.util.stream.Stream;
 /**
  * loader 安装使用的 staging、目录复制和原子移动工具。
  */
-final class LoaderInstallFiles {
+public final class LoaderInstallFiles {
     private LoaderInstallFiles() {
     }
 
-    static void prepareStaging(Path staging, String gameVersion, InstalledVersion base)
+    public static void prepareStaging(Path staging, String gameVersion, InstalledVersion base)
             throws IOException {
         Path stagedVersionDirectory = staging.resolve("versions").resolve(gameVersion);
         Files.createDirectories(stagedVersionDirectory);
@@ -36,7 +36,7 @@ final class LoaderInstallFiles {
         );
     }
 
-    static void copyTree(Path source, Path target) throws IOException {
+    public static void copyTree(Path source, Path target) throws IOException {
         Path sourceRoot = source.toAbsolutePath().normalize();
         try (Stream<Path> paths = Files.walk(sourceRoot)) {
             for (Path path : paths.toList()) {
@@ -51,7 +51,7 @@ final class LoaderInstallFiles {
         }
     }
 
-    static void moveVersionDirectory(
+    public static void moveVersionDirectory(
             Path source,
             Path target,
             String installedVersionId,
@@ -74,11 +74,11 @@ final class LoaderInstallFiles {
         }
     }
 
-    static void moveFile(Path source, Path target) throws IOException {
+    public static void moveFile(Path source, Path target) throws IOException {
         AtomicFiles.replace(source, target);
     }
 
-    static void deleteRecursively(Path root) {
+    public static void deleteRecursively(Path root) {
         if (root == null || !Files.exists(root)) {
             return;
         }
