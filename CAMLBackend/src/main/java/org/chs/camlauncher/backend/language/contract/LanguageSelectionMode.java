@@ -1,4 +1,4 @@
-package org.chs.camlauncher.language.contract;
+package org.chs.camlauncher.backend.language.contract;
 
 /**
  * 启动器界面语言的选择方式。

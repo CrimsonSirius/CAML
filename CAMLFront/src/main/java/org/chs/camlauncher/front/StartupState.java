@@ -5,8 +5,8 @@ import org.chs.camlauncher.backend.settings.WindowState;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.backend.theme.ThemeInfo;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 
 import java.nio.file.Path;
 import java.util.List;

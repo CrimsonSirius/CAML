@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.backend.language.catalog;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
@@ -12,11 +12,11 @@ import java.util.Map;
 /**
  * 语言 JSON 到扁平键值表的解析器。
  */
-final class LanguageCatalogParser {
+public final class LanguageCatalogParser {
     private LanguageCatalogParser() {
     }
 
-    static Map<String, String> parse(byte[] content, String source) throws IOException {
+    public static Map<String, String> parse(byte[] content, String source) throws IOException {
         try {
             JsonObject object = JsonParser.parseString(new String(content, StandardCharsets.UTF_8))
                     .getAsJsonObject();

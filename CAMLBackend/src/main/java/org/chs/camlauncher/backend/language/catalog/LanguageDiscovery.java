@@ -1,9 +1,9 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.backend.language.catalog;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.language.contract.LanguageConstants;
-import org.chs.camlauncher.language.contract.LanguageDescriptor;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageDescriptor;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -17,15 +17,15 @@ import java.util.stream.Stream;
 /**
  * 扫描内置和用户新增的可用语言。
  */
-final class LanguageDiscovery {
+public final class LanguageDiscovery {
     private static final Logger LOGGER = LogManager.getLogger(LanguageDiscovery.class);
     private final Path languageDirectory;
 
-    LanguageDiscovery(Path languageDirectory) {
+    public LanguageDiscovery(Path languageDirectory) {
         this.languageDirectory = languageDirectory;
     }
 
-    List<LanguageDescriptor> scan() {
+    public List<LanguageDescriptor> scan() {
         List<LanguageDescriptor> result = new ArrayList<>();
         Set<String> acknowledged = new HashSet<>();
         for (String locale : LanguageConstants.BUNDLED_LOCALES) {

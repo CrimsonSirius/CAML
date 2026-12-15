@@ -1,4 +1,4 @@
-package org.chs.camlauncher.language.contract;
+package org.chs.camlauncher.backend.language.contract;
 
 /**
  * 翻译缺失时的回退策略。

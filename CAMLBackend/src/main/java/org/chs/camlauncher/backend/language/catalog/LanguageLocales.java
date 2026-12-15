@@ -1,6 +1,6 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.backend.language.catalog;
 
-import org.chs.camlauncher.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
 
 import java.nio.file.Path;
 import java.util.Locale;
@@ -11,7 +11,7 @@ import java.util.regex.Pattern;
 /**
  * 语言标识规范化、系统语言检测和安全路径解析。
  */
-final class LanguageLocales {
+public final class LanguageLocales {
     static final Pattern LOCALE_PATTERN = Pattern.compile("[a-z]{2,3}(?:_[a-z0-9]{2,8})*");
     private static final String CHINESE_LANGUAGE = "zh";
     private static final String TRADITIONAL_SCRIPT = "Hant";
@@ -43,7 +43,7 @@ final class LanguageLocales {
     private LanguageLocales() {
     }
 
-    static String normalize(String locale) {
+    public static String normalize(String locale) {
         if (locale == null || locale.isBlank()) {
             return LanguageConstants.DEFAULT_LOCALE;
         }
@@ -63,12 +63,12 @@ final class LanguageLocales {
         return resolved.getParent().equals(root) ? resolved : null;
     }
 
-    static String displayName(String locale) {
+    public static String displayName(String locale) {
         String normalized = normalize(locale);
         return NATIVE_NAMES.getOrDefault(normalized, normalized);
     }
 
-    static String detectLocale() {
+    public static String detectLocale() {
         String override = System.getProperty(LanguageConstants.LANGUAGE_OVERRIDE_PROPERTY);
         if (override != null && !override.isBlank()) {
             return normalize(override);
@@ -81,7 +81,7 @@ final class LanguageLocales {
      * {@code TW}/{@code HK}/{@code MO}）使用 {@code zh_tw}，日语、韩语、法语、德语、俄语系统分别使用
      * 对应内置 locale；其余语言（含英语，以及不参与检测的拉丁文与藏文）一律使用默认语言。
      */
-    static String detectSystemLocale(Locale systemLocale) {
+    public static String detectSystemLocale(Locale systemLocale) {
         if (systemLocale == null) {
             return LanguageConstants.DEFAULT_LOCALE;
         }

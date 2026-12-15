@@ -1,4 +1,4 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.backend.language.catalog;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -11,16 +11,16 @@ import java.util.function.Consumer;
 /**
  * 加载单个语言并按默认语言补齐缺失键。
  */
-final class LanguageCatalogLoader {
+public final class LanguageCatalogLoader {
     private final Path languageDirectory;
     private final Consumer<InvalidFile> diagnostics;
 
-    LanguageCatalogLoader(Path languageDirectory, Consumer<InvalidFile> diagnostics) {
+    public LanguageCatalogLoader(Path languageDirectory, Consumer<InvalidFile> diagnostics) {
         this.languageDirectory = languageDirectory;
         this.diagnostics = diagnostics;
     }
 
-    Catalog load(String requestedLocale, List<String> fallbackLocales) {
+    public Catalog load(String requestedLocale, List<String> fallbackLocales) {
         Map<String, String> merged = new LinkedHashMap<>();
         String activeFallback = null;
         for (String fallbackLocale : fallbackLocales) {
@@ -72,9 +72,9 @@ final class LanguageCatalogLoader {
         }
     }
 
-    record Catalog(String activeLocale, String fallbackReason, Map<String, String> messages) {
+    public record Catalog(String activeLocale, String fallbackReason, Map<String, String> messages) {
     }
 
-    record InvalidFile(String locale, String fileName, String reason, Throwable cause) {
+    public record InvalidFile(String locale, String fileName, String reason, Throwable cause) {
     }
 }

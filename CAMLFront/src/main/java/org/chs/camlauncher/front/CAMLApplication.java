@@ -23,8 +23,8 @@ import org.chs.camlauncher.front.view.MainView;
 import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.view.common.CrashWindow;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 
 import java.io.IOException;

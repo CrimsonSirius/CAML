@@ -69,7 +69,7 @@ class ArchitectureBoundaryTest {
                         "org.chs.camlauncher.backend..",
                         "org.chs.camlauncher.front..",
                         "org.chs.camlauncher.ui..")
-                .because("CAMLLanguage 只包含契约、生成器和 JSON");
+                .because("CAMLLanguage 只包含生成器与构建期工具");
 
         rule.check(classes);
     }

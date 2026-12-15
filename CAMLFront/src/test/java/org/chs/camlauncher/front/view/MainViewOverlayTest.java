@@ -21,8 +21,8 @@ import org.chs.camlauncher.front.viewmodel.InstallerApprovalRequest;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsSection;
-import org.chs.camlauncher.language.contract.LanguageFallbackMode;
-import org.chs.camlauncher.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 

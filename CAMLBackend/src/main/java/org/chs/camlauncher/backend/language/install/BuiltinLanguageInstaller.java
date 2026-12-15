@@ -1,7 +1,9 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.backend.language.install;
 
+import org.chs.camlauncher.backend.language.catalog.BundledLanguageResources;
+import org.chs.camlauncher.backend.language.catalog.LanguageCatalogParser;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
 import org.chs.camlauncher.backend.io.AtomicFiles;
-import org.chs.camlauncher.language.contract.LanguageConstants;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -13,14 +15,14 @@ import java.util.Map;
 /**
  * 将内置语言资源同步到数据目录。
  */
-final class BuiltinLanguageInstaller {
+public final class BuiltinLanguageInstaller {
     private final Path languageDirectory;
 
-    BuiltinLanguageInstaller(Path languageDirectory) {
+    public BuiltinLanguageInstaller(Path languageDirectory) {
         this.languageDirectory = languageDirectory;
     }
 
-    List<Repair> install() throws IOException {
+    public List<Repair> install() throws IOException {
         List<Repair> repairs = new ArrayList<>();
         for (String locale : LanguageConstants.BUNDLED_LOCALES) {
             byte[] bundled = BundledLanguageResources.read(locale);
@@ -52,6 +54,6 @@ final class BuiltinLanguageInstaller {
         }
     }
 
-    record Repair(String locale, String fileName, String reason, Throwable cause) {
+    public record Repair(String locale, String fileName, String reason, Throwable cause) {
     }
 }

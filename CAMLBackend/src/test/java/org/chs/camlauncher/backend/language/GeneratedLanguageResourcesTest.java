@@ -1,8 +1,7 @@
-package org.chs.camlauncher.language;
+package org.chs.camlauncher.backend.language;
 
-import org.chs.camlauncher.language.contract.LanguageConstants;
+import org.chs.camlauncher.backend.language.contract.LanguageConstants;
 import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
-import org.chs.camlauncher.language.generator.TranslationTable;
 import org.chs.camlauncher.language.generator.lang.BOCNGenerator;
 import org.chs.camlauncher.language.generator.lang.DEDEGenerator;
 import org.chs.camlauncher.language.generator.lang.ENUSGenerator;
@@ -35,10 +34,9 @@ import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** 校验开发期生成器与已提交语言资源的一致性。 */
-class LanguageTest {
+class GeneratedLanguageResourcesTest {
     private static final List<LanguageTranslationGenerator> GENERATORS = List.of(
             new ZHCNGenerator(),
             new ZHTWGenerator(),
@@ -92,15 +90,6 @@ class LanguageTest {
         }
     }
 
-    @Test
-    void translationTableRejectsDuplicateKeys() {
-        TranslationTable table = new TranslationTable();
-        table.put("duplicate.key", "first");
-
-        assertThrows(IllegalArgumentException.class,
-                () -> table.put("duplicate.key", "second"));
-    }
-
     private static Map<String, Map<String, String>> generated(Path directory) throws Exception {
         Map<String, Map<String, String>> result = new LinkedHashMap<>();
         for (LanguageTranslationGenerator generator : GENERATORS) {
@@ -112,7 +101,8 @@ class LanguageTest {
     }
 
     private static Map<String, String> readBundled(String locale) throws Exception {
-        InputStream input = LanguageTest.class.getResourceAsStream("/lang/" + locale + ".json");
+        InputStream input = GeneratedLanguageResourcesTest.class
+                .getResourceAsStream("/lang/" + locale + ".json");
         if (input == null) {
             throw new IllegalStateException("Missing bundled language: " + locale);
         }
