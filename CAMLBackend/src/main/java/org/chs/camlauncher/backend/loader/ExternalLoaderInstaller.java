@@ -4,8 +4,6 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.*;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
-import org.chs.camlauncher.backend.download.io.DownloadExecutor;
-import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
@@ -439,20 +437,17 @@ public final class ExternalLoaderInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
-        DownloadListener.notifyStage(listener,
-                DownloadStage.of("loader.installer.download", loaderName));
-        token.throwIfCancelled();
-        DownloadExecutor.downloadSingle(new DownloadItem(
-                        loaderName + " installer",
-                        sourceProvider.candidates(installerUri),
-                        installerJar,
-                        installerSha1,
-                        -1
-                ),
+        InstallerDownloader.download(
+                new InstallerArtifact(loaderName, installerUri, installerSha1,
+                        InstallerArchive::validate),
+                installerJar,
+                "loader.installer.download",
+                loaderName,
+                fileDownloader,
+                sourceProvider,
                 listener,
-                (item, itemListener) -> fileDownloader.download(
-                        item, itemListener, InstallerArchive::validate, token),
-                token);
+                token
+        );
     }
 
     private Path runInstallerAttempts(

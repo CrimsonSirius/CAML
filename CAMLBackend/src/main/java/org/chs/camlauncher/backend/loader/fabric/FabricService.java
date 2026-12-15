@@ -1,12 +1,11 @@
 package org.chs.camlauncher.backend.loader.fabric;
 
 import com.google.gson.Gson;
-import com.google.gson.JsonObject;
-import com.google.gson.JsonParser;
 import com.google.gson.annotations.SerializedName;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
+import org.chs.camlauncher.backend.loader.LoaderMetaSupport;
 
 import java.io.IOException;
 import java.net.URI;
@@ -29,12 +28,13 @@ public final class FabricService {
     private final URI modrinthBase;
 
     public FabricService() {
-        this(defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE,
+        this(LoaderMetaSupport.defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE,
                 DownloadSourceProvider.defaults());
     }
 
     public FabricService(DownloadSourceProvider sourceProvider) {
-        this(defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE, sourceProvider);
+        this(LoaderMetaSupport.defaultClient(), new Gson(), DEFAULT_META_BASE, DEFAULT_MODRINTH_BASE,
+                sourceProvider);
     }
 
     public FabricService(HttpClient httpClient, Gson gson, URI metaBase, URI modrinthBase) {
@@ -47,26 +47,8 @@ public final class FabricService {
                 Objects.requireNonNull(httpClient, "httpClient"),
                 Objects.requireNonNull(sourceProvider, "sourceProvider"));
         this.gson = Objects.requireNonNull(gson, "gson");
-        this.metaBase = ensureTrailingSlash(metaBase);
-        this.modrinthBase = ensureTrailingSlash(modrinthBase);
-    }
-
-    private static URI ensureTrailingSlash(URI uri) {
-        String value = Objects.requireNonNull(uri, "uri").toString();
-        return URI.create(value.endsWith("/") ? value : value + "/");
-    }
-
-    private static String encodePath(String value) {
-        return URLEncoder.encode(Objects.requireNonNull(value, "value"), StandardCharsets.UTF_8)
-                .replace("+", "%20");
-    }
-
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .version(HttpClient.Version.HTTP_2)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .connectTimeout(Duration.ofSeconds(15))
-                .build();
+        this.metaBase = LoaderMetaSupport.ensureTrailingSlash(metaBase);
+        this.modrinthBase = LoaderMetaSupport.ensureTrailingSlash(modrinthBase);
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -75,7 +57,7 @@ public final class FabricService {
 
     public List<FabricLoaderVersion> fetchLoaderVersions(String gameVersion)
             throws IOException, InterruptedException {
-        String game = encodePath(gameVersion);
+        String game = LoaderMetaSupport.encodePath(gameVersion);
         return httpClient.getParsedText(
                 metaBase.resolve("v2/versions/loader/" + game),
                 Duration.ofSeconds(30),
@@ -106,26 +88,13 @@ public final class FabricService {
 
     public String fetchLoaderProfile(String gameVersion, String loaderVersion)
             throws IOException, InterruptedException {
-        String game = encodePath(gameVersion);
-        String loader = encodePath(loaderVersion);
+        String game = LoaderMetaSupport.encodePath(gameVersion);
+        String loader = LoaderMetaSupport.encodePath(loaderVersion);
         URI uri = metaBase.resolve(
                 "v2/versions/loader/" + game + "/" + loader + "/profile/json");
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
-                        this::parseLoaderProfile)
+                        LoaderMetaSupport::parseLoaderProfile)
                 .orElseThrow(() -> new IOException("Fabric Meta 没有返回有效的 Loader profile: " + uri));
-    }
-
-    private Optional<String> parseLoaderProfile(String text) {
-        try {
-            JsonObject profile = JsonParser.parseString(text).getAsJsonObject();
-            if (profile.has("id") && !profile.get("id").isJsonNull()
-                    && !profile.get("id").getAsString().isBlank()) {
-                return Optional.of(text);
-            }
-        } catch (RuntimeException ignored) {
-            // 无效 JSON 由 SourceAwareHttpClient 视为当前候选源不可用。
-        }
-        return Optional.empty();
     }
 
     public List<FabricApiVersion> fetchApiVersions(String gameVersion)
@@ -142,47 +111,18 @@ public final class FabricService {
     }
 
     private Optional<List<FabricApiVersion>> parseApiVersions(String text) {
-        ModrinthVersion[] versions = gson.fromJson(text, ModrinthVersion[].class);
-        if (versions == null) {
-            return Optional.empty();
-        }
-
-        List<FabricApiVersion> result = new ArrayList<>();
-        for (ModrinthVersion version : versions) {
-            if (version == null || version.files() == null || version.files().isEmpty()) {
-                continue;
-            }
-            if (version.status() != null && !"listed".equals(version.status())) {
-                continue;
-            }
-            ModrinthFile file = version.files().stream()
-                    .filter(candidate -> candidate != null && Boolean.TRUE.equals(candidate.primary()))
-                    .findFirst()
-                    .orElseGet(() -> version.files().stream()
-                            .filter(Objects::nonNull)
-                            .findFirst()
-                            .orElse(null));
-            if (file == null || file.url() == null || file.filename() == null
-                    || file.hashes() == null || file.hashes().get("sha1") == null
-                    || file.size() == null) {
-                continue;
-            }
-            result.add(new FabricApiVersion(
-                    version.versionNumber(),
-                    version.name() == null ? version.versionNumber() : version.name(),
-                    file.filename(),
-                    URI.create(file.url()),
-                    file.hashes().get("sha1"),
-                    file.size(),
-                    version.datePublished()
-            ));
-        }
-
-        result.sort(Comparator.comparing(
-                FabricApiVersion::releaseTime,
-                Comparator.nullsLast(Comparator.reverseOrder())
-        ));
-        return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
+        return LoaderMetaSupport.parseModrinthApiVersions(text, gson, false)
+                .map(releases -> releases.stream()
+                        .map(release -> new FabricApiVersion(
+                                release.versionNumber(),
+                                release.name(),
+                                release.filename(),
+                                release.downloadUri(),
+                                release.sha1(),
+                                release.size(),
+                                release.releaseTime()
+                        ))
+                        .toList());
     }
 
     private record LoaderEntry(@SerializedName("loader") Loader loader) {
@@ -194,22 +134,4 @@ public final class FabricService {
     ) {
     }
 
-    private record ModrinthVersion(
-            @SerializedName("name") String name,
-            @SerializedName("version_number") String versionNumber,
-            @SerializedName("version_type") String versionType,
-            @SerializedName("date_published") String datePublished,
-            @SerializedName("status") String status,
-            @SerializedName("files") List<ModrinthFile> files
-    ) {
-    }
-
-    private record ModrinthFile(
-            @SerializedName("url") String url,
-            @SerializedName("filename") String filename,
-            @SerializedName("hashes") java.util.Map<String, String> hashes,
-            @SerializedName("size") Long size,
-            @SerializedName("primary") Boolean primary
-    ) {
-    }
 }

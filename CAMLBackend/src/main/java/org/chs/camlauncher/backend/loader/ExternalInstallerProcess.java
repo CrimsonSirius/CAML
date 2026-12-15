@@ -13,9 +13,9 @@ import java.util.List;
 import java.util.concurrent.TimeUnit;
 
 /**
- * 运行 Forge/NeoForge 外部 installer 子进程并限制输出与超时。
+ * 运行 Forge/NeoForge/OptiFine 外部 installer 子进程并限制输出与超时。
  */
-final class ExternalInstallerProcess {
+public final class ExternalInstallerProcess {
     private static final long TIMEOUT_MINUTES = 20;
     private static final int OUTPUT_LIMIT = 64 * 1024;
 
@@ -37,19 +37,40 @@ final class ExternalInstallerProcess {
         command.add("--installClient");
         command.add(staging.toString());
 
+        return runCommand(
+                command,
+                staging,
+                "caml-" + loaderName.toLowerCase() + "-installer-output",
+                loaderName,
+                TimeUnit.MINUTES.toNanos(TIMEOUT_MINUTES),
+                token
+        );
+    }
+
+    /**
+     * 运行外部 installer 命令：合并输出、限制保留长度、检查取消并在超时后强杀。
+     */
+    public static String runCommand(
+            List<String> command,
+            Path workingDirectory,
+            String threadName,
+            String loaderName,
+            long timeoutNanos,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         ProcessBuilder builder = new ProcessBuilder(command);
-        builder.directory(staging.toFile());
+        builder.directory(workingDirectory.toFile());
         builder.redirectErrorStream(true);
         Process process = builder.start();
 
         StringBuilder output = new StringBuilder();
         Thread reader = new Thread(() -> captureOutput(process, output),
-                "caml-" + loaderName.toLowerCase() + "-installer-output");
+                threadName);
         reader.setDaemon(true);
         reader.start();
 
         boolean finished = false;
-        long deadline = System.nanoTime() + TimeUnit.MINUTES.toNanos(TIMEOUT_MINUTES);
+        long deadline = System.nanoTime() + timeoutNanos;
         try {
             while (!(finished = process.waitFor(200, TimeUnit.MILLISECONDS))) {
                 token.throwIfCancelled();

@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.loader.quilt;
 
+import org.chs.camlauncher.backend.loader.LoaderApiVersion;
+
 import java.net.URI;
 import java.util.Objects;
 
@@ -14,7 +16,7 @@ public record QuiltApiVersion(
         String sha1,
         long size,
         String releaseTime
-) {
+) implements LoaderApiVersion {
     public QuiltApiVersion {
         Objects.requireNonNull(versionNumber, "versionNumber");
         Objects.requireNonNull(name, "name");

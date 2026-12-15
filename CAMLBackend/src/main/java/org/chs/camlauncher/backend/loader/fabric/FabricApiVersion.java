@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.loader.fabric;
 
+import org.chs.camlauncher.backend.loader.LoaderApiVersion;
+
 import java.net.URI;
 import java.util.Objects;
 
@@ -14,7 +16,7 @@ public record FabricApiVersion(
         String sha1,
         long size,
         String releaseTime
-) {
+) implements LoaderApiVersion {
     public FabricApiVersion {
         Objects.requireNonNull(versionNumber, "versionNumber");
         Objects.requireNonNull(name, "name");
