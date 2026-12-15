@@ -64,6 +64,19 @@ class AccountModelTest {
     }
 
     @Test
+    void yggdrasilSessionToStringRedactsTokens() {
+        YggdrasilSession session = new YggdrasilSession("Steve",
+                "2c1f0b1d4c364f6c8c19ad0b9f77f0a1", "access-token", "client-token");
+
+        String text = session.toString();
+
+        assertFalse(text.contains("access-token"));
+        assertFalse(text.contains("client-token"));
+        assertTrue(text.contains("accessToken=<redacted>"));
+        assertTrue(text.contains("clientToken=<redacted>"));
+    }
+
+    @Test
     void accountStoreRoundTripsAndEncryptsTokens(@TempDir Path dataDirectory) throws Exception {
         AccountStore store = new AccountStore(dataDirectory, new JsonService());
         StoredAccount account = new StoredAccount("yggdrasil:abc", AccountType.YGGDRASIL,

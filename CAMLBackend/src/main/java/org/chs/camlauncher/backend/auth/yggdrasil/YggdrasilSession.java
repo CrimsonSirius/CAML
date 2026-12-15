@@ -84,4 +84,14 @@ public record YggdrasilSession(
     public AuthSession toAuthSession() {
         return new AuthSession(username, uuid(), accessToken, "mojang", "{}");
     }
+
+    @Override
+    public String toString() {
+        return "YggdrasilSession[username=" + username
+                + ", profileId=" + profileId
+                + ", accessToken=<redacted>"
+                + ", clientToken=<redacted>"
+                + ", profiles=" + profiles.size()
+                + "]";
+    }
 }
