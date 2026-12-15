@@ -3,8 +3,6 @@ package org.chs.camlauncher.ui.control;
 import javafx.animation.TranslateTransition;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
-import javafx.beans.value.ChangeListener;
-import javafx.beans.value.WeakChangeListener;
 import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -13,7 +11,7 @@ import javafx.scene.input.KeyCode;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.util.Duration;
-import org.chs.camlauncher.ui.theme.CamlMetrics;
+import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 
 /**
@@ -30,8 +28,7 @@ public final class CamlSwitch extends StackPane {
     private final Region track = new Region();
     private final Region thumb = new Region();
     private final TranslateTransition thumbAnimation = new TranslateTransition(Duration.millis(160), thumb);
-    private final ChangeListener<Number> metricsListener;
-    private final WeakChangeListener<Number> weakMetricsListener;
+    private final CamlMetricsScope metrics;
     private double thumbTravel = THUMB_TRAVEL;
 
     public CamlSwitch() {
@@ -56,9 +53,7 @@ public final class CamlSwitch extends StackPane {
             pseudoClassStateChanged(SELECTED, newValue);
             animateThumb(newValue);
         });
-        metricsListener = (observable, oldValue, newValue) -> applyMetrics();
-        weakMetricsListener = new WeakChangeListener<>(metricsListener);
-        CamlMetrics.scaleProperty().addListener(weakMetricsListener);
+        metrics = new CamlMetricsScope(this, this::applyMetrics);
         applyMetrics();
 
         setOnMouseClicked(event -> {
@@ -112,10 +107,10 @@ public final class CamlSwitch extends StackPane {
     }
 
     private void applyMetrics() {
-        double trackWidth = CamlMetrics.size(TRACK_WIDTH);
-        double trackHeight = CamlMetrics.size(TRACK_HEIGHT);
-        double thumbSize = CamlMetrics.size(THUMB_SIZE);
-        thumbTravel = CamlMetrics.size(THUMB_TRAVEL);
+        double trackWidth = metrics.size(TRACK_WIDTH);
+        double trackHeight = metrics.size(TRACK_HEIGHT);
+        double thumbSize = metrics.size(THUMB_SIZE);
+        thumbTravel = metrics.size(THUMB_TRAVEL);
         setMinSize(trackWidth, trackHeight);
         setPrefSize(trackWidth, trackHeight);
         setMaxSize(trackWidth, trackHeight);
@@ -125,7 +120,7 @@ public final class CamlSwitch extends StackPane {
         thumb.setMinSize(thumbSize, thumbSize);
         thumb.setPrefSize(thumbSize, thumbSize);
         thumb.setMaxSize(thumbSize, thumbSize);
-        StackPane.setMargin(thumb, new Insets(0, 0, 0, CamlMetrics.size(4)));
+        StackPane.setMargin(thumb, new Insets(0, 0, 0, metrics.size(4)));
         updateThumb(isSelected(), false);
     }
 }

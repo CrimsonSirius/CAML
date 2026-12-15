@@ -1,6 +1,6 @@
 # CAML 界面设计
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 > 已知 UI 缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
 
 ## 1. 设计意图
@@ -130,7 +130,9 @@ CAML 使用 Material 风格的层级、圆角、状态色和焦点反馈，但�
   `CamlSelectableText`、`CamlSideNav`、`CamlSideNavItem`、`CamlSlider`、`CamlSpinner`、
   `CamlSwitch`、`CamlTextArea`、`CamlTextField`、`CamlTopBar`、`CamlTopNav`、
   `CamlTopNavItem`、`CamlWindowControls`。
-- `CamlTheme`、`CamlMetrics`、`CamlMotion` 提供主题安装、尺寸和动效。
+- `CamlTheme`、`CamlMetrics`、`CamlMotion` 提供主题安装、尺寸和动效；`CamlMetrics` 按 Scene
+  保存缩放，`CamlMetricsScope` 让组件跟随所在场景；结构 CSS 的通用 JavaFX 选择器限定在
+  `.caml-root` 下，`.caml-*` 类通过专有命名空间隔离。
 - `CamlSelectableText` 支持拖动、双击选词、三击全选、Ctrl/Cmd+A/C；缺换行 API。
 - `CamlSlider`/`CamlMemorySlider` 的可写 `valueProperty()` 可绕过 clamp；应改为只读属性或监听 clamp。
 

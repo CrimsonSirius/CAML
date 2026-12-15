@@ -147,6 +147,7 @@ public final class CamlPageHost extends StackPane {
             return;
         }
         Scene scene = getScene();
+        CamlMetrics metrics = CamlMetrics.of(this);
         boolean focusInsideHost = containsFocus(this, scene);
         if (running != null) {
             running.stop();
@@ -162,11 +163,11 @@ public final class CamlPageHost extends StackPane {
         previous.setMouseTransparent(true);
 
         page.setOpacity(0);
-        page.setTranslateY(-CamlMetrics.size(ENTER_OFFSET_Y));
+        page.setTranslateY(-metrics.size(ENTER_OFFSET_Y));
         if (sidebar != null) {
             sidebar.setOpacity(0);
-            sidebar.setTranslateX(-CamlMetrics.size(SIDEBAR_ENTER_OFFSET_X));
-            sidebar.setTranslateY(CamlMetrics.size(SIDEBAR_ENTER_OFFSET_Y));
+            sidebar.setTranslateX(-metrics.size(SIDEBAR_ENTER_OFFSET_X));
+            sidebar.setTranslateY(metrics.size(SIDEBAR_ENTER_OFFSET_Y));
         }
         Node container = createContainer(page, sidebar);
         getChildren().add(container);
@@ -175,7 +176,7 @@ public final class CamlPageHost extends StackPane {
         pageFadeOut.setToValue(0);
 
         TranslateTransition pageSlideOut = new TranslateTransition(EXIT_DURATION, previous);
-        pageSlideOut.setToY(-CamlMetrics.size(EXIT_OFFSET_Y));
+        pageSlideOut.setToY(-metrics.size(EXIT_OFFSET_Y));
         pageSlideOut.setInterpolator(Interpolator.EASE_IN);
 
         FadeTransition pageFadeIn = new FadeTransition(ENTER_DURATION, page);
@@ -184,7 +185,7 @@ public final class CamlPageHost extends StackPane {
         pageFadeIn.setDelay(ENTER_DELAY);
 
         TranslateTransition pageSlideIn = new TranslateTransition(ENTER_DURATION, page);
-        pageSlideIn.setFromY(-CamlMetrics.size(ENTER_OFFSET_Y));
+        pageSlideIn.setFromY(-metrics.size(ENTER_OFFSET_Y));
         pageSlideIn.setToY(0);
         pageSlideIn.setInterpolator(Interpolator.EASE_OUT);
         pageSlideIn.setDelay(ENTER_DELAY);
@@ -197,9 +198,9 @@ public final class CamlPageHost extends StackPane {
             sidebarFadeOut.setToValue(0);
 
             TranslateTransition sidebarSlideOut = new TranslateTransition(EXIT_DURATION, previousSidebar);
-            sidebarSlideOut.setToX(-CamlMetrics.size(SIDEBAR_EXIT_OFFSET_X));
+            sidebarSlideOut.setToX(-metrics.size(SIDEBAR_EXIT_OFFSET_X));
             // 抵消页面整体上移，让侧边栏只向左淡出。
-            sidebarSlideOut.setToY(CamlMetrics.size(SIDEBAR_EXIT_OFFSET_Y));
+            sidebarSlideOut.setToY(metrics.size(SIDEBAR_EXIT_OFFSET_Y));
             sidebarSlideOut.setInterpolator(Interpolator.EASE_IN);
 
             exit.getChildren().addAll(sidebarFadeOut, sidebarSlideOut);
@@ -212,10 +213,10 @@ public final class CamlPageHost extends StackPane {
             sidebarFadeIn.setDelay(ENTER_DELAY);
 
             TranslateTransition sidebarSlideIn = new TranslateTransition(ENTER_DURATION, sidebar);
-            sidebarSlideIn.setFromX(-CamlMetrics.size(SIDEBAR_ENTER_OFFSET_X));
+            sidebarSlideIn.setFromX(-metrics.size(SIDEBAR_ENTER_OFFSET_X));
             sidebarSlideIn.setToX(0);
             // 抵消页面从上方进入，让侧边栏保持垂直位置，只从左侧淡入。
-            sidebarSlideIn.setFromY(CamlMetrics.size(SIDEBAR_ENTER_OFFSET_Y));
+            sidebarSlideIn.setFromY(metrics.size(SIDEBAR_ENTER_OFFSET_Y));
             sidebarSlideIn.setToY(0);
             sidebarSlideIn.setInterpolator(Interpolator.EASE_OUT);
             sidebarSlideIn.setDelay(ENTER_DELAY);
