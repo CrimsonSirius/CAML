@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
 import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -22,7 +23,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -206,7 +206,7 @@ public final class NeoForgeService {
                     legacy
             ));
         }
-        Collections.reverse(result);
+        result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         if (result.isEmpty()) {
             throw new IOException("NeoForge 版本列表为空: " + uri);
         }
@@ -222,7 +222,6 @@ public final class NeoForgeService {
                 versions -> versions.stream().anyMatch(version ->
                         legacy ? isUsableLegacyVersion(version) : isNeoForgeVersion(gameVersion, version))
         ));
-        Collections.reverse(metadataVersions);
         List<NeoForgeVersion> result = new ArrayList<>();
         for (String version : metadataVersions) {
             if (legacy ? !isUsableLegacyVersion(version) : !isNeoForgeVersion(gameVersion, version)) {
@@ -230,6 +229,7 @@ public final class NeoForgeService {
             }
             result.add(legacyVersion(gameVersion, version, version, legacy));
         }
+        result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         return List.copyOf(result);
     }
 

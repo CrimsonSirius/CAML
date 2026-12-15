@@ -66,16 +66,7 @@ public final class Version implements Comparable<Version> {
     @Override
     public int compareTo(Version other) {
         Objects.requireNonNull(other, "other");
-        int length = Math.max(segments.size(), other.segments.size());
-        for (int index = 0; index < length; index++) {
-            BigInteger left = segmentAt(segments, index);
-            BigInteger right = segmentAt(other.segments, index);
-            int comparison = left.compareTo(right);
-            if (comparison != 0) {
-                return comparison;
-            }
-        }
-        return 0;
+        return VersionOrder.compareSegments(segments, other.segments);
     }
 
     @Override
@@ -93,8 +84,5 @@ public final class Version implements Comparable<Version> {
         return segments.subList(0, size).hashCode();
     }
 
-    private static BigInteger segmentAt(List<BigInteger> segments, int index) {
-        return index < segments.size() ? segments.get(index) : BigInteger.ZERO;
-    }
 }
 

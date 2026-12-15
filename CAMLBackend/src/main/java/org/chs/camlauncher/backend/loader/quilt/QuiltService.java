@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -53,83 +54,6 @@ public final class QuiltService {
             }
         }
         return false;
-    }
-
-    /**
-     * 比较 Quilt Loader 版本号：核心数字按数值比较，正式版高于同号预发布版。
-     */
-    static int compareVersions(String left, String right) {
-        ParsedVersion leftVersion = parseVersion(left);
-        ParsedVersion rightVersion = parseVersion(right);
-        int length = Math.max(leftVersion.core().length, rightVersion.core().length);
-        for (int index = 0; index < length; index++) {
-            int result = Integer.compare(
-                    numericPart(leftVersion.core(), index),
-                    numericPart(rightVersion.core(), index));
-            if (result != 0) {
-                return result;
-            }
-        }
-        boolean leftRelease = leftVersion.prerelease().isEmpty();
-        boolean rightRelease = rightVersion.prerelease().isEmpty();
-        if (leftRelease || rightRelease) {
-            return Boolean.compare(leftRelease, rightRelease);
-        }
-        return comparePrerelease(leftVersion.prerelease(), rightVersion.prerelease());
-    }
-
-    private static ParsedVersion parseVersion(String version) {
-        String[] split = version.trim().split("-", 2);
-        return new ParsedVersion(split[0].split("\\."), split.length > 1 ? split[1] : "");
-    }
-
-    private static int numericPart(String[] parts, int index) {
-        if (index >= parts.length) {
-            return 0;
-        }
-        try {
-            return Integer.parseInt(parts[index]);
-        } catch (NumberFormatException ignored) {
-            return 0;
-        }
-    }
-
-    private static int comparePrerelease(String left, String right) {
-        String[] leftParts = left.split("\\.");
-        String[] rightParts = right.split("\\.");
-        int length = Math.max(leftParts.length, rightParts.length);
-        for (int index = 0; index < length; index++) {
-            if (index >= leftParts.length) {
-                return -1;
-            }
-            if (index >= rightParts.length) {
-                return 1;
-            }
-            Integer leftNumber = toNumber(leftParts[index]);
-            Integer rightNumber = toNumber(rightParts[index]);
-            int result;
-            if (leftNumber != null && rightNumber != null) {
-                result = Integer.compare(leftNumber, rightNumber);
-            } else if (leftNumber != null) {
-                result = -1;
-            } else if (rightNumber != null) {
-                result = 1;
-            } else {
-                result = leftParts[index].compareTo(rightParts[index]);
-            }
-            if (result != 0) {
-                return result;
-            }
-        }
-        return 0;
-    }
-
-    private static Integer toNumber(String value) {
-        try {
-            return Integer.valueOf(value);
-        } catch (NumberFormatException ignored) {
-            return null;
-        }
     }
 
     private static URI ensureTrailingSlash(URI uri) {
@@ -195,7 +119,7 @@ public final class QuiltService {
         // Quilt Meta 的 build 是各版本自身的构建号（0.24.0 为 0、0.20.0-beta.9 为 9），
         // 不能用来比较版本新旧，界面统一按语义化版本从新到旧排列。
         result.sort((left, right) -> {
-            int byVersion = compareVersions(right.version(), left.version());
+            int byVersion = VersionOrder.SEMVER.compare(right.version(), left.version());
             return byVersion != 0 ? byVersion : Integer.compare(right.build(), left.build());
         });
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
@@ -284,9 +208,6 @@ public final class QuiltService {
                 Comparator.nullsLast(Comparator.reverseOrder())
         ));
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
-    }
-
-    private record ParsedVersion(String[] core, String prerelease) {
     }
 
     private record LoaderEntry(@SerializedName("loader") Loader loader) {

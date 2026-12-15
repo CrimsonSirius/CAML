@@ -161,14 +161,6 @@ class QuiltServiceTest {
     }
 
     @Test
-    void comparesLoaderVersionsSemantically() {
-        assertTrue(QuiltService.compareVersions("0.29.2", "0.29.2-beta.5") > 0);
-        assertTrue(QuiltService.compareVersions("0.20.0-beta.9", "0.20.0-beta.10") < 0);
-        assertTrue(QuiltService.compareVersions("0.30.0", "0.9.0") > 0);
-        assertEquals(0, QuiltService.compareVersions("0.27.1", "0.27.1"));
-    }
-
-    @Test
     void fetchesLoaderVersionsFromMirror() throws Exception {
         String loaderJson = """
                 [

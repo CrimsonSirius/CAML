@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
 import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -22,7 +23,6 @@ import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Objects;
 
@@ -123,7 +123,6 @@ public final class ForgeService {
                 metadataUri,
                 versions -> versions.stream().anyMatch(version -> isForgeVersion(prefix, version))
         ));
-        Collections.reverse(metadataVersions);
 
         List<ForgeVersion> result = new ArrayList<>();
         for (String fullVersion : metadataVersions) {
@@ -137,6 +136,7 @@ public final class ForgeService {
                     URI.create(mavenBase + fullVersion + "/forge-" + fullVersion + "-installer.jar")
             ));
         }
+        result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         return List.copyOf(result);
     }
 
@@ -172,7 +172,7 @@ public final class ForgeService {
                     URI.create(mavenBase + fullVersion + "/forge-" + fullVersion + "-installer.jar")
             ));
         }
-        Collections.reverse(result);
+        result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         if (result.isEmpty()) {
             throw new IOException("Forge 版本列表为空: " + uri);
         }
