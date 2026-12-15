@@ -16,7 +16,7 @@ final class SettingsSchema {
     static final int MIN_DOWNLOAD_CONCURRENCY = DownloadConcurrency.MIN;
     static final int MAX_DOWNLOAD_CONCURRENCY = DownloadConcurrency.MAX;
     static final int DEFAULT_DOWNLOAD_CONCURRENCY = DownloadConcurrency.DEFAULT;
-    static final DownloadSourceMode DEFAULT_DOWNLOAD_SOURCE = DownloadSourceMode.MIRROR;
+    static final DownloadSourceMode DEFAULT_DOWNLOAD_SOURCE = DownloadSourceMode.OFFICIAL;
     static final UpdateCheckMode DEFAULT_UPDATE_CHECK_MODE = UpdateCheckMode.AUTO;
     static final int DEFAULT_ARCHIVE_MAX_ENTRIES = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
     static final long DEFAULT_ARCHIVE_MAX_ENTRY_MIB =

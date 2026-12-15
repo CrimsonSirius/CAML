@@ -33,7 +33,7 @@ public record DownloadPolicy(
                 ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES,
                 ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES / MIB,
                 ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES / MIB,
-                DownloadSourceMode.MIRROR,
+                DownloadSourceMode.OFFICIAL,
                 ""
         );
     }

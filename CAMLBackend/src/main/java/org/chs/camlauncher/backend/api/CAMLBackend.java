@@ -13,6 +13,7 @@ import org.chs.camlauncher.backend.config.SingleInstanceLock;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.json.JsonService;
@@ -78,9 +79,11 @@ public final class CAMLBackend implements AutoCloseable {
         this.config = Objects.requireNonNull(config, "config");
 
         Core core = createCore(config);
-        DownloadCore downloadCore = createDownloadCore(config, core);
+        DownloadSourceProvider sourceProvider = DownloadSourceProvider.defaults();
+        DownloadCore downloadCore = createDownloadCore(config, core, sourceProvider);
         InstallerApprovalService installerApprovalService = new InstallerApprovalService();
-        LoaderStack loaders = createLoaders(config, core, downloadCore, installerApprovalService);
+        LoaderStack loaders = createLoaders(
+                config, core, downloadCore, installerApprovalService, sourceProvider);
         LaunchStack launchStack = createLaunchStack(config, core, downloadCore);
         AccountStack accountStack = createAccounts(config, core);
 
@@ -106,7 +109,7 @@ public final class CAMLBackend implements AutoCloseable {
                 loaders.fabricInstaller(), loaders.forgeService(), loaders.neoForgeService(),
                 loaders.quiltService(), loaders.quiltInstaller(), loaders.optiFineService(),
                 loaders.optiFineInstaller(), loaders.externalLoaderInstaller(),
-                installerApprovalService);
+                installerApprovalService, sourceProvider);
         instances = new BackendInstances(
                 core.settingsService(), core.metadata(), downloadCore.modService());
         launch = new BackendLaunch(
@@ -134,10 +137,11 @@ public final class CAMLBackend implements AutoCloseable {
         );
     }
 
-    private static DownloadCore createDownloadCore(BackendConfig config, Core core) {
-        VersionManifestService versionManifestService = new VersionManifestService();
-        DownloadPlanner downloadPlanner = new DownloadPlanner();
-        AssetDownloadPlanner assetDownloadPlanner = new AssetDownloadPlanner();
+    private static DownloadCore createDownloadCore(
+            BackendConfig config, Core core, DownloadSourceProvider sourceProvider) {
+        VersionManifestService versionManifestService = new VersionManifestService(sourceProvider);
+        DownloadPlanner downloadPlanner = new DownloadPlanner(sourceProvider);
+        AssetDownloadPlanner assetDownloadPlanner = new AssetDownloadPlanner(sourceProvider);
         ManagedJavaRepository managedJavaRepository =
                 new ManagedJavaRepository(config.dataDirectory(), core.javaLocator());
         JavaDownloadService javaDownloadService =
@@ -157,22 +161,23 @@ public final class CAMLBackend implements AutoCloseable {
 
     private static LoaderStack createLoaders(
             BackendConfig config, Core core, DownloadCore downloadCore,
-            InstallerApprovalService installerApprovalService) {
-        FabricService fabricService = new FabricService();
+            InstallerApprovalService installerApprovalService,
+            DownloadSourceProvider sourceProvider) {
+        FabricService fabricService = new FabricService(sourceProvider);
         FabricInstaller fabricInstaller = new FabricInstaller(
                 downloadCore.versionInstaller(), fabricService, core.fileDownloader(),
-                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
-        ForgeService forgeService = new ForgeService();
-        NeoForgeService neoForgeService = new NeoForgeService();
-        QuiltService quiltService = new QuiltService();
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config), sourceProvider);
+        ForgeService forgeService = new ForgeService(sourceProvider);
+        NeoForgeService neoForgeService = new NeoForgeService(sourceProvider);
+        QuiltService quiltService = new QuiltService(sourceProvider);
         QuiltInstaller quiltInstaller = new QuiltInstaller(
                 downloadCore.versionInstaller(), quiltService, core.fileDownloader(),
-                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config));
-        OptiFineService optiFineService = new OptiFineService();
+                VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config), sourceProvider);
+        OptiFineService optiFineService = new OptiFineService(sourceProvider);
         ExternalLoaderInstaller externalLoaderInstaller = new ExternalLoaderInstaller(
                 downloadCore.versionInstaller(), core.javaLocator(), core.fileDownloader(),
                 core.metadata(), VersionManifestService.DEFAULT_MANIFEST_URI, manifestCache(config),
-                installerApprovalService);
+                installerApprovalService, sourceProvider);
         ModpackInstaller modpackInstaller = new ModpackInstaller(
                 downloadCore.versionInstaller(), fabricInstaller, quiltInstaller,
                 externalLoaderInstaller, core.fileDownloader(), downloadCore.curseForgeClient(),
@@ -180,7 +185,7 @@ public final class CAMLBackend implements AutoCloseable {
         OptiFineInstaller optiFineInstaller = new OptiFineInstaller(
                 downloadCore.versionInstaller(), externalLoaderInstaller, core.javaLocator(),
                 core.fileDownloader(), VersionManifestService.DEFAULT_MANIFEST_URI,
-                manifestCache(config), optiFineService, installerApprovalService);
+                manifestCache(config), optiFineService, installerApprovalService, sourceProvider);
         return new LoaderStack(
                 fabricService, fabricInstaller, forgeService, neoForgeService,
                 quiltService, quiltInstaller, optiFineService, externalLoaderInstaller,

@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.loader;
 
 import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
@@ -25,11 +26,21 @@ public final class MavenMetadataClient {
     private final SourceAwareHttpClient httpClient;
 
     public MavenMetadataClient() {
-        this(defaultClient());
+        this(defaultClient(), DownloadSourceProvider.defaults());
+    }
+
+    public MavenMetadataClient(DownloadSourceProvider sourceProvider) {
+        this(defaultClient(), sourceProvider);
     }
 
     public MavenMetadataClient(HttpClient httpClient) {
-        this.httpClient = new SourceAwareHttpClient(Objects.requireNonNull(httpClient, "httpClient"));
+        this(httpClient, DownloadSourceProvider.defaults());
+    }
+
+    public MavenMetadataClient(HttpClient httpClient, DownloadSourceProvider sourceProvider) {
+        this.httpClient = new SourceAwareHttpClient(
+                Objects.requireNonNull(httpClient, "httpClient"),
+                Objects.requireNonNull(sourceProvider, "sourceProvider"));
     }
 
     private static List<String> parseVersions(URI uri, byte[] body) throws IOException {

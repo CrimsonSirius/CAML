@@ -193,7 +193,7 @@ public final class DownloadSettingsView extends VBox {
         sourceDescription.getStyleClass().addAll("caml-body-medium", "caml-on-surface-muted");
         sourceDescription.setWrapText(true);
 
-        VBox sourceOptions = new VBox(mirrorSource, officialSource, customSource);
+        VBox sourceOptions = new VBox(officialSource, mirrorSource, customSource);
         sourceOptions.getStyleClass().add("app-settings-options");
         VBox sourceGroup = new VBox(sourceHeading, sourceDescription, sourceOptions, customApiField);
         sourceGroup.setMaxWidth(Double.MAX_VALUE);

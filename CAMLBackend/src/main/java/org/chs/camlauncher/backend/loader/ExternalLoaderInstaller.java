@@ -7,8 +7,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -57,8 +56,8 @@ public final class ExternalLoaderInstaller {
     private final Path manifestCacheFile;
     private final InstallerApprovalService approvalService;
     private final Duration installerLibraryRetryDelay;
-    private final SourceAwareHttpClient shaClient = new SourceAwareHttpClient(defaultClient());
-    private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
+    private final DownloadSourceProvider sourceProvider;
+    private final SourceAwareHttpClient shaClient;
     private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
 
     public ExternalLoaderInstaller(
@@ -71,7 +70,22 @@ public final class ExternalLoaderInstaller {
             InstallerApprovalService approvalService
     ) {
         this(versionInstaller, javaLocator, fileDownloader, metadata, manifestUri,
-                manifestCacheFile, approvalService, INSTALLER_LIBRARY_RETRY_DELAY);
+                manifestCacheFile, approvalService, INSTALLER_LIBRARY_RETRY_DELAY,
+                DownloadSourceProvider.defaults());
+    }
+
+    public ExternalLoaderInstaller(
+            VersionInstaller versionInstaller,
+            JavaLocator javaLocator,
+            FileDownloader fileDownloader,
+            MetadataService metadata,
+            URI manifestUri,
+            Path manifestCacheFile,
+            InstallerApprovalService approvalService,
+            DownloadSourceProvider sourceProvider
+    ) {
+        this(versionInstaller, javaLocator, fileDownloader, metadata, manifestUri,
+                manifestCacheFile, approvalService, INSTALLER_LIBRARY_RETRY_DELAY, sourceProvider);
     }
 
     ExternalLoaderInstaller(
@@ -84,6 +98,22 @@ public final class ExternalLoaderInstaller {
             InstallerApprovalService approvalService,
             Duration installerLibraryRetryDelay
     ) {
+        this(versionInstaller, javaLocator, fileDownloader, metadata, manifestUri,
+                manifestCacheFile, approvalService, installerLibraryRetryDelay,
+                DownloadSourceProvider.defaults());
+    }
+
+    ExternalLoaderInstaller(
+            VersionInstaller versionInstaller,
+            JavaLocator javaLocator,
+            FileDownloader fileDownloader,
+            MetadataService metadata,
+            URI manifestUri,
+            Path manifestCacheFile,
+            InstallerApprovalService approvalService,
+            Duration installerLibraryRetryDelay,
+            DownloadSourceProvider sourceProvider
+    ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.javaLocator = Objects.requireNonNull(javaLocator, "javaLocator");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
@@ -91,6 +121,8 @@ public final class ExternalLoaderInstaller {
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
         this.approvalService = Objects.requireNonNull(approvalService, "approvalService");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        this.shaClient = new SourceAwareHttpClient(defaultClient(), sourceProvider);
         this.installerLibraryRetryDelay = Objects.requireNonNull(
                 installerLibraryRetryDelay, "installerLibraryRetryDelay");
         if (installerLibraryRetryDelay.isZero() || installerLibraryRetryDelay.isNegative()) {
@@ -115,8 +147,7 @@ public final class ExternalLoaderInstaller {
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
-        shaClient.setSources(sources);
+        sourceProvider.replaceSources(sources);
     }
 
     public void setDownloadConcurrency(int downloadConcurrency) {
@@ -324,7 +355,7 @@ public final class ExternalLoaderInstaller {
                         fileDownloader,
                         installerLibraryRetryDelay,
                         downloadConcurrency,
-                        sources,
+                        sourceProvider,
                         archive
                 ).download(prepared.loaderName(), preparedStaging, listener, token);
             }
@@ -413,7 +444,7 @@ public final class ExternalLoaderInstaller {
         token.throwIfCancelled();
         DownloadExecutor.downloadSingle(new DownloadItem(
                         loaderName + " installer",
-                        DownloadSources.candidates(sources, installerUri.toString()),
+                        sourceProvider.candidates(installerUri),
                         installerJar,
                         installerSha1,
                         -1

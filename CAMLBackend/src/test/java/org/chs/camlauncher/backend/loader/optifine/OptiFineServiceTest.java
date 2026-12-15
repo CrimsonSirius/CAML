@@ -39,6 +39,7 @@ class OptiFineServiceTest {
         try {
             URI base = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/optifine/");
             OptiFineService service = new OptiFineService(HttpClient.newHttpClient(), new Gson(), base);
+            service.setSourceMode(DownloadSourceMode.MIRROR, "");
 
             var versions = service.fetchVersions("1.20.1");
 
@@ -130,6 +131,7 @@ class OptiFineServiceTest {
             OptiFineService service = new OptiFineService(
                     HttpClient.newHttpClient(), new Gson(),
                     URI.create("http://127.0.0.1:1/optifine/"));
+            service.setSourceMode(DownloadSourceMode.MIRROR, "");
             service.setSources(List.of(
                     rewriteTo(emptyServer),
                     rewriteTo(invalidServer),

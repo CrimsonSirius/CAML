@@ -10,8 +10,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
@@ -72,7 +71,7 @@ public final class OptiFineInstaller {
     private final Path manifestCacheFile;
     private final OptiFineService optiFineService;
     private final InstallerApprovalService approvalService;
-    private volatile List<DownloadSource> sources = List.of(OfficialDownloadSource.INSTANCE);
+    private final DownloadSourceProvider sourceProvider;
 
     public OptiFineInstaller(
             VersionInstaller versionInstaller,
@@ -84,7 +83,8 @@ public final class OptiFineInstaller {
             InstallerApprovalService approvalService
     ) {
         this(versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
-                manifestUri, manifestCacheFile, new OptiFineService(), approvalService);
+                manifestUri, manifestCacheFile, new OptiFineService(), approvalService,
+                DownloadSourceProvider.defaults());
     }
 
     public OptiFineInstaller(
@@ -97,6 +97,22 @@ public final class OptiFineInstaller {
             OptiFineService optiFineService,
             InstallerApprovalService approvalService
     ) {
+        this(versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
+                manifestUri, manifestCacheFile, optiFineService, approvalService,
+                DownloadSourceProvider.defaults());
+    }
+
+    public OptiFineInstaller(
+            VersionInstaller versionInstaller,
+            ExternalLoaderInstaller externalLoaderInstaller,
+            JavaLocator javaLocator,
+            FileDownloader fileDownloader,
+            URI manifestUri,
+            Path manifestCacheFile,
+            OptiFineService optiFineService,
+            InstallerApprovalService approvalService,
+            DownloadSourceProvider sourceProvider
+    ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.externalLoaderInstaller = Objects.requireNonNull(
                 externalLoaderInstaller, "externalLoaderInstaller");
@@ -106,6 +122,7 @@ public final class OptiFineInstaller {
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
         this.optiFineService = Objects.requireNonNull(optiFineService, "optiFineService");
         this.approvalService = Objects.requireNonNull(approvalService, "approvalService");
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
     }
 
     private static void prepareStaging(Path staging, String gameVersion, InstalledVersion base)
@@ -406,7 +423,7 @@ public final class OptiFineInstaller {
     }
 
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public InstalledVersion install(
@@ -520,7 +537,7 @@ public final class OptiFineInstaller {
             token.throwIfCancelled();
             DownloadExecutor.downloadSingle(new DownloadItem(
                             "OptiFine installer",
-                            DownloadSources.candidates(sources, installerUri.toString()),
+                            sourceProvider.candidates(installerUri),
                             installer,
                             null,
                             -1

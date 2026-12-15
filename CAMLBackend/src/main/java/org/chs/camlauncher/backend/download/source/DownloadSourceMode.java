@@ -10,12 +10,13 @@ public enum DownloadSourceMode {
 
     public static DownloadSourceMode fromStored(String value) {
         if (value == null) {
-            return MIRROR;
+            return OFFICIAL;
         }
         return switch (value.trim().toLowerCase()) {
+            case "mirror" -> MIRROR;
             case "official" -> OFFICIAL;
             case "custom" -> CUSTOM;
-            default -> MIRROR;
+            default -> OFFICIAL;
         };
     }
 

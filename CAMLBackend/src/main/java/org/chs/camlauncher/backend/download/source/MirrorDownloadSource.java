@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.download.source;
 
+import org.chs.camlauncher.backend.download.DownloadUrl;
+
 import java.net.URI;
 import java.util.List;
 import java.util.Objects;
@@ -23,21 +25,21 @@ public final class MirrorDownloadSource implements DownloadSource {
         }
         this.root = value;
         this.rules = List.of(
-                new Rule("https://bmclapi2.bangbang93.com", this.root),
-                new Rule("https://launchermeta.mojang.com", this.root),
-                new Rule("https://piston-meta.mojang.com", this.root),
-                new Rule("https://piston-data.mojang.com", this.root),
-                new Rule("https://launcher.mojang.com", this.root),
-                new Rule("https://libraries.minecraft.net", this.root + "/libraries"),
-                new Rule("http://files.minecraftforge.net/maven", this.root + "/maven"),
-                new Rule("https://files.minecraftforge.net/maven", this.root + "/maven"),
-                new Rule("https://maven.minecraftforge.net", this.root + "/maven"),
-                new Rule("https://maven.neoforged.net/releases", this.root + "/maven"),
-                new Rule("https://maven.neoforged.net", this.root + "/maven"),
-                new Rule("https://maven.fabricmc.net", this.root + "/maven"),
-                new Rule("https://meta.fabricmc.net", this.root + "/fabric-meta"),
-                new Rule("https://meta.quiltmc.org", this.root + "/quilt-meta"),
-                new Rule("https://resources.download.minecraft.net", this.root + "/assets")
+                new Rule(URI.create("https://bmclapi2.bangbang93.com"), this.root),
+                new Rule(URI.create("https://launchermeta.mojang.com"), this.root),
+                new Rule(URI.create("https://piston-meta.mojang.com"), this.root),
+                new Rule(URI.create("https://piston-data.mojang.com"), this.root),
+                new Rule(URI.create("https://launcher.mojang.com"), this.root),
+                new Rule(URI.create("https://libraries.minecraft.net"), this.root + "/libraries"),
+                new Rule(URI.create("http://files.minecraftforge.net/maven"), this.root + "/maven"),
+                new Rule(URI.create("https://files.minecraftforge.net/maven"), this.root + "/maven"),
+                new Rule(URI.create("https://maven.minecraftforge.net"), this.root + "/maven"),
+                new Rule(URI.create("https://maven.neoforged.net/releases"), this.root + "/maven"),
+                new Rule(URI.create("https://maven.neoforged.net"), this.root + "/maven"),
+                new Rule(URI.create("https://maven.fabricmc.net"), this.root + "/maven"),
+                new Rule(URI.create("https://meta.fabricmc.net"), this.root + "/fabric-meta"),
+                new Rule(URI.create("https://meta.quiltmc.org"), this.root + "/quilt-meta"),
+                new Rule(URI.create("https://resources.download.minecraft.net"), this.root + "/assets")
         );
     }
 
@@ -48,16 +50,15 @@ public final class MirrorDownloadSource implements DownloadSource {
 
     @Override
     public List<URI> candidates(URI original) {
-        String value = original.toString();
         for (Rule rule : rules) {
-            if (value.startsWith(rule.prefix())) {
-                return List.of(URI.create(rule.replacement()
-                        + value.substring(rule.prefix().length())));
+            URI rewritten = DownloadUrl.rewritePrefix(original, rule.prefix(), rule.replacement());
+            if (rewritten != null) {
+                return List.of(rewritten);
             }
         }
         return List.of();
     }
 
-    private record Rule(String prefix, String replacement) {
+    private record Rule(URI prefix, String replacement) {
     }
 }

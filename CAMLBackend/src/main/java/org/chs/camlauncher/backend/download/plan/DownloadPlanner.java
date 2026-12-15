@@ -2,9 +2,9 @@ package org.chs.camlauncher.backend.download.plan;
 
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
+import org.chs.camlauncher.backend.download.DownloadUrl;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
-import org.chs.camlauncher.backend.download.source.DownloadSources;
-import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.*;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
@@ -20,11 +20,15 @@ public final class DownloadPlanner {
     private final RuleEvaluator ruleEvaluator;
     private final String osKey;
     private final int bits;
-    private volatile List<DownloadSource> sources;
+    private final DownloadSourceProvider sourceProvider;
 
     public DownloadPlanner() {
+        this(DownloadSourceProvider.defaults());
+    }
+
+    public DownloadPlanner(DownloadSourceProvider sourceProvider) {
         this(
-                List.of(OfficialDownloadSource.INSTANCE),
+                sourceProvider,
                 new RuleEvaluator(),
                 RuleEvaluator.currentOsName(),
                 JavaRuntimeParser.parseBits(
@@ -35,7 +39,12 @@ public final class DownloadPlanner {
     }
 
     public DownloadPlanner(List<DownloadSource> sources, RuleEvaluator ruleEvaluator, String osKey, int bits) {
-        this.sources = List.copyOf(sources);
+        this(DownloadSourceProvider.ofSources(sources), ruleEvaluator, osKey, bits);
+    }
+
+    public DownloadPlanner(DownloadSourceProvider sourceProvider,
+                           RuleEvaluator ruleEvaluator, String osKey, int bits) {
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
         this.ruleEvaluator = Objects.requireNonNull(ruleEvaluator, "ruleEvaluator");
         this.osKey = Objects.requireNonNull(osKey, "osKey");
         if (bits <= 0) {
@@ -51,13 +60,8 @@ public final class DownloadPlanner {
         return SafePaths.resolveUnder(gameDirectory.resolve("libraries"), info.path(), "library");
     }
 
-    private static String fileNameFromUrl(String url) {
-        int slash = url.lastIndexOf('/');
-        return slash >= 0 && slash + 1 < url.length() ? url.substring(slash + 1) : null;
-    }
-
     public void setSources(List<DownloadSource> sources) {
-        this.sources = List.copyOf(Objects.requireNonNull(sources, "sources"));
+        sourceProvider.replaceSources(sources);
     }
 
     public DownloadPlan plan(VersionInfo version, Path gameDirectory) {
@@ -117,7 +121,7 @@ public final class DownloadPlanner {
             DownloadInfo file = logging.file();
             String fileName = file.id();
             if ((fileName == null || fileName.isBlank()) && file.url() != null) {
-                fileName = fileNameFromUrl(file.url());
+                fileName = DownloadUrl.fileName(file.url());
             }
             if (fileName != null && !fileName.isBlank()) {
                 add(items, "log-config " + fileName, file,
@@ -151,7 +155,7 @@ public final class DownloadPlanner {
         }
         items.putIfAbsent(destination.toAbsolutePath().normalize(), new DownloadItem(
                 label,
-                DownloadSources.candidates(sources, info.url()),
+                sourceProvider.candidates(info.url()),
                 destination,
                 info.sha1(),
                 info.size() == null ? -1 : info.size()

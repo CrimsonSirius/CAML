@@ -3,6 +3,8 @@ package org.chs.camlauncher.backend.download.engine;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadValidator;
+import org.chs.camlauncher.backend.download.ExecutorShutdown;
+import org.chs.camlauncher.backend.download.ProgressSink;
 import org.chs.camlauncher.backend.download.engine.SegmentResumeState.Segment;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.io.AtomicFiles;
@@ -55,30 +57,6 @@ final class SegmentedDownload {
                 && !meta.lastModified().equals(DownloadIo.lastModified(response))) {
             throw new DownloadAttempt.RangeUnsupportedException(
                     "Last-Modified changed during resume");
-        }
-    }
-
-    private static void cancel(List<Future<Void>> futures) {
-        for (Future<Void> future : futures) {
-            future.cancel(true);
-        }
-    }
-
-    private static void awaitExecutor(ExecutorService executor) {
-        boolean interrupted = false;
-        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-        while (true) {
-            try {
-                long remaining = deadline - System.nanoTime();
-                if (remaining <= 0 || executor.awaitTermination(remaining, TimeUnit.NANOSECONDS)) {
-                    break;
-                }
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
         }
     }
 
@@ -159,7 +137,7 @@ final class SegmentedDownload {
                 try {
                     future.get();
                 } catch (ExecutionException e) {
-                    cancel(futures);
+                    ExecutorShutdown.cancel(futures);
                     if (e.getCause() instanceof InterruptedException interrupted) {
                         Thread.currentThread().interrupt();
                         throw interrupted;
@@ -168,16 +146,15 @@ final class SegmentedDownload {
                 }
             }
         } catch (InterruptedException e) {
-            cancel(futures);
+            ExecutorShutdown.cancel(futures);
             Thread.currentThread().interrupt();
             throw e;
         } finally {
-            executor.shutdownNow();
-            awaitExecutor(executor);
+            ExecutorShutdown.shutdownNow(executor, futures, Duration.ofSeconds(5));
         }
 
         activeMeta.persist(metaPath);
-        reporter.report(probe.totalSize());
+        reporter.finish();
         try {
             token.throwIfCancelled();
             DownloadIo.verify(part, item, validator);
@@ -287,34 +264,27 @@ final class SegmentedDownload {
     }
 
     private static final class ProgressReporter {
-        private final DownloadListener listener;
-        private final String label;
+        private final ProgressSink sink;
         private final long total;
         private final AtomicLong completed;
-        private long lastReported;
 
         private ProgressReporter(DownloadListener listener, String label, long total,
                                  AtomicLong completed) {
-            this.listener = listener;
-            this.label = label;
+            this.sink = new ProgressSink(listener, label);
             this.total = total;
             this.completed = completed;
         }
 
         void reportCurrent() {
-            report(completed.get());
+            sink.report(completed.get(), total);
         }
 
         void add(long bytes) {
-            report(completed.addAndGet(bytes));
+            sink.report(completed.addAndGet(bytes), total);
         }
 
-        synchronized void report(long downloaded) {
-            if (downloaded <= lastReported) {
-                return;
-            }
-            lastReported = downloaded;
-            listener.onProgress(new DownloadListener.DownloadProgress(label, downloaded, total));
+        void finish() {
+            sink.finish(completed.get(), total);
         }
     }
 }
