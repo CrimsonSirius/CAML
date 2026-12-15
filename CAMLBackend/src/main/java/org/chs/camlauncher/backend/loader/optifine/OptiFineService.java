@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;
@@ -239,7 +240,7 @@ public final class OptiFineService {
         }
         result.sort(Comparator
                 .comparing(OptiFineVersion::preview)
-                .thenComparing(OptiFineVersion::version, Comparator.reverseOrder()));
+                .thenComparing(OptiFineVersion::version, VersionOrder.SEMVER.reversed()));
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 
@@ -282,7 +283,7 @@ public final class OptiFineService {
         }
         result.sort(Comparator
                 .comparing(OptiFineVersion::preview)
-                .thenComparing(OptiFineVersion::version, Comparator.reverseOrder()));
+                .thenComparing(OptiFineVersion::version, VersionOrder.SEMVER.reversed()));
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 

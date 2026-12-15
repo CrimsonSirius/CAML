@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaDistributionOption;
 import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
 import org.chs.camlauncher.backend.runtime.model.JavaPackageType;
 import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -78,25 +79,6 @@ public final class JavaDownloadService {
         return builder.toString();
     }
 
-    private static int compareVersions(String left, String right) {
-        if (left == null) {
-            return right == null ? 0 : -1;
-        }
-        if (right == null) {
-            return 1;
-        }
-        String[] a = left.split("[^0-9]+");
-        String[] b = right.split("[^0-9]+");
-        for (int i = 0; i < Math.max(a.length, b.length); i++) {
-            long x = i < a.length && !a[i].isBlank() ? Long.parseLong(a[i]) : 0;
-            long y = i < b.length && !b[i].isBlank() ? Long.parseLong(b[i]) : 0;
-            if (x != y) {
-                return Long.compare(x, y);
-            }
-        }
-        return left.compareTo(right);
-    }
-
     public List<JavaDistributionOption> distributions() {
         return DISTRIBUTIONS;
     }
@@ -132,7 +114,7 @@ public final class JavaDownloadService {
             }
             int major = item.jdkVersion() > 0 ? item.jdkVersion() : item.majorVersion();
             DiscoPackage current = latestByMajor.get(major);
-            if (current == null || compareVersions(
+            if (current == null || VersionOrder.NUMERIC_DOTTED.compare(
                     item.distributionVersion(), current.distributionVersion()) > 0) {
                 latestByMajor.put(major, item);
             }

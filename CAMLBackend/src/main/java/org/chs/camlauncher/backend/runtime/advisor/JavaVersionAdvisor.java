@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 import org.chs.camlauncher.backend.runtime.model.JavaVersionAdvice;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.util.*;
 
@@ -43,7 +44,7 @@ public final class JavaVersionAdvisor {
                 gameVersion,
                 forgeLike,
                 null,
-                forgeLike && compareGameVersion(gameVersion, "1.12.999") <= 0
+                forgeLike && VersionOrder.SEMVER.compare(gameVersion, "1.12.999") <= 0
         );
     }
 
@@ -64,7 +65,7 @@ public final class JavaVersionAdvisor {
         }
 
         boolean launchWrapperLimit = launchWrapper
-                && compareGameVersion(gameVersion, "1.12.999") <= 0;
+                && VersionOrder.SEMVER.compare(gameVersion, "1.12.999") <= 0;
         boolean legacyLinuxLimit = isLegacyLinux(gameVersion);
         if (launchWrapperLimit || legacyLinuxLimit) {
             maximum = 8;
@@ -193,32 +194,32 @@ public final class JavaVersionAdvisor {
     }
 
     private static int recommendForForge(String gameVersion) {
-        if (compareGameVersion(gameVersion, "1.7.2") <= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.7.2") <= 0) {
             return 7;
         }
-        if (compareGameVersion(gameVersion, "1.16.999") <= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.16.999") <= 0) {
             return 8;
         }
-        if (compareGameVersion(gameVersion, "1.17.999") <= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.17.999") <= 0) {
             return 16;
         }
-        if (compareGameVersion(gameVersion, "1.20.4") <= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.20.4") <= 0) {
             return 17;
         }
         return 21;
     }
 
     private static int minimumForGame(String gameVersion) {
-        if (compareGameVersion(gameVersion, "26.1") >= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "26.1") >= 0) {
             return 25;
         }
-        if (compareGameVersion(gameVersion, "1.20.5") >= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.20.5") >= 0) {
             return 21;
         }
-        if (compareGameVersion(gameVersion, "1.18") >= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.18") >= 0) {
             return 17;
         }
-        if (compareGameVersion(gameVersion, "1.17") >= 0) {
+        if (VersionOrder.SEMVER.compare(gameVersion, "1.17") >= 0) {
             return 16;
         }
         return 8;
@@ -227,47 +228,13 @@ public final class JavaVersionAdvisor {
     private static boolean isLegacyLinux(String gameVersion) {
         return "linux".equals(RuleEvaluator.currentOsName())
                 && "x86_64".equals(RuleEvaluator.currentOsArch())
-                && compareGameVersion(gameVersion, "1.12.999") <= 0;
+                && VersionOrder.SEMVER.compare(gameVersion, "1.12.999") <= 0;
     }
 
     private static String gameVersion(VersionInfo manifest) {
         return manifest.jar() == null || manifest.jar().isBlank()
                 ? manifest.id()
                 : manifest.jar();
-    }
-
-    private static int compareGameVersion(String left, String right) {
-        List<Integer> leftParts = numericParts(left);
-        List<Integer> rightParts = numericParts(right);
-        int size = Math.max(leftParts.size(), rightParts.size());
-        for (int index = 0; index < size; index++) {
-            int leftPart = index < leftParts.size() ? leftParts.get(index) : 0;
-            int rightPart = index < rightParts.size() ? rightParts.get(index) : 0;
-            int result = Integer.compare(leftPart, rightPart);
-            if (result != 0) {
-                return result;
-            }
-        }
-        return left.compareToIgnoreCase(right);
-    }
-
-    private static List<Integer> numericParts(String version) {
-        List<Integer> parts = new ArrayList<>();
-        StringBuilder current = new StringBuilder();
-        for (int index = 0; index <= version.length(); index++) {
-            char character = index == version.length() ? '.' : version.charAt(index);
-            if (Character.isDigit(character)) {
-                current.append(character);
-            } else if (!current.isEmpty()) {
-                try {
-                    parts.add(Integer.parseInt(current.toString()));
-                } catch (NumberFormatException ignored) {
-                    parts.add(Integer.MAX_VALUE);
-                }
-                current.setLength(0);
-            }
-        }
-        return parts;
     }
 
     /**

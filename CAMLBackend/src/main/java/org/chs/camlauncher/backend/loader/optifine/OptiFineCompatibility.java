@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader.optifine;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.version.VersionOrder;
 
 import java.util.Objects;
 
@@ -19,7 +20,7 @@ public final class OptiFineCompatibility {
                 || !optiFine.version().startsWith("HD_U_I6")) {
             return true;
         }
-        return compareVersions(forge.version(), "47.4.27") < 0;
+        return VersionOrder.NUMERIC_DOTTED.compare(forge.version(), "47.4.27") < 0;
     }
 
     public static BackendError incompatibleError(ForgeVersion forge, OptiFineVersion optiFine) {
@@ -29,30 +30,5 @@ public final class OptiFineCompatibility {
                 optiFine.version(),
                 "47.4.26"
         );
-    }
-
-    static int compareVersions(String left, String right) {
-        String[] leftParts = left.split("\\.");
-        String[] rightParts = right.split("\\.");
-        int length = Math.max(leftParts.length, rightParts.length);
-        for (int index = 0; index < length; index++) {
-            int leftValue = parsePart(leftParts, index);
-            int rightValue = parsePart(rightParts, index);
-            if (leftValue != rightValue) {
-                return Integer.compare(leftValue, rightValue);
-            }
-        }
-        return 0;
-    }
-
-    private static int parsePart(String[] parts, int index) {
-        if (index >= parts.length) {
-            return 0;
-        }
-        try {
-            return Integer.parseInt(parts[index]);
-        } catch (NumberFormatException ignored) {
-            return 0;
-        }
     }
 }
