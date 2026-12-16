@@ -1,7 +1,9 @@
 package org.chs.camlauncher.backend.launch.prepare;
 
 import org.chs.camlauncher.backend.io.SafePaths;
+import org.chs.camlauncher.backend.launch.LibraryClassifier;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
+import org.chs.camlauncher.backend.launch.command.LaunchPlaceholders;
 import org.chs.camlauncher.backend.metadata.model.*;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
@@ -48,10 +50,10 @@ public final class NativeExtractor {
     static Path resolveExtractionDirectory(Path nativesDirectory, VersionInfo manifest,
                                            RuleEvaluator ruleEvaluator) {
         Path base = nativesDirectory.toAbsolutePath().normalize();
-        String placeholder = "${natives_directory}";
+        String placeholder = LaunchPlaceholders.NATIVES_DIRECTORY_PLACEHOLDER;
         for (Argument argument : manifest.arguments().jvm()) {
             for (String value : argument.resolve(ruleEvaluator)) {
-                String prefix = "-Djava.library.path=";
+                String prefix = LaunchPlaceholders.JAVA_LIBRARY_PATH_PREFIX;
                 if (!value.startsWith(prefix)) {
                     continue;
                 }
@@ -84,15 +86,6 @@ public final class NativeExtractor {
                     extract
             ));
         }
-    }
-
-    private static boolean isNativeOnly(Library library) {
-        String[] parts = library.name().split(":");
-        if (parts.length < 4) {
-            return false;
-        }
-        String classifier = parts[3].toLowerCase(Locale.ROOT);
-        return classifier.startsWith("natives-") || classifier.contains("-natives-");
     }
 
     private static void extractJar(Path jar, Path nativesDirectory, Library.Extract extract, Set<Path> expected) throws IOException {
@@ -212,7 +205,7 @@ public final class NativeExtractor {
         }
         Library.Downloads downloads = library.downloads();
         if (downloads == null) {
-            if (!isNativeOnly(library)) {
+            if (!LibraryClassifier.isNativeOnly(library)) {
                 return List.of();
             }
             String path = LibraryArtifact.relativePath(library);
@@ -231,7 +224,7 @@ public final class NativeExtractor {
             classifier = classifier.replace("${arch}", Integer.toString(bits));
             DownloadInfo nativeArtifact = downloads.classifiers().get(classifier);
             addArtifact(result, librariesDirectory, nativeArtifact, library.extract());
-        } else if (isNativeOnly(library)) {
+        } else if (LibraryClassifier.isNativeOnly(library)) {
             addArtifact(result, librariesDirectory, downloads.artifact(), library.extract());
         }
         return List.copyOf(result);

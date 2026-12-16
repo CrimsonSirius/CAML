@@ -4,7 +4,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Instant;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -15,7 +14,6 @@ import java.util.stream.Stream;
  */
 public final class CrashReportDetector {
     private static final String CRASH_REPORTS_DIRECTORY = "crash-reports";
-    private static final String CRASH_REPORT_FINDING = "crash.rule.crashReport";
 
     private CrashReportDetector() {
     }
@@ -53,15 +51,7 @@ public final class CrashReportDetector {
                 || findSince(gameDataDirectory, since).isEmpty()) {
             return exit;
         }
-
-        List<CrashFinding> findings = new ArrayList<>(exit.crashAnalysis().findings());
-        if (findings.stream().noneMatch(finding -> finding.code().equals(CRASH_REPORT_FINDING))) {
-            findings.add(CrashFinding.of(CRASH_REPORT_FINDING));
-        }
-        GameExitType type = exit.type() == GameExitType.NORMAL
-                ? GameExitType.GAME_CRASHED
-                : exit.type();
-        return new GameExit(exit.exitCode(), type, new CrashAnalysis(findings));
+        return GameExitEnricher.applyCrashReport(exit, true);
     }
 
     private static boolean isTextReport(Path path) {

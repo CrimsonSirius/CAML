@@ -18,7 +18,7 @@ import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.GameProcess;
 import org.chs.camlauncher.backend.launch.process.GameExit;
-import org.chs.camlauncher.backend.launch.process.GameDiskEvidenceAnalyzer;
+import org.chs.camlauncher.backend.launch.process.GameExitEnricher;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.modpack.ModpackLayout;
@@ -31,8 +31,10 @@ import java.net.URI;
 import java.nio.file.Path;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 
 public final class GameLaunchService {
     private final URI manifestUri;
@@ -45,6 +47,7 @@ public final class GameLaunchService {
     private final VirtualAssetInstaller virtualAssetInstaller;
     private final ProcessLauncher processLauncher;
     private final GameSessionManager gameSessions = new GameSessionManager();
+    private final Map<String, GameProcess> processesBySession = new ConcurrentHashMap<>();
 
     public GameLaunchService(
             URI manifestUri,
@@ -297,7 +300,22 @@ public final class GameLaunchService {
     }
 
     public Optional<GameSessionManager.Session> cancelSession(String sessionId) {
-        return gameSessions.cancel(sessionId);
+        return stopSession(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> stopSession(String sessionId) {
+        Optional<GameSessionManager.Session> active = gameSessions.active(sessionId);
+        if (active.isEmpty()) {
+            return Optional.empty();
+        }
+        if (active.get().state() != GameSessionManager.State.RUNNING) {
+            return gameSessions.cancel(sessionId);
+        }
+        GameProcess process = processesBySession.remove(sessionId);
+        if (process != null && process.isAlive()) {
+            process.stop();
+        }
+        return gameSessions.exit(sessionId);
     }
 
     private GameLaunch launchLocked(
@@ -355,8 +373,16 @@ public final class GameLaunchService {
                     plan, classpath,
                     withSessionAndGameDataDirectory(
                             context.sessionId(), processListener, plan.gameDirectory(), startedAt));
+            registerProcess(context.sessionId(), process);
 
             return new GameLaunch(context.sessionId(), installed, plan, java, classpath, process);
+        }
+    }
+
+    private void registerProcess(String sessionId, GameProcess process) {
+        processesBySession.put(sessionId, process);
+        if (!process.isAlive()) {
+            processesBySession.remove(sessionId, process);
         }
     }
 
@@ -375,7 +401,7 @@ public final class GameLaunchService {
             public void onExit(GameExit exit) {
                 actual.onExit(
                         sessionId,
-                        GameDiskEvidenceAnalyzer.apply(exit, gameDataDirectory, startedAt),
+                        GameExitEnricher.apply(exit, gameDataDirectory, startedAt),
                         gameDataDirectory);
             }
         };
@@ -396,6 +422,7 @@ public final class GameLaunchService {
 
             @Override
             public void onExit(String callbackSessionId, GameExit exit, Path gameDataDirectory) {
+                processesBySession.remove(callbackSessionId);
                 gameSessions.exit(callbackSessionId);
                 actual.onExit(callbackSessionId, exit, gameDataDirectory);
             }

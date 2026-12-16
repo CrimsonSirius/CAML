@@ -38,6 +38,27 @@ public record LaunchCommand(
         return List.copyOf(command);
     }
 
+    public List<String> commandLineWithArgumentFile(Path argumentFile) {
+        List<String> commandLine = new ArrayList<>(gameArguments.size() + 3);
+        commandLine.add(javaExecutable.toString());
+        commandLine.add("@" + argumentFile);
+        commandLine.add(mainClass);
+        commandLine.addAll(gameArguments);
+        return List.copyOf(commandLine);
+    }
+
+    public List<String> commandLineWithManifestClasspath(Path manifestJar) {
+        List<String> jvm = ClasspathOptions.withoutClasspathOptions(jvmArguments);
+        jvm.add("-cp");
+        jvm.add(manifestJar.toString());
+        List<String> commandLine = new ArrayList<>(jvm.size() + gameArguments.size() + 2);
+        commandLine.add(javaExecutable.toString());
+        commandLine.addAll(jvm);
+        commandLine.add(mainClass);
+        commandLine.addAll(gameArguments);
+        return List.copyOf(commandLine);
+    }
+
     @Override
     public String toString() {
         return "LaunchCommand[javaExecutable=" + javaExecutable

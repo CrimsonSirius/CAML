@@ -213,19 +213,21 @@ BackendLaunch
   → VirtualAssetInstaller / NativeExtractor
   → ClasspathBuilder / 参数构建 / 占位符替换
   → ProcessLauncher → GameProcess
-      → GameExitClassifier + CrashAnalyzer → GameExit
+      → GameExitClassifier + CrashAnalyzer → GameExitEnricher → GameExit
 ```
 
 `GameProcess` 用 `GameOutputSignals` 流式累计整段输出的退出分类和崩溃信号，不保留全部日志
-文本。`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，
-超时强制终止。`GameLaunch` 只公开 `sessionId`、实例、Java、classpath 和进程句柄。
+文本；`GameExitClassifier` 与 `CrashAnalyzer` 共用 `GameOutputRules` 的标记规则。
+`stop()` 先终止后代进程，`destroy()` 后等待 3 秒，超时强制终止。`GameLaunch` 只公开
+`sessionId`、实例、Java、classpath 和进程句柄。
 
 启动准备在版本安装完成后持有共享库读租约，classpath、natives 和进程启动不会与共享库写事务
 交错。`GameLaunch` 携带 `sessionId`，后端的 `GameSessionManager` 原子认领并维护多实例会话：
 不同实例可以并行，同一实例的重复启动在直接 API 入口同样被拒绝，旧会话事件不能覆盖新会话状态。
 会话投影包含 STARTING、LAUNCHING、RUNNING 以及 FAILED、CANCELLED、EXITED 终态。
+`GameLaunchService.stopSession` 终止运行中会话的进程并进入 EXITED，`cancelSession` 委托同一入口。
 
-退出后 `GameDiskEvidenceAnalyzer` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、
+退出后 `GameExitEnricher` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、
 `crash-reports` 和 `hs_err_pid`；常见 Windows 原生异常码和 Unix 信号码映射为崩溃。
 `GameExitNotice` 携带该实际数据目录，前端不再按当前隔离设置重新解析。
 

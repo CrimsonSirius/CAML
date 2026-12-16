@@ -58,8 +58,14 @@ public final class BackendLaunch {
     }
 
     public boolean needsXrandrWarning(String instanceId, Path gameDirectory) {
+        return needsXrandrWarning(instanceId, gameDirectory, LaunchOptions.defaults());
+    }
+
+    public boolean needsXrandrWarning(String instanceId, Path gameDirectory, LaunchOptions options) {
+        LaunchOptions actual = options == null ? LaunchOptions.defaults() : options;
         try {
-            return launchCompatibilityService.needsXrandrWarning(gameDirectory, instanceId);
+            return launchCompatibilityService.needsXrandrWarning(
+                    gameDirectory, instanceId, actual.environmentVariables());
         } catch (IOException | RuntimeException e) {
             LOGGER.debug("无法完成 Linux 启动环境预检: {}", instanceId, e);
             return false;
@@ -100,6 +106,10 @@ public final class BackendLaunch {
 
     public Optional<GameSessionManager.Session> cancelSession(String sessionId) {
         return gameLaunchService.cancelSession(sessionId);
+    }
+
+    public Optional<GameSessionManager.Session> stopSession(String sessionId) {
+        return gameLaunchService.stopSession(sessionId);
     }
 
     public GameLaunch launchGame(

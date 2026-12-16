@@ -1,42 +1,21 @@
 package org.chs.camlauncher.backend.launch.command;
 
 import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.backend.metadata.model.Argument;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.List;
-import java.util.Map;
 
 public final class GameArgumentsBuilder {
-    private static List<String> resolve(
-            List<Argument> arguments,
-            RuleEvaluator evaluator,
-            Map<String, String> placeholders
-    ) {
-        List<String> result = new ArrayList<>();
-        for (Argument argument : arguments) {
-            for (String value : argument.resolve(evaluator)) {
-                result.add(PlaceholderResolver.resolve(value, placeholders));
-            }
-        }
-        return result;
-    }
-
     public List<String> build(LaunchPlan plan, List<Path> classpath) {
-        Map<String, String> placeholders = LaunchPlaceholders.create(plan, classpath);
-        RuleEvaluator ruleEvaluator = new RuleEvaluator(LaunchPlaceholders.features(plan));
+        LaunchPlaceholders placeholders = LaunchPlaceholders.of(plan, classpath);
         List<String> result = new ArrayList<>();
 
         if (!plan.manifest().arguments().game().isEmpty()) {
-            result.addAll(resolve(plan.manifest().arguments().game(), ruleEvaluator, placeholders));
+            result.addAll(placeholders.resolveArguments(plan.manifest().arguments().game()));
         } else if (plan.manifest().minecraftArguments() != null) {
-            result.addAll(PlaceholderResolver.resolve(
-                    Arrays.asList(plan.manifest().minecraftArguments().split("\\s+")),
-                    placeholders
-            ));
+            result.addAll(placeholders.resolveLegacyMinecraftArguments(
+                    plan.manifest().minecraftArguments()));
         }
 
         result.addAll(plan.options().gameArguments());
