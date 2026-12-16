@@ -4,6 +4,7 @@ import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjectorService;
 import org.chs.camlauncher.backend.auth.store.AccountStore;
+import org.chs.camlauncher.backend.auth.store.StoredAccount;
 import org.chs.camlauncher.backend.auth.store.AuthServerStore;
 import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerService;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
@@ -23,6 +24,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -128,6 +132,10 @@ class AccountServiceTest {
         assertEquals(account.id(), switched.id(), "切换角色不应产生新账号");
         assertEquals(SECOND_PROFILE_ID, switched.uuid());
         assertEquals("Alex", switched.displayName());
+        assertEquals(2, switched.profiles().size(),
+                "refresh 未返回 availableProfiles 时不应收缩角色列表");
+        assertTrue(switched.profiles().stream().anyMatch(profile -> profile.sameId(PROFILE_ID)),
+                "切换后仍应保留其他可选角色");
         BackendException missing = assertThrows(BackendException.class,
                 () -> fixture.service.switchProfile(account.id(), "ffffffffffffffffffffffffffffffff"));
         assertEquals("auth.error.profileMissing", errorOf(missing).code());
@@ -154,6 +162,110 @@ class AccountServiceTest {
                 .orElseThrow();
         assertEquals("SteveRenamed", stored.displayName(), "最新角色名应写回账号存储");
         assertEquals(account.uuid(), stored.uuid(), "改名不应改变角色 UUID");
+        assertEquals(2, stored.profiles().size(), "改名响应缺少 availableProfiles 时不应丢失其他角色");
+    }
+
+    @Test
+    void microsoftAccountNeedsLoginOnlyWithoutUsableCredentials(@TempDir Path dataDirectory)
+            throws Exception {
+        Fixture fixture = fixture(dataDirectory, new AtomicReference<>(okRefresh()));
+        AccountStore store = new AccountStore(dataDirectory, new JsonService());
+        store.upsert(new StoredAccount("microsoft:expired", AccountType.MICROSOFT, "Steve",
+                PROFILE_ID, "", "Microsoft", "expired-access", "", "", 1L));
+        AccountSummary expired = fixture.service.find("microsoft:expired").orElseThrow();
+        assertTrue(expired.needsLogin());
+        assertEquals(AccountStatus.NEEDS_LOGIN, expired.status());
+
+        store.upsert(new StoredAccount("microsoft:refreshable", AccountType.MICROSOFT, "Steve",
+                PROFILE_ID, "", "Microsoft", "", "", "refresh-token", 1L));
+        AccountSummary refreshable = fixture.service.find("microsoft:refreshable").orElseThrow();
+        assertFalse(refreshable.needsLogin());
+        assertEquals(AccountStatus.READY, refreshable.status());
+
+        store.upsert(new StoredAccount("microsoft:fresh", AccountType.MICROSOFT, "Steve",
+                PROFILE_ID, "", "Microsoft", "fresh-access", "", "", Long.MAX_VALUE));
+        assertFalse(fixture.service.find("microsoft:fresh").orElseThrow().needsLogin());
+    }
+
+    @Test
+    void concurrentResolveRefreshesAccountOnlyOnce(@TempDir Path dataDirectory) throws Exception {
+        AtomicInteger refreshCount = new AtomicInteger();
+        CountDownLatch refreshStarted = new CountDownLatch(1);
+        CountDownLatch releaseRefresh = new CountDownLatch(1);
+        HttpServer custom = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String root = "/api/yggdrasil";
+        custom.createContext(root, exchange -> respond(exchange, 200, """
+                {"meta":{"serverName":"Fake"},"skinDomains":["example.com"]}
+                """));
+        custom.createContext(root + "/authserver/authenticate", exchange -> respond(exchange, 200, """
+                {"accessToken":"tok-1","clientToken":"client-token",
+                 "selectedProfile":{"id":"%s","name":"Steve"},
+                 "availableProfiles":[{"id":"%s","name":"Steve"},
+                                      {"id":"%s","name":"Alex"}]}
+                """.formatted(PROFILE_ID, PROFILE_ID, SECOND_PROFILE_ID)));
+        custom.createContext(root + "/authserver/refresh", exchange -> {
+            refreshCount.incrementAndGet();
+            refreshStarted.countDown();
+            try {
+                if (!releaseRefresh.await(5, TimeUnit.SECONDS)) {
+                    respond(exchange, 503, "{}");
+                    return;
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                respond(exchange, 503, "{}");
+                return;
+            }
+            respond(exchange, 200, """
+                    {"accessToken":"tok-1","clientToken":"client-token",
+                     "selectedProfile":{"id":"%s","name":"Steve"},
+                     "availableProfiles":[{"id":"%s","name":"Steve"},
+                                          {"id":"%s","name":"Alex"}]}
+                    """.formatted(PROFILE_ID, PROFILE_ID, SECOND_PROFILE_ID));
+        });
+        custom.createContext(root + "/authserver/validate", exchange -> respond(exchange, 204, ""));
+        custom.start();
+        try {
+            String apiRoot = "http://127.0.0.1:" + custom.getAddress().getPort() + root;
+            AccountService service = service(dataDirectory);
+            AccountSummary account = service.loginYggdrasil(apiRoot, "steve", "pw", true);
+            assertEquals(0, refreshCount.get());
+
+            AtomicReference<AccountService.ResolvedAccount> firstResult = new AtomicReference<>();
+            AtomicReference<Throwable> firstFailure = new AtomicReference<>();
+            Thread first = new Thread(() -> {
+                try {
+                    firstResult.set(service.resolveById(account.id()));
+                } catch (Throwable failure) {
+                    firstFailure.set(failure);
+                }
+            });
+            first.start();
+            assertTrue(refreshStarted.await(5, TimeUnit.SECONDS));
+
+            AtomicReference<AccountService.ResolvedAccount> secondResult = new AtomicReference<>();
+            AtomicReference<Throwable> secondFailure = new AtomicReference<>();
+            Thread second = new Thread(() -> {
+                try {
+                    secondResult.set(service.resolveById(account.id()));
+                } catch (Throwable failure) {
+                    secondFailure.set(failure);
+                }
+            });
+            second.start();
+            awaitBlocked(second);
+            releaseRefresh.countDown();
+            first.join(5_000);
+            second.join(5_000);
+
+            assertNull(firstFailure.get(), () -> "first failed: " + firstFailure.get());
+            assertNull(secondFailure.get(), () -> "second failed: " + secondFailure.get());
+            assertEquals(1, refreshCount.get(), "同一账号并发解析只应刷新一次");
+            assertEquals("tok-1", firstResult.get().session().accessToken());
+            assertEquals("tok-1", secondResult.get().session().accessToken());
+        } finally {
+            custom.stop(0);
+        }
     }
 
     // ------------------------------------------------------------------ 工具
@@ -162,6 +274,11 @@ class AccountServiceTest {
         if (server == null) {
             server = startServer(refreshResponse);
         }
+        String apiRoot = apiRoot(server);
+        return new Fixture(service(dataDirectory), apiRoot);
+    }
+
+    private static AccountService service(Path dataDirectory) throws IOException {
         JsonService json = new JsonService();
         AccountStore accounts = new AccountStore(dataDirectory, json);
         AuthServerService servers = new AuthServerService(
@@ -174,9 +291,21 @@ class AccountServiceTest {
         injectors.setOverride(jar);
 
         SettingsService settings = new SettingsService(dataDirectory);
-        AccountService service = new AccountService(accounts, servers, injectors, settings);
-        return new Fixture(service, "http://127.0.0.1:" + server.getAddress().getPort()
-                + "/api/yggdrasil");
+        return new AccountService(accounts, servers, injectors, settings);
+    }
+
+    private static String apiRoot(HttpServer server) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + "/api/yggdrasil";
+    }
+
+    private static void awaitBlocked(Thread thread) throws InterruptedException {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (thread.getState() != Thread.State.BLOCKED) {
+            if (System.nanoTime() >= deadline) {
+                throw new AssertionError("thread did not block: " + thread.getState());
+            }
+            Thread.sleep(10);
+        }
     }
 
     private static String okRefresh() {

@@ -144,7 +144,7 @@ public final class AccountStore {
                     entry.apiRoot,
                     entry.serverName,
                     cipher.decrypt(entry.accessToken),
-                    entry.clientToken,
+                    cipher.decrypt(entry.clientToken),
                     cipher.decrypt(entry.refreshToken),
                     entry.expiresAt,
                     readProfiles(entry.profiles)));
@@ -165,7 +165,7 @@ public final class AccountStore {
             entry.apiRoot = account.apiRoot();
             entry.serverName = account.serverName();
             entry.accessToken = cipher.encrypt(account.accessToken());
-            entry.clientToken = account.clientToken();
+            entry.clientToken = cipher.encrypt(account.clientToken());
             entry.refreshToken = cipher.encrypt(account.refreshToken());
             entry.expiresAt = account.expiresAt();
             entry.profiles = writeProfiles(account.profiles());

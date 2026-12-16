@@ -2,26 +2,23 @@ package org.chs.camlauncher.backend.auth.injector;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.auth.AuthError;
+import org.chs.camlauncher.backend.auth.AuthHttpClient;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
-import java.time.Duration;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
@@ -47,14 +44,10 @@ public final class AuthlibInjectorService {
     private static final String ARTIFACT_BASE =
             "https://authlib-injector.yushi.moe/artifact/" + VERSION;
     private static final String FILE_NAME = "authlib-injector-" + VERSION + ".jar";
-    private static final Duration TIMEOUT = Duration.ofSeconds(30);
 
     private final Path cacheDirectory;
     private final FileDownloader downloader;
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(15))
-            .followRedirects(HttpClient.Redirect.NORMAL)
-            .build();
+    private final AuthHttpClient http = new AuthHttpClient();
 
     private volatile Path override;
 
@@ -138,8 +131,7 @@ public final class AuthlibInjectorService {
         Path jar = override;
         if (jar != null) {
             if (!Files.isRegularFile(jar)) {
-                throw new BackendException(BackendError.of(
-                        "auth.error.injectorNotFound", jar.toString()));
+                throw AuthError.exception(AuthError.INJECTOR_NOT_FOUND, jar.toString());
             }
             return new AuthlibInjector(jar, apiRoot, prefetchedBase64);
         }
@@ -178,8 +170,7 @@ public final class AuthlibInjectorService {
         String actual = sha256(jar);
         if (expected != null && !expected.isBlank() && !expected.equalsIgnoreCase(actual)) {
             Files.deleteIfExists(jar);
-            throw new BackendException(BackendError.of(
-                    "auth.error.injectorChecksum", jar.toString()));
+            throw AuthError.exception(AuthError.INJECTOR_CHECKSUM, jar.toString());
         }
         AtomicFiles.writeString(checksumFile, actual, StandardCharsets.UTF_8);
         LOGGER.info("已下载 authlib-injector {}: {}", VERSION, jar);
@@ -190,15 +181,9 @@ public final class AuthlibInjectorService {
      */
     private String fetchPublishedChecksum() {
         try {
-            HttpRequest request = HttpRequest.newBuilder(
-                            URI.create(ARTIFACT_BASE + "/" + FILE_NAME + ".sha256"))
-                    .timeout(TIMEOUT)
-                    .header("User-Agent", VersionInfo.userAgent())
-                    .GET()
-                    .build();
-            HttpResponse<String> response = httpClient.send(
-                    request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
-            if (response.statusCode() >= 200 && response.statusCode() < 300) {
+            HttpResponse<String> response = http.get(
+                    URI.create(ARTIFACT_BASE + "/" + FILE_NAME + ".sha256"));
+            if (AuthHttpClient.isSuccess(response.statusCode())) {
                 return normalizeChecksum(response.body());
             }
         } catch (IOException e) {

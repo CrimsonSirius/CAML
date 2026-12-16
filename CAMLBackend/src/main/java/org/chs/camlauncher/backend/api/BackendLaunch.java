@@ -3,10 +3,9 @@ package org.chs.camlauncher.backend.api;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.auth.AccountService;
+import org.chs.camlauncher.backend.auth.AuthError;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -257,7 +256,7 @@ public final class BackendLaunch {
                 ? accountService.resolve(gameDirectory, instanceId)
                 : accountService.resolveById(accountId);
         if (resolved == null) {
-            throw new BackendException(BackendError.of("auth.error.noAccount"));
+            throw AuthError.exception(AuthError.NO_ACCOUNT);
         }
         return gameLaunchService.launch(
                 launchContext(sessionId),

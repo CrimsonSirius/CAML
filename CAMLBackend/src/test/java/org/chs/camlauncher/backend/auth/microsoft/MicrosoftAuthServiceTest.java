@@ -73,6 +73,12 @@ class MicrosoftAuthServiceTest {
     }
 
     @Test
+    void defaultEndpointsUseSingleTokenEndpoint() {
+        assertEquals("https://login.microsoftonline.com/consumers/oauth2/v2.0/token",
+                MicrosoftAuthService.MicrosoftEndpoints.DEFAULT.token().toString());
+    }
+
+    @Test
     void rejectsAccountWithoutMinecraftLicense() throws Exception {
         startServer(new AtomicReference<>(), new AtomicReference<>(), new AtomicReference<>(),
                 "{\"items\":[]}", 200);
@@ -99,8 +105,7 @@ class MicrosoftAuthServiceTest {
         MicrosoftAuthService.MicrosoftEndpoints endpoints =
                 new MicrosoftAuthService.MicrosoftEndpoints(
                         base.resolve("/device-code"),
-                        base.resolve("/device-token"),
-                        base.resolve("/refresh"),
+                        base.resolve("/token"),
                         base.resolve("/xbox"),
                         base.resolve("/xsts"),
                         base.resolve("/minecraft-login"),
@@ -133,13 +138,17 @@ class MicrosoftAuthServiceTest {
                      "expires_in":900,"interval":0}
                     """);
         });
-        server.createContext("/device-token", exchange -> respond(exchange, 200, """
-                {"access_token":"microsoft-access-token","refresh_token":"refresh-token"}
-                """));
-        server.createContext("/refresh", exchange -> {
-            refreshRequest.set(readBody(exchange));
+        server.createContext("/token", exchange -> {
+            String body = readBody(exchange);
+            if (body.contains("grant_type=refresh_token")) {
+                refreshRequest.set(body);
+                respond(exchange, 200, """
+                        {"access_token":"microsoft-access-token","refresh_token":"new-refresh-token"}
+                        """);
+                return;
+            }
             respond(exchange, 200, """
-                    {"access_token":"microsoft-access-token","refresh_token":"new-refresh-token"}
+                    {"access_token":"microsoft-access-token","refresh_token":"refresh-token"}
                     """);
         });
         server.createContext("/xbox", exchange -> respond(exchange, 200, """

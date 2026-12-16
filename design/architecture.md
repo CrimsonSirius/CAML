@@ -238,7 +238,11 @@ BackendLaunch
 - 离线账号使用 `UUID.nameUUIDFromBytes("OfflinePlayer:" + username)`。
 - Microsoft 使用设备码 OAuth → Xbox Live → XSTS → Minecraft Services。
 - Yggdrasil 支持 authenticate/refresh/validate、多角色、authlib-injector。
-- accessToken/refreshToken 加密保存；密码不落盘。
+- accessToken/refreshToken 与账号级 clientToken 加密保存；密码不落盘。
+- UUID/profile id 统一走 `UuidCodec`，认证错误码统一走 `AuthError`，认证 HTTP 统一走
+  `AuthHttpClient`；账号凭据可用性由 `AccountStatus` 统一表达。
+- 同一账号 refresh 按账号串行并用版本号合并并发解析，写回前重读最新账号；Yggdrasil refresh
+  响应缺少 `availableProfiles` 时保留已知角色。
 - 实例账号优先，其次全局默认账号。
 
 ### 7.5 内容
@@ -253,8 +257,8 @@ BackendLaunch
 - 设置写入由写锁串行化，使用临时文件 + 移动。只有 `settings.properties` 内容无法解析
   （`IllegalArgumentException`）时才隔离为 `.corrupt-*` 并回退默认值；读取失败（占用、权限、
   路径不可用）直接上抛 `IOException`，绝不隔离或覆盖原文件，也不复用解析到一半的键值。
-- 单个 `update()` 已在写锁内完成读取-修改-写入；但 `gameLocations()` 的读取合并后写回、
-  `clientToken()` 的先读后生成写回没有覆盖整个复合操作，并发路径仍需补强。
+- 单个 `update()` 与 `compute()` 已在写锁内完成读取-修改-写入；`clientToken()` 通过
+  `compute()` 原子生成并落盘，`gameLocations()` 的读取合并后写回仍需补强。
 - 主题来自 `<data>/themes/*.css`，后端只持久化 ID，前端加载 CSS；默认 `night`。
 - 11 种内置语言由生成器产出；新增语言需要登记生成器列表、`BUNDLED_LOCALES`、
   后端名称表和测试列表。
