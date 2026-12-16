@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-16。
+> 最后核对：2026-12-17。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -43,15 +43,16 @@
 - Fabric/Quilt：元数据 profile → staging → loader 库暂存 → 短时共享库写事务 → 校验 → 发布。
 - Forge/NeoForge：installer 归档 → installer 子进程 → 版本 staging → 短时共享库写事务
   → 校验 → 发布。
-- OptiFine：OptiFine/Forge 哈希检查与确认 → Forge 安装 → base 版本 → OptiFine installer
-  → staging JSON 合并 → 替换。
+- OptiFine：无哈希确认 → 官方 installer 下载与执行（工具 Java 17+）→ 独立安装使用生成的版本
+  配置构造实例 Profile，并将本地生成库绑定为显式 artifact path；Forge 组合在 Forge 安装后合并
+  清单，旧版 Forge 把经过变换的补丁库放入独立共享库路径。
 - Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize/校验 → 标记 → 发布。
 
 外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
 `InstallerApprovalService` 请求前端确认。前端显示带高斯模糊遮罩的“停止安装/继续安装”
 卡片；停止会终止操作，不保留版本、staging 或安装器文件。
-OptiFine 的 base 版本在 Forge installer 成功之后才安装，因此 Forge 确认阶段停止也不会留下
-base 版本。
+独立 OptiFine 先安装 base 版本，再由官方 installer 生成独立 Profile；Forge 组合的 base 版本
+在 Forge installer 成功之后才安装，因此 Forge 确认阶段停止也不会留下 base 版本。
 
 新实例先写 staging；失败清理 staging；实例扫描忽略 staging 前缀。
 安装入口统一使用 `InstallationCoordinator`：实例锁按 ID 排序，随后才允许共享库写锁。

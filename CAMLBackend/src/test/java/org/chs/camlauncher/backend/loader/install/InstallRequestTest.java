@@ -32,6 +32,15 @@ class InstallRequestTest {
         assertTrue(new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
                 Optional.empty()).needsJavaAdvice());
         assertTrue(new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL)).needsJavaAdvice());
+        var optiFine = new LoaderSpec.OptiFine(
+                new OptiFineVersion("1.20.1", "HD_U", "I6", "a.jar", null, URL));
+        assertTrue(optiFine.needsJavaAdvice());
+        assertFalse(optiFine.usesForgeJavaAdvice());
+        assertTrue(new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
+                Optional.empty()).usesForgeJavaAdvice());
+        assertTrue(new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL))
+                .usesForgeJavaAdvice());
+        assertFalse(new LoaderSpec.Fabric("0.16", Optional.empty()).usesForgeJavaAdvice());
         assertThrows(IllegalArgumentException.class, () -> new LoaderSpec.Fabric(" ", Optional.empty()));
         assertThrows(NullPointerException.class, () -> new LoaderSpec.Quilt("1", null));
         assertThrows(NullPointerException.class, () -> request(null));
@@ -50,6 +59,19 @@ class InstallRequestTest {
                 new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21", URL))));
         assertThrows(IllegalArgumentException.class, () -> request(
                 new LoaderSpec.Forge(new ForgeVersion("1.19", "45", URL), Optional.empty())));
+    }
+
+    @Test
+    void acceptsStandaloneOptiFineAndChecksGameVersion() {
+        var optiFine = new OptiFineVersion("1.20.1", "HD_U", "I6", "a.jar", null, URL);
+        var spec = new LoaderSpec.OptiFine(optiFine);
+        var ok = new InstallRequest("1.20.1", InstanceId.of("my-optifine"), Path.of("game"), spec);
+        assertEquals("1.20.1", ok.gameVersion());
+        assertThrows(BackendRuntimeException.class, () -> new InstallRequest(
+                "1.20.1", InstanceId.of("1.20.1"), Path.of("game"), spec));
+        assertThrows(IllegalArgumentException.class, () -> new InstallRequest(
+                "1.20.2", InstanceId.of("my-optifine"), Path.of("game"), spec));
+        assertThrows(NullPointerException.class, () -> new LoaderSpec.OptiFine(null));
     }
 
     @Test

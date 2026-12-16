@@ -134,6 +134,7 @@
   "download.description.forge": "铁砧 %s",
   "download.description.neoforge": "新铁砧 %s",
   "download.description.optifine": "铁砧 %s + 光罚款 %s",
+  "download.description.optifineStandalone": "OptiFine %s",
   "download.description.quilt": "被褥装载器 %s",
   "download.description.quiltWithApi": "被褥装载器 %s + 被褥布料应用编程接口 %s",
   "download.description.vanilla": "香草 Minecraft %s",

@@ -119,6 +119,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
 
         // 下载内容描述
         t.put("download.description.optifine", "铁砧 %s + 光罚款 %s");
+        t.put("download.description.optifineStandalone", "OptiFine %s");
         t.put("download.description.forge", "铁砧 %s");
         t.put("download.description.fabric", "布料装载器 %s");
         t.put("download.description.fabricWithApi", "布料装载器 %s + 布料应用编程接口 %s");

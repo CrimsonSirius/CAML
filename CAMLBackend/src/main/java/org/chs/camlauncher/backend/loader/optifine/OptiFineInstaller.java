@@ -1,8 +1,8 @@
 package org.chs.camlauncher.backend.loader.optifine;
 
-import com.google.gson.*;
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
+import com.google.gson.Gson;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
@@ -18,61 +18,35 @@ import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
-import org.chs.camlauncher.backend.io.AtomicFiles;
-import org.chs.camlauncher.backend.loader.ExternalInstallerProcess;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
-import org.chs.camlauncher.backend.loader.InstallerArtifact;
-import org.chs.camlauncher.backend.loader.InstallerDownloader;
-import org.chs.camlauncher.backend.loader.LoaderInstallFiles;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
-import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
-import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
-import org.chs.camlauncher.backend.runtime.advisor.JavaRuntimeSelector;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
-import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
-import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 
 import java.io.IOException;
-import java.io.InputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
-import java.util.*;
-import java.util.concurrent.TimeUnit;
-import java.util.stream.Stream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
-import java.util.zip.ZipInputStream;
-import java.util.zip.ZipOutputStream;
+import java.util.List;
+import java.util.Objects;
 
 /**
- * 在 Forge 实例上安装 OptiFine。
+ * 安装 OptiFine：同时支持独立实例与 Forge 组合。
  *
- * <p>先由 Forge 官方 installer 生成 Forge 版本，再调用 OptiFine 官方 installer
- * 生成补丁库，最后把 OptiFine 库和启动参数合并进 Forge 版本 JSON。</p>
+ * <p>两种方式共用同一套官方安装器执行和补丁生成逻辑；独立安装直接使用安装器
+ * 生成的版本配置，Forge 组合再把产物合并进 Forge。</p>
  */
 public final class OptiFineInstaller {
-    private static final Logger LOGGER = LogManager.getLogger(OptiFineInstaller.class);
-    private static final String OPTIFINE_BRIDGE_CLASS =
-            "org.chs.camlauncher.backend.loader.optifine.OptiFineInstallerBridge";
-    private static final String LAUNCH_WRAPPER_MAIN = "net.minecraft.launchwrapper.Launch";
-    private static final String OPTIFINE_FORGE_TWEAKER = "optifine.OptiFineForgeTweaker";
-    private static final long INSTALL_TIMEOUT_MINUTES = 20;
-    private static final int INSTALL_ATTEMPTS = 2;
-
     private final VersionInstaller versionInstaller;
     private final ExternalLoaderInstaller externalLoaderInstaller;
-    private final JavaLocator javaLocator;
-    private final FileDownloader fileDownloader;
     private final URI manifestUri;
     private final Path manifestCacheFile;
     private final OptiFineService optiFineService;
     private final InstallerApprovalService approvalService;
     private final DownloadSourceProvider sourceProvider;
+    private final OptiFineInstallerRunner runner;
 
     public OptiFineInstaller(
             VersionInstaller versionInstaller,
@@ -117,245 +91,15 @@ public final class OptiFineInstaller {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.externalLoaderInstaller = Objects.requireNonNull(
                 externalLoaderInstaller, "externalLoaderInstaller");
-        this.javaLocator = Objects.requireNonNull(javaLocator, "javaLocator");
-        this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
         this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
         this.optiFineService = Objects.requireNonNull(optiFineService, "optiFineService");
         this.approvalService = Objects.requireNonNull(approvalService, "approvalService");
         this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
-    }
-
-    private static void validateInstallerArchive(Path installer) throws IOException {
-        try (ZipFile zip = new ZipFile(installer.toFile())) {
-            if (zip.getEntry("optifine/Installer.class") == null) {
-                throw new IOException("OptiFine installer 缺少 optifine/Installer.class: " + installer);
-            }
-        }
-    }
-
-    private static void runInstaller(JavaRuntime java, Path installer, Path staging,
-                                     DownloadCancellationToken token)
-            throws IOException, InterruptedException {
-        List<String> command = new ArrayList<>();
-        Path bridgeDirectory = extractBridgeClass();
-        try {
-            command.add(java.executable().toString());
-            command.add("-Djava.awt.headless=true");
-            command.add("-cp");
-            command.add(bridgeDirectory.toString());
-            command.add(OPTIFINE_BRIDGE_CLASS);
-            command.add(installer.toString());
-            command.add(staging.toString());
-
-            ExternalInstallerProcess.runCommand(
-                    command,
-                    staging,
-                    "caml-optifine-installer",
-                    "OptiFine",
-                    TimeUnit.MINUTES.toNanos(INSTALL_TIMEOUT_MINUTES),
-                    token
-            );
-        } finally {
-            LoaderInstallFiles.deleteRecursively(bridgeDirectory);
-        }
-    }
-
-    private static Path extractBridgeClass() throws IOException {
-        String relativePath = OPTIFINE_BRIDGE_CLASS.replace('.', '/') + ".class";
-        String resourcePath = "/optifine-bridge/" + relativePath;
-        Path directory = Files.createTempDirectory("caml-optifine-bridge-");
-        Path classFile = directory.resolve(relativePath);
-        try (InputStream input = OptiFineInstaller.class.getResourceAsStream(resourcePath)) {
-            if (input == null) {
-                throw new IOException("找不到 OptiFine 安装桥类: " + resourcePath);
-            }
-            Files.createDirectories(classFile.getParent());
-            Files.copy(input, classFile);
-            return directory;
-        } catch (IOException | RuntimeException e) {
-            LoaderInstallFiles.deleteRecursively(directory);
-            throw e;
-        }
-    }
-
-    private static OptiFineVersionFiles findGeneratedVersion(Path staging, String gameVersion)
-            throws IOException {
-        Path versions = staging.resolve("versions");
-        if (Files.isDirectory(versions)) {
-            try (Stream<Path> directories = Files.list(versions)) {
-                for (Path directory : directories.filter(Files::isDirectory).toList()) {
-                    Path jsonFile = directory.resolve(directory.getFileName() + ".json");
-                    if (!Files.isRegularFile(jsonFile)) {
-                        continue;
-                    }
-                    JsonObject json = parseJson(jsonFile);
-                    String id = json.has("id") ? json.get("id").getAsString() : "";
-                    if (!id.equals(gameVersion)
-                            && id.toLowerCase(Locale.ROOT).contains("optifine")) {
-                        return new OptiFineVersionFiles(jsonFile, json);
-                    }
-                }
-            }
-        }
-        throw new IOException("OptiFine 安装器没有生成版本 JSON");
-    }
-
-    private static void installModernForgeMod(Path staging, JsonObject generated,
-                                              InstalledVersion forge) throws IOException {
-        Path jar = findOptiFineJar(staging, generated);
-        Path versionMods = forge.versionDirectory().resolve("mods");
-        Files.createDirectories(versionMods);
-        Files.copy(jar, versionMods.resolve(jar.getFileName()),
-                StandardCopyOption.REPLACE_EXISTING);
-
-        Path rootMods = forge.gameDirectory().resolve("mods");
-        if (!rootMods.equals(versionMods)) {
-            Files.createDirectories(rootMods);
-            Files.copy(jar, rootMods.resolve(jar.getFileName()),
-                    StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
-    private static Path findOptiFineJar(Path staging, JsonObject generated) throws IOException {
-        for (JsonElement element : array(generated, "libraries")) {
-            if (!element.isJsonObject()) {
-                continue;
-            }
-            JsonObject library = element.getAsJsonObject();
-            String name = library.has("name") ? library.get("name").getAsString() : "";
-            if (!name.startsWith("optifine:OptiFine:")) {
-                continue;
-            }
-            String relativePath = LibraryArtifact.relativePath(name);
-            if (relativePath == null) {
-                continue;
-            }
-            Path jar = staging.resolve("libraries").resolve(relativePath);
-            if (Files.isRegularFile(jar)) {
-                return jar;
-            }
-        }
-        throw new IOException("OptiFine 安装器没有生成 OptiFine mod jar");
-    }
-
-    static void mergeManifest(JsonObject forge, JsonObject optiFine) {
-        JsonArray forgeLibraries = array(forge, "libraries");
-        Set<String> names = new HashSet<>();
-        for (JsonElement element : forgeLibraries) {
-            if (element.isJsonObject() && element.getAsJsonObject().has("name")) {
-                names.add(element.getAsJsonObject().get("name").getAsString());
-            }
-        }
-        for (JsonElement element : array(optiFine, "libraries")) {
-            if (element.isJsonObject()) {
-                JsonObject library = element.getAsJsonObject();
-                String name = library.has("name") ? library.get("name").getAsString() : "";
-                if (!name.isBlank() && names.add(name)) {
-                    if (name.startsWith("optifine:")) {
-                        stripChecksum(library);
-                    }
-                    forgeLibraries.add(library);
-                }
-            }
-        }
-
-        String mainClass = forge.has("mainClass") ? forge.get("mainClass").getAsString() : "";
-        if (LAUNCH_WRAPPER_MAIN.equals(mainClass)) {
-            appendForgeTweaker(forge);
-        }
-    }
-
-    private static void appendForgeTweaker(JsonObject forge) {
-        JsonObject arguments = forge.has("arguments") && forge.get("arguments").isJsonObject()
-                ? forge.getAsJsonObject("arguments") : null;
-        if (arguments != null) {
-            JsonArray game = arguments.has("game") && arguments.get("game").isJsonArray()
-                    ? arguments.getAsJsonArray("game") : new JsonArray();
-            if (!contains(game, OPTIFINE_FORGE_TWEAKER)) {
-                game.add("--tweakClass");
-                game.add(OPTIFINE_FORGE_TWEAKER);
-            }
-            arguments.add("game", game);
-            return;
-        }
-
-        String value = forge.has("minecraftArguments")
-                ? forge.get("minecraftArguments").getAsString() : "";
-        if (!value.contains(OPTIFINE_FORGE_TWEAKER)) {
-            forge.addProperty("minecraftArguments",
-                    value + (value.isBlank() ? "" : " ")
-                            + "--tweakClass " + OPTIFINE_FORGE_TWEAKER);
-        }
-    }
-
-    private static boolean contains(JsonArray values, String value) {
-        for (JsonElement element : values) {
-            if (element.isJsonPrimitive() && value.equals(element.getAsString())) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static void stripChecksum(JsonObject library) {
-        library.remove("checksums");
-        if (!library.has("downloads") || !library.get("downloads").isJsonObject()) {
-            return;
-        }
-        JsonObject downloads = library.getAsJsonObject("downloads");
-        if (downloads.has("artifact") && downloads.get("artifact").isJsonObject()) {
-            JsonObject artifact = downloads.getAsJsonObject("artifact");
-            artifact.remove("sha1");
-            artifact.remove("size");
-        }
-    }
-
-    private static JsonArray array(JsonObject object, String key) {
-        if (object.has(key) && object.get(key).isJsonArray()) {
-            return object.getAsJsonArray(key);
-        }
-        JsonArray array = new JsonArray();
-        object.add(key, array);
-        return array;
-    }
-
-    private static JsonObject parseJson(Path file) throws IOException {
-        return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
-                .getAsJsonObject();
-    }
-
-    private static void removeModsToml(Path optifineLibraries) throws IOException {
-        if (!Files.isDirectory(optifineLibraries)) {
-            return;
-        }
-        try (Stream<Path> files = Files.walk(optifineLibraries)) {
-            for (Path jar : files.filter(path -> path.getFileName().toString().endsWith(".jar"))
-                    .toList()) {
-                removeZipEntry(jar, "META-INF/mods.toml");
-            }
-        }
-    }
-
-    private static void removeZipEntry(Path jar, String entryName) throws IOException {
-        Path temporary = Files.createTempFile(jar.getParent(), "caml-optifine-lib-", ".jar");
-        try {
-            try (ZipInputStream input = new ZipInputStream(Files.newInputStream(jar));
-                 ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(temporary))) {
-                ZipEntry entry;
-                while ((entry = input.getNextEntry()) != null) {
-                    if (entryName.equals(entry.getName())) {
-                        continue;
-                    }
-                    output.putNextEntry(new ZipEntry(entry.getName()));
-                    input.transferTo(output);
-                    output.closeEntry();
-                }
-            }
-            AtomicFiles.replace(temporary, jar);
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
+        this.runner = new OptiFineInstallerRunner(
+                Objects.requireNonNull(javaLocator, "javaLocator"),
+                Objects.requireNonNull(fileDownloader, "fileDownloader"),
+                this.sourceProvider);
     }
 
     public void setSources(List<DownloadSource> sources) {
@@ -390,11 +134,7 @@ public final class OptiFineInstaller {
         Objects.requireNonNull(optiFineVersion, "optiFineVersion");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
         URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
-        if (!approvalService.requireApproval(
-                new UnverifiedInstaller("OptiFine", installerUri), token)) {
-            throw new BackendException(BackendError.of(
-                    "loader.installer.unverifiedRejected", "OptiFine"));
-        }
+        requireApproval(installerUri, token);
         return InstallationCoordinator.withInstallLocks(
                 gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction -> {
                     InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
@@ -403,7 +143,7 @@ public final class OptiFineInstaller {
                         InstalledVersion installed;
                         try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                                 gameDirectory.resolve("libraries"))) {
-                            installed = installInternal(
+                            installed = installWithForge(
                                     gameVersion, normalizedInstanceId, forgeVersion,
                                     optiFineVersion, installerUri, gameDirectory, listener, token,
                                     libraryTransaction, stage);
@@ -416,7 +156,64 @@ public final class OptiFineInstaller {
                 });
     }
 
-    private InstalledVersion installInternal(
+    public InstalledVersion installStandalone(
+            String gameVersion,
+            String instanceId,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(token, "token");
+        token.throwIfCancelled();
+        Objects.requireNonNull(gameVersion, "gameVersion");
+        Objects.requireNonNull(instanceId, "instanceId");
+        Objects.requireNonNull(optiFineVersion, "optiFineVersion");
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        if (normalizedInstanceId.equals(gameVersion)) {
+            throw new IllegalArgumentException("安装 OptiFine 时实例名不能与游戏版本号相同");
+        }
+        if (!gameVersion.equals(optiFineVersion.gameVersion())) {
+            throw new IllegalArgumentException("gameVersion mismatch: "
+                    + gameVersion + " / " + optiFineVersion.gameVersion());
+        }
+        URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
+        requireApproval(installerUri, token);
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction -> {
+                    InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
+                    try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                            gameDirectory, normalizedInstanceId)) {
+                        InstalledVersion installed;
+                        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                                gameDirectory.resolve("libraries"))) {
+                            installed = installStandaloneInternal(
+                                    gameVersion, normalizedInstanceId, optiFineVersion,
+                                    installerUri, gameDirectory, listener, token,
+                                    libraryTransaction, stage);
+                        }
+                        token.throwIfCancelled();
+                        libraryTransaction.materialize();
+                        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
+                        token.throwIfCancelled();
+                        libraryTransaction.commit();
+                        token.throwIfCancelled();
+                        return stage.commit(installed);
+                    }
+                });
+    }
+
+    private void requireApproval(URI installerUri, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        if (!approvalService.requireApproval(
+                new UnverifiedInstaller("OptiFine", installerUri), token)) {
+            throw new BackendException(BackendError.of(
+                    "loader.installer.unverifiedRejected", "OptiFine"));
+        }
+    }
+
+    private InstalledVersion installWithForge(
             String gameVersion,
             String instanceId,
             ForgeVersion forgeVersion,
@@ -458,72 +255,16 @@ public final class OptiFineInstaller {
                 token
         );
 
-        JavaRequirement requirement = JavaRequirement.from(base.manifest());
-        JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
-        JavaRuntime java = JavaRuntimeSelector.selectBest(
-                        javaLocator.discoverForTools(), requirement, assessment)
-                .or(() -> javaLocator.findClosest(requirement))
-                .orElseThrow(() -> new IOException("找不到可用于运行 OptiFine 安装器的 Java"));
-
-        Path installerDirectory = Files.createTempDirectory("caml-optifine-");
-        Path installer = installerDirectory.resolve("installer.jar");
-        Path staging = null;
-        try {
-            InstallerDownloader.download(
-                    new InstallerArtifact("OptiFine", installerUri, null,
-                            OptiFineInstaller::validateInstallerArchive),
-                    installer,
-                    "optifine.installer.download",
-                    null,
-                    fileDownloader,
-                    sourceProvider,
-                    listener,
-                    token
-            );
-
-            token.throwIfCancelled();
-            DownloadListener.notifyStage(listener, DownloadStage.of("optifine.installer.run"));
-            OptiFineVersionFiles generated = null;
-            IOException lastFailure = null;
-            for (int attempt = 0; attempt < INSTALL_ATTEMPTS; attempt++) {
-                token.throwIfCancelled();
-                Path candidate = Files.createTempDirectory(
-                        gameDirectory, ".caml-optifine-install-");
-                boolean keepCandidate = false;
-                try {
-                    LoaderInstallFiles.prepareStaging(candidate, gameVersion, base);
-                    runInstaller(java, installer, candidate, token);
-                    generated = findGeneratedVersion(candidate, gameVersion);
-                    staging = candidate;
-                    keepCandidate = true;
-                    break;
-                } catch (IOException e) {
-                    lastFailure = e;
-                    if (attempt + 1 < INSTALL_ATTEMPTS) {
-                        LOGGER.warn("OptiFine 安装器第 {} 次尝试失败，将使用全新 staging 重试",
-                                attempt + 1, e);
-                    }
-                } finally {
-                    if (!keepCandidate) {
-                        LoaderInstallFiles.deleteRecursively(candidate);
-                    }
-                }
-            }
-            if (staging == null) {
-                throw lastFailure == null
-                        ? new IOException("OptiFine 安装器多次尝试后仍未生成版本 JSON")
-                        : lastFailure;
-            }
+        try (OptiFineInstallerRunner.GeneratedOptiFine generated =
+                     runner.generate(base, gameVersion, installerUri, listener, token)) {
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.files.merge"));
             token.throwIfCancelled();
-
             JsonObject forgeJson = parseJson(forge.versionJson());
-            boolean modernForge = !LAUNCH_WRAPPER_MAIN.equals(
+            boolean modernForge = !OptiFineForgeIntegration.LAUNCH_WRAPPER_MAIN.equals(
                     forgeJson.has("mainClass") ? forgeJson.get("mainClass").getAsString() : "");
             if (!modernForge) {
-                removeModsToml(staging.resolve("libraries").resolve("optifine"));
-                libraryTransaction.merge(staging.resolve("libraries"));
-                mergeManifest(forgeJson, generated.json());
+                OptiFineForgeIntegration.installLegacyLibraries(
+                        forgeJson, generated, libraryTransaction);
             }
             InstalledVersion installed = versionInstaller.installProfileInto(
                     instanceId,
@@ -535,16 +276,64 @@ public final class OptiFineInstaller {
                     libraryTransaction
             );
             if (modernForge) {
-                installModernForgeMod(staging, generated.json(), installed);
+                OptiFineForgeIntegration.installModernForgeMod(generated, installed);
             }
             token.throwIfCancelled();
             return installed;
-        } finally {
-            LoaderInstallFiles.deleteRecursively(installerDirectory);
-            LoaderInstallFiles.deleteRecursively(staging);
         }
     }
 
-    private record OptiFineVersionFiles(Path file, JsonObject json) {
+    private InstalledVersion installStandaloneInternal(
+            String gameVersion,
+            String instanceId,
+            OptiFineVersion optiFineVersion,
+            URI installerUri,
+            Path gameDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction,
+            VersionDirectoryStage versionStage
+    ) throws IOException, InterruptedException {
+        token.throwIfCancelled();
+        InstalledVersion base = versionInstaller.install(
+                gameVersion,
+                gameVersion,
+                gameDirectory,
+                manifestUri,
+                manifestCacheFile,
+                listener,
+                token
+        );
+        token.throwIfCancelled();
+        try (OptiFineInstallerRunner.GeneratedOptiFine generated =
+                     runner.generate(base, gameVersion, installerUri, listener, token)) {
+            DownloadListener.notifyStage(listener, DownloadStage.of("optifine.files.merge"));
+            token.throwIfCancelled();
+            JsonObject profile = OptiFineStandaloneProfile.prepare(
+                    generated.profile(),
+                    gameVersion,
+                    instanceId,
+                    optiFineVersion,
+                    generated.librariesDirectory()
+            );
+            token.throwIfCancelled();
+            libraryTransaction.merge(generated.librariesDirectory());
+            InstalledVersion installed = versionInstaller.installProfileInto(
+                    instanceId,
+                    gameDirectory,
+                    versionStage.directory(),
+                    new Gson().toJson(profile),
+                    listener,
+                    token,
+                    libraryTransaction
+            );
+            token.throwIfCancelled();
+            return installed;
+        }
+    }
+
+    private static JsonObject parseJson(Path file) throws IOException {
+        return JsonParser.parseString(Files.readString(file, StandardCharsets.UTF_8))
+                .getAsJsonObject();
     }
 }

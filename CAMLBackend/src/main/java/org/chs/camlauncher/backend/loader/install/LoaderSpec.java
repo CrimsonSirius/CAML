@@ -34,6 +34,12 @@ public sealed interface LoaderSpec {
         }
     }
 
+    record OptiFine(OptiFineVersion version) implements LoaderSpec {
+        public OptiFine {
+            requireVersion(Objects.requireNonNull(version, "version").version());
+        }
+    }
+
     record NeoForge(NeoForgeVersion version) implements LoaderSpec {
         public NeoForge {
             requireVersion(Objects.requireNonNull(version, "version").version());
@@ -50,6 +56,18 @@ public sealed interface LoaderSpec {
         return switch (this) {
             case Forge f -> true;
             case NeoForge n -> true;
+            case OptiFine o -> true;
+            case Fabric f -> false;
+            case Quilt q -> false;
+            case Vanilla v -> false;
+        };
+    }
+
+    default boolean usesForgeJavaAdvice() {
+        return switch (this) {
+            case Forge f -> true;
+            case NeoForge n -> true;
+            case OptiFine o -> false;
             case Fabric f -> false;
             case Quilt q -> false;
             case Vanilla v -> false;

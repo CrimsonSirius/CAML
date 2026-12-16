@@ -1,6 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.backend.error.BackendRuntimeException;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
@@ -9,11 +8,11 @@ import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
+import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -50,8 +49,19 @@ class LoaderSelectionMapperTest {
                 LoaderSelectionMapper.map(null, null, api, null, null, null, null));
         assertThrows(IllegalArgumentException.class, () ->
                 LoaderSelectionMapper.map(null, null, null, null, null, null, qapi));
-        var error = assertThrows(BackendRuntimeException.class, () ->
-                LoaderSelectionMapper.map(null, null, null, opti, null, null, null));
-        assertEquals("download.setup.optifineRequiresForge", error.error().code());
+        assertThrows(IllegalArgumentException.class, () ->
+                LoaderSelectionMapper.map(null, fabric, null, opti, null, null, null));
+        assertThrows(IllegalArgumentException.class, () ->
+                LoaderSelectionMapper.map(null, null, null, opti, null,
+                        new QuiltLoaderVersion("4", 0), null));
+        assertThrows(IllegalArgumentException.class, () ->
+                LoaderSelectionMapper.map(null, null, null, opti,
+                        new NeoForgeVersion("1.21", "21.1", URL), null, null));
+    }
+
+    @Test
+    void mapsStandaloneOptiFineWithoutForge() {
+        var standalone = LoaderSelectionMapper.map(null, null, null, opti, null, null, null);
+        assertSame(opti, assertInstanceOf(LoaderSpec.OptiFine.class, standalone).version());
     }
 }

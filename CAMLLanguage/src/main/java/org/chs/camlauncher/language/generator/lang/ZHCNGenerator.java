@@ -207,6 +207,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
 
         // 下载内容描述
         t.put("download.description.optifine", "Forge %s + OptiFine %s");
+        t.put("download.description.optifineStandalone", "OptiFine %s");
         t.put("download.description.forge", "Forge %s");
         t.put("download.description.fabric", "Fabric Loader %s");
         t.put("download.description.fabricWithApi", "Fabric Loader %s + Fabric API %s");

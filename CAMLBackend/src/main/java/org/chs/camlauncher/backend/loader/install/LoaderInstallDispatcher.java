@@ -102,6 +102,14 @@ public final class LoaderInstallDispatcher {
                 yield new Result("Forge", external(tx.isPresent() ? "forge" : "Forge",
                         request, f.version().installerUri(), listener, token, tx));
             }
+            case LoaderSpec.OptiFine o -> {
+                if (tx.isPresent() || optiFine.isEmpty()) {
+                    throw new BackendException(BackendError.of(
+                            "modpack.error.unsupportedLoader", "OptiFine"));
+                }
+                yield new Result("OptiFine", optiFine.orElseThrow().installStandalone(
+                        game, id, o.version(), dir, listener, token));
+            }
             case LoaderSpec.NeoForge n -> new Result("NeoForge",
                     external(tx.isPresent() ? "neoforge" : "NeoForge",
                             request, n.version().installerUri(), listener, token, tx));
