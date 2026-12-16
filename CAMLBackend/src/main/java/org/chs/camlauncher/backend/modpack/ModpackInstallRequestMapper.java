@@ -6,7 +6,7 @@ import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
-import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
+import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersionFactory;
 
 import java.net.URI;
 import java.nio.file.Path;
@@ -17,6 +17,7 @@ import java.util.Set;
 final class ModpackInstallRequestMapper {
     private static final Set<String> KEYS = Set.of("minecraft", "fabric-loader", "quilt-loader",
             "forge", "neoforge", "neo-forge");
+    private static final NeoForgeVersionFactory NEOFORGE_VERSIONS = new NeoForgeVersionFactory();
 
     private ModpackInstallRequestMapper() {}
 
@@ -48,7 +49,7 @@ final class ModpackInstallRequestMapper {
                     case "forge" -> new LoaderSpec.Forge(new ForgeVersion(game, value,
                             forgeInstaller(game, value)), Optional.empty());
                     case "neoforge", "neo-forge" -> new LoaderSpec.NeoForge(
-                            new NeoForgeVersion(game, value, neoforgeInstaller(value)));
+                            NEOFORGE_VERSIONS.create(game, value));
                     default -> throw new BackendException(
                             BackendError.of("modpack.error.unsupportedLoader", key));
                 };
@@ -63,10 +64,5 @@ final class ModpackInstallRequestMapper {
         String full = loader.startsWith(minecraft + "-") ? loader : minecraft + "-" + loader;
         return URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
                 + full + "/forge-" + full + "-installer.jar");
-    }
-
-    private static URI neoforgeInstaller(String loader) {
-        return URI.create("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
-                + loader + "/neoforge-" + loader + "-installer.jar");
     }
 }

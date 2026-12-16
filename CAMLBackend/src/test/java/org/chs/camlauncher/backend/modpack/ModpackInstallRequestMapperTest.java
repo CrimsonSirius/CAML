@@ -46,6 +46,21 @@ class ModpackInstallRequestMapperTest {
     }
 
     @Test
+    void mapsLegacyNeoForge1201ToForgeCoordinates() throws Exception {
+        for (String key : new String[]{"neoforge", "neo-forge"}) {
+            for (String loader : new String[]{"47.1.106", "1.20.1-47.1.106"}) {
+                var r = map(Map.of("minecraft", "1.20.1", key, loader));
+                var n = assertInstanceOf(LoaderSpec.NeoForge.class, r.loader());
+                assertEquals("47.1.106", n.version().version());
+                assertEquals("neoforge-47.1.106", n.version().versionId());
+                assertEquals("https://maven.neoforged.net/releases/net/neoforged/forge/"
+                        + "1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar",
+                        n.version().installerUri().toString());
+            }
+        }
+    }
+
+    @Test
     void rejectsAmbiguousOrMissingInputs() {
         assertEquals("modpack.error.missingMinecraft",
                 assertThrows(BackendException.class, () -> map(Map.of())).error().code());
