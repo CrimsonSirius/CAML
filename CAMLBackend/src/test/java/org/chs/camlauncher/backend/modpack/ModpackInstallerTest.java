@@ -480,6 +480,62 @@ class ModpackInstallerTest {
     }
 
     @Test
+    void rejectsModpackArchiveWithoutContentHash() throws Exception {
+        byte[] content = zip("""
+                {"name":"No Hash","versionId":"1","dependencies":{"minecraft":"1.20.1"},"files":[]}
+                """);
+        HttpServer server = serve(content);
+        try {
+            Path gameDirectory = temporaryDirectory.resolve("game-no-hash");
+            ModFile file = new ModFile(
+                    ModSource.MODRINTH, "project", "version", "No Hash Pack", "1.0",
+                    "no-hash.mrpack", List.of(URI.create(serverRoot(server) + "no-hash.mrpack")),
+                    null, null, content.length,
+                    List.of("1.20.1"), List.of(), List.of(), "", 0);
+
+            BackendException error = assertThrows(BackendException.class,
+                    () -> installer().install(file, gameDirectory, "No Hash Pack",
+                            DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals("mod.error.hashMissing", error.error().code());
+            assertFalse(Files.exists(gameDirectory.resolve("versions/No Hash Pack")));
+            try (var files = Files.list(gameDirectory)) {
+                assertFalse(files.anyMatch(path -> path.getFileName().toString()
+                        .startsWith(".caml-modpack-")));
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void acceptsModpackArchiveWithMd5Fallback() throws Exception {
+        byte[] content = zip("""
+                {"name":"MD5","versionId":"1","dependencies":{},"files":[]}
+                """);
+        String md5 = HashVerifier.md5(content);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/md5.mrpack", exchange -> respond(exchange, content));
+        server.start();
+        try {
+            Path gameDirectory = temporaryDirectory.resolve("game-md5");
+            ModFile file = new ModFile(
+                    ModSource.CURSEFORGE, "project", "version", "MD5 Pack", "1.0",
+                    "md5.mrpack", List.of(URI.create(serverRoot(server) + "md5.mrpack")),
+                    null, md5, content.length,
+                    List.of("1.20.1"), List.of(), List.of(), "", 0);
+
+            BackendException error = assertThrows(BackendException.class,
+                    () -> installer().install(file, gameDirectory, "MD5 Pack",
+                            DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals("modpack.error.missingMinecraft", error.error().code());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void rejectsDuplicateModpackFilePaths() throws Exception {
         ModrinthModpackIndex.File file = new ModrinthModpackIndex.File(
                 "mods/example.jar",

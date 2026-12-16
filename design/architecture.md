@@ -248,6 +248,19 @@ BackendLaunch
 ### 7.5 内容
 
 - `ModService` 聚合 Modrinth 与 CurseForge，支持 MOD、MODPACK、SHADER、RESOURCE_PACK、WORLD。
+- Modrinth 与 CurseForge 实现统一 `ModSourceClient`；多来源搜索按下载量降序并以
+  `ModSearchCursor` 记录各来源已消费条数，前端分页传递游标，缺少游标时按页索引回退。
+- 项目详情缓存由 `CachingModSourceClient` 统一提供 5 分钟 TTL、64 项 LRU，并按项目 id/slug
+  建立别名键；Modrinth 与 CurseForge 共用。
+- `DownloadIntegrity` 统一内容 SHA-1/MD5 约束与 MD5 回退；地图和整合包归档缺少哈希时拒绝写入。
+  所有内容下载复用 `DownloadItem`/`FileDownloader`/`DownloadExecutor`，临时文件经
+  `AtomicFiles` 原子替换；地图与整合包目录通过 `AtomicFiles.createOnly`/`VersionDirectoryStage`
+  发布。
+- `SafeArchiveExtractor` 统一 ZIP 解压的路径边界、重复条目、条目数/体积限制与取消检查；
+  `ResolvedModpackFile` 统一 Modrinth/CurseForge 整合包文件解析和下载；`ModUpdateResolver`
+  统一本地 Mod 更新检查。
+- `ModDownloadResult` 区分 `DownloadedFile`（直接下载文件）与 `InstalledContent`
+  （地图世界目录或整合包实例目录）；`downloadTo` 返回 `DownloadedFile`。
 - 地图仅 CurseForge，下载 ZIP 后解压到实例 `saves/<世界名>`。
 - Modrinth 依赖名批量查询；CurseForge 文件列表大分页、依赖名批量查询。
 - Mod 更新在实例锁内 staging，备份旧文件后替换，失败恢复。

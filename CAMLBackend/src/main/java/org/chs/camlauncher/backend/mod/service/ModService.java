@@ -3,11 +3,9 @@ package org.chs.camlauncher.backend.mod.service;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadIntegrity;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
-import org.chs.camlauncher.backend.download.hash.HashVerifier;
-import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
@@ -17,7 +15,9 @@ import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.mod.model.*;
+import org.chs.camlauncher.backend.mod.source.CachingModSourceClient;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
+import org.chs.camlauncher.backend.mod.source.ModSourceClient;
 import org.chs.camlauncher.backend.mod.source.ModrinthClient;
 
 import java.io.IOException;
@@ -30,12 +30,11 @@ import java.util.*;
  */
 public final class ModService {
     private static final Logger LOGGER = LogManager.getLogger(ModService.class);
-    /**
-     * 双来源合并时单个来源的最大请求条数；两个来源各取 pageSize*2 但不超过此上限。
-     */
-    private static final int MAX_PER_SOURCE_REQUEST = 100;
-    private final ModrinthClient modrinth;
-    private final CurseForgeClient curseForge;
+    private static final int MAX_SEARCH_PAGE_SIZE = 50;
+    private static final int MIN_SEARCH_CHUNK_SIZE = 20;
+    private final ModSourceClient modrinth;
+    private final ModSourceClient curseForge;
+    private final ModUpdateResolver updateResolver;
     private final FileDownloader fileDownloader;
     private volatile int archiveMaxEntries = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
     private volatile long archiveMaxEntryBytes = ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES;
@@ -43,24 +42,17 @@ public final class ModService {
 
     public ModService(ModrinthClient modrinth, CurseForgeClient curseForge,
                       FileDownloader fileDownloader) {
+        this(new CachingModSourceClient(Objects.requireNonNull(modrinth, "modrinth")),
+                new CachingModSourceClient(Objects.requireNonNull(curseForge, "curseForge")),
+                fileDownloader);
+    }
+
+    private ModService(ModSourceClient modrinth, ModSourceClient curseForge,
+                       FileDownloader fileDownloader) {
         this.modrinth = Objects.requireNonNull(modrinth, "modrinth");
         this.curseForge = Objects.requireNonNull(curseForge, "curseForge");
+        this.updateResolver = new ModUpdateResolver(this.modrinth, this.curseForge);
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
-    }
-
-    private static DownloadValidator md5Validator(ModFile file) {
-        if (hasText(file.sha1()) || !hasText(file.md5())) {
-            return null;
-        }
-        return path -> {
-            if (!HashVerifier.matchesMd5(path, file.md5())) {
-                throw new IOException("MD5 mismatch for " + file.name());
-            }
-        };
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     private static ModSearchQuery normalize(ModSearchQuery query) {
@@ -71,13 +63,14 @@ public final class ModService {
                 query.gameVersion() == null ? "" : query.gameVersion().trim(),
                 query.loader(),
                 Math.max(0, query.pageIndex()),
-                Math.max(1, Math.min(50, query.pageSize())),
-                query.type()
+                Math.max(1, Math.min(MAX_SEARCH_PAGE_SIZE, query.pageSize())),
+                query.type(),
+                query.cursor()
         );
     }
 
     public boolean curseForgeConfigured() {
-        return curseForge.configured();
+        return curseForge.available();
     }
 
     public void setArchiveExtractionLimits(int maxEntries, long maxEntryBytes, long maxTotalBytes) {
@@ -91,15 +84,13 @@ public final class ModService {
         ModSearchQuery normalized = normalize(query);
         if (!normalized.type().supportsModrinth()) {
             if (normalized.source() == ModSource.MODRINTH) {
-                return new ModSearchPage(List.of(), normalized.pageIndex(),
-                        normalized.pageSize(), 0, false);
+                return emptyPage(normalized);
             }
             return curseForge.search(normalized);
         }
         if (!normalized.type().supportsCurseForge()) {
             if (normalized.source() == ModSource.CURSEFORGE) {
-                return new ModSearchPage(List.of(), normalized.pageIndex(),
-                        normalized.pageSize(), 0, false);
+                return emptyPage(normalized);
             }
             return modrinth.search(normalized);
         }
@@ -112,6 +103,10 @@ public final class ModService {
         return searchAll(normalized);
     }
 
+    private static ModSearchPage emptyPage(ModSearchQuery query) {
+        return new ModSearchPage(List.of(), query.pageIndex(), query.pageSize(), 0, false);
+    }
+
     public ModProjectDetail project(ModSource source, String projectId)
             throws IOException, InterruptedException {
         Objects.requireNonNull(source, "source");
@@ -121,22 +116,9 @@ public final class ModService {
         };
     }
 
-    public Map<String, ModFile> latestVersions(
-            List<String> hashes, String gameVersion, org.chs.camlauncher.backend.mod.model.ModLoader loader)
+    public Map<Path, ModFile> resolveModUpdates(List<Path> files, String gameVersion, ModLoader loader)
             throws IOException, InterruptedException {
-        return modrinth.latestVersions(hashes, gameVersion, loader);
-    }
-
-    public Map<Long, String> curseForgeFingerprintModIds(List<Long> fingerprints)
-            throws IOException, InterruptedException {
-        return curseForge.fingerprintModIds(fingerprints);
-    }
-
-    public Map<Long, ModFile> latestCurseForgeVersions(
-            Map<Long, String> fingerprintToModId, String gameVersion,
-            org.chs.camlauncher.backend.mod.model.ModLoader loader)
-            throws IOException, InterruptedException {
-        return curseForge.latestVersions(fingerprintToModId, gameVersion, loader);
+        return updateResolver.resolve(files, gameVersion, loader);
     }
 
     public ModDownloadResult download(
@@ -189,7 +171,7 @@ public final class ModService {
                     gameDirectory, instance, isolationMode, type);
             Path destination = SafePaths.resolveChild(
                     contentDirectory, file.fileName(), type.directoryName() + " file");
-            downloadTo(file, destination, listener, token);
+            DownloadedFile downloaded = downloadTo(file, destination, listener, token);
             String contentType = switch (type) {
                 case MOD -> "Mod";
                 case MODPACK -> "整合包";
@@ -197,15 +179,15 @@ public final class ModService {
                 case RESOURCE_PACK -> "资源包";
                 case WORLD -> "地图";
             };
-            LOGGER.info("{} 下载完成: {} -> {}", contentType, file.name(), destination);
-            return new ModDownloadResult(destination, file);
+            LOGGER.info("{} 下载完成: {} -> {}", contentType, file.name(), downloaded.path());
+            return downloaded;
         }
     }
 
     /**
      * 把 Mod 文件下载到指定目标路径；调用方必须持有对应实例的写锁。
      */
-    public Path downloadTo(
+    public DownloadedFile downloadTo(
             ModFile file,
             Path destination,
             DownloadListener listener,
@@ -214,26 +196,30 @@ public final class ModService {
         Objects.requireNonNull(file, "file");
         Objects.requireNonNull(destination, "destination");
         Objects.requireNonNull(token, "token");
+        downloadFile(file, destination, listener, token);
+        return new DownloadedFile(destination, file);
+    }
+
+    private void downloadFile(ModFile file, Path destination, DownloadListener listener,
+                              DownloadCancellationToken token)
+            throws IOException, InterruptedException {
         if (!file.hasDownloadUri()) {
             throw new BackendException(BackendError.of("mod.error.downloadUrlMissing", file.name()));
         }
-        if (!hasText(file.sha1()) && !hasText(file.md5())) {
+        DownloadIntegrity integrity = DownloadIntegrity.of(file.sha1(), file.md5());
+        if (!integrity.hasAny()) {
             throw new BackendException(BackendError.of("mod.error.hashMissing", file.name()));
         }
         Map<String, String> headers = file.source() == ModSource.CURSEFORGE
                 ? curseForge.downloadHeaders()
                 : Map.of();
-        DownloadItem item = new DownloadItem(
-                file.name(),
-                file.downloadUris(),
-                destination,
-                file.sha1(),
-                file.size(),
-                headers
+        fileDownloader.download(
+                integrity.downloadItem(file.name(), file.downloadUris(), destination,
+                        file.size(), headers),
+                listener,
+                integrity.validator(file.name()),
+                token
         );
-        DownloadValidator validator = md5Validator(file);
-        fileDownloader.download(item, listener, validator, token);
-        return destination;
     }
 
     private ModDownloadResult downloadWorld(
@@ -253,23 +239,12 @@ public final class ModService {
         Files.createDirectories(savesDirectory);
         Path archive = savesDirectory.resolve(".caml-world-" + UUID.randomUUID() + ".zip");
         try {
-            Map<String, String> headers = file.source() == ModSource.CURSEFORGE
-                    ? curseForge.downloadHeaders()
-                    : Map.of();
-            DownloadItem item = new DownloadItem(
-                    file.name(),
-                    file.downloadUris(),
-                    archive,
-                    file.sha1(),
-                    file.size(),
-                    headers
-            );
-            fileDownloader.download(item, listener, md5Validator(file), token);
+            downloadFile(file, archive, listener, token);
             Path installed = new WorldInstaller(new ArchiveExtractionGuard(
                     archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalBytes))
                     .install(archive, savesDirectory, file.fileName(), token);
             LOGGER.info("地图下载完成: {} -> {}", file.name(), installed);
-            return new ModDownloadResult(installed, file);
+            return new InstalledContent(installed, file);
         } finally {
             Files.deleteIfExists(archive);
         }
@@ -289,35 +264,125 @@ public final class ModService {
                 .contentDirectory(type.directoryName(), isolationMode);
     }
 
-    private ModSearchPage searchAll(ModSearchQuery query) throws IOException, InterruptedException {
-        boolean curseConfigured = curseForgeConfigured();
-        // 每个来源按同一页索引取 pageSize 条后合并。不能超取再丢弃尾部，
-        // 否则下一页的 offset 会越过被丢弃的条目。
-        int perSource = Math.min(Math.max(query.pageSize(), 1), MAX_PER_SOURCE_REQUEST);
-        ModSearchQuery sourceQuery = new ModSearchQuery(
-                query.text(), null, query.gameVersion(), query.loader(),
-                query.pageIndex(), perSource, query.type());
-        ModSearchPage modrinthPage = modrinth.search(sourceQuery);
-        ModSearchPage cursePage = null;
-        if (curseConfigured) {
-            try {
-                cursePage = curseForge.search(sourceQuery);
-            } catch (IOException | RuntimeException e) {
-                LOGGER.warn("CurseForge 搜索失败，仅显示 Modrinth 结果", e);
+    private ModSearchPage searchAll(ModSearchQuery query)
+            throws IOException, InterruptedException {
+        if (!curseForge.available()) {
+            return modrinth.search(query);
+        }
+        ModSearchCursor requestedCursor = ModSearchCursor.decode(query);
+        boolean hasCursor = !query.cursor().isBlank() && requestedCursor != ModSearchCursor.START;
+        int pageSize = query.pageSize();
+        int chunkSize = Math.min(MAX_SEARCH_PAGE_SIZE,
+                Math.max(MIN_SEARCH_CHUNK_SIZE, pageSize));
+        int skip = hasCursor ? 0 : Math.max(0, query.pageIndex()) * pageSize;
+
+        List<SearchState> states = List.of(
+                new SearchState(modrinth, false, requestedCursor.modrinthOffset()),
+                new SearchState(curseForge, true, requestedCursor.curseForgeOffset())
+        );
+        int skipped = 0;
+        while (skipped < skip) {
+            if (nextMerged(states, query, chunkSize) == null) {
+                break;
+            }
+            skipped++;
+        }
+        List<ModProjectSummary> items = new ArrayList<>(pageSize);
+        while (items.size() < pageSize) {
+            ModProjectSummary next = nextMerged(states, query, chunkSize);
+            if (next == null) {
+                break;
+            }
+            items.add(next);
+        }
+        int total = states.stream().mapToInt(state -> state.totalCount).sum();
+        int consumed = states.stream().mapToInt(state -> state.offset).sum();
+        boolean hasNext = total > 0
+                ? consumed < total
+                : states.stream().anyMatch(state ->
+                        !state.buffer.isEmpty() || !state.noMore);
+        String nextCursor = hasNext
+                ? new ModSearchCursor(states.get(0).offset, states.get(1).offset).encode(query)
+                : "";
+        return new ModSearchPage(List.copyOf(items), query.pageIndex(), pageSize,
+                total, hasNext, nextCursor);
+    }
+
+    private static ModProjectSummary nextMerged(List<SearchState> states,
+                                                 ModSearchQuery query,
+                                                 int chunkSize)
+            throws IOException, InterruptedException {
+        SearchState bestState = null;
+        ModProjectSummary bestItem = null;
+        for (SearchState state : states) {
+            ModProjectSummary head = state.peek(query, chunkSize);
+            if (head != null && (bestItem == null || head.downloads() > bestItem.downloads())) {
+                bestState = state;
+                bestItem = head;
             }
         }
-
-        List<ModProjectSummary> items = new ArrayList<>(modrinthPage.items());
-        if (cursePage != null) {
-            items.addAll(cursePage.items());
+        if (bestState == null) {
+            return null;
         }
-        items.sort(Comparator.comparingLong(ModProjectSummary::downloads).reversed());
-        List<ModProjectSummary> page = items.size() > query.pageSize()
-                ? List.copyOf(items.subList(0, query.pageSize()))
-                : List.copyOf(items);
-        int total = modrinthPage.totalCount() + (cursePage == null ? 0 : cursePage.totalCount());
-        boolean hasNext = modrinthPage.hasNext()
-                || (cursePage != null && cursePage.hasNext());
-        return new ModSearchPage(page, query.pageIndex(), query.pageSize(), total, hasNext);
+        return bestState.poll(query, chunkSize);
+    }
+
+    private static final class SearchState {
+        private final ModSourceClient client;
+        private final boolean tolerateFailure;
+        private final Deque<ModProjectSummary> buffer = new ArrayDeque<>();
+        private int offset;
+        private int totalCount;
+        private boolean noMore;
+
+        private SearchState(ModSourceClient client, boolean tolerateFailure, int offset) {
+            this.client = client;
+            this.tolerateFailure = tolerateFailure;
+            this.offset = Math.max(0, offset);
+        }
+
+        private ModProjectSummary peek(ModSearchQuery query, int chunkSize)
+                throws IOException, InterruptedException {
+            fill(query, chunkSize);
+            return buffer.peekFirst();
+        }
+
+        private ModProjectSummary poll(ModSearchQuery query, int chunkSize)
+                throws IOException, InterruptedException {
+            ModProjectSummary item = peek(query, chunkSize);
+            if (item != null) {
+                buffer.removeFirst();
+                offset++;
+            }
+            return item;
+        }
+
+        private void fill(ModSearchQuery query, int chunkSize)
+                throws IOException, InterruptedException {
+            if (!buffer.isEmpty() || noMore) {
+                return;
+            }
+            try {
+                ModSearchPage page = client.search(query, offset, chunkSize);
+                totalCount = page.totalCount();
+                List<ModProjectSummary> items = page.items().stream()
+                        .sorted(Comparator.comparingLong(ModProjectSummary::downloads).reversed())
+                        .toList();
+                if (items.isEmpty()) {
+                    noMore = true;
+                    return;
+                }
+                buffer.addAll(items);
+                if (!page.hasNext()) {
+                    noMore = true;
+                }
+            } catch (IOException | RuntimeException e) {
+                if (!tolerateFailure) {
+                    throw e;
+                }
+                LOGGER.warn("{} 搜索失败，仅显示其他来源结果", client.source(), e);
+                noMore = true;
+            }
+        }
     }
 }

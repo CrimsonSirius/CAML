@@ -83,6 +83,19 @@ class WorldInstallerTest {
     }
 
     @Test
+    void rejectsDuplicateResolvedEntries() throws Exception {
+        Path archive = archive(ordered(
+                "MyWorld/level.dat", bytes("one"),
+                "MyWorld/../MyWorld/level.dat", bytes("two")
+        ));
+        Path saves = temporaryDirectory.resolve("saves");
+
+        assertThrows(BackendException.class, () -> new WorldInstaller().install(
+                archive, saves, "duplicate.zip", new DownloadCancellationToken()));
+        assertFalse(hasTemporaryWorldDirectory(saves));
+    }
+
+    @Test
     void rejectsPathTraversalEntry() throws Exception {
         Path archive = archive(Map.of("../evil.txt", bytes("escape")));
         Path saves = temporaryDirectory.resolve("saves");

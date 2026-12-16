@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.mod.source;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.mod.model.*;
 
 import java.io.IOException;
@@ -10,12 +11,14 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 /**
  * Modrinth v2 官方 API。
  */
-public final class ModrinthClient {
+public final class ModrinthClient implements ModSourceClient {
     private static final URI DEFAULT_BASE = URI.create("https://api.modrinth.com/v2/");
     private final URI base;
     private final ModApiHttpClient http;
@@ -128,14 +131,21 @@ public final class ModrinthClient {
                 .build();
     }
 
-    public ModSearchPage search(ModSearchQuery query) throws IOException, InterruptedException {
-        int limit = Math.max(1, Math.min(50, query.pageSize()));
-        int offset = Math.max(0, query.pageIndex()) * limit;
+    @Override
+    public ModSource source() {
+        return ModSource.MODRINTH;
+    }
+
+    @Override
+    public ModSearchPage search(ModSearchQuery query, int offset, int limit)
+            throws IOException, InterruptedException {
+        int pageLimit = Math.max(1, Math.min(50, limit));
+        int safeOffset = Math.max(0, offset);
         StringBuilder uri = new StringBuilder(base.resolve("search").toString())
                 .append("?query=").append(encode(query.text() == null ? "" : query.text()))
-                .append("&limit=").append(limit)
-                .append("&offset=").append(offset)
-                .append("&index=relevance")
+                .append("&limit=").append(pageLimit)
+                .append("&offset=").append(safeOffset)
+                .append("&index=downloads")
                 .append("&facets=").append(encode(facets(query)));
         JsonObject root = http.get(URI.create(uri.toString()), Map.of()).getAsJsonObject();
         JsonArray hits = root.getAsJsonArray("hits");
@@ -148,10 +158,11 @@ public final class ModrinthClient {
             }
         }
         int total = root.has("total_hits") ? root.get("total_hits").getAsInt() : items.size();
-        return new ModSearchPage(List.copyOf(items), query.pageIndex(), limit, total,
-                offset + items.size() < total);
+        return new ModSearchPage(List.copyOf(items), query.pageIndex(), pageLimit, total,
+                safeOffset + items.size() < total);
     }
 
+    @Override
     public ModProjectDetail project(String idOrSlug) throws IOException, InterruptedException {
         JsonObject root = http.get(base.resolve("project/" + encodePath(idOrSlug)), Map.of())
                 .getAsJsonObject();
@@ -264,6 +275,33 @@ public final class ModrinthClient {
             }
         }
         return Map.copyOf(result);
+    }
+
+    @Override
+    public Map<Path, ModFile> resolveUpdates(List<Path> files, String gameVersion, ModLoader loader)
+            throws IOException, InterruptedException {
+        if (files == null || files.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, List<Path>> pathsByHash = new LinkedHashMap<>();
+        for (Path file : files) {
+            if (file != null && Files.isRegularFile(file)) {
+                pathsByHash.computeIfAbsent(HashVerifier.sha1(file), ignored -> new ArrayList<>())
+                        .add(file);
+            }
+        }
+        if (pathsByHash.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, ModFile> latest = latestVersions(
+                new ArrayList<>(pathsByHash.keySet()), gameVersion, loader);
+        Map<Path, ModFile> resolved = new LinkedHashMap<>();
+        for (Map.Entry<String, ModFile> entry : latest.entrySet()) {
+            for (Path path : pathsByHash.getOrDefault(entry.getKey(), List.of())) {
+                resolved.put(path, entry.getValue());
+            }
+        }
+        return Map.copyOf(resolved);
     }
 
     private ModProjectSummary parseSummary(JsonObject object) {

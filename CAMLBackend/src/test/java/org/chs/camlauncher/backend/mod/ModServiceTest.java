@@ -10,8 +10,11 @@ import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.mod.model.ModDependencyType;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
+import org.chs.camlauncher.backend.mod.model.DownloadedFile;
+import org.chs.camlauncher.backend.mod.model.InstalledContent;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModProjectDetail;
+import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
 import org.chs.camlauncher.backend.mod.model.ModSearchPage;
 import org.chs.camlauncher.backend.mod.model.ModSearchQuery;
 import org.chs.camlauncher.backend.mod.model.ModSource;
@@ -351,6 +354,7 @@ class ModServiceTest {
                     DownloadListener.NONE);
 
             assertEquals(gameDirectory.resolve("mods/test.jar"), result.path());
+            assertTrue(result instanceof DownloadedFile);
             assertArrayEquals(content, Files.readAllBytes(result.path()));
         } finally {
             server.stop(0);
@@ -689,6 +693,7 @@ class ModServiceTest {
 
             Path saves = gameDirectory.resolve("versions/instance/saves");
             assertEquals(saves.resolve("MyWorld"), result.path());
+            assertTrue(result instanceof InstalledContent);
             assertEquals("level", Files.readString(result.path().resolve("level.dat")));
             try (var files = Files.list(saves)) {
                 assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".zip")));
@@ -747,6 +752,95 @@ class ModServiceTest {
         }
     }
 
+    @Test
+    void rejectsWorldArchiveWithoutHash() throws Exception {
+        Path gameDirectory = tempDirectory.resolve("world-without-hash");
+        ModFile file = new ModFile(
+                ModSource.CURSEFORGE, "project", "version", "No Hash Map", "1.0",
+                "map.zip", List.of(URI.create("https://example.invalid/map.zip")),
+                null, null, 10, List.of("1.20.1"), List.of(), List.of(), "", 1
+        );
+        ModService service = service("https://example.invalid/v2/",
+                "https://example.invalid/v1/", "test-key");
+
+        BackendException error = assertThrows(BackendException.class, () -> service.download(
+                file, ModContentType.WORLD, gameDirectory, "instance",
+                VersionIsolationMode.FULL, DownloadListener.NONE));
+
+        assertEquals("mod.error.hashMissing", error.error().code());
+        Path saves = gameDirectory.resolve("versions/instance/saves");
+        if (Files.isDirectory(saves)) {
+            try (var files = Files.list(saves)) {
+                assertFalse(files.anyMatch(path -> path.getFileName().toString().endsWith(".zip")));
+            }
+        }
+    }
+
+    @Test
+    void mergedSearchUsesStableCursorPagination() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v2/search", exchange -> {
+            String query = exchange.getRequestURI().getRawQuery();
+            int offset = queryInt(query, "offset");
+            int limit = queryInt(query, "limit");
+            StringBuilder hits = new StringBuilder();
+            for (int i = offset; i < Math.min(10, offset + limit); i++) {
+                if (hits.length() > 0) {
+                    hits.append(',');
+                }
+                hits.append("""
+                        {"project_id":"m%d","slug":"m%d","author":"a","title":"m%d",
+                        "description":"","categories":["fabric"],"versions":["1.20.1"],
+                        "downloads":%d,"date_modified":"2026-01-01T00:00:00Z"}
+                        """.formatted(i, i, i, 1000 - i * 2));
+            }
+            respond(exchange, "{\"hits\":[" + hits + "],\"offset\":" + offset
+                    + ",\"limit\":" + limit + ",\"total_hits\":10}");
+        });
+        server.createContext("/v1/mods/search", exchange -> {
+            String query = exchange.getRequestURI().getRawQuery();
+            int index = queryInt(query, "index");
+            int pageSize = queryInt(query, "pageSize");
+            StringBuilder data = new StringBuilder();
+            for (int i = index; i < Math.min(10, index + pageSize); i++) {
+                if (data.length() > 0) {
+                    data.append(',');
+                }
+                data.append("""
+                        {"id":%d,"name":"c%d","slug":"c%d","summary":"","downloadCount":%d,
+                        "dateModified":"2026-01-01T00:00:00Z","links":{},"authors":[],
+                        "categories":[],"latestFilesIndexes":[]}
+                        """.formatted(100 + i, i, i, 999 - i * 2));
+            }
+            respond(exchange, "{\"data\":[" + data + "],\"pagination\":{\"index\":" + index
+                    + ",\"pageSize\":" + pageSize + ",\"totalCount\":10}}");
+        });
+        server.start();
+        try {
+            String base = serverRoot(server);
+            ModService service = service(base + "v2/", base + "v1/", "test-key");
+            ModSearchPage first = service.search(new ModSearchQuery(
+                    "", null, "1.20.1", null, 0, 4, ModContentType.MOD));
+
+            assertEquals(List.of("m0", "c0", "m1", "c1"), titles(first.items()));
+            assertTrue(first.hasNext());
+            assertFalse(first.nextCursor().isBlank());
+
+            ModSearchPage second = service.search(new ModSearchQuery(
+                    "", null, "1.20.1", null, 1, 4, ModContentType.MOD, first.nextCursor()));
+            assertEquals(List.of("m2", "c2", "m3", "c3"), titles(second.items()),
+                    "游标页应继续从未消费的来源位置合并");
+            assertTrue(second.hasNext());
+
+            ModSearchPage fallback = service.search(new ModSearchQuery(
+                    "", null, "1.20.1", null, 1, 4, ModContentType.MOD));
+            assertEquals(titles(second.items()), titles(fallback.items()),
+                    "没有游标时应按页索引回退到相同页");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private ModService service(String modrinthBase, String curseBase, String curseKey) {
         HttpClient client = HttpClient.newBuilder()
                 .followRedirects(HttpClient.Redirect.NORMAL)
@@ -781,5 +875,21 @@ class ModServiceTest {
 
     private static String serverRoot(HttpServer server) {
         return "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+    }
+
+    private static int queryInt(String query, String key) {
+        if (query == null) {
+            return 0;
+        }
+        for (String part : query.split("&")) {
+            if (part.startsWith(key + "=")) {
+                return Integer.parseInt(part.substring(key.length() + 1));
+            }
+        }
+        return 0;
+    }
+
+    private static List<String> titles(List<ModProjectSummary> items) {
+        return items.stream().map(ModProjectSummary::name).toList();
     }
 }

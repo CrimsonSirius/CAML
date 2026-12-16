@@ -5,7 +5,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.download.*;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
-import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
@@ -18,6 +17,7 @@ import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.io.AtomicFiles;
+import org.chs.camlauncher.backend.io.SafeArchiveExtractor;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
@@ -26,17 +26,14 @@ import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.mod.model.InstalledContent;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 
 import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipFile;
 
 /**
  * 将 Modrinth .mrpack 或 CurseForge ZIP 安装为新的完全隔离实例。
@@ -126,16 +123,6 @@ public final class ModpackInstaller {
         }
     }
 
-    private static String readEntry(ZipFile zip, ZipEntry entry,
-                                    ArchiveExtractionGuard extractionGuard,
-                                    DownloadCancellationToken token)
-            throws IOException, InterruptedException {
-        try (InputStream input = zip.getInputStream(entry)) {
-            extractionGuard.beginEntry();
-            return new String(extractionGuard.readAll(input, token), StandardCharsets.UTF_8);
-        }
-    }
-
     private static URI forgeInstaller(String minecraft, String loader) {
         String full = loader.startsWith(minecraft + "-") ? loader : minecraft + "-" + loader;
         return URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
@@ -165,23 +152,8 @@ public final class ModpackInstaller {
         }
     }
 
-    private static DownloadValidator md5Validator(String md5) {
-        if (!hasText(md5)) {
-            return null;
-        }
-        return path -> {
-            if (!HashVerifier.matchesMd5(path, md5)) {
-                throw new IOException("MD5 mismatch");
-            }
-        };
-    }
-
     private static BackendException invalidFile(String name) {
         return new BackendException(BackendError.of("modpack.error.invalidFile", name));
-    }
-
-    private static boolean hasText(String value) {
-        return value != null && !value.isBlank();
     }
 
     private static BackendException invalidArchive(String displayName) {
@@ -256,7 +228,7 @@ public final class ModpackInstaller {
                     libraryTransaction.commit();
                     token.throwIfCancelled();
                     Path finalDirectory = stage.commitDirectory();
-                    return new ModDownloadResult(finalDirectory, file);
+                    return new InstalledContent(finalDirectory, file);
                 }
             });
         } finally {
@@ -305,35 +277,35 @@ public final class ModpackInstaller {
         Map<String, String> headers = file.source() == ModSource.CURSEFORGE
                 ? curseForge.downloadHeaders()
                 : Map.of();
-        DownloadValidator validator = hasText(file.sha1()) ? null : md5Validator(file.md5());
-        fileDownloader.download(new DownloadItem(
-                file.name(),
-                file.downloadUris(),
-                archive,
-                file.sha1(),
-                file.size(),
-                headers
-        ), listener, validator, token);
+        DownloadIntegrity integrity = DownloadIntegrity.of(file.sha1(), file.md5());
+        if (!integrity.hasAny()) {
+            throw new BackendException(BackendError.of("mod.error.hashMissing", file.name()));
+        }
+        fileDownloader.download(
+                integrity.downloadItem(file.name(), file.downloadUris(), archive,
+                        file.size(), headers),
+                listener,
+                integrity.validator(file.name()),
+                token
+        );
     }
 
     private ModpackArchive readArchive(Path archive, String displayName,
                                        ArchiveExtractionGuard extractionGuard,
                                        DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        try (ZipFile zip = new ZipFile(archive.toFile())) {
-            ZipEntry modrinth = zip.getEntry("modrinth.index.json");
-            if (modrinth != null) {
-                return new ModpackArchive(
-                        ModrinthModpackIndex.parse(readEntry(
-                                zip, modrinth, extractionGuard, token)),
-                        null);
+        try {
+            Optional<byte[]> modrinth = SafeArchiveExtractor.readEntry(
+                    archive, "modrinth.index.json", extractionGuard, token);
+            if (modrinth.isPresent()) {
+                return new ModpackArchive(ModrinthModpackIndex.parse(
+                        new String(modrinth.get(), StandardCharsets.UTF_8)), null);
             }
-            ZipEntry curseForge = zip.getEntry("manifest.json");
-            if (curseForge != null) {
-                return new ModpackArchive(
-                        null,
-                        CurseForgeModpackManifest.parse(readEntry(
-                                zip, curseForge, extractionGuard, token)));
+            Optional<byte[]> curseForge = SafeArchiveExtractor.readEntry(
+                    archive, "manifest.json", extractionGuard, token);
+            if (curseForge.isPresent()) {
+                return new ModpackArchive(null, CurseForgeModpackManifest.parse(
+                        new String(curseForge.get(), StandardCharsets.UTF_8)));
             }
             throw invalidArchive(displayName);
         } catch (BackendException e) {
@@ -448,63 +420,11 @@ public final class ModpackInstaller {
                                   DownloadCancellationToken token)
             throws IOException, InterruptedException {
         token.throwIfCancelled();
-        try (ZipFile zip = new ZipFile(archive.toFile())) {
-            Set<Path> extractedFiles = new HashSet<>();
-            for (String prefix : new LinkedHashSet<>(prefixes)) {
-                extractPrefix(zip, prefix, instanceDirectory, displayName,
-                        extractedFiles, extractionGuard, token);
-            }
-        } catch (BackendException e) {
-            throw e;
+        try {
+            SafeArchiveExtractor.extractPrefixes(archive, instanceDirectory,
+                    List.copyOf(new LinkedHashSet<>(prefixes)), extractionGuard, token);
         } catch (IOException | RuntimeException e) {
             throw invalidArchive(displayName, e);
-        }
-    }
-
-    private void extractPrefix(
-            ZipFile zip,
-            String prefix,
-            Path instanceDirectory,
-            String displayName,
-            Set<Path> extractedFiles,
-            ArchiveExtractionGuard extractionGuard,
-            DownloadCancellationToken token
-    ) throws IOException, InterruptedException {
-        Enumeration<? extends ZipEntry> entries = zip.entries();
-        while (entries.hasMoreElements()) {
-            token.throwIfCancelled();
-            ZipEntry entry = entries.nextElement();
-            String name = entry.getName();
-            if (!name.startsWith(prefix)) {
-                continue;
-            }
-            extractionGuard.beginEntry();
-            String relative = name.substring(prefix.length());
-            if (relative.isBlank()) {
-                continue;
-            }
-            Path target;
-            try {
-                target = SafePaths.resolveUnder(instanceDirectory, relative, "modpack override");
-            } catch (IllegalArgumentException e) {
-                throw invalidArchive(displayName, e);
-            }
-            if (entry.isDirectory()) {
-                Files.createDirectories(target);
-            } else {
-                if (!extractedFiles.add(target)) {
-                    throw invalidArchive(displayName);
-                }
-                Files.createDirectories(target.getParent());
-                try (InputStream input = zip.getInputStream(entry)) {
-                    try (OutputStream output = Files.newOutputStream(target,
-                            StandardOpenOption.CREATE,
-                            StandardOpenOption.TRUNCATE_EXISTING,
-                            StandardOpenOption.WRITE)) {
-                        extractionGuard.copy(input, output, token);
-                    }
-                }
-            }
         }
     }
 
@@ -516,8 +436,7 @@ public final class ModpackInstaller {
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         token.throwIfCancelled();
-        List<DownloadItem> items = new ArrayList<>();
-        Set<Path> destinations = new HashSet<>();
+        List<ResolvedModpackFile> resolved = new ArrayList<>();
         for (ModrinthModpackIndex.File file : index.files()) {
             if (file.clientUnsupported()) {
                 continue;
@@ -526,7 +445,8 @@ public final class ModpackInstaller {
                 throw new BackendException(BackendError.of(
                         "modpack.error.missingFileUrl", file.path()));
             }
-            if (!hasText(file.sha1()) || file.size() <= 0) {
+            DownloadIntegrity integrity = DownloadIntegrity.of(file.sha1(), null);
+            if (!integrity.hasSha1() || file.size() <= 0) {
                 throw new BackendException(BackendError.of(
                         "modpack.error.invalidFile", file.path()));
             }
@@ -537,21 +457,10 @@ public final class ModpackInstaller {
                 throw new BackendException(BackendError.of(
                         "modpack.error.invalidFile", file.path()), e);
             }
-            if (!destinations.add(target) || Files.exists(target)) {
-                throw new BackendException(BackendError.of(
-                        "modpack.error.invalidFile", file.path()));
-            }
-            items.add(new DownloadItem(
-                    file.path(),
-                    file.downloads(),
-                    target,
-                    file.sha1(),
-                    file.size()
-            ));
+            resolved.add(new ResolvedModpackFile(
+                    target, file.path(), file.downloads(), integrity, file.size(), Map.of()));
         }
-        DownloadExecutor.download(items, downloadConcurrency, listener,
-                (item, progress) -> fileDownloader.download(item, progress, null, token), token);
-        token.throwIfCancelled();
+        downloadResolvedFiles(resolved, listener, token);
     }
 
     void downloadCurseForgeFiles(
@@ -586,9 +495,7 @@ public final class ModpackInstaller {
         }
         Map<Long, Integer> classIds = curseForge.classIdsByModIds(modIds);
 
-        List<DownloadItem> items = new ArrayList<>();
-        Map<Path, String> md5ByDestination = new HashMap<>();
-        Set<Path> destinations = new HashSet<>();
+        List<ResolvedModpackFile> resolved = new ArrayList<>();
         Map<String, String> headers = curseForge.downloadHeaders();
         for (CurseForgeModpackManifest.File reference : required) {
             if (reference.fileId() <= 0) {
@@ -609,8 +516,8 @@ public final class ModpackInstaller {
                 throw new BackendException(BackendError.of(
                         "modpack.error.missingFileUrl", modFile.name()));
             }
-            if ((!hasText(modFile.sha1()) && !hasText(modFile.md5()))
-                    || modFile.size() <= 0) {
+            DownloadIntegrity integrity = DownloadIntegrity.of(modFile.sha1(), modFile.md5());
+            if (!integrity.hasAny() || modFile.size() <= 0) {
                 throw invalidFile(modFile.fileName());
             }
             Path target;
@@ -621,25 +528,32 @@ public final class ModpackInstaller {
                 throw new BackendException(BackendError.of(
                         "modpack.error.invalidFile", modFile.fileName()), e);
             }
-            if (!destinations.add(target) || Files.exists(target)) {
-                throw invalidFile(modFile.fileName());
-            }
-            items.add(new DownloadItem(
-                    modFile.name(),
-                    modFile.downloadUris(),
-                    target,
-                    modFile.sha1(),
-                    modFile.size(),
-                    headers
-            ));
-            md5ByDestination.put(target, modFile.md5());
+            resolved.add(new ResolvedModpackFile(
+                    target, modFile.fileName(), modFile.downloadUris(), integrity,
+                    modFile.size(), headers));
         }
 
+        downloadResolvedFiles(resolved, listener, token);
+    }
+
+    private void downloadResolvedFiles(List<ResolvedModpackFile> files,
+                                       DownloadListener listener,
+                                       DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        token.throwIfCancelled();
+        List<DownloadItem> items = new ArrayList<>(files.size());
+        Map<Path, ResolvedModpackFile> byDestination = new HashMap<>();
+        Set<Path> destinations = new HashSet<>();
+        for (ResolvedModpackFile file : files) {
+            if (!destinations.add(file.destination()) || Files.exists(file.destination())) {
+                throw invalidFile(file.displayName());
+            }
+            items.add(file.downloadItem());
+            byDestination.put(file.destination(), file);
+        }
         DownloadExecutor.download(items, downloadConcurrency, listener,
                 (item, progress) -> fileDownloader.download(item, progress,
-                        hasText(item.sha1())
-                                ? null
-                                : md5Validator(md5ByDestination.get(item.destination())),
+                        byDestination.get(item.destination()).integrity().validator(item.label()),
                         token), token);
         token.throwIfCancelled();
     }

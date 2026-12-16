@@ -3,7 +3,10 @@ package org.chs.camlauncher.backend.mod.model;
 import java.nio.file.Path;
 
 /**
- * Mod 文件下载结果。
+ * 内容下载/安装结果：区分直接下载的文件与已经落成目录的内容。
  */
-public record ModDownloadResult(Path path, ModFile file) {
+public sealed interface ModDownloadResult permits DownloadedFile, InstalledContent {
+    Path path();
+
+    ModFile file();
 }

@@ -10,6 +10,16 @@ public record ModSearchPage(
         int pageIndex,
         int pageSize,
         int totalCount,
-        boolean hasNext
+        boolean hasNext,
+        String nextCursor
 ) {
+    public ModSearchPage {
+        items = items == null ? List.of() : List.copyOf(items);
+        nextCursor = nextCursor == null ? "" : nextCursor;
+    }
+
+    public ModSearchPage(List<ModProjectSummary> items, int pageIndex, int pageSize,
+                         int totalCount, boolean hasNext) {
+        this(items, pageIndex, pageSize, totalCount, hasNext, "");
+    }
 }
