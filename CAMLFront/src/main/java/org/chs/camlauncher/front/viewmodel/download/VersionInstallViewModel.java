@@ -59,7 +59,8 @@ final class VersionInstallViewModel {
         }
         long generation = javaCheckGuard.next();
         javaCheckTask = context.runCheck(UiText.tr("settings.game.java.checking"),
-                () -> context.launch().inspectJavaForLoaderInstall(request.gameVersion(), true),
+                () -> context.launch().inspectJavaForLoaderInstall(
+                        request.gameVersion(), request.loader().usesForgeJavaAdvice()),
                 check -> {
                     if (!javaCheckGuard.isCurrent(generation)) {
                         return;

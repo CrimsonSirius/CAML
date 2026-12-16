@@ -32,6 +32,8 @@ public record InstallRequest(String gameVersion, InstanceId instanceId,
                             OptiFineCompatibility.incompatibleError(f.version(), opti));
                 }
             }
+        } else if (loader instanceof LoaderSpec.OptiFine o) {
+            requireSameGame(gameVersion, o.version().gameVersion());
         } else if (loader instanceof LoaderSpec.NeoForge n) {
             requireSameGame(gameVersion, n.version().gameVersion());
         }

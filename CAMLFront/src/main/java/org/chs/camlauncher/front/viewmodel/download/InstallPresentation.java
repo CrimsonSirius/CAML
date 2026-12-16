@@ -23,6 +23,8 @@ public final class InstallPresentation {
                     ? UiText.tr("download.description.forge", f.version().version())
                     : UiText.tr("download.description.optifine", f.version().version(),
                             f.optiFine().orElseThrow().version());
+            case LoaderSpec.OptiFine o -> UiText.tr(
+                    "download.description.optifineStandalone", o.version().version());
             case LoaderSpec.NeoForge n -> UiText.tr("download.description.neoforge", n.version().version());
         };
     }
@@ -34,6 +36,7 @@ public final class InstallPresentation {
             case LoaderSpec.Fabric f -> UiText.tr("operation.installFabric", id);
             case LoaderSpec.Quilt q -> UiText.tr("operation.installQuilt", id);
             case LoaderSpec.Forge f -> UiText.tr("operation.installLoader", forgeLabel(f), id);
+            case LoaderSpec.OptiFine o -> UiText.tr("operation.installLoader", "OptiFine", id);
             case LoaderSpec.NeoForge n -> UiText.tr("operation.installLoader", "NeoForge", id);
         };
     }
@@ -45,6 +48,7 @@ public final class InstallPresentation {
             case LoaderSpec.Fabric f -> UiText.tr("log.download.installed.fabric", id, f.loaderVersion());
             case LoaderSpec.Quilt q -> UiText.tr("log.download.installed.quilt", id, q.loaderVersion());
             case LoaderSpec.Forge f -> UiText.tr("log.download.installed.loader", forgeLabel(f), id);
+            case LoaderSpec.OptiFine o -> UiText.tr("log.download.installed.loader", "OptiFine", id);
             case LoaderSpec.NeoForge n -> UiText.tr("log.download.installed.loader", "NeoForge", id);
         };
     }

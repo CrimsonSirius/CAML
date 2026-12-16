@@ -122,6 +122,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
 
         // Download description
         t.put("download.description.optifine", "Forge %s + OptiFine %s");
+        t.put("download.description.optifineStandalone", "OptiFine %s");
         t.put("download.description.forge", "Forge %s");
         t.put("download.description.fabric", "Fabric Loader %s");
         t.put("download.description.fabricWithApi", "Fabric Loader %s + Fabric API %s");

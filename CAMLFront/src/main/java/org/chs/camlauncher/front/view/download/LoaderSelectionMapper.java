@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.backend.error.BackendError;
-import org.chs.camlauncher.backend.error.BackendRuntimeException;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
@@ -22,14 +20,17 @@ final class LoaderSelectionMapper {
             QuiltApiVersion quiltApi) {
         int count = (forge == null ? 0 : 1) + (fabric == null ? 0 : 1)
                 + (neoForge == null ? 0 : 1) + (quilt == null ? 0 : 1);
-        if (optiFine != null && forge == null) {
-            throw new BackendRuntimeException(BackendError.of("download.setup.optifineRequiresForge"));
-        }
         if (count > 1 || (fabricApi != null && fabric == null) || (quiltApi != null && quilt == null)) {
             throw new IllegalArgumentException("inconsistent loader selection");
         }
+        if (optiFine != null && (fabric != null || neoForge != null || quilt != null)) {
+            throw new IllegalArgumentException("incompatible OptiFine selection");
+        }
         if (forge != null) {
             return new LoaderSpec.Forge(forge, Optional.ofNullable(optiFine));
+        }
+        if (optiFine != null) {
+            return new LoaderSpec.OptiFine(optiFine);
         }
         if (fabric != null) {
             return new LoaderSpec.Fabric(fabric.version(), Optional.ofNullable(fabricApi));

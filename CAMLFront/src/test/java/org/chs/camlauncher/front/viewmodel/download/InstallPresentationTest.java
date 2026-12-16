@@ -46,4 +46,19 @@ class InstallPresentationTest {
         VersionInstallViewModel.applySelectedVersion(settings, installed);
         assertEquals("new-id", settings.selectedInstanceId());
     }
+
+    @Test
+    void presentsStandaloneOptiFine(@TempDir Path root) throws Exception {
+        try (UiTextTestScope ignored = UiTextTestScope.initialize(root)) {
+            URI uri = URI.create("https://example.invalid/test.jar");
+            var opti = new OptiFineVersion("1.20.1", "HD_U", "I6", "a.jar", null, uri);
+            var request = new InstallRequest("1.20.1", InstanceId.of("my-optifine"), root,
+                    new LoaderSpec.OptiFine(opti));
+            assertEquals("OptiFine HD_U_I6", InstallPresentation.description(request));
+            assertEquals(UiText.tr("operation.installLoader", "OptiFine", "my-optifine"),
+                    InstallPresentation.operation(request));
+            assertEquals(UiText.tr("log.download.installed.loader", "OptiFine", "my-optifine"),
+                    InstallPresentation.success(request));
+        }
+    }
 }

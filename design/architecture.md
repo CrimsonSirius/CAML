@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-16。
+> 最后核对：2026-12-17。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -189,8 +189,9 @@ BackendDownloads
 - Fabric/Quilt：元数据 → staging → loader 库暂存 → 短时共享库写事务 → 校验 → 发布。
 - Forge/NeoForge：哈希检查/无哈希确认 → installer 归档 → installer 子进程 → 版本 staging
   → 短时共享库写事务 → 校验 → 发布。
-- OptiFine：OptiFine/Forge 确认 → Forge 安装 → base 版本 → OptiFine installer → staging
-  JSON 合并 → 替换。
+- OptiFine：无哈希确认 → 官方 installer（工具 Java 17+）→ 独立安装从生成的版本配置构造自定义
+  Profile 并绑定本地生成库，或 Forge 组合在 Forge 安装后合并清单；旧版 Forge 将变换后的补丁库
+  隔离到独立共享库路径 → 校验 → 发布。
 - Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize → 校验 →
   `.caml-modpack.json` → 发布。
 

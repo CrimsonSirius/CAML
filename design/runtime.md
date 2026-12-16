@@ -1,6 +1,6 @@
 # CAML 游戏 Java 运行时
 
-> 最后核对：2026-12-16。
+> 最后核对：2026-12-17。
 
 ## 1. 范围
 
@@ -20,7 +20,8 @@ ProcessLauncher
 
 `JavaLocator` 的游戏自动扫描排除启动器 `java.home`；手动添加的 Java 会明确参与自动选择。
 Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForTools()`，仍可使用
-启动器运行时。
+启动器运行时。OptiFine 安装桥要求 Java 17，安装器运行时会在工具 Java 中过滤低于 17 的版本，
+再按游戏版本需求选择；游戏启动仍使用原有选择规则。
 
 ## 2. 数据结构
 

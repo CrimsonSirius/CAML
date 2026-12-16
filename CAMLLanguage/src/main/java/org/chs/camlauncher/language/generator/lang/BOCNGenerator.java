@@ -121,6 +121,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
 
         // ནང་དོན་གྱི་འགྲེལ་བཤད
         t.put("download.description.optifine", "Forge %s + OptiFine %s");
+        t.put("download.description.optifineStandalone", "OptiFine %s");
         t.put("download.description.forge", "Forge %s");
         t.put("download.description.fabric", "Fabric Loader %s");
         t.put("download.description.fabricWithApi", "Fabric Loader %s + Fabric API %s");

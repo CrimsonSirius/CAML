@@ -29,7 +29,7 @@ class OptiFineInstallerTest {
                 }
                 """).getAsJsonObject();
 
-        OptiFineInstaller.mergeManifest(forge, optiFine);
+        OptiFineForgeIntegration.mergeManifest(forge, optiFine);
 
         JsonArray libraries = forge.getAsJsonArray("libraries");
         assertEquals(3, libraries.size());
@@ -54,7 +54,7 @@ class OptiFineInstallerTest {
                 {"libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                 """).getAsJsonObject();
 
-        OptiFineInstaller.mergeManifest(forge, optiFine);
+        OptiFineForgeIntegration.mergeManifest(forge, optiFine);
 
         assertFalse(forge.has("arguments"));
         assertEquals("cpw.mods.bootstraplauncher.BootstrapLauncher",

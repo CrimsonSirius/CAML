@@ -134,6 +134,7 @@
   "download.description.forge": "Forge %s",
   "download.description.neoforge": "NeoForge %s",
   "download.description.optifine": "Forge %s + OptiFine %s",
+  "download.description.optifineStandalone": "OptiFine %s",
   "download.description.quilt": "Quilt Loader %s",
   "download.description.quiltWithApi": "Quilt Loader %s + Quilted Fabric API %s",
   "download.description.vanilla": "Minecraft %s",
