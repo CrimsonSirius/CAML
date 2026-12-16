@@ -162,6 +162,25 @@ class InstanceInspectorTest {
                         java.util.Set.of()));
     }
 
+    @Test
+    void resolvesCaseInsensitiveDisabledModSuffix() throws Exception {
+        Path game = root.resolve("game");
+        Path mods = game.resolve("versions").resolve("1.21.4").resolve("mods");
+        Files.createDirectories(mods);
+        Files.writeString(mods.resolve("demo.jar.DISABLED"), "123");
+
+        InstanceDetails details = InstanceInspector.inspect(
+                game, "1.21.4", VersionIsolationMode.FULL, java.util.Set.of());
+
+        assertEquals(1, details.modCount());
+        assertEquals("demo.jar", details.mods().get(0).fileName());
+        assertFalse(details.mods().get(0).enabled());
+        assertEquals(
+                mods.resolve("demo.jar.DISABLED"),
+                InstanceInspector.modFile(game, "1.21.4", "demo.jar", VersionIsolationMode.FULL)
+        );
+    }
+
     private static void writeResourcePack(Path path, int packFormat) throws Exception {
         try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(path))) {
             output.putNextEntry(new ZipEntry("pack.mcmeta"));

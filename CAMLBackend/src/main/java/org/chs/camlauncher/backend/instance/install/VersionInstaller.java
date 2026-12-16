@@ -7,7 +7,10 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.instance.VersionInheritanceResolver;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.instance.name.InstancePaths;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
@@ -15,7 +18,6 @@ import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.backend.metadata.resolve.ManifestResolver;
 
 import java.io.IOException;
 import java.net.URI;
@@ -23,9 +25,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 
 public final class VersionInstaller {
@@ -34,7 +34,7 @@ public final class VersionInstaller {
     private final DownloadPlanner downloadPlanner;
     private final AssetDownloadPlanner assetDownloadPlanner;
     private final FileDownloader fileDownloader;
-    private final ManifestResolver manifestResolver = new ManifestResolver();
+    private final VersionInheritanceResolver inheritanceResolver;
     private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
 
     public VersionInstaller() {
@@ -59,6 +59,7 @@ public final class VersionInstaller {
         this.downloadPlanner = Objects.requireNonNull(downloadPlanner, "downloadPlanner");
         this.assetDownloadPlanner = Objects.requireNonNull(assetDownloadPlanner, "assetDownloadPlanner");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
+        this.inheritanceResolver = new VersionInheritanceResolver(this.metadata);
     }
 
     private static DownloadPlan redirectClientJar(DownloadPlan plan, Path current, Path replacement) {
@@ -82,9 +83,7 @@ public final class VersionInstaller {
      * @return {@code versions/<id>/<id>.json} 的标准路径
      */
     private static Path versionFile(String versionId, Path gameDirectory) {
-        Path versionsDirectory = gameDirectory.resolve("versions");
-        Path versionDirectory = SafePaths.resolveChild(versionsDirectory, versionId, "version id");
-        return SafePaths.resolveChild(versionDirectory, versionId + ".json", "version json");
+        return InstancePaths.of(gameDirectory, versionId).versionJson();
     }
 
     private static String resolveClientJarId(
@@ -96,7 +95,7 @@ public final class VersionInstaller {
         if (parsed.jar() != null && !parsed.jar().isBlank()) {
             return parsed.jar();
         }
-        Path ownJar = SafePaths.resolveChild(versionDirectory, versionId + ".jar", "client jar");
+        Path ownJar = InstancePaths.versionJar(versionDirectory, versionId);
         if (Files.isRegularFile(ownJar)) {
             return versionId;
         }
@@ -105,17 +104,6 @@ public final class VersionInstaller {
 
     private static String validateInstanceId(String instanceId) {
         return InstanceNameRules.validate(instanceId);
-    }
-
-    private static Path validateStagedVersionDirectory(Path gameDirectory, Path versionDirectory)
-            throws IOException {
-        Objects.requireNonNull(versionDirectory, "versionDirectory");
-        Path gameRoot = gameDirectory.toAbsolutePath().normalize();
-        Path staged = versionDirectory.toAbsolutePath().normalize();
-        if (!staged.startsWith(gameRoot)) {
-            throw new IOException("版本 staging 目录越界: " + versionDirectory);
-        }
-        return staged;
     }
 
     /**
@@ -294,11 +282,11 @@ public final class VersionInstaller {
     ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
-        instanceId = validateInstanceId(instanceId);
+        String normalizedInstanceId = validateInstanceId(instanceId);
         Objects.requireNonNull(versionJson, "versionJson");
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
-        Path stagedDirectory = validateStagedVersionDirectory(gameDirectory, versionDirectory);
-        String normalizedInstanceId = instanceId;
+        Path stagedDirectory = VersionDirectoryStage.validateStagingDirectory(
+                gameDirectory, normalizedInstanceId, versionDirectory);
         if (!InstanceInstallLock.isHeldByCurrentThread(gameDirectory, normalizedInstanceId)) {
             throw new IllegalStateException("installProfileInto 必须持有实例安装锁");
         }
@@ -356,19 +344,17 @@ public final class VersionInstaller {
         VersionInfo parsed = metadata.parseVersionInfo(versionJson);
         VersionInfo resolved = resolve(parsed, gameDirectory, versionId);
 
-        Path versionsDirectory = gameDirectory.resolve("versions");
+        Path versionsDirectory = InstancePaths.of(gameDirectory, versionId).versionsDirectory();
         Path versionDirectory = versionDirectoryOverride == null
-                ? SafePaths.resolveChild(versionsDirectory, versionId, "version id")
+                ? InstancePaths.of(gameDirectory, versionId).versionDirectory()
                 : versionDirectoryOverride;
-        Path versionFile = SafePaths.resolveChild(
-                versionDirectory, versionId + ".json", "version json");
+        Path versionFile = InstancePaths.versionJson(versionDirectory, InstanceId.of(versionId));
         String clientJarId = resolveClientJarId(parsed, resolved, versionDirectory, versionId);
         Path clientJarDirectory = SafePaths.resolveChild(
                 versionsDirectory, clientJarId, "client jar id");
-        Path clientJar = SafePaths.resolveChild(
-                clientJarDirectory, clientJarId + ".jar", "client jar");
+        Path clientJar = InstancePaths.versionJar(clientJarDirectory, clientJarId);
         Path stagedClientJar = versionDirectoryOverride != null && clientJarId.equals(versionId)
-                ? SafePaths.resolveChild(versionDirectoryOverride, versionId + ".jar", "client jar")
+                ? InstancePaths.versionJar(versionDirectoryOverride, versionId)
                 : null;
         Path installedClientJar = stagedClientJar == null ? clientJar : stagedClientJar;
         Path librariesDirectory = gameDirectory.resolve("libraries");
@@ -494,36 +480,8 @@ public final class VersionInstaller {
      * 也要改成文件夹名，保证 {@code versions/<id>/<id>.jar} 等路径一致。</p>
      */
     private VersionInfo resolve(VersionInfo version, Path gameDirectory, String versionId) throws IOException {
-        VersionInfo resolved = version.inheritsFrom() == null
-                ? version
-                : resolveInheritance(version, gameDirectory);
+        VersionInfo resolved = inheritanceResolver.resolve(version, gameDirectory);
         return resolved.withId(versionId);
-    }
-
-    /**
-     * 逐级读取本地父版本并合并。
-     */
-    private VersionInfo resolveInheritance(VersionInfo version, Path gameDirectory) throws IOException {
-        Map<String, VersionInfo> parents = new LinkedHashMap<>();
-        VersionInfo current = version;
-        while (current.inheritsFrom() != null) {
-            String parentId = current.inheritsFrom();
-            if (parents.containsKey(parentId)) {
-                throw new IllegalArgumentException("Circular inheritance: " + parentId);
-            }
-
-            Path parentFile = versionFile(parentId, gameDirectory);
-            if (!Files.isRegularFile(parentFile)) {
-                throw new IOException("Parent version is not installed: " + parentId);
-            }
-
-            VersionInfo parent = metadata.readVersionInfo(parentFile);
-            // 按文件夹名索引：inheritsFrom 指向文件夹名,
-            // 部分第三方版本 JSON 内部的 id 与文件夹名并不一致。
-            parents.put(parentId, parent);
-            current = parent;
-        }
-        return manifestResolver.resolve(version, parents);
     }
 
 }

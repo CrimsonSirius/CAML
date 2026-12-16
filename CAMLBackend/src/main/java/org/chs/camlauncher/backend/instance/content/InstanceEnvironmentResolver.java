@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.instance.content;
 
+import org.chs.camlauncher.backend.instance.VersionInheritanceResolver;
+import org.chs.camlauncher.backend.instance.name.InstancePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
@@ -8,10 +10,8 @@ import org.chs.camlauncher.backend.mod.model.ModLoader;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.HashSet;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -23,32 +23,26 @@ public final class InstanceEnvironmentResolver {
 
     public static InstanceEnvironment resolve(Path gameDirectory, String instanceId,
                                               MetadataService metadata) throws IOException {
-        gameDirectory = gameDirectory.toAbsolutePath().normalize();
-        Path versions = gameDirectory.resolve("versions");
-        Path versionJson = versions.resolve(instanceId).resolve(instanceId + ".json");
+        InstancePaths paths = InstancePaths.of(gameDirectory, instanceId);
+        Path versionJson = paths.versionJson();
         if (!Files.isRegularFile(versionJson)) {
-            return new InstanceEnvironment(instanceId, null);
+            return new InstanceEnvironment(paths.instanceId().value(), null);
         }
 
-        VersionInfo current = metadata.readVersionInfo(versionJson);
-        String gameVersion = current.id();
-        ModLoader loader = detectLoader(current);
-        Set<String> visited = new HashSet<>();
-        while (current.inheritsFrom() != null) {
-            String parentId = current.inheritsFrom();
-            if (!visited.add(parentId)) {
-                break;
-            }
-            Path parentJson = versions.resolve(parentId).resolve(parentId + ".json");
-            if (!Files.isRegularFile(parentJson)) {
-                gameVersion = parentId;
-                break;
-            }
-            current = metadata.readVersionInfo(parentJson);
+        VersionInfo root = metadata.readVersionInfo(versionJson);
+        VersionInheritanceResolver.VersionChain chain = new VersionInheritanceResolver(metadata)
+                .readChain(root, paths.gameDirectory());
+        String gameVersion = root.id();
+        ModLoader loader = detectLoader(root);
+        for (int index = 1; index < chain.versions().size(); index++) {
+            VersionInfo current = chain.versions().get(index);
             gameVersion = current.id();
             if (loader == null) {
                 loader = detectLoader(current);
             }
+        }
+        if (chain.missingParentId() != null) {
+            gameVersion = chain.missingParentId();
         }
         return new InstanceEnvironment(gameVersion, loader);
     }

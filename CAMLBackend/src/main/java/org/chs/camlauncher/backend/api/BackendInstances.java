@@ -18,7 +18,6 @@ import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.service.ModService;
 import org.chs.camlauncher.backend.mod.source.CurseForgeFingerprint;
-import org.chs.camlauncher.backend.modpack.ModpackLayout;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DirectoryOpener;
 
@@ -51,14 +50,8 @@ public final class BackendInstances {
                 || name.startsWith(".caml-modpack-stage-");
     }
 
-    private VersionIsolationMode isolationFor(Path gameDirectory, String instanceId)
-            throws IOException {
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionDirectory = gameDirectory.toAbsolutePath().normalize()
-                .resolve("versions").resolve(instance);
-        return ModpackLayout.isModpack(versionDirectory)
-                ? VersionIsolationMode.FULL
-                : settingsService.versionIsolationMode();
+    private VersionIsolationMode configuredIsolation() throws IOException {
+        return settingsService.versionIsolationMode();
     }
 
     private static String displayVersion(String version) {
@@ -78,9 +71,7 @@ public final class BackendInstances {
 
     private static String normalizeModFileName(String fileName) {
         String value = Objects.requireNonNull(fileName, "fileName").trim();
-        if (value.endsWith(".disabled")) {
-            value = value.substring(0, value.length() - ".disabled".length());
-        }
+        value = ContentFileResolver.baseName(value);
         if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
             throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
         }
@@ -89,9 +80,7 @@ public final class BackendInstances {
 
     private static String normalizeResourcePackFileName(String fileName) {
         String value = Objects.requireNonNull(fileName, "fileName").trim();
-        if (value.endsWith(".disabled")) {
-            value = value.substring(0, value.length() - ".disabled".length());
-        }
+        value = ContentFileResolver.baseName(value);
         if (value.isBlank()) {
             throw new IllegalArgumentException("资源包文件名不能为空");
         }
@@ -201,7 +190,7 @@ public final class BackendInstances {
 
     public InstanceDetails inspectInstance(Path gameDirectory, String instanceId) throws IOException {
         return inspectInstance(gameDirectory, instanceId,
-                isolationFor(gameDirectory, instanceId));
+                configuredIsolation());
     }
 
     private InstanceDetails inspectInstance(Path gameDirectory, String instanceId,
@@ -213,14 +202,14 @@ public final class BackendInstances {
 
     public void openInstanceFolder(Path gameDirectory, String instanceId) throws IOException {
         DirectoryOpener.open(InstanceInspector.dataDirectory(
-                gameDirectory, instanceId, isolationFor(gameDirectory, instanceId)));
+                gameDirectory, instanceId, configuredIsolation()));
     }
 
     public void openInstanceContentFolder(Path gameDirectory, String instanceId,
                                           String directoryName) throws IOException {
         Path directory = InstanceInspector.contentDirectory(
                 gameDirectory, instanceId, directoryName,
-                isolationFor(gameDirectory, instanceId));
+                configuredIsolation());
         Files.createDirectories(directory);
         DirectoryOpener.open(directory);
     }
@@ -251,26 +240,38 @@ public final class BackendInstances {
         String instance = InstanceNameRules.validate(instanceId);
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
+            VersionIsolationMode isolationMode = configuredIsolation();
             String baseName = normalizeModFileName(fileName);
             Path modsDirectory = InstanceInspector.dataDirectory(
                             normalizedGameDirectory, instance, isolationMode)
                     .resolve("mods");
-            Path enabledPath = SafePaths.resolveChild(modsDirectory, baseName, "mod file");
-            Path disabledPath = SafePaths.resolveChild(modsDirectory, baseName + ".disabled",
-                    "disabled mod file");
+            Path enabledPath = ContentFileResolver.enabledPath(modsDirectory, baseName, "mod file");
+            Path disabledPath = ContentFileResolver.disabledPath(
+                    modsDirectory, baseName, "disabled mod file");
+            Path disabledExisting = ContentFileResolver.findDisabled(
+                    modsDirectory, baseName, false, "disabled mod file");
+            boolean enabledExists = Files.isRegularFile(enabledPath);
+            boolean disabledExists = disabledExisting != null;
 
             boolean moved = false;
-            Path source = disabled ? enabledPath : disabledPath;
+            Path source = disabled ? enabledPath : disabledExisting;
             Path target = disabled ? disabledPath : enabledPath;
-            if (Files.isRegularFile(source)) {
+            if (enabledExists && disabledExists) {
+                throw new IOException("目标 Mod 文件已存在: " + target);
+            }
+            if (disabled && disabledExists) {
+                // 已是禁用状态，只需同步设置。
+            } else if (!disabled && enabledExists) {
+                // 已是启用状态，只需同步设置。
+            } else if (source != null && Files.isRegularFile(source)) {
                 if (Files.exists(target)) {
                     throw new IOException("目标 Mod 文件已存在: " + target);
                 }
                 AtomicFiles.createOnly(source, target);
                 moved = true;
-            } else if (!Files.isRegularFile(target)) {
-                throw new IOException("Mod 文件不存在: " + source);
+            } else {
+                throw new IOException("Mod 文件不存在: "
+                        + (disabled ? enabledPath : disabledPath));
             }
 
             try {
@@ -297,39 +298,52 @@ public final class BackendInstances {
         String instance = InstanceNameRules.validate(instanceId);
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
+            VersionIsolationMode isolationMode = configuredIsolation();
             String baseName = normalizeResourcePackFileName(fileName);
             Path resourcePacksDirectory = InstanceInspector.dataDirectory(
                     normalizedGameDirectory, instance, isolationMode).resolve("resourcepacks");
-            Path enabledPath = SafePaths.resolveChild(
+            Path enabledPath = ContentFileResolver.enabledPath(
                     resourcePacksDirectory, baseName, "resource pack");
-            Path disabledPath = SafePaths.resolveChild(
-                    resourcePacksDirectory, baseName + ".disabled", "disabled resource pack");
-
-            Path source = disabled ? enabledPath : disabledPath;
+            Path disabledPath = ContentFileResolver.disabledPath(
+                    resourcePacksDirectory, baseName, "disabled resource pack");
+            Path disabledExisting = ContentFileResolver.findDisabled(
+                    resourcePacksDirectory, baseName, true, "disabled resource pack");
+            boolean enabledExists = Files.exists(enabledPath);
+            boolean disabledExists = disabledExisting != null;
             Path target = disabled ? disabledPath : enabledPath;
-            if (!Files.exists(source)) {
-                if (Files.exists(target)) {
-                    return;
-                }
-                throw new IOException("资源包不存在: " + source);
-            }
-            if (Files.exists(target)) {
+
+            if (enabledExists && disabledExists) {
                 throw new IOException("目标资源包已存在: " + target);
             }
-            AtomicFiles.createOnly(source, target);
+            if (disabled) {
+                if (!enabledExists) {
+                    if (disabledExists) {
+                        return;
+                    }
+                    throw new IOException("资源包不存在: " + enabledPath);
+                }
+                AtomicFiles.createOnly(enabledPath, disabledPath);
+            } else {
+                if (!disabledExists) {
+                    if (enabledExists) {
+                        return;
+                    }
+                    throw new IOException("资源包不存在: " + disabledPath);
+                }
+                AtomicFiles.createOnly(disabledExisting, enabledPath);
+            }
         }
     }
 
     public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName)
             throws IOException {
         return InstanceModIconService.load(gameDirectory, instanceId, fileName,
-                isolationFor(gameDirectory, instanceId));
+                configuredIsolation());
     }
 
     public List<InstanceModUpdate> checkInstanceModUpdates(
             Path gameDirectory, String instanceId) throws IOException, InterruptedException {
-        VersionIsolationMode isolationMode = isolationFor(gameDirectory, instanceId);
+        VersionIsolationMode isolationMode = configuredIsolation();
         InstanceDetails details = inspectInstance(gameDirectory, instanceId, isolationMode);
         InstanceEnvironment environment = InstanceEnvironmentResolver.resolve(
                 gameDirectory, instanceId, metadata);
@@ -420,17 +434,25 @@ public final class BackendInstances {
 
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = isolationFor(normalizedGameDirectory, instance);
+            VersionIsolationMode isolationMode = configuredIsolation();
             Path modsDirectory = InstanceInspector.dataDirectory(
                     normalizedGameDirectory, instance, isolationMode).resolve("mods");
-            Path oldEnabled = SafePaths.resolveChild(modsDirectory, oldBase, "mod file");
-            Path oldDisabled = SafePaths.resolveChild(modsDirectory, oldBase + ".disabled",
-                    "disabled mod file");
-            Path newEnabled = SafePaths.resolveChild(modsDirectory, newBase, "mod file");
-            Path newDisabled = SafePaths.resolveChild(modsDirectory, newBase + ".disabled",
-                    "disabled mod file");
+            Path oldEnabled = ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
+            Path oldDisabledCanonical = ContentFileResolver.disabledPath(
+                    modsDirectory, oldBase, "disabled mod file");
+            Path oldDisabledExisting = ContentFileResolver.findDisabled(
+                    modsDirectory, oldBase, false, "disabled mod file");
+            Path oldDisabled = oldDisabledExisting != null
+                    ? oldDisabledExisting
+                    : oldDisabledCanonical;
+            Path newEnabled = ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+            Path newDisabled = ContentFileResolver.disabledPath(
+                    modsDirectory, newBase, "disabled mod file");
+            Path newDisabledExisting = ContentFileResolver.findDisabled(
+                    modsDirectory, newBase, false, "disabled mod file");
             List<Path> candidates = List.copyOf(new LinkedHashSet<>(
-                    List.of(oldEnabled, oldDisabled, newEnabled, newDisabled)));
+                    List.of(oldEnabled, oldDisabled, newEnabled, newDisabled,
+                            newDisabledExisting != null ? newDisabledExisting : newDisabled)));
             for (Path candidate : candidates) {
                 if (Files.exists(candidate) && !Files.isRegularFile(candidate)) {
                     throw new IOException("Mod 更新目标不是普通文件: " + candidate);
@@ -438,7 +460,7 @@ public final class BackendInstances {
             }
 
             boolean wasDisabled = settingsService.disabledMods(normalizedGameDirectory, instance)
-                    .contains(oldBase) || Files.isRegularFile(oldDisabled);
+                    .contains(oldBase) || oldDisabledExisting != null;
             Path target = wasDisabled ? newDisabled : newEnabled;
             Files.createDirectories(modsDirectory);
             Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");

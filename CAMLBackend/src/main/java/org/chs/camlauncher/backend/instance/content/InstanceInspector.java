@@ -2,9 +2,8 @@ package org.chs.camlauncher.backend.instance.content;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
+import org.chs.camlauncher.backend.instance.layout.InstanceLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
@@ -19,8 +18,6 @@ import java.util.stream.Stream;
  */
 public final class InstanceInspector {
     private static final Logger LOGGER = LogManager.getLogger(InstanceInspector.class);
-    private static final String DISABLED_SUFFIX = ".jar.disabled";
-    private static final String RESOURCE_PACK_DISABLED_SUFFIX = ".disabled";
     private static final Set<String> CONTENT_DIRECTORIES =
             Set.of("mods", "resourcepacks", "saves", "crash-reports");
 
@@ -35,17 +32,15 @@ public final class InstanceInspector {
                 .normalize();
         Objects.requireNonNull(isolationMode, "isolationMode");
         Objects.requireNonNull(configuredDisabled, "configuredDisabled");
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionDirectory = SafePaths.resolveChild(
-                normalizedGameDirectory.resolve("versions"), instance, "instance id");
-        Path dataDirectory = GameDataLayout.resolve(
-                normalizedGameDirectory, versionDirectory, isolationMode);
+        InstanceLayout layout = InstanceLayout.of(normalizedGameDirectory, instanceId);
+        Path versionDirectory = layout.versionDirectory();
+        Path dataDirectory = layout.gameDataDirectory(isolationMode);
         Path modsDirectory = dataDirectory.resolve("mods");
         Path resourcePacksDirectory = dataDirectory.resolve("resourcepacks");
         Path savesDirectory = dataDirectory.resolve("saves");
 
         return new InstanceDetails(
-                instance,
+                layout.instanceId().value(),
                 versionDirectory,
                 dataDirectory,
                 modsDirectory,
@@ -62,15 +57,8 @@ public final class InstanceInspector {
      */
     public static Path dataDirectory(Path gameDirectory, String instanceId,
                                      VersionIsolationMode isolationMode) {
-        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
-                .toAbsolutePath()
-                .normalize();
         Objects.requireNonNull(isolationMode, "isolationMode");
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionDirectory = SafePaths.resolveChild(
-                normalizedGameDirectory.resolve("versions"), instance, "instance id");
-        return GameDataLayout.resolve(
-                normalizedGameDirectory, versionDirectory, isolationMode);
+        return InstanceLayout.of(gameDirectory, instanceId).gameDataDirectory(isolationMode);
     }
 
     /**
@@ -83,9 +71,8 @@ public final class InstanceInspector {
             throw new IllegalArgumentException(
                     "Unsupported instance content directory: " + directoryName);
         }
-        return SafePaths.resolveChild(
-                dataDirectory(gameDirectory, instanceId, isolationMode),
-                directoryName, "instance content directory");
+        return InstanceLayout.of(gameDirectory, instanceId)
+                .contentDirectory(directoryName, isolationMode);
     }
 
     /**
@@ -93,9 +80,9 @@ public final class InstanceInspector {
      */
     public static Path logsDirectory(Path gameDirectory, String instanceId,
                                      VersionIsolationMode isolationMode) {
+        InstanceLayout layout = InstanceLayout.of(gameDirectory, instanceId);
         return SafePaths.resolveChild(
-                dataDirectory(gameDirectory, instanceId, isolationMode),
-                "logs", "instance logs directory");
+                layout.gameDataDirectory(isolationMode), "logs", "instance logs directory");
     }
 
     /**
@@ -103,16 +90,8 @@ public final class InstanceInspector {
      */
     public static Path modFile(Path gameDirectory, String instanceId, String fileName,
                                VersionIsolationMode isolationMode) {
-        String baseName = fileName != null && fileName.endsWith(".disabled")
-                ? fileName.substring(0, fileName.length() - ".disabled".length())
-                : fileName;
         Path modsDirectory = dataDirectory(gameDirectory, instanceId, isolationMode).resolve("mods");
-        Path enabled = SafePaths.resolveChild(modsDirectory, baseName, "mod file");
-        if (Files.isRegularFile(enabled)) {
-            return enabled;
-        }
-        return SafePaths.resolveChild(modsDirectory, baseName + ".disabled",
-                "disabled mod file");
+        return ContentFileResolver.resolveModFile(modsDirectory, fileName);
     }
 
     private static List<InstanceMod> scanMods(Path modsDirectory,
@@ -125,14 +104,11 @@ public final class InstanceInspector {
         try (Stream<Path> entries = Files.list(modsDirectory)) {
             entries.filter(Files::isRegularFile).forEach(path -> {
                 String fileName = path.getFileName().toString();
-                String lowerName = fileName.toLowerCase(Locale.ROOT);
-                boolean suffixDisabled = lowerName.endsWith(DISABLED_SUFFIX);
-                if (!lowerName.endsWith(".jar") && !suffixDisabled) {
+                boolean suffixDisabled = ContentFileResolver.isDisabled(fileName);
+                String baseName = ContentFileResolver.baseName(fileName);
+                if (!baseName.toLowerCase(Locale.ROOT).endsWith(".jar")) {
                     return;
                 }
-                String baseName = suffixDisabled
-                        ? fileName.substring(0, fileName.length() - ".disabled".length())
-                        : fileName;
                 boolean disabled = suffixDisabled || configuredDisabled.contains(baseName);
                 try {
                     mods.add(new InstanceMod(baseName,
@@ -156,19 +132,14 @@ public final class InstanceInspector {
         try (Stream<Path> entries = Files.list(resourcePacksDirectory)) {
             entries.forEach(path -> {
                 String fileName = path.getFileName().toString();
-                String lowerName = fileName.toLowerCase(Locale.ROOT);
-                boolean suffixDisabled = lowerName.endsWith(RESOURCE_PACK_DISABLED_SUFFIX);
-                String baseName = suffixDisabled
-                        ? fileName.substring(0,
-                        fileName.length() - RESOURCE_PACK_DISABLED_SUFFIX.length())
-                        : fileName;
+                boolean suffixDisabled = ContentFileResolver.isDisabled(fileName);
+                String baseName = ContentFileResolver.baseName(fileName);
                 boolean directory = Files.isDirectory(path);
                 if (directory) {
                     if (!Files.isRegularFile(path.resolve("pack.mcmeta"))) {
                         return;
                     }
-                } else if (!lowerName.endsWith(".zip")
-                        && !lowerName.endsWith(".zip" + RESOURCE_PACK_DISABLED_SUFFIX)) {
+                } else if (!baseName.toLowerCase(Locale.ROOT).endsWith(".zip")) {
                     return;
                 }
                 try {

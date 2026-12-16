@@ -50,11 +50,7 @@ public final class InstanceNameRules {
                     BackendError.of("download.setup.noGameDirectory"));
         }
 
-        Path target = gameDirectory
-                .resolve("versions")
-                .resolve(value)
-                .toAbsolutePath()
-                .normalize();
+        Path target = InstancePaths.of(gameDirectory, value).versionDirectory();
         if (Files.exists(target)) {
             return InstanceNameCheck.unavailable(
                     BackendError.of("download.setup.nameExists", value));

@@ -2,19 +2,19 @@ package org.chs.camlauncher.backend.modpack;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonObject;
+import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 /**
  * 整合包实例标记与目录约定。
  */
 public final class ModpackLayout {
-    public static final String MARKER_FILE = ".caml-modpack.json";
+    public static final String MARKER_FILE = GameDataLayout.MODPACK_MARKER_FILE;
 
     private ModpackLayout() {
     }
@@ -23,8 +23,7 @@ public final class ModpackLayout {
      * 版本目录中存在整合包标记时，启动必须使用完全隔离的游戏目录。
      */
     public static boolean isModpack(Path versionDirectory) {
-        return versionDirectory != null
-                && Files.isRegularFile(versionDirectory.resolve(MARKER_FILE));
+        return GameDataLayout.isModpack(versionDirectory);
     }
 
     public static void writeMarker(Path instanceDirectory, ModrinthModpackIndex index, ModFile file)

@@ -11,7 +11,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
-import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
+import org.chs.camlauncher.backend.instance.layout.InstanceLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
@@ -19,7 +19,6 @@ import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 import org.chs.camlauncher.backend.mod.source.ModrinthClient;
-import org.chs.camlauncher.backend.modpack.ModpackLayout;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -286,15 +285,8 @@ public final class ModService {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(isolationMode, "isolationMode");
         Objects.requireNonNull(type, "type");
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionDirectory = SafePaths.resolveChild(
-                gameDirectory.resolve("versions"), instance, "instance id");
-        VersionIsolationMode effectiveIsolation = ModpackLayout.isModpack(versionDirectory)
-                ? VersionIsolationMode.FULL
-                : isolationMode;
-        Path dataDirectory = GameDataLayout.resolve(
-                gameDirectory, versionDirectory, effectiveIsolation);
-        return dataDirectory.resolve(type.directoryName());
+        return InstanceLayout.of(gameDirectory, instanceId)
+                .contentDirectory(type.directoryName(), isolationMode);
     }
 
     private ModSearchPage searchAll(ModSearchQuery query) throws IOException, InterruptedException {
