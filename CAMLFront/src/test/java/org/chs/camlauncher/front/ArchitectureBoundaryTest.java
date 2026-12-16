@@ -61,20 +61,6 @@ class ArchitectureBoundaryTest {
     }
 
     @Test
-    void languageModuleHasNoRuntimeDependencies() {
-        ArchRule rule = noClasses()
-                .that().resideInAPackage("org.chs.camlauncher.language..")
-                .should().dependOnClassesThat().resideInAnyPackage(
-                        "javafx..",
-                        "org.chs.camlauncher.backend..",
-                        "org.chs.camlauncher.front..",
-                        "org.chs.camlauncher.ui..")
-                .because("CAMLLanguage 只包含生成器与构建期工具");
-
-        rule.check(classes);
-    }
-
-    @Test
     void versionModuleDoesNotDependOnApplicationModules() {
         ArchRule rule = noClasses()
                 .that().resideInAPackage("org.chs.camlauncher.version..")

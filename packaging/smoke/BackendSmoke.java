@@ -17,7 +17,7 @@ import java.nio.file.Path;
  * <p>为什么不能只跑单元测试：单元测试是类路径布局，jar 处于无名模块，
  * {@code Class.getResourceAsStream} 可以跨 jar 读资源；而 jpackage 产物把 app 目录下
  * 所有 jar 放进 {@code --module-path}，它们成为命名（自动）模块，只能看到自身资源。
- * 1.0.0 安装包因此启动即崩溃（找不到 CAMLLanguage 里的 lang/*.json）。
+ * 1.0.0 安装包因此启动即崩溃（当时内置语言资源位于独立的 CAMLLanguage 模块中）。
  *
  * <p>这里刻意断言 CAMLBackend 处于命名模块，否则说明本次运行没有复现安装包的加载形态，
  * 校验也就失去了意义。

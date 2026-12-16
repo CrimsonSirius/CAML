@@ -78,6 +78,15 @@ abstract class SmokeTestTask : DefaultTask() {
             val versionResource = "caml-version.properties"
             val appJarFiles = appDirectory.listFiles().orEmpty()
                 .filter { it.isFile && it.extension == "jar" }
+            val forbiddenGeneratorJars = appJarFiles.filter {
+                it.name == "CAMLLanguage.jar" || it.name.startsWith("CAMLLanguage-")
+            }
+            if (forbiddenGeneratorJars.isNotEmpty()) {
+                throw GradleException(
+                    "app-image 不应包含语言生成器 jar：" +
+                        forbiddenGeneratorJars.joinToString { it.name }
+                )
+            }
             val versionJar = appJarFiles.firstOrNull { jar ->
                 JarFile(jar).use { it.getEntry(versionResource) != null }
             } ?: throw GradleException(

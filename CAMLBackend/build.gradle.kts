@@ -27,7 +27,6 @@ dependencies {
     implementation(libs.twelvemonkeys.imageio.webp)
 
     testImplementation(libs.junit.jupiter)
-    testImplementation(project(":CAMLLanguage"))
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

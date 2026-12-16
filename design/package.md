@@ -1,6 +1,6 @@
 # CAML 打包与发布
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 
 ## 1. 边界
 
@@ -20,15 +20,17 @@
    | `PackagingSupport.kt` | 主机判断、版本/架构校验、文件复制、摘要、ICO 编码 |
 
    平台脚本只注册任务并读扩展；Windows 与冒烟、汇总脚本已不再使用 `extra`。
-   **Linux 平台脚本（`caml.packaging.linux.gradle.kts`）由 Linux 负责人维护，本轮未改动**，
-   仍按旧约定从 `extra` 读取路径与辅助函数，由 `caml.packaging.gradle.kts` 末尾的
-   「兼容桥」把类型化上下文映射成旧键；Linux 脚本迁移到扩展后该块可整段删除。
+   Linux 平台脚本（`caml.packaging.linux.gradle.kts`）仍按旧约定从 `extra` 读取路径与辅助函数，
+   由 `caml.packaging.gradle.kts` 末尾的「兼容桥」把类型化上下文映射成旧键；Linux 脚本迁移到扩展后
+   该块可整段删除。
 5. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
 6. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
 7. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
 8. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
 
-发布包不包含 Minecraft 客户端 jar、assets、libraries 或游戏资源。
+发布包不包含 Minecraft 客户端 jar、assets、libraries、游戏资源或 `CAMLLanguage` 生成器。
+Linux/Windows 的输入收集阶段显式排除 `CAMLLanguage-*.jar`，`smokeTestPackagedApp` 也会拒绝
+app-image 中出现该 jar。
 
 ## 2. 版本参数
 
