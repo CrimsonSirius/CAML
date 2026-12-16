@@ -172,7 +172,7 @@ public final class JavaDownloadService {
         try {
             downloader.download(item, listener, downloaded -> validateChecksum(
                     downloaded, checksumType, file.checksum()), token);
-            return repository.install(option, archive, name, file.checksum());
+            return repository.install(option, archive, name, file.checksum(), token);
         } finally {
             Files.deleteIfExists(archive);
         }

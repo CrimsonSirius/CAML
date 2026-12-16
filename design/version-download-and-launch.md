@@ -116,6 +116,7 @@ DownloadExecutor
 `JavaVersionAdvisor` 根据 manifest `javaVersion`、loader、旧版 Linux/LaunchWrapper 给出建议；
 `JavaLocator` 扫描 `JAVA_HOME`、PATH、常见目录、`<data>/java` 和手动添加路径；
 游戏自动扫描排除启动器 `java.home`，installer 工具选择则通过 `discoverForTools()` 包含它。
+`JavaRuntimeSelector` 统一最佳/精确/最接近运行时排序，`PlatformInfo` 统一平台识别。
 
 - 自动选择使用最接近要求的运行时。
 - 手动路径可保存/禁用/启用，但目前不会进入自动 `discover()`。

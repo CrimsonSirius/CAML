@@ -5,7 +5,6 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.runtime.install.JavaDownloadService;
-import org.chs.camlauncher.backend.runtime.install.ManagedJavaRepository;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaDistributionOption;
@@ -27,29 +26,18 @@ public final class BackendJava {
     private static final Logger LOGGER = LogManager.getLogger(BackendJava.class);
 
     private final JavaLocator javaLocator;
-    private final ManagedJavaRepository managedJavaRepository;
     private final JavaDownloadService javaDownloadService;
     private final SettingsService settingsService;
 
     BackendJava(
             JavaLocator javaLocator,
-            ManagedJavaRepository managedJavaRepository,
             JavaDownloadService javaDownloadService,
             SettingsService settingsService
     ) {
         this.javaLocator = Objects.requireNonNull(javaLocator, "javaLocator");
-        this.managedJavaRepository = Objects.requireNonNull(
-                managedJavaRepository, "managedJavaRepository");
         this.javaDownloadService = Objects.requireNonNull(
                 javaDownloadService, "javaDownloadService");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
-    }
-
-    private static boolean isDisabled(JavaCandidate candidate, List<Path> disabledPaths) {
-        Path executable = candidate.executable().toAbsolutePath().normalize();
-        return disabledPaths.stream()
-                .map(path -> path.toAbsolutePath().normalize())
-                .anyMatch(executable::equals);
     }
 
     void initialize() {
@@ -80,28 +68,12 @@ public final class BackendJava {
     public List<JavaCandidate> listJavaCandidates() throws IOException {
         // 这个入口就是设置页的“重新扫描”，因此先丢弃启动流程使用的扫描缓存。
         javaLocator.invalidate();
-        Map<String, JavaCandidate> candidates = new LinkedHashMap<>();
         List<Path> disabledPaths = settingsService.disabledJavaPaths();
-        for (JavaCandidate candidate : javaLocator.discoverCandidates(
+        return javaLocator.discoverCandidates(
                 settingsService.manualJavaPaths(),
                 disabledPaths,
                 settingsService.selectedJavaPath().orElse(null)
-        )) {
-            candidates.put(candidate.executable().toAbsolutePath().normalize().toString(), candidate);
-        }
-        for (JavaCandidate candidate : managedJavaRepository.listCandidates()) {
-            if (isDisabled(candidate, disabledPaths)) {
-                candidate = candidate.withDisabled(true);
-            }
-            candidates.putIfAbsent(
-                    candidate.executable().toAbsolutePath().normalize().toString(), candidate);
-        }
-        List<JavaCandidate> result = new ArrayList<>(candidates.values());
-        result.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
-        return List.copyOf(result);
+        );
     }
 
     public List<JavaDistributionOption> javaDownloadDistributions() {

@@ -20,6 +20,7 @@ import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.advisor.JavaRuntimeSelector;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
@@ -421,7 +422,7 @@ public final class ExternalLoaderInstaller {
     private JavaRuntime findInstallerJava(InstalledVersion base) throws IOException {
         JavaRequirement requirement = JavaRequirement.from(base.manifest());
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
-        return JavaVersionAdvisor.selectBest(javaLocator.discoverForTools(), requirement, assessment)
+        return JavaRuntimeSelector.selectBest(javaLocator.discoverForTools(), requirement, assessment)
                 .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> new BackendException(BackendError.of(
                         "launch.javaRequirementNotFound",

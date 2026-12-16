@@ -1,7 +1,8 @@
 package org.chs.camlauncher.backend.runtime.model;
 
+import org.chs.camlauncher.backend.system.PlatformInfo;
+
 import java.util.LinkedHashMap;
-import java.util.Locale;
 import java.util.Map;
 
 public final class JavaRuntimeParser {
@@ -42,30 +43,10 @@ public final class JavaRuntimeParser {
     }
 
     public static String normalizeArchitecture(String architecture) {
-        if (architecture == null) {
-            return "";
-        }
-
-        String normalized = architecture.toLowerCase(Locale.ROOT);
-        return switch (normalized) {
-            case "amd64", "x86_64", "x64" -> "x86_64";
-            case "x86", "i386", "i686" -> "x86";
-            case "aarch64", "arm64" -> "arm64";
-            default -> normalized;
-        };
+        return PlatformInfo.normalizeArchitecture(architecture);
     }
 
     public static int parseBits(String dataModel, String architecture) {
-        if (dataModel != null) {
-            try {
-                int bits = Integer.parseInt(dataModel.trim());
-                if (bits == 32 || bits == 64) {
-                    return bits;
-                }
-            } catch (NumberFormatException ignored) {
-            }
-        }
-
-        return "x86".equals(normalizeArchitecture(architecture)) ? 32 : 64;
+        return PlatformInfo.parseBits(dataModel, architecture);
     }
 }

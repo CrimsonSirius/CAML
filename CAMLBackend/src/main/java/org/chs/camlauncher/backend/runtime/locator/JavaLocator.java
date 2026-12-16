@@ -1,10 +1,11 @@
 package org.chs.camlauncher.backend.runtime.locator;
 
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
+import org.chs.camlauncher.backend.runtime.advisor.JavaRuntimeSelector;
+import org.chs.camlauncher.backend.system.PlatformInfo;
 
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -41,6 +42,7 @@ public final class JavaLocator {
     private final long cacheTtlMillis;
     private volatile CachedDiscovery cache;
     private volatile Set<String> disabledExecutables = Set.of();
+    private volatile Set<Path> disabledPaths = Set.of();
     private volatile Set<Path> manualExecutables = Set.of();
     /**
      * 实际执行扫描的次数；仅用于测试断言缓存是否生效。
@@ -157,6 +159,7 @@ public final class JavaLocator {
         try (Stream<Path> paths = Files.walk(repositoryRoot, 6)) {
             return paths
                     .filter(Files::isRegularFile)
+                    .filter(path -> !ManagedJavaLayout.isStagingPath(repositoryRoot, path))
                     .filter(path -> path.getFileName().toString().equals(JAVA_EXECUTABLE))
                     .filter(path -> path.getParent() != null
                             && path.getParent().getFileName().toString().equals("bin"))
@@ -195,7 +198,7 @@ public final class JavaLocator {
     }
 
     private static boolean isWindows() {
-        return "windows".equals(RuleEvaluator.currentOsName());
+        return PlatformInfo.current().isWindows();
     }
 
     private static String canonicalKey(Path path) {
@@ -218,14 +221,17 @@ public final class JavaLocator {
      */
     public void setDisabledPaths(Collection<Path> paths) {
         Set<String> keys = new LinkedHashSet<>();
+        Set<Path> normalizedPaths = new LinkedHashSet<>();
         if (paths != null) {
             for (Path path : paths) {
                 if (path != null) {
                     keys.add(canonicalKey(path));
+                    normalizedPaths.add(path.toAbsolutePath().normalize());
                 }
             }
         }
         disabledExecutables = Set.copyOf(keys);
+        disabledPaths = Set.copyOf(normalizedPaths);
         invalidate();
     }
 
@@ -329,7 +335,7 @@ public final class JavaLocator {
      * @param selectedPath 当前选中的 Java，即使已经不可用也保留在结果中
      */
     public List<JavaCandidate> discoverCandidates(List<Path> manualPaths, Path selectedPath) {
-        return discoverCandidates(manualPaths, Set.of(), selectedPath);
+        return discoverCandidates(manualPaths, disabledPaths, selectedPath);
     }
 
     public List<JavaCandidate> discoverCandidates(List<Path> manualPaths,
@@ -342,12 +348,7 @@ public final class JavaLocator {
                 manualKeys.add(canonicalKey(path));
             }
         }
-        Set<String> disabledKeys = new LinkedHashSet<>();
-        for (Path path : disabledPaths) {
-            if (path != null) {
-                disabledKeys.add(canonicalKey(path));
-            }
-        }
+        Set<String> disabledKeys = canonicalKeys(disabledPaths);
 
         for (JavaRuntime runtime : scanAll()) {
             String key = canonicalKey(runtime.executable());
@@ -356,6 +357,15 @@ public final class JavaLocator {
             }
             candidates.put(key, JavaCandidate.from(
                     runtime, manualKeys.contains(key), disabledKeys.contains(key)));
+        }
+
+        for (Path executable : managedJavaExecutables(managedRepositoryRoot)) {
+            String key = canonicalKey(executable);
+            if (candidates.containsKey(key) || isLauncherJava(executable)) {
+                continue;
+            }
+            candidates.put(key, JavaCandidate.unavailable(
+                    executable.toAbsolutePath().normalize(), false, disabledKeys.contains(key)));
         }
 
         for (Path path : manualPaths) {
@@ -389,7 +399,49 @@ public final class JavaLocator {
             }
         }
 
-        List<JavaCandidate> result = new ArrayList<>(candidates.values());
+        return sortCandidates(candidates.values());
+    }
+
+    /**
+     * 读取托管 Java 仓库中的候选，包含无法探测的运行时候选。
+     */
+    public List<JavaCandidate> discoverManagedCandidates(Path repositoryRoot) {
+        return discoverManagedCandidates(repositoryRoot, disabledPaths);
+    }
+
+    public List<JavaCandidate> discoverManagedCandidates(
+            Path repositoryRoot,
+            Collection<Path> disabledPaths
+    ) {
+        Set<String> disabledKeys = canonicalKeys(disabledPaths);
+        Map<String, JavaCandidate> candidates = new LinkedHashMap<>();
+        for (Path executable : managedJavaExecutables(repositoryRoot)) {
+            String key = canonicalKey(executable);
+            Path normalized = executable.toAbsolutePath().normalize();
+            inspect(normalized).ifPresentOrElse(
+                    runtime -> candidates.putIfAbsent(key, JavaCandidate.from(
+                            runtime, false, disabledKeys.contains(key))),
+                    () -> candidates.putIfAbsent(key, JavaCandidate.unavailable(
+                            normalized, false, disabledKeys.contains(key)))
+            );
+        }
+        return sortCandidates(candidates.values());
+    }
+
+    private static Set<String> canonicalKeys(Collection<Path> paths) {
+        Set<String> keys = new LinkedHashSet<>();
+        if (paths != null) {
+            for (Path path : paths) {
+                if (path != null) {
+                    keys.add(canonicalKey(path));
+                }
+            }
+        }
+        return keys;
+    }
+
+    private static List<JavaCandidate> sortCandidates(Collection<JavaCandidate> candidates) {
+        List<JavaCandidate> result = new ArrayList<>(candidates);
         result.sort(Comparator
                 .comparing(JavaCandidate::available).reversed()
                 .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
@@ -398,30 +450,14 @@ public final class JavaLocator {
     }
 
     public Optional<JavaRuntime> findSuitable(JavaRequirement requirement) {
-        return discover().stream()
-                .filter(requirement::isSatisfiedBy)
-                .min(Comparator
-                        .comparingInt((JavaRuntime runtime) ->
-                                runtime.majorVersion() == requirement.majorVersion() ? 0 : 1)
-                        .thenComparingInt(runtime ->
-                                Math.abs(runtime.majorVersion() - requirement.majorVersion()))
-                        .thenComparing(runtime -> runtime.jdk() ? 0 : 1)
-                        .thenComparing(runtime -> runtime.executable().toString()));
+        return JavaRuntimeSelector.selectSuitable(discover(), requirement);
     }
 
     /**
      * 找到架构/位数匹配且主版本最接近的 Java，允许版本不满足要求。
      */
     public Optional<JavaRuntime> findClosest(JavaRequirement requirement) {
-        return discover().stream()
-                .filter(runtime -> runtime.architecture().equals(requirement.architecture()))
-                .filter(runtime -> requirement.bits() <= 0 || runtime.bits() == requirement.bits())
-                .min(Comparator
-                        .comparingInt((JavaRuntime runtime) ->
-                                Math.abs(runtime.majorVersion() - requirement.majorVersion()))
-                        .thenComparing(Comparator.comparingInt(JavaRuntime::majorVersion).reversed())
-                        .thenComparing(runtime -> runtime.jdk() ? 0 : 1)
-                        .thenComparing(runtime -> runtime.executable().toString()));
+        return JavaRuntimeSelector.selectClosest(discover(), requirement);
     }
 
     /**

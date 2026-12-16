@@ -1,9 +1,12 @@
 package org.chs.camlauncher.backend.runtime.install;
 
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -11,6 +14,7 @@ import java.util.zip.GZIPOutputStream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -47,6 +51,46 @@ class JavaArchiveExtractorTest {
 
         assertEquals("tar-java", Files.readString(target.resolve("jdk-25/bin/java")));
         assertTrue(Files.isDirectory(target));
+    }
+
+    @Test
+    void rejectsArchiveExceedingExtractionGuard() throws Exception {
+        Path archive = directory.resolve("too-many.zip");
+        try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(archive))) {
+            for (int index = 0; index < 2; index++) {
+                output.putNextEntry(new ZipEntry("entry-" + index + ".txt"));
+                output.write('x');
+                output.closeEntry();
+            }
+        }
+
+        assertThrows(IOException.class, () -> JavaArchiveExtractor.extract(
+                archive,
+                directory.resolve("limited-out"),
+                "too-many.zip",
+                new ArchiveExtractionGuard(1, 1024, 1024),
+                new DownloadCancellationToken()
+        ));
+    }
+
+    @Test
+    void cancellationStopsExtractionBeforeWriting() throws Exception {
+        Path archive = directory.resolve("cancelled.zip");
+        try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(archive))) {
+            output.putNextEntry(new ZipEntry("file.txt"));
+            output.write('x');
+            output.closeEntry();
+        }
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        token.cancel();
+
+        assertThrows(InterruptedException.class, () -> JavaArchiveExtractor.extract(
+                archive,
+                directory.resolve("cancelled-out"),
+                "cancelled.zip",
+                new ArchiveExtractionGuard(),
+                token
+        ));
     }
 
     private static byte[] tarEntry(String name, byte[] content) {

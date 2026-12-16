@@ -103,6 +103,56 @@ class JavaLocatorTest {
     }
 
     @Test
+    void managedJavaExecutablesExcludeStagingDirectory() throws Exception {
+        Path repository = tempDirectory.resolve("java");
+        Path executable = repository.resolve("linux-x86_64/ok-jdk/bin").resolve(javaExecutableName());
+        Path staged = repository.resolve("linux-x86_64/.tmp/staging-jdk/bin")
+                .resolve(javaExecutableName());
+        Files.createDirectories(executable.getParent());
+        Files.createDirectories(staged.getParent());
+        Files.createFile(executable);
+        Files.createFile(staged);
+
+        assertEquals(List.of(executable), JavaLocator.managedJavaExecutables(repository));
+    }
+
+    @Test
+    void twoArgumentCandidateDiscoveryUsesConfiguredDisabledPaths() throws Exception {
+        Path executable = fakeJava(tempDirectory.resolve("disabled-jdk"), 17);
+        JavaLocator locator = new JavaLocator(
+                tempDirectory.resolve("managed"), Path.of(System.getProperty("java.home")), 0);
+        locator.setDisabledPaths(List.of(executable));
+
+        JavaCandidate candidate = locator.discoverCandidates(
+                        List.of(executable), executable)
+                .stream()
+                .filter(item -> item.executable().equals(executable.toAbsolutePath().normalize()))
+                .findFirst()
+                .orElseThrow();
+
+        assertTrue(candidate.disabled());
+    }
+
+    @Test
+    void managedCandidateDiscoveryIncludesUnavailableExecutables() throws Exception {
+        Path repository = tempDirectory.resolve("managed-unavailable");
+        Path executable = repository.resolve("linux-x86_64/broken/bin")
+                .resolve(javaExecutableName());
+        Files.createDirectories(executable.getParent());
+        Files.writeString(executable, "not a real java binary");
+        JavaLocator locator = new JavaLocator(
+                repository, Path.of(System.getProperty("java.home")), 0);
+
+        JavaCandidate candidate = locator.discoverManagedCandidates(repository)
+                .stream()
+                .filter(item -> item.executable().equals(executable.toAbsolutePath().normalize()))
+                .findFirst()
+                .orElseThrow();
+
+        assertFalse(candidate.available());
+    }
+
+    @Test
     void manuallyAddedJavaJoinsAutomaticDiscovery() throws Exception {
         Path executable = fakeJava(tempDirectory.resolve("manual-jdk"), 21);
         JavaLocator locator = new JavaLocator(

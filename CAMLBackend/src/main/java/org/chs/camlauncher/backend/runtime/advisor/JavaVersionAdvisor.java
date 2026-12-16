@@ -2,11 +2,10 @@ package org.chs.camlauncher.backend.runtime.advisor;
 
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
-import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 import org.chs.camlauncher.backend.runtime.model.JavaVersionAdvice;
+import org.chs.camlauncher.backend.system.PlatformInfo;
 import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.util.*;
@@ -126,13 +125,11 @@ public final class JavaVersionAdvisor {
 
     public static JavaRequirement requirementFor(Assessment assessment) {
         Objects.requireNonNull(assessment, "assessment");
+        PlatformInfo platform = PlatformInfo.current();
         return new JavaRequirement(
                 Math.max(1, assessment.recommendedMajorVersion()),
-                RuleEvaluator.currentOsArch(),
-                JavaRuntimeParser.parseBits(
-                        System.getProperty("sun.arch.data.model"),
-                        RuleEvaluator.currentOsArch()
-                )
+                platform.architecture(),
+                platform.bits()
         );
     }
 
@@ -146,34 +143,7 @@ public final class JavaVersionAdvisor {
             JavaRequirement requirement,
             Assessment assessment
     ) {
-        Objects.requireNonNull(runtimes, "runtimes");
-        Objects.requireNonNull(requirement, "requirement");
-        Objects.requireNonNull(assessment, "assessment");
-
-        return runtimes.stream()
-                .filter(runtime -> platformMatches(runtime, requirement))
-                .min(Comparator
-                        .comparingInt((JavaRuntime runtime) -> score(runtime, assessment))
-                        .thenComparing(runtime -> runtime.jdk() ? 0 : 1)
-                        .thenComparing(runtime -> runtime.executable().toString()));
-    }
-
-    private static boolean platformMatches(JavaRuntime runtime, JavaRequirement requirement) {
-        return runtime.architecture().equals(requirement.architecture())
-                && (requirement.bits() <= 0 || runtime.bits() == requirement.bits());
-    }
-
-    private static int score(JavaRuntime runtime, Assessment assessment) {
-        int major = runtime.majorVersion();
-        int score = Math.abs(major - assessment.recommendedMajorVersion()) * 10;
-        if (major < assessment.minimumMajorVersion()) {
-            score += (assessment.minimumMajorVersion() - major) * 100;
-        }
-        if (assessment.maximumMajorVersion() != null
-                && major > assessment.maximumMajorVersion()) {
-            score += (major - assessment.maximumMajorVersion()) * 100;
-        }
-        return score;
+        return JavaRuntimeSelector.selectBest(runtimes, requirement, assessment);
     }
 
     private static boolean isForge(VersionInfo manifest) {
@@ -226,8 +196,9 @@ public final class JavaVersionAdvisor {
     }
 
     private static boolean isLegacyLinux(String gameVersion) {
-        return "linux".equals(RuleEvaluator.currentOsName())
-                && "x86_64".equals(RuleEvaluator.currentOsArch())
+        PlatformInfo platform = PlatformInfo.current();
+        return platform.isLinux()
+                && "x86_64".equals(platform.architecture())
                 && VersionOrder.SEMVER.compare(gameVersion, "1.12.999") <= 0;
     }
 
