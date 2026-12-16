@@ -13,6 +13,8 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 
@@ -28,6 +30,7 @@ public final class ContentSearchViewModel {
     private ModSearchQuery lastQuery;
     private AsyncTaskHandle<ModSearchPage> loadTask;
     private final GenerationGuard loadGuard = new GenerationGuard();
+    private final Map<Integer, String> pageCursors = new HashMap<>();
     private boolean disposed;
 
     public ContentSearchViewModel(DownloadsViewModel downloads, ModContentType type) {
@@ -75,7 +78,9 @@ public final class ContentSearchViewModel {
 
     public void searchFirstPage(ModSearchQuery query) {
         lastQuery = Objects.requireNonNull(query, "query");
-        loadPage(withPage(query, 0));
+        pageCursors.clear();
+        pageCursors.put(0, "");
+        loadPage(withPage(query, 0, ""));
     }
 
     public void changePage(int delta) {
@@ -86,7 +91,11 @@ public final class ContentSearchViewModel {
         if (target < 0 || (delta > 0 && !hasNext())) {
             return;
         }
-        loadPage(withPage(lastQuery, target));
+        String cursor = target == 0 ? "" : pageCursors.getOrDefault(target, "");
+        if (cursor.isBlank() && delta > 0 && page.get() != null) {
+            cursor = page.get().nextCursor();
+        }
+        loadPage(withPage(lastQuery, target, cursor));
     }
 
     public void refresh() {
@@ -95,9 +104,9 @@ public final class ContentSearchViewModel {
         }
     }
 
-    private static ModSearchQuery withPage(ModSearchQuery query, int pageIndex) {
+    private static ModSearchQuery withPage(ModSearchQuery query, int pageIndex, String cursor) {
         return new ModSearchQuery(query.text(), query.source(), query.gameVersion(),
-                query.loader(), pageIndex, query.pageSize(), query.type());
+                query.loader(), pageIndex, query.pageSize(), query.type(), cursor);
     }
 
     private void loadPage(ModSearchQuery query) {
@@ -117,6 +126,7 @@ public final class ContentSearchViewModel {
                         return;
                     }
                     loading.set(false);
+                    pageCursors.put(loaded.pageIndex(), query.cursor());
                     page.set(loaded);
                 },
                 message -> {

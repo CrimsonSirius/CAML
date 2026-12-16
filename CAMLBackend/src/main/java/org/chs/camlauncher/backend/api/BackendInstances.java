@@ -14,10 +14,10 @@ import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
+import org.chs.camlauncher.backend.mod.model.DownloadedFile;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.service.ModService;
-import org.chs.camlauncher.backend.mod.source.CurseForgeFingerprint;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DirectoryOpener;
 
@@ -356,58 +356,26 @@ public final class BackendInstances {
                     .toList();
         }
 
-        Set<String> hashes = new LinkedHashSet<>();
+        List<Path> modFiles = new ArrayList<>();
+        Map<Path, String> hashesByFile = new LinkedHashMap<>();
         for (InstanceMod mod : details.mods()) {
             Path file = InstanceInspector.modFile(
                     gameDirectory, instanceId, mod.fileName(), isolationMode);
+            modFiles.add(file);
             if (Files.isRegularFile(file)) {
-                hashes.add(HashVerifier.sha1(file));
+                hashesByFile.put(file, HashVerifier.sha1(file));
             }
         }
-        Map<String, ModFile> latestByHash = modService.latestVersions(
-                new ArrayList<>(hashes),
-                environment.gameVersion(),
-                environment.loader());
-
-        Map<Long, ModFile> latestByFingerprint = Map.of();
-        if (modService.curseForgeConfigured()) {
-            Map<Long, String> fingerprintToFile = new LinkedHashMap<>();
-            for (InstanceMod mod : details.mods()) {
-                String hash = null;
-                Path file = InstanceInspector.modFile(
-                        gameDirectory, instanceId, mod.fileName(), isolationMode);
-                if (Files.isRegularFile(file)) {
-                    hash = HashVerifier.sha1(file);
-                }
-                if (hash != null && latestByHash.containsKey(hash)) {
-                    continue;
-                }
-                if (Files.isRegularFile(file)) {
-                    fingerprintToFile.put(CurseForgeFingerprint.of(file), mod.fileName());
-                }
-            }
-            if (!fingerprintToFile.isEmpty()) {
-                try {
-                    Map<Long, String> fingerprintToModId = modService.curseForgeFingerprintModIds(
-                            new ArrayList<>(fingerprintToFile.keySet()));
-                    latestByFingerprint = modService.latestCurseForgeVersions(
-                            fingerprintToModId, environment.gameVersion(), environment.loader());
-                } catch (IOException | RuntimeException e) {
-                    LOGGER.warn("CurseForge 更新检查失败", e);
-                }
-            }
-        }
+        Map<Path, ModFile> latestByFile = modService.resolveModUpdates(
+                modFiles, environment.gameVersion(), environment.loader());
 
         List<InstanceModUpdate> updates = new ArrayList<>();
         for (InstanceMod mod : details.mods()) {
             String currentVersion = displayVersion(mod.version());
             Path file = InstanceInspector.modFile(
                     gameDirectory, instanceId, mod.fileName(), isolationMode);
-            String hash = Files.isRegularFile(file) ? HashVerifier.sha1(file) : "";
-            ModFile latest = latestByHash.get(hash);
-            if (latest == null && Files.isRegularFile(file)) {
-                latest = latestByFingerprint.get(CurseForgeFingerprint.of(file));
-            }
+            String hash = hashesByFile.getOrDefault(file, "");
+            ModFile latest = latestByFile.get(file);
             boolean updateAvailable = latest != null && !sameVersion(
                     mod.version(), latest.versionNumber(), latest.sha1(), hash);
             String latestVersion = latest == null
@@ -466,7 +434,7 @@ public final class BackendInstances {
             Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");
             boolean cleanupStaging = true;
             try {
-                Path downloaded = modService.downloadTo(
+                DownloadedFile downloaded = modService.downloadTo(
                         latestFile,
                         staging.resolve("download.jar"),
                         listener,
@@ -474,7 +442,7 @@ public final class BackendInstances {
                 );
                 Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
                 try {
-                    AtomicFiles.replace(downloaded, target);
+                    AtomicFiles.replace(downloaded.path(), target);
                     deleteOtherCandidates(candidates, target);
                     settingsService.replaceModState(
                             normalizedGameDirectory, instance, oldBase, newBase, wasDisabled);
@@ -483,7 +451,7 @@ public final class BackendInstances {
                     throw e;
                 }
 
-                return new ModDownloadResult(target, latestFile);
+                return new DownloadedFile(target, latestFile);
             } finally {
                 if (cleanupStaging) {
                     deleteRecursivelyQuietly(staging);

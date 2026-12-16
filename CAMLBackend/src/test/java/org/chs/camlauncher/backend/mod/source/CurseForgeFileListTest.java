@@ -153,7 +153,7 @@ class CurseForgeFileListTest {
         });
         server.start();
         try {
-            CurseForgeClient client = client(server, Duration.ofMinutes(5));
+            ModSourceClient client = client(server, Duration.ofMinutes(5));
             client.project("5");
             client.project("5");
 
@@ -176,7 +176,7 @@ class CurseForgeFileListTest {
         });
         server.start();
         try {
-            CurseForgeClient client = client(server, Duration.ZERO);
+            ModSourceClient client = client(server, Duration.ZERO);
             client.project("6");
             client.project("6");
 
@@ -186,11 +186,12 @@ class CurseForgeFileListTest {
         }
     }
 
-    private static CurseForgeClient client(HttpServer server, Duration ttl) {
-        return new CurseForgeClient(
+    private static ModSourceClient client(HttpServer server, Duration ttl) {
+        CurseForgeClient client = new CurseForgeClient(
                 HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
                 URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/"),
-                "test-key", ttl);
+                "test-key");
+        return new CachingModSourceClient(client, ttl, 64);
     }
 
     private static String summary(long id, String name) {

@@ -4,18 +4,25 @@ import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModLoader;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
+import org.chs.camlauncher.backend.mod.source.CurseForgeFingerprint;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 class CurseForgeUpdateTest {
+    @TempDir
+    Path directory;
+
     @Test
     void resolvesFilesAndClassIdsInBulk() throws Exception {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -41,6 +48,39 @@ class CurseForgeUpdateTest {
             assertEquals("sha1-value", file.sha1());
             assertEquals("md5-value", file.md5());
             assertEquals(6, client.classIdsByModIds(List.of(123L)).get(123L));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void resolvesLocalFilesByFingerprint() throws Exception {
+        Path file = Files.writeString(directory.resolve("mod.jar"), "mod-content");
+        long fingerprint = CurseForgeFingerprint.of(file);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/v1/fingerprints/432", exchange -> respond(exchange, """
+                {"data":{"exactMatches":[{"id":123,"file":{"fileFingerprint":%d}}]}}
+                """.formatted(fingerprint)));
+        server.createContext("/v1/mods", exchange -> respond(exchange, """
+                {"data":[{"id":123,"latestFilesIndexes":[
+                {"gameVersion":"1.20.1","modLoader":4,"fileId":456}]}]}
+                """));
+        server.createContext("/v1/mods/files", exchange -> respond(exchange, """
+                {"data":[{"id":456,"modId":123,"displayName":"Resolved Mod",
+                "fileName":"resolved.jar","gameVersions":["1.20.1","Fabric"],
+                "fileLength":10,"fileDate":"2026-01-01T00:00:00Z","downloadCount":1}]}
+                """));
+        server.start();
+        try {
+            CurseForgeClient client = new CurseForgeClient(
+                    HttpClient.newHttpClient(),
+                    URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/v1/"),
+                    "test-key");
+
+            Map<Path, ModFile> result = client.resolveUpdates(
+                    List.of(file), "1.20.1", ModLoader.FABRIC);
+
+            assertEquals("resolved.jar", result.get(file).fileName());
         } finally {
             server.stop(0);
         }

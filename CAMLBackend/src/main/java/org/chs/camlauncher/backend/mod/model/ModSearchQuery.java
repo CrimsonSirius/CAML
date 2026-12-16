@@ -10,10 +10,17 @@ public record ModSearchQuery(
         ModLoader loader,
         int pageIndex,
         int pageSize,
-        ModContentType type
+        ModContentType type,
+        String cursor
 ) {
     public ModSearchQuery {
         type = type == null ? ModContentType.MOD : type;
+        cursor = cursor == null ? "" : cursor.trim();
+    }
+
+    public ModSearchQuery(String text, ModSource source, String gameVersion, ModLoader loader,
+                          int pageIndex, int pageSize, ModContentType type) {
+        this(text, source, gameVersion, loader, pageIndex, pageSize, type, "");
     }
 
     /**
@@ -21,6 +28,6 @@ public record ModSearchQuery(
      */
     public ModSearchQuery(String text, ModSource source, String gameVersion, ModLoader loader,
                           int pageIndex, int pageSize) {
-        this(text, source, gameVersion, loader, pageIndex, pageSize, ModContentType.MOD);
+        this(text, source, gameVersion, loader, pageIndex, pageSize, ModContentType.MOD, "");
     }
 }

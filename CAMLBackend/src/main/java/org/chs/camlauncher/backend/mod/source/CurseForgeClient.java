@@ -16,13 +16,14 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
-import java.time.Duration;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.*;
 
 /**
  * CurseForge 官方 v1 API；需要 API Key。
  */
-public final class CurseForgeClient {
+public final class CurseForgeClient implements ModSourceClient {
     /**
      * 构建期写入的编码 Key，见 CAMLBackend/build.gradle.kts 的 generateBuildProperties。
      */
@@ -39,8 +40,6 @@ public final class CurseForgeClient {
      */
     private static final int MAX_FILE_PAGES = 200;
     private static final int API_BATCH_SIZE = 100;
-    private static final Duration DEFAULT_PROJECT_CACHE_TTL = Duration.ofMinutes(5);
-    private static final int PROJECT_CACHE_MAX_ENTRIES = 64;
     private static final String BUNDLED_KEY_RESOURCE = "/caml.properties";
     /**
      * 兼容手工把明文 Key 写进 caml.properties 的情况。
@@ -58,29 +57,15 @@ public final class CurseForgeClient {
     private final URI base;
     private final ModApiHttpClient http;
     private final String apiKey;
-    private final long projectCacheTtlNanos;
-    private final ProjectCache projectCache = new ProjectCache();
 
     public CurseForgeClient() {
         this(defaultClient(), DEFAULT_BASE, configuredApiKey());
     }
 
     public CurseForgeClient(HttpClient httpClient, URI base, String apiKey) {
-        this(httpClient, base, apiKey, DEFAULT_PROJECT_CACHE_TTL);
-    }
-
-    /**
-     * cacheTtl 为 0 或负数表示不做缓存；测试可注入更短或更长的 TTL。
-     */
-    CurseForgeClient(HttpClient httpClient, URI base, String apiKey, Duration cacheTtl) {
         this.base = base.toString().endsWith("/") ? base : URI.create(base + "/");
         this.http = new ModApiHttpClient(httpClient);
         this.apiKey = apiKey == null ? "" : apiKey.trim();
-        Duration ttl = cacheTtl == null ? Duration.ZERO : cacheTtl;
-        if (ttl.isNegative()) {
-            throw new IllegalArgumentException("cacheTtl must not be negative");
-        }
-        this.projectCacheTtlNanos = ttl.toNanos();
     }
 
     private static List<Long> positiveDistinct(List<Long> values) {
@@ -387,23 +372,36 @@ public final class CurseForgeClient {
         return !apiKey.isBlank();
     }
 
+    @Override
+    public ModSource source() {
+        return ModSource.CURSEFORGE;
+    }
+
+    @Override
+    public boolean available() {
+        return configured();
+    }
+
     /**
      * CurseForge 文件 CDN 请求也需要 API Key。
      */
+    @Override
     public Map<String, String> downloadHeaders() {
         return apiKey.isBlank() ? Map.of() : Map.of("x-api-key", apiKey);
     }
 
-    public ModSearchPage search(ModSearchQuery query) throws IOException, InterruptedException {
+    @Override
+    public ModSearchPage search(ModSearchQuery query, int offset, int limit)
+            throws IOException, InterruptedException {
         requireApiKey();
-        int limit = Math.max(1, Math.min(50, query.pageSize()));
-        int index = Math.max(0, query.pageIndex()) * limit;
+        int pageLimit = Math.max(1, Math.min(50, limit));
+        int index = Math.max(0, offset);
         StringBuilder uri = new StringBuilder(base.resolve("mods/search").toString())
                 .append("?gameId=").append(MINECRAFT_GAME_ID)
                 .append("&classId=").append(query.type().curseForgeClassId())
                 .append("&index=").append(index)
-                .append("&pageSize=").append(limit)
-                .append("&sortField=2&sortOrder=desc");
+                .append("&pageSize=").append(pageLimit)
+                .append("&sortField=6&sortOrder=desc");
         if (query.text() != null && !query.text().isBlank()) {
             uri.append("&searchFilter=").append(encode(query.text().trim()));
         }
@@ -427,16 +425,13 @@ public final class CurseForgeClient {
         JsonObject pagination = root.has("pagination") && root.get("pagination").isJsonObject()
                 ? root.getAsJsonObject("pagination") : new JsonObject();
         int total = intValue(pagination, "totalCount");
-        return new ModSearchPage(List.copyOf(items), query.pageIndex(), limit, total,
+        return new ModSearchPage(List.copyOf(items), query.pageIndex(), pageLimit, total,
                 index + items.size() < total);
     }
 
+    @Override
     public ModProjectDetail project(String id) throws IOException, InterruptedException {
         requireApiKey();
-        ModProjectDetail cached = cachedProject(id);
-        if (cached != null) {
-            return cached;
-        }
         JsonObject root = http.get(base.resolve("mods/" + encodePath(id)), headers())
                 .getAsJsonObject();
         JsonObject project = root.getAsJsonObject("data");
@@ -467,8 +462,38 @@ public final class CurseForgeClient {
         }
         ModProjectDetail detail = new ModProjectDetail(
                 summary, string(project, "summary"), List.copyOf(files));
-        storeProject(id, detail);
         return detail;
+    }
+
+    @Override
+    public Map<Path, ModFile> resolveUpdates(List<Path> files, String gameVersion, ModLoader loader)
+            throws IOException, InterruptedException {
+        requireApiKey();
+        if (files == null || files.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, List<Path>> pathsByFingerprint = new LinkedHashMap<>();
+        for (Path file : files) {
+            if (file != null && Files.isRegularFile(file)) {
+                pathsByFingerprint.computeIfAbsent(
+                                CurseForgeFingerprint.of(file), ignored -> new ArrayList<>())
+                        .add(file);
+            }
+        }
+        if (pathsByFingerprint.isEmpty()) {
+            return Map.of();
+        }
+        Map<Long, String> fingerprintToModId = fingerprintModIds(
+                new ArrayList<>(pathsByFingerprint.keySet()));
+        Map<Long, ModFile> latestByFingerprint = latestVersions(
+                fingerprintToModId, gameVersion, loader);
+        Map<Path, ModFile> resolved = new LinkedHashMap<>();
+        for (Map.Entry<Long, ModFile> entry : latestByFingerprint.entrySet()) {
+            for (Path path : pathsByFingerprint.getOrDefault(entry.getKey(), List.of())) {
+                resolved.put(path, entry.getValue());
+            }
+        }
+        return Map.copyOf(resolved);
     }
 
     /**
@@ -846,46 +871,4 @@ public final class CurseForgeClient {
         }
     }
 
-    private ModProjectDetail cachedProject(String id) {
-        if (projectCacheTtlNanos <= 0) {
-            return null;
-        }
-        synchronized (projectCache) {
-            CachedProject cached = projectCache.get(id);
-            if (cached == null) {
-                return null;
-            }
-            if (System.nanoTime() - cached.expiresAtNanos() < 0) {
-                return cached.detail();
-            }
-            projectCache.remove(id);
-            return null;
-        }
-    }
-
-    private void storeProject(String id, ModProjectDetail detail) {
-        if (projectCacheTtlNanos <= 0) {
-            return;
-        }
-        long expiresAt = System.nanoTime() + projectCacheTtlNanos;
-        synchronized (projectCache) {
-            projectCache.put(id, new CachedProject(detail, expiresAt));
-        }
-    }
-
-    private record CachedProject(ModProjectDetail detail, long expiresAtNanos) {
-    }
-
-    private static final class ProjectCache extends LinkedHashMap<String, CachedProject> {
-        private static final long serialVersionUID = 1L;
-
-        ProjectCache() {
-            super(16, 0.75f, true);
-        }
-
-        @Override
-        protected boolean removeEldestEntry(Map.Entry<String, CachedProject> eldest) {
-            return size() > PROJECT_CACHE_MAX_ENTRIES;
-        }
-    }
 }
