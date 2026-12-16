@@ -12,13 +12,14 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
-import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
+import org.chs.camlauncher.front.viewmodel.download.InstallPresentation;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlProgressBar;
 
@@ -52,17 +53,17 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     private final Timeline refreshTimeline;
     private final ViewScope scope = new ViewScope();
 
-    public DownloadProgressView(DownloadRequest request, DownloadTelemetry telemetry) {
-        this(UiText.tr("download.progress.title", request.instanceId()),
+    public DownloadProgressView(InstallRequest request, DownloadTelemetry telemetry) {
+        this(UiText.tr("download.progress.title", request.instanceId().value()),
                 UiText.tr("download.progress.subtitle",
-                        request.description(), request.version().id()),
+                        InstallPresentation.description(request), request.gameVersion()),
                 telemetry, null);
     }
 
-    public DownloadProgressView(DownloadRequest request, DownloadTask task) {
-        this(UiText.tr("download.progress.title", request.instanceId()),
+    public DownloadProgressView(InstallRequest request, DownloadTask task) {
+        this(UiText.tr("download.progress.title", request.instanceId().value()),
                 UiText.tr("download.progress.subtitle",
-                        request.description(), request.version().id()),
+                        InstallPresentation.description(request), request.gameVersion()),
                 task.telemetry(), task);
     }
 

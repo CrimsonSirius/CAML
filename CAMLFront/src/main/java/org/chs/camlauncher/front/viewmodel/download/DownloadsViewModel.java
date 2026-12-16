@@ -6,12 +6,12 @@ import javafx.collections.ObservableList;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
@@ -222,18 +222,6 @@ public class DownloadsViewModel {
         return versionCatalog.fetchOldVersions(onLoaded, onError);
     }
 
-    public AsyncTaskHandle<InstalledVersion> downloadVersion(
-            String versionId,
-            String instanceId,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadVersion(versionId, instanceId, gameDirectory,
-                listener, token, onSuccess, onError);
-    }
-
     public AsyncTaskHandle<List<FabricLoaderVersion>> fetchFabricLoaderVersions(
             String gameVersion,
             Consumer<List<FabricLoaderVersion>> onLoaded,
@@ -248,20 +236,6 @@ public class DownloadsViewModel {
         return versionCatalog.fetchFabricApiVersions(gameVersion, onLoaded, onError);
     }
 
-    public AsyncTaskHandle<InstalledVersion> downloadFabricVersion(
-            String gameVersion,
-            String instanceId,
-            String loaderVersion,
-            FabricApiVersion apiVersion,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadFabricVersion(gameVersion, instanceId, loaderVersion,
-                apiVersion, gameDirectory, listener, token, onSuccess, onError);
-    }
-
     public AsyncTaskHandle<List<QuiltLoaderVersion>> fetchQuiltLoaderVersions(
             String gameVersion,
             Consumer<List<QuiltLoaderVersion>> onLoaded,
@@ -274,20 +248,6 @@ public class DownloadsViewModel {
             Consumer<List<QuiltApiVersion>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchQuiltApiVersions(gameVersion, onLoaded, onError);
-    }
-
-    public AsyncTaskHandle<InstalledVersion> downloadQuiltVersion(
-            String gameVersion,
-            String instanceId,
-            String loaderVersion,
-            QuiltApiVersion apiVersion,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadQuiltVersion(gameVersion, instanceId, loaderVersion,
-                apiVersion, gameDirectory, listener, token, onSuccess, onError);
     }
 
     public AsyncTaskHandle<List<ForgeVersion>> fetchForgeVersions(
@@ -311,62 +271,14 @@ public class DownloadsViewModel {
         return versionCatalog.fetchOptiFineVersions(gameVersion, onLoaded, onError);
     }
 
-    public AsyncTaskHandle<InstalledVersion> downloadForgeVersion(
-            String gameVersion,
-            String instanceId,
-            ForgeVersion version,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadForgeVersion(gameVersion, instanceId, version,
-                gameDirectory, listener, token, onSuccess, onError);
-    }
-
-    public AsyncTaskHandle<JavaCompatibilityCheck> inspectJavaForInstall(
-            String gameVersion,
-            boolean forgeLike,
-            Consumer<JavaCompatibilityCheck> onLoaded,
-            Consumer<String> onError) {
-        return versionInstall.inspectJavaForInstall(gameVersion, forgeLike, onLoaded, onError);
-    }
-
-    public AsyncTaskHandle<InstalledVersion> downloadNeoForgeVersion(
-            String gameVersion,
-            String instanceId,
-            NeoForgeVersion version,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadNeoForgeVersion(gameVersion, instanceId, version,
-                gameDirectory, listener, token, onSuccess, onError);
-    }
-
-    public AsyncTaskHandle<InstalledVersion> downloadForgeOptiFineVersion(
-            String gameVersion,
-            String instanceId,
-            ForgeVersion forgeVersion,
-            OptiFineVersion optiFineVersion,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Runnable onSuccess,
-            Consumer<String> onError) {
-        return versionInstall.downloadForgeOptiFineVersion(gameVersion, instanceId,
-                forgeVersion, optiFineVersion, gameDirectory, listener, token, onSuccess, onError);
-    }
-
-    public void startVersionInstall(DownloadRequest request,
+    public void startVersionInstall(InstallRequest request,
                                     Consumer<DownloadTask> onStarted,
                                     Consumer<JavaCompatibilityCheck> onJavaWarning,
                                     Consumer<String> onCheckError) {
         versionInstall.startVersionInstall(request, onStarted, onJavaWarning, onCheckError);
     }
 
-    public void startVersionInstallNow(DownloadRequest request,
+    public void startVersionInstallNow(InstallRequest request,
                                        Consumer<DownloadTask> onStarted) {
         versionInstall.startVersionInstallNow(request, onStarted);
     }

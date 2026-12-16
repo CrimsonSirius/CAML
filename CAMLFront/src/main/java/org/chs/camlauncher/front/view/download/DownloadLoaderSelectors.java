@@ -6,6 +6,7 @@ import javafx.util.StringConverter;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineCompatibility;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
@@ -106,6 +107,11 @@ final class DownloadLoaderSelectors {
                 || fabricLoaderSelector.getValue() != null
                 || neoForgeSelector.getValue() != null
                 || quiltLoaderSelector.getValue() != null;
+    }
+
+    LoaderSpec selectedLoader() {
+        return LoaderSelectionMapper.map(forge(), fabricLoader(), fabricApi(), optiFine(),
+                neoForge(), quiltLoader(), quiltApi());
     }
 
     void refresh() {

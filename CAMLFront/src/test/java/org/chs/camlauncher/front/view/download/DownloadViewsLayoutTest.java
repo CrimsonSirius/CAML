@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.view.download;
 
-import org.chs.camlauncher.front.view.FxTestSupport;
-
 import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
@@ -9,13 +7,16 @@ import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.language.LanguageService;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
+import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
-import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -120,9 +121,9 @@ class DownloadViewsLayoutTest {
             for (int index = 0; index < 80; index++) {
                 telemetry.onStage("install-stage-" + index);
             }
-            DownloadRequest request = new DownloadRequest(
-                    versions(1).getFirst(), "forge-optifine-test", dataDirectory,
-                    null, null, null, null, null, null, null);
+            InstallRequest request = new InstallRequest(
+                    versions(1).getFirst().id(), InstanceId.of("forge-optifine-test"),
+                    dataDirectory, new LoaderSpec.Vanilla());
             DownloadProgressView view = new DownloadProgressView(request, telemetry);
 
             VBox root = new VBox(view);

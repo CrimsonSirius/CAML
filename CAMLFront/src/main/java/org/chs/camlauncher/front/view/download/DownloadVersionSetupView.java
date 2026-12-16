@@ -5,22 +5,17 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
-import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
-import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
-import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
-import org.chs.camlauncher.backend.loader.optifine.OptiFineCompatibility;
-import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
-import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
-import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
+import org.apache.logging.log4j.LogManager;
+import org.chs.camlauncher.backend.error.BackendRuntimeException;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.ErrorText;
+import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
-import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 
@@ -37,11 +32,11 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private final DownloadLoaderSelectors loaderSelectors;
     private final VersionManifest.Version version;
     private final LaunchSettings launchSettings;
-    private final Consumer<DownloadRequest> onStartDownload;
+    private final Consumer<InstallRequest> onStartDownload;
 
     public DownloadVersionSetupView(VersionManifest.Version version, DownloadsViewModel controller,
                                     LaunchSettings launchSettings,
-                                    Consumer<DownloadRequest> onStartDownload) {
+                                    Consumer<InstallRequest> onStartDownload) {
         this.version = version;
         this.launchSettings = launchSettings;
         this.onStartDownload = onStartDownload;
@@ -115,30 +110,16 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             return;
         }
 
-        ForgeVersion forge = loaderSelectors.forge();
-        FabricLoaderVersion fabricLoader = loaderSelectors.fabricLoader();
-        FabricApiVersion fabricApi = fabricLoader == null ? null : loaderSelectors.fabricApi();
-        OptiFineVersion optiFine = loaderSelectors.optiFine();
-        NeoForgeVersion neoForge = loaderSelectors.neoForge();
-        QuiltLoaderVersion quiltLoader = loaderSelectors.quiltLoader();
-        QuiltApiVersion quiltApi = quiltLoader == null ? null : loaderSelectors.quiltApi();
-        if (optiFine != null && forge == null) {
-            showStatus(UiText.tr("download.setup.optifineRequiresForge"), true);
+        InstallRequest request;
+        try {
+            request = new InstallRequest(version.id(), InstanceId.of(instanceId),
+                    gameDirectory, loaderSelectors.selectedLoader());
+        } catch (BackendRuntimeException | IllegalArgumentException e) {
+            LogManager.getLogger(DownloadVersionSetupView.class).warn("无法创建安装请求", e);
+            showStatus(ErrorText.translate(e), true);
             return;
         }
-        if (optiFine != null && !OptiFineCompatibility.isForgeCompatible(forge, optiFine)) {
-            showStatus(ErrorText.translate(
-                    OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
-            return;
-        }
-        if (loaderSelectors.hasLoaderSelected() && instanceId.equals(version.id())) {
-            showStatus(UiText.tr("download.setup.nameSameAsLoader"), true);
-            return;
-        }
-
-        onStartDownload.accept(new DownloadRequest(
-                version, instanceId, gameDirectory, forge, fabricLoader, fabricApi,
-                optiFine, neoForge, quiltLoader, quiltApi));
+        onStartDownload.accept(request);
     }
 
     private void onLoaderAutoName(String name) {

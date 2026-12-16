@@ -1,15 +1,12 @@
 package org.chs.camlauncher.front.view.download;
 
-import javafx.application.Platform;
 import javafx.event.ActionEvent;
-import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Scene;
-import javafx.scene.control.Label;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
-import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModProjectSummary;
@@ -19,21 +16,19 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.*;
+import org.chs.camlauncher.front.view.common.JavaWarningContent;
 import org.chs.camlauncher.front.view.content.ModDetailView;
 import org.chs.camlauncher.front.view.content.ModDownloadLayout;
 import org.chs.camlauncher.front.view.content.ModSearchView;
-import org.chs.camlauncher.front.view.common.JavaWarningContent;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.front.viewmodel.content.ContentSearchViewModel;
 import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
-import org.chs.camlauncher.front.viewmodel.download.DownloadRequest;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
-import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.ui.control.*;
 
 import java.util.EnumMap;
 import java.util.Map;
-import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
 /**
@@ -276,7 +271,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                 new ContentDetailViewModel(viewModel, ModContentType.WORLD, project)));
     }
 
-    private void startDownload(DownloadRequest request) {
+    private void startDownload(InstallRequest request) {
         viewModel.startVersionInstall(request,
                 task -> showDownloadProgress(request, task),
                 scope.live(check -> showInstallJavaWarning(check,
@@ -313,7 +308,7 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         overlays.show(OverlayOwner.DOWNLOAD_JAVA_WARNING, content, true);
     }
 
-    private void showDownloadProgress(DownloadRequest request, DownloadTask downloadTask) {
+    private void showDownloadProgress(InstallRequest request, DownloadTask downloadTask) {
         if (disposed) {
             return;
         }
