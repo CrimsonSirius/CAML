@@ -8,8 +8,7 @@ import java.util.List;
  */
 public record JavaCompatibilityCheck(
         int requiredMajorVersion,
-        int selectedMajorVersion,
-        Path selectedJava,
+        JavaRuntime runtime,
         boolean compatible,
         List<JavaVersionAdvice> advice
 ) {
@@ -17,7 +16,32 @@ public record JavaCompatibilityCheck(
         advice = advice == null ? List.of() : List.copyOf(advice);
     }
 
+    public JavaCompatibilityCheck(
+            int requiredMajorVersion,
+            int selectedMajorVersion,
+            Path selectedJava,
+            boolean compatible,
+            List<JavaVersionAdvice> advice
+    ) {
+        this(
+                requiredMajorVersion,
+                selectedJava == null
+                        ? null
+                        : new JavaRuntime(selectedJava, "", selectedMajorVersion, "", "", 0, false),
+                compatible,
+                advice
+        );
+    }
+
+    public int selectedMajorVersion() {
+        return runtime == null ? 0 : runtime.majorVersion();
+    }
+
+    public Path selectedJava() {
+        return runtime == null ? null : runtime.executable();
+    }
+
     public boolean hasJava() {
-        return selectedJava != null && selectedMajorVersion > 0;
+        return runtime != null && runtime.majorVersion() > 0;
     }
 }

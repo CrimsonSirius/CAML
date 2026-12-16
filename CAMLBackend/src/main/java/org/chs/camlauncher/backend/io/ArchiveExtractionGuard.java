@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.io;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 
 import java.io.ByteArrayOutputStream;
+import java.io.EOFException;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -71,13 +72,48 @@ public final class ArchiveExtractionGuard {
             }
             entryBytes += read;
             totalBytes += read;
-            if (entryBytes > maxEntryBytes) {
-                throw new IOException("压缩包单条目超过限制: " + maxEntryBytes);
-            }
-            if (totalBytes > maxTotalBytes) {
-                throw new IOException("压缩包解压总量超过限制: " + maxTotalBytes);
-            }
+            checkLimits(entryBytes, totalBytes);
             output.write(buffer, 0, read);
+        }
+    }
+
+    /**
+     * 精确复制指定长度，适用于 tar 条目。
+     */
+    public void copyExactly(
+            InputStream input,
+            OutputStream output,
+            long size,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        byte[] buffer = new byte[8192];
+        long entryBytes = 0;
+        long remaining = size;
+        while (remaining > 0) {
+            if (token != null) {
+                token.throwIfCancelled();
+            }
+            int read = input.read(buffer, 0, (int) Math.min(buffer.length, remaining));
+            if (read < 0) {
+                throw new EOFException("压缩包内容不完整");
+            }
+            if (token != null) {
+                token.throwIfCancelled();
+            }
+            entryBytes += read;
+            totalBytes += read;
+            checkLimits(entryBytes, totalBytes);
+            output.write(buffer, 0, read);
+            remaining -= read;
+        }
+    }
+
+    private void checkLimits(long entryBytes, long totalBytes) throws IOException {
+        if (entryBytes > maxEntryBytes) {
+            throw new IOException("压缩包单条目超过限制: " + maxEntryBytes);
+        }
+        if (totalBytes > maxTotalBytes) {
+            throw new IOException("压缩包解压总量超过限制: " + maxTotalBytes);
         }
     }
 

@@ -29,6 +29,7 @@ import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.advisor.JavaRuntimeSelector;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
@@ -459,7 +460,7 @@ public final class OptiFineInstaller {
 
         JavaRequirement requirement = JavaRequirement.from(base.manifest());
         JavaVersionAdvisor.Assessment assessment = JavaVersionAdvisor.assess(base.manifest());
-        JavaRuntime java = JavaVersionAdvisor.selectBest(
+        JavaRuntime java = JavaRuntimeSelector.selectBest(
                         javaLocator.discoverForTools(), requirement, assessment)
                 .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> new IOException("找不到可用于运行 OptiFine 安装器的 Java"));

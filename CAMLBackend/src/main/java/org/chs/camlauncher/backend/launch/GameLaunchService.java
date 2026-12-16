@@ -22,6 +22,7 @@ import org.chs.camlauncher.backend.launch.process.GameExitEnricher;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
+import org.chs.camlauncher.backend.runtime.advisor.JavaRuntimeSelector;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.*;
 
@@ -455,8 +456,7 @@ public final class GameLaunchService {
                 assessment, runtime);
         return new JavaCompatibilityCheck(
                 assessment.recommendedMajorVersion(),
-                runtime.majorVersion(),
-                runtime.executable(),
+                runtime,
                 advice.isEmpty(),
                 advice
         );
@@ -489,7 +489,7 @@ public final class GameLaunchService {
             return runtime;
         }
 
-        return JavaVersionAdvisor.selectBest(
+        return JavaRuntimeSelector.selectBest(
                         javaLocator.discover(), requirement, assessment)
                 .or(() -> javaLocator.findClosest(requirement))
                 .orElseThrow(() -> javaRequirementNotFound(requirement));

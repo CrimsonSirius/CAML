@@ -1,7 +1,8 @@
 package org.chs.camlauncher.backend.metadata.rule;
 
+import org.chs.camlauncher.backend.system.PlatformInfo;
+
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.regex.Pattern;
@@ -14,11 +15,15 @@ public final class RuleEvaluator {
     private final Map<String, Boolean> features;
 
     public RuleEvaluator() {
-        this(currentOsName(), currentOsArch(), System.getProperty("os.version", ""), Map.of());
+        this(PlatformInfo.current(), Map.of());
     }
 
     public RuleEvaluator(Map<String, Boolean> features) {
-        this(currentOsName(), currentOsArch(), System.getProperty("os.version", ""), features);
+        this(PlatformInfo.current(), features);
+    }
+
+    private RuleEvaluator(PlatformInfo platform, Map<String, Boolean> features) {
+        this(platform.osName(), platform.architecture(), platform.osVersion(), features);
     }
 
     public RuleEvaluator(String osName, String osArch, String osVersion, Map<String, Boolean> features) {
@@ -29,27 +34,11 @@ public final class RuleEvaluator {
     }
 
     public static String currentOsName() {
-        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-        if (os.contains("win")) {
-            return "windows";
-        }
-        if (os.contains("mac")) {
-            return "osx";
-        }
-        if (os.contains("linux")) {
-            return "linux";
-        }
-        return os;
+        return PlatformInfo.current().osName();
     }
 
     public static String currentOsArch() {
-        String arch = System.getProperty("os.arch", "").toLowerCase(Locale.ROOT);
-        return switch (arch) {
-            case "amd64", "x86_64", "x64" -> "x86_64";
-            case "x86", "i386", "i686" -> "x86";
-            case "aarch64", "arm64" -> "arm64";
-            default -> arch;
-        };
+        return PlatformInfo.current().architecture();
     }
 
     public boolean isAllowed(List<Rule> rules) {

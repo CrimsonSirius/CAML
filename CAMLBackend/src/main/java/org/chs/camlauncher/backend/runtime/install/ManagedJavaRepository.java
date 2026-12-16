@@ -1,20 +1,24 @@
 package org.chs.camlauncher.backend.runtime.install;
 
 import org.chs.camlauncher.backend.json.JsonService;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.io.AtomicFiles;
+import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.locator.ManagedJavaLayout;
 import org.chs.camlauncher.backend.runtime.locator.JavaPlatform;
 import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
+import org.chs.camlauncher.backend.system.PlatformInfo;
 
 import java.io.IOException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
-import java.util.Locale;
+import java.util.UUID;
 import java.util.stream.Stream;
 
 /**
@@ -40,8 +44,7 @@ public final class ManagedJavaRepository {
     }
 
     private static Path findExecutable(Path javaHome) throws IOException {
-        boolean windows = System.getProperty("os.name", "")
-                .toLowerCase(Locale.ROOT).contains("win");
+        boolean windows = PlatformInfo.current().isWindows();
         Path executable = javaHome.resolve("bin").resolve(windows ? "java.exe" : "java");
         if (!Files.isRegularFile(executable)) {
             Path macExecutable = javaHome.resolve("Contents/Home/bin/java");
@@ -113,83 +116,110 @@ public final class ManagedJavaRepository {
     }
 
     public Path tempArchivePath(String name, String fileName) throws IOException {
-        Path temp = platformRoot().resolve(".tmp");
+        Path temp = platformRoot().resolve(ManagedJavaLayout.STAGING_DIRECTORY);
         Files.createDirectories(temp);
         String safeFile = fileName == null || fileName.isBlank() ? "java-archive" : fileName;
-        return temp.resolve(sanitize(name) + "-" + safeFile.replace('/', '_').replace('\\', '_'));
+        return temp.resolve(sanitize(name) + "-" + UUID.randomUUID() + "-"
+                + safeFile.replace('/', '_').replace('\\', '_'));
     }
 
     public JavaCandidate install(JavaDownloadOption option, Path archive, String requestedName,
                                  String checksum) throws IOException {
-        String name = uniqueName(requestedName == null || requestedName.isBlank()
+        try {
+            return install(option, archive, requestedName, checksum, new DownloadCancellationToken());
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Java 安装被中断", e);
+        }
+    }
+
+    public JavaCandidate install(JavaDownloadOption option, Path archive, String requestedName,
+                                 String checksum, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        DownloadCancellationToken actualToken = token == null
+                ? new DownloadCancellationToken()
+                : token;
+        actualToken.throwIfCancelled();
+        String requested = requestedName == null || requestedName.isBlank()
                 ? option.distributionId() + "-" + option.majorVersion()
                 + "-" + option.packageType().apiValue()
-                : requestedName);
+                : requestedName;
+        Reservation reservation = reserveName(requested);
+        String name = reservation.name();
         Path platformRoot = platformRoot();
-        Path target = platformRoot.resolve(name);
-        Path extractRoot = platformRoot.resolve(".tmp").resolve(name + "-extract");
-        Files.createDirectories(platformRoot.resolve(".tmp"));
+        Path target = reservation.target();
+        Path extractRoot = platformRoot.resolve(ManagedJavaLayout.STAGING_DIRECTORY)
+                .resolve(name + "-extract");
+        Files.createDirectories(platformRoot.resolve(ManagedJavaLayout.STAGING_DIRECTORY));
         deleteTree(extractRoot);
+        boolean targetCreated = false;
         try {
-            JavaArchiveExtractor.extract(archive, extractRoot, option.fileName());
+            JavaArchiveExtractor.extract(
+                    archive, extractRoot, option.fileName(), new ArchiveExtractionGuard(), actualToken);
+            actualToken.throwIfCancelled();
             Path contentRoot = singleChildDirectory(extractRoot);
             if (contentRoot != null) {
-                AtomicFiles.replace(contentRoot, target);
+                AtomicFiles.createOnly(contentRoot, target);
+                targetCreated = true;
             } else {
-                Files.createDirectories(target);
+                Files.createDirectory(target);
+                targetCreated = true;
                 moveChildren(extractRoot, target);
             }
 
+            actualToken.throwIfCancelled();
             Path executable = findExecutable(target);
             ensureExecutable(target);
             JavaRuntime runtime = javaLocator.inspect(executable)
                     .orElseThrow(() -> new IOException("无法识别已解压的 Java: " + executable));
-            json.write(platformRoot.resolve(name + MANIFEST_SUFFIX),
-                    ManagedJavaManifest.from(option, name, checksum));
+            json.write(reservation.manifest(), ManagedJavaManifest.from(option, name, checksum));
             return JavaCandidate.from(runtime, false);
-        } catch (IOException | RuntimeException e) {
-            deleteTree(target);
+        } catch (IOException | RuntimeException | InterruptedException e) {
+            if (targetCreated) {
+                deleteTree(target);
+            }
             throw e;
         } finally {
             deleteTree(extractRoot);
+            deleteQuietly(reservation.marker());
         }
     }
 
     public List<JavaCandidate> listCandidates() {
-        Path platformRoot = platformRoot();
-        if (!Files.isDirectory(platformRoot)) {
-            return List.of();
-        }
-        List<JavaCandidate> result = new ArrayList<>();
-        try (Stream<Path> entries = Files.list(platformRoot)) {
-            entries.filter(Files::isDirectory)
-                    .filter(path -> !path.getFileName().toString().equals(".tmp"))
-                    .forEach(path -> {
-                        try {
-                            Path executable = findExecutable(path);
-                            javaLocator.inspect(executable).ifPresent(runtime ->
-                                    result.add(JavaCandidate.from(runtime, false)));
-                        } catch (IOException | RuntimeException ignored) {
-                        }
-                    });
-        } catch (IOException ignored) {
-        }
-        result.sort(Comparator
-                .comparing(JavaCandidate::available).reversed()
-                .thenComparing(Comparator.comparingInt(JavaCandidate::majorVersion).reversed())
-                .thenComparing(candidate -> candidate.executable().toString()));
-        return List.copyOf(result);
+        return javaLocator.discoverManagedCandidates(root);
     }
 
-    private String uniqueName(String requestedName) {
+    private Reservation reserveName(String requestedName) throws IOException {
         String base = sanitize(requestedName);
         Path platformRoot = platformRoot();
+        Files.createDirectories(platformRoot);
         String candidate = base;
         int index = 2;
-        while (Files.exists(platformRoot.resolve(candidate))
-                || Files.exists(platformRoot.resolve(candidate + MANIFEST_SUFFIX))) {
+        while (true) {
+            Path target = platformRoot.resolve(candidate);
+            Path manifest = platformRoot.resolve(candidate + MANIFEST_SUFFIX);
+            Path marker = platformRoot.resolve("." + candidate + ".installing");
+            if (!Files.exists(target) && !Files.exists(manifest)) {
+                try {
+                    Files.createFile(marker);
+                    if (!Files.exists(target) && !Files.exists(manifest)) {
+                        return new Reservation(candidate, target, manifest, marker);
+                    }
+                    deleteQuietly(marker);
+                } catch (FileAlreadyExistsException ignored) {
+                }
+            }
             candidate = base + "-" + index++;
         }
-        return candidate;
+    }
+
+    private static void deleteQuietly(Path path) {
+        try {
+            Files.deleteIfExists(path);
+        } catch (IOException ignored) {
+        }
+    }
+
+    private record Reservation(String name, Path target, Path manifest, Path marker) {
     }
 }

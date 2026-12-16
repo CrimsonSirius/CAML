@@ -1,6 +1,6 @@
 # CAML 游戏 Java 运行时
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 
 ## 1. 范围
 
@@ -24,11 +24,13 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 
 ## 2. 数据结构
 
-- `JavaCandidate`：路径、版本、major、vendor、架构、位数、JDK/JRE、手动、可用、禁用。
+- `JavaCandidate`：组合 `JavaRuntime`，附加手动、可用、禁用标记；保留原有字段访问器。
 - `JavaRuntime`：已选运行时。
-- `JavaCompatibilityCheck`：推荐 major、实际 major、路径、建议列表、`hasJava`。
+- `JavaCompatibilityCheck`：推荐 major、组合的 `JavaRuntime`、建议列表、`hasJava`；保留
+  实际 major/路径访问器。
 - `JavaVersionAdvice`：建议等级、消息键、参数。
 - `ManagedJavaManifest`：托管 Java 安装元数据。
+- `PlatformInfo`：统一的操作系统、架构、位数与 Foojay 参数。
 
 ## 3. Java 要求
 
@@ -57,20 +59,24 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 只用于 installer 工具选择。
 手动添加路径由 `setManualPaths()` 注入，自动 `discover()`、`findSuitable()` 和
 `findClosest()` 都能看到；禁用状态仍然优先。
+`discoverCandidates(manualPaths, selectedPath)` 复用 `setDisabledPaths()` 的配置；
+`discoverManagedCandidates()` 包含不可探测的托管候选并标记禁用，`ManagedJavaRepository`
+共享同一候选入口。托管仓库的 `.tmp` staging 由 `ManagedJavaLayout` 统一排除。
 
 ## 5. 识别 Java
 
 - 优先执行 `java -XshowSettings:properties -version` 解析 properties。
 - 进程探测失败时回退 `release` 文件。
-- `JavaRuntimeParser` 解析版本、vendor、os.arch、java.vm.name。
-- 架构/位数用于匹配 natives 和运行时。
+- `JavaRuntimeParser` 解析版本、vendor、os.arch、java.vm.name；架构/位数归一化委托
+  `PlatformInfo`。
+- `RuleEvaluator`、`JavaPlatform`、`ManagedJavaRepository` 共用同一平台识别结果。
 
 ## 6. 合并与排序
 
 - 同一路径去重。
 - 可用/禁用状态合并。
-- 自动选择按 major 距离、架构、JDK/JRE、vendor 评分。
-- `findClosest` 用于没有完全匹配时的最接近运行时。
+- `JavaRuntimeSelector` 统一自动最佳选择、精确匹配和 `findClosest` 排序；启动与 installer
+  保持原有调用链和回退顺序。
 
 ## 7. 托管 Java 仓库
 
@@ -78,6 +84,7 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 - 支持 JDK/JRE、Temurin/Zulu/Liberica/GraalVM/Corretto/Semeru 等 Fooyjay 发行版。
 - 安装后写 manifest，扫描时识别。
 - 非默认 `dataDirectory` 下托管仓库会进入自动扫描。
+- 安装名称通过原子标记预留，目标通过 `createOnly` / `createDirectory` 发布；`.tmp` 不参与扫描。
 
 ## 8. Java 下载
 
@@ -86,9 +93,10 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 - 查询 Foojay Disco；
 - 按 major/发行版/包类型分组；
 - 下载归档并校验 SHA-1/SHA-256/SHA-512；
-- 解压到托管仓库。
+- 解压到托管仓库，解压阶段继承取消令牌和 `ArchiveExtractionGuard`。
 
-已知缺口：解压没有条目数/大小上限，取消令牌只覆盖下载阶段；临时目录/名称并发可能碰撞。
+已知缺口：临时归档使用唯一文件名和安装名称预留，但进程异常退出后遗留的 `.installing` 标记
+不会被自动识别为陈旧预留。
 
 ## 9. 归档解压
 
@@ -97,7 +105,8 @@ Forge/NeoForge/OptiFine installer 是工具型子进程，使用 `discoverForToo
 - 拒绝路径穿越；
 - 处理 symlink/hardlink；
 - 解析 PAX 长路径；
-- 不提供与 Modpack/World 同级的总量限制。
+- 注入 `ArchiveExtractionGuard` 与 `DownloadCancellationToken`，限制条目数、单条目和总量；
+- tar 使用定长复制，与 ZIP 共用同一套限制和取消检查。
 
 ## 10. 自动与手动选择
 
@@ -113,5 +122,6 @@ deb/rpm 当前未声明 xrandr 系统依赖；AUR PKGBUILD 已声明 `xorg-xrand
 
 ## 12. 测试
 
-已覆盖：Java 要求、版本建议、扫描缓存、探测回退、禁用路径、最接近运行时选择。
-缺口：Java 下载校验/解压取消、解压上限、临时目录并发、进程探测大输出/超时。
+已覆盖：Java 要求、版本建议、扫描缓存、探测回退、禁用路径、最接近运行时选择、`.tmp` 排除、
+不可探测托管候选、解压限制/取消和原子名称预留。
+缺口：Java 下载校验的在线集成、进程探测大输出/超时、遗留预留标记恢复。
