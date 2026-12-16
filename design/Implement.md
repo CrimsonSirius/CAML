@@ -1,6 +1,6 @@
 # CAML 当前实现情况
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 > 未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 总体状态
@@ -17,7 +17,7 @@ CAML 已覆盖一条可运行的完整链路：
 
 ## 2. 工程结构
 
-- 五模块：Backend、Version、UI、Language、Front；`CAMLVersion/build-logic` 提供版本、
+- 五模块：Backend、Build、UI、Language、Front；`CAMLBuild/build-logic` 提供版本属性注入、
   构建属性和打包 convention plugin。
 - Java 25 toolchain；Gradle 9.8.2；JavaFX 25.0.3。
 - 158 个测试类、729 个方法；JaCoCo 覆盖率需在 MVVM 重构后重新统计。
@@ -84,7 +84,6 @@ CAML 已覆盖一条可运行的完整链路：
 ./gradlew :CAMLBackend:test
 ./gradlew :CAMLFront:test
 ./gradlew :CAMLLanguage:test
-./gradlew :CAMLVersion:test
 ./gradlew :CAMLBackend:realClientSmoke
 ./gradlew packageLinux --configuration-cache -PcamlVersion=1.2.3
 ./gradlew packageLinuxArchive -PcamlVersion=1.2.3
@@ -106,7 +105,7 @@ CAML 已覆盖一条可运行的完整链路：
 ./gradlew packageLinux -PcamlJdkHome=/path/to/zulu-25 -PcamlVersion=1.2.3
 ./gradlew packageLinuxArchive -PcamlJdkHome=/path/to/zulu-25 -PcamlVersion=1.2.3
 ./gradlew :CAMLLanguage:generateTranslation
-./gradlew :CAMLVersion:generateVersionProperties
+./gradlew :CAMLBackend:generateVersionProperties
 ```
 
 AUR 文件由 `packaging/aur/update-aur.sh` 渲染，CI 在 Arch 容器中执行 `makepkg` 并上传

@@ -13,8 +13,8 @@ import org.chs.camlauncher.backend.runtime.model.JavaCandidate;
 import org.chs.camlauncher.backend.runtime.model.JavaDistributionOption;
 import org.chs.camlauncher.backend.runtime.model.JavaDownloadOption;
 import org.chs.camlauncher.backend.runtime.model.JavaPackageType;
-import org.chs.camlauncher.version.VersionInfo;
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.io.IOException;
 import java.lang.reflect.Type;

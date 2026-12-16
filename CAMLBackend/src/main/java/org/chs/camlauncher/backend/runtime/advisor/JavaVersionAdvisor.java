@@ -7,7 +7,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaRequirement;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntime;
 import org.chs.camlauncher.backend.runtime.model.JavaRuntimeParser;
 import org.chs.camlauncher.backend.runtime.model.JavaVersionAdvice;
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.util.*;
 

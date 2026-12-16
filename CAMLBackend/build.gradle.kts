@@ -1,7 +1,8 @@
 plugins {
-    // java-library 用来把 CAMLVersion 暴露成 api 依赖：BackendStatus 等公开签名
-    // 直接使用其中的类型。
+    // 纯 Java 后端库；版本号、版本比较与更新检查都在本模块内。
     `java-library`
+    // 构建期版本资源：GenerateVersionPropertiesTask 写入 caml-version.properties
+    id("caml.version")
     id("caml.build-properties")
 }
 
@@ -19,9 +20,6 @@ tasks.processResources {
 }
 
 dependencies {
-    // 版本号同样出现在公开签名里（BackendStatus.version、启动占位符、User-Agent），
-    // 用 api 让 CAMLFront 与打包脚本无需重复声明。
-    api(project(":CAMLVersion"))
     implementation(libs.gson)
     implementation(libs.log4j.api)
     implementation(libs.twelvemonkeys.imageio.webp)

@@ -2,9 +2,9 @@ package org.chs.camlauncher.backend.api;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.version.update.UpdateCheckResult;
-import org.chs.camlauncher.version.update.UpdateService;
-import org.chs.camlauncher.version.update.VersionUpdateException;
+import org.chs.camlauncher.backend.update.UpdateCheckResult;
+import org.chs.camlauncher.backend.update.UpdateService;
+import org.chs.camlauncher.backend.update.VersionUpdateException;
 
 import java.io.IOException;
 import java.util.Objects;

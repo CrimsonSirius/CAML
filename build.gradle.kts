@@ -52,7 +52,7 @@ subprojects {
     }
 }
 
-// 打包任务定义在 CAMLVersion；根项目提供同名别名，保持 README 与 CI 命令不变。
+// 打包任务定义在 CAMLBuild；根项目提供同名别名，保持 README 与 CI 命令不变。
 listOf(
     "cleanLinuxPackages",
     "cleanWindowsPackages",
@@ -70,7 +70,7 @@ listOf(
 ).forEach { name ->
     tasks.register(name) {
         group = "caml"
-        description = "别名：:CAMLVersion:$name"
-        dependsOn(":CAMLVersion:$name")
+        description = "别名：:CAMLBuild:$name"
+        dependsOn(":CAMLBuild:$name")
     }
 }

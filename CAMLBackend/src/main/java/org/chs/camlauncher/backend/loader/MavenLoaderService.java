@@ -7,7 +7,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
-import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;

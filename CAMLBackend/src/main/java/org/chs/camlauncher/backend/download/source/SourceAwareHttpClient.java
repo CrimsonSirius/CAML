@@ -3,7 +3,7 @@ package org.chs.camlauncher.backend.download.source;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.download.RetryPolicy;
-import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;

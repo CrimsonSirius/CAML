@@ -9,7 +9,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.AtomicFiles;
-import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.io.InputStream;

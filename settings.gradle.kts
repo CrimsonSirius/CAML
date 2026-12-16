@@ -1,5 +1,5 @@
 rootProject.name = "CAML"
 
-includeBuild("CAMLVersion/build-logic")
+includeBuild("CAMLBuild/build-logic")
 
-include("CAMLBackend", "CAMLUI", "CAMLLanguage", "CAMLVersion", "CAMLFront")
+include("CAMLBackend", "CAMLUI", "CAMLLanguage", "CAMLBuild", "CAMLFront")
