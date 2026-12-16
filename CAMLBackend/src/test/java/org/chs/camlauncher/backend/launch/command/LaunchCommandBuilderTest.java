@@ -12,6 +12,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -43,6 +44,32 @@ class LaunchCommandBuilderTest {
 
         assertThrows(IllegalArgumentException.class,
                 () -> new LaunchCommandBuilder().build(plan, List.of()));
+    }
+
+    @Test
+    void buildsArgumentFileAndManifestClasspathCommandVariants() {
+        Path java = Path.of("/bin/java");
+        Path argumentFile = Path.of("/tmp/jvm-args.txt");
+        Path manifestJar = Path.of("/tmp/classpath.jar");
+        LaunchCommand command = new LaunchCommand(
+                java,
+                List.of("-Xmx1G", "-cp", "old.jar", "-cp=old2.jar",
+                        "-classpath", "old3.jar", "--class-path=old4.jar"),
+                "fake.Main",
+                List.of("--game"),
+                Path.of("/tmp"),
+                Map.of()
+        );
+
+        assertEquals(
+                List.of(java.toString(), "@" + argumentFile, "fake.Main", "--game"),
+                command.commandLineWithArgumentFile(argumentFile)
+        );
+        assertEquals(
+                List.of(java.toString(), "-Xmx1G", "-cp", manifestJar.toString(),
+                        "fake.Main", "--game"),
+                command.commandLineWithManifestClasspath(manifestJar)
+        );
     }
 
     private LaunchPlan plan(String mainClass) {

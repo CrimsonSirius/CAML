@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
 import org.chs.camlauncher.backend.launch.prepare.VirtualAssetInstaller;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.GameExit;
+import org.chs.camlauncher.backend.launch.process.GameExitType;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
@@ -32,6 +33,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -131,49 +133,8 @@ class GameLaunchServiceTest {
     void installsAndLaunchesFakeClientEndToEnd() throws Exception {
         Path clientJar = rootDirectory.resolve("client.jar");
         createClientJar(clientJar);
-        String clientSha1 = HashVerifier.sha1(clientJar);
-        long clientSize = Files.size(clientJar);
-
-        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        int port = server.getAddress().getPort();
-        String baseUrl = "http://127.0.0.1:" + port;
-        // 假客户端用 Java 25 编译，必须显式要求 Java 25，避免 CI 上选中旧 JDK。
-        String versionJson = """
-                {
-                  "id": "test-version",
-                  "type": "release",
-                  "javaVersion": {"component": "jdk", "majorVersion": 25},
-                  "mainClass": "org.chs.camlauncher.backend.launch.FakeGameMain",
-                  "downloads": {
-                    "client": {
-                      "sha1": "%s",
-                      "size": %d,
-                      "url": "%s/client.jar"
-                    }
-                  }
-                }
-                """.formatted(clientSha1, clientSize, baseUrl);
-        String manifestJson = """
-                {
-                  "latest": {"release": "test-version", "snapshot": "test-version"},
-                  "versions": [
-                    {
-                      "id": "test-version",
-                      "type": "release",
-                      "sha1": "%s",
-                      "url": "%s/version.json"
-                    }
-                  ]
-                }
-                """.formatted(HashVerifier.sha1(versionJson.getBytes(StandardCharsets.UTF_8)), baseUrl);
-
-        server.createContext("/manifest.json",
-                exchange -> respond(exchange, manifestJson.getBytes(StandardCharsets.UTF_8)));
-        server.createContext("/version.json",
-                exchange -> respond(exchange, versionJson.getBytes(StandardCharsets.UTF_8)));
-        server.createContext("/client.jar",
-                exchange -> respond(exchange, Files.readAllBytes(clientJar)));
-        server.start();
+        HttpServer server = startFakeServer(clientJar);
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
 
         Path gameDirectory = gameDirectory();
         String sessionId = "test-session";
@@ -241,6 +202,108 @@ class GameLaunchServiceTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void stopSessionTerminatesRunningGame() throws Exception {
+        Path clientJar = rootDirectory.resolve("client.jar");
+        createClientJar(clientJar);
+        HttpServer server = startFakeServer(clientJar);
+        String baseUrl = "http://127.0.0.1:" + server.getAddress().getPort();
+
+        CountDownLatch exited = new CountDownLatch(1);
+        AtomicReference<GameExit> exitResult = new AtomicReference<>();
+        ProcessListener listener = new ProcessListener() {
+            @Override
+            public void onLog(String line, boolean error) {
+            }
+
+            @Override
+            public void onExit(String sessionId, GameExit exit, Path gameDataDirectory) {
+                exitResult.set(exit);
+                exited.countDown();
+            }
+        };
+
+        try {
+            GameLaunchService service = newService(URI.create(baseUrl + "/manifest.json"));
+            String sessionId = "stop-session";
+            LaunchOptions options = new LaunchOptions(
+                    null, null, null, null, false,
+                    List.of("-Dcaml.test.sleep=true"), List.of(), Map.of());
+
+            GameLaunch launch = service.launch(
+                    new LaunchContext(sessionId, JavaSelectionMode.AUTO, null, false, "zh_cn"),
+                    "test-version",
+                    gameDirectory(),
+                    "Steve",
+                    options,
+                    VersionIsolationMode.FULL,
+                    DownloadListener.NONE,
+                    listener
+            );
+
+            assertTrue(launch.process().isAlive());
+            assertEquals(GameSessionManager.State.RUNNING,
+                    service.session(sessionId).orElseThrow().state());
+
+            service.stopSession(sessionId);
+
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertEquals(GameExitType.USER_STOPPED, exitResult.get().type());
+            assertEquals(GameSessionManager.State.EXITED,
+                    service.session(sessionId).orElseThrow().state());
+            launch.process().close();
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private HttpServer startFakeServer(Path clientJar) throws IOException {
+        String clientSha1 = HashVerifier.sha1(clientJar);
+        long clientSize = Files.size(clientJar);
+
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        int port = server.getAddress().getPort();
+        String baseUrl = "http://127.0.0.1:" + port;
+        // 假客户端用 Java 25 编译，必须显式要求 Java 25，避免 CI 上选中旧 JDK。
+        String versionJson = """
+                {
+                  "id": "test-version",
+                  "type": "release",
+                  "javaVersion": {"component": "jdk", "majorVersion": 25},
+                  "mainClass": "org.chs.camlauncher.backend.launch.FakeGameMain",
+                  "downloads": {
+                    "client": {
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "%s/client.jar"
+                    }
+                  }
+                }
+                """.formatted(clientSha1, clientSize, baseUrl);
+        String manifestJson = """
+                {
+                  "latest": {"release": "test-version", "snapshot": "test-version"},
+                  "versions": [
+                    {
+                      "id": "test-version",
+                      "type": "release",
+                      "sha1": "%s",
+                      "url": "%s/version.json"
+                    }
+                  ]
+                }
+                """.formatted(HashVerifier.sha1(versionJson.getBytes(StandardCharsets.UTF_8)), baseUrl);
+
+        server.createContext("/manifest.json",
+                exchange -> respond(exchange, manifestJson.getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/version.json",
+                exchange -> respond(exchange, versionJson.getBytes(StandardCharsets.UTF_8)));
+        server.createContext("/client.jar",
+                exchange -> respond(exchange, Files.readAllBytes(clientJar)));
+        server.start();
+        return server;
     }
 
     private static void createClientJar(Path jar) throws IOException {

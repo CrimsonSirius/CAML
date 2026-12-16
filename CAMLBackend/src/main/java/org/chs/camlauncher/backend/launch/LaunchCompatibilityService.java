@@ -6,12 +6,13 @@ import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
-import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.BiPredicate;
 import java.util.function.Predicate;
 
 /**
@@ -22,21 +23,29 @@ public final class LaunchCompatibilityService {
 
     private final MetadataService metadata;
     private final String osName;
-    private final Predicate<String> commandAvailable;
+    private final BiPredicate<String, Map<String, String>> commandAvailable;
 
     public LaunchCompatibilityService(MetadataService metadata) {
         this(
                 metadata,
                 RuleEvaluator.currentOsName(),
-                command -> commandAvailable(
+                (command, environment) -> LaunchEnvironment.commandAvailable(
                         command,
-                        System.getenv("PATH"),
-                        Path.of(System.getProperty("user.home"), ".local", "bin"))
+                        LaunchEnvironment.effectivePath(environment),
+                        LaunchEnvironment.userLocalBin())
         );
     }
 
     LaunchCompatibilityService(MetadataService metadata, String osName,
                                Predicate<String> commandAvailable) {
+        this(metadata, osName, (command, environment) -> commandAvailable.test(command));
+    }
+
+    private LaunchCompatibilityService(
+            MetadataService metadata,
+            String osName,
+            BiPredicate<String, Map<String, String>> commandAvailable
+    ) {
         this.metadata = metadata;
         this.osName = osName;
         this.commandAvailable = commandAvailable;
@@ -55,29 +64,22 @@ public final class LaunchCompatibilityService {
     }
 
     static boolean commandAvailable(String command, String path, Path userLocalBin) {
-        if (userLocalBin != null && isExecutable(userLocalBin.resolve(command))) {
-            return true;
-        }
-        if (path == null || path.isBlank()) {
-            return false;
-        }
-        for (String entry : path.split(java.util.regex.Pattern.quote(File.pathSeparator))) {
-            if (!entry.isBlank() && isExecutable(Path.of(entry).resolve(command))) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean isExecutable(Path path) {
-        return Files.isRegularFile(path) && Files.isExecutable(path);
+        return LaunchEnvironment.commandAvailable(command, path, userLocalBin);
     }
 
     /**
      * 只在 Linux、实例使用 LWJGL 2 且找不到 xrandr 时返回 true。
      */
     public boolean needsXrandrWarning(Path gameDirectory, String instanceId) throws IOException {
-        if (!"linux".equals(osName) || commandAvailable.test(XRANDR)) {
+        return needsXrandrWarning(gameDirectory, instanceId, Map.of());
+    }
+
+    public boolean needsXrandrWarning(
+            Path gameDirectory,
+            String instanceId,
+            Map<String, String> environmentVariables
+    ) throws IOException {
+        if (!"linux".equals(osName) || commandAvailable.test(XRANDR, environmentVariables)) {
             return false;
         }
         return usesLwjgl2(gameDirectory, instanceId);

@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-10。
+> 最后核对：2026-12-16。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -163,6 +163,7 @@ JVM：
 `resolution_height`、`clientid`、`auth_xuid`。
 
 未知占位符会抛出 `launch.placeholderUnresolved`，不会把 `${...}` 交给游戏。
+占位符由 `LaunchPlaceholders` 统一构建和展开；旧 `minecraftArguments` 仍按空白切分。
 
 ## 14. 进程
 
@@ -179,6 +180,8 @@ JVM：
 - 启动会话由后端 `GameSessionManager` 维护；不同实例可并行，直接 backend API 同样拒绝同实例
   重复启动；`sessionId` 贯穿进程日志、退出和崩溃归属，失败、取消和退出均写入后端终态；
   版本安装完成后的 classpath/natives/进程启动持有共享库读租约。
+- `GameLaunchService.stopSession` 统一会话终止：运行中会话停止进程并进入 EXITED，
+  STARTING/LAUNCHING 仍走取消；`cancelSession` 委托同一入口。
 - `GameExitType`：NORMAL、USER_STOPPED、JVM_START_FAILED、GAME_CRASHED、
   PERMISSION_DENIED、UNKNOWN。
 - `CrashAnalyzer` 识别 OOM、Java/JVM、Mod、加载器/Mixin、图形、权限、路径和未知原因。
@@ -189,6 +192,8 @@ JVM：
 
 旧版 LWJGL 2 在缺少 `xrandr` 时启动前提示；提示不阻止启动。
 当前预检不完整评估 rules/clientreq，属于已知风险。
+预检与进程启动共用 `LaunchEnvironment` 的 PATH 规则，并支持 `LaunchOptions.environmentVariables()`
+中的 PATH 覆盖。
 
 ## 16. 测试
 

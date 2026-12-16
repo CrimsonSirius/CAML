@@ -12,12 +12,6 @@ import java.util.Set;
  * <p>只保存布尔标记，不保存原始日志行；因此可以分析全部输出，而不随日志长度增长内存。</p>
  */
 final class GameOutputSignals {
-    private static final int WINDOWS_ACCESS_VIOLATION = 0xC0000005;
-    private static final int WINDOWS_ILLEGAL_INSTRUCTION = 0xC000001D;
-    private static final int WINDOWS_INTEGER_DIVIDE_BY_ZERO = 0xC0000094;
-    private static final int WINDOWS_STACK_OVERFLOW = 0xC00000FD;
-    private static final int WINDOWS_HEAP_CORRUPTION = 0xC0000374;
-    private static final int WINDOWS_STACK_BUFFER_OVERRUN = 0xC0000409;
     private boolean outOfMemory;
     private boolean javaIncompatible;
     private boolean jvmStartFailed;
@@ -40,25 +34,23 @@ final class GameOutputSignals {
             return;
         }
         String output = line.toLowerCase(Locale.ROOT);
-        outOfMemory |= containsAny(output, CrashAnalyzer.OUT_OF_MEMORY_MARKERS);
-        javaIncompatible |= containsAny(output, CrashAnalyzer.JAVA_MARKERS);
-        jvmStartFailed |= containsAny(output, GameExitClassifier.JVM_START_MARKERS)
-                || containsAny(output, CrashAnalyzer.JVM_START_MARKERS);
-        modMissing |= containsAny(output, CrashAnalyzer.MOD_MISSING_MARKERS);
-        modConflict |= containsAny(output, CrashAnalyzer.MOD_CONFLICT_MARKERS);
-        loaderError |= containsAny(output, CrashAnalyzer.LOADER_MARKERS);
-        graphics |= containsAny(output, CrashAnalyzer.GRAPHICS_MARKERS);
-        graphicsNonNoise |= containsAny(output, CrashAnalyzer.NON_NOISE_GRAPHICS_MARKERS);
+        outOfMemory |= GameOutputRules.containsAny(output, GameOutputRules.OUT_OF_MEMORY_MARKERS);
+        javaIncompatible |= GameOutputRules.containsAny(output, GameOutputRules.JAVA_MARKERS);
+        jvmStartFailed |= GameOutputRules.containsAny(output, GameOutputRules.JVM_START_MARKERS);
+        modMissing |= GameOutputRules.containsAny(output, GameOutputRules.MOD_MISSING_MARKERS);
+        modConflict |= GameOutputRules.containsAny(output, GameOutputRules.MOD_CONFLICT_MARKERS);
+        loaderError |= GameOutputRules.containsAny(output, GameOutputRules.LOADER_MARKERS);
+        graphics |= GameOutputRules.containsAny(output, GameOutputRules.GRAPHICS_MARKERS);
+        graphicsNonNoise |= GameOutputRules.containsAny(output, GameOutputRules.NON_NOISE_GRAPHICS_MARKERS);
         earlyDisplay |= output.contains("earlydisplay");
         glBindTextureNonGen |= output.contains("glbindtexture(non-gen name)");
-        permission |= containsAny(output, GameExitClassifier.PERMISSION_MARKERS);
-        path |= containsAny(output, CrashAnalyzer.PATH_MARKERS);
-        crashReportSaved |= output.contains("crash report saved to")
-                || output.contains("this crash report has been saved to:");
-        crashMarker |= containsAny(output, GameExitClassifier.CRASH_MARKERS);
-        normalExit |= containsAny(output, GameExitClassifier.NORMAL_EXIT_MARKERS);
+        permission |= GameOutputRules.containsAny(output, GameOutputRules.PERMISSION_MARKERS);
+        path |= GameOutputRules.containsAny(output, GameOutputRules.PATH_MARKERS);
+        crashReportSaved |= GameOutputRules.containsAny(output, GameOutputRules.CRASH_REPORT_MARKERS);
+        crashMarker |= GameOutputRules.containsAny(output, GameOutputRules.CRASH_MARKERS);
+        normalExit |= GameOutputRules.containsAny(output, GameOutputRules.NORMAL_EXIT_MARKERS);
         if (!startupObserved) {
-            startupObserved = GameExitClassifier.looksStarted(line);
+            startupObserved = GameOutputRules.looksStarted(line);
         }
     }
 
@@ -67,7 +59,7 @@ final class GameOutputSignals {
     }
 
     GameExit toExit(int exitCode, boolean userStopped) {
-        boolean nativeCrash = nativeCrashExit(exitCode);
+        boolean nativeCrash = GameOutputRules.isNativeCrashExit(exitCode);
         GameExitType type;
         if (userStopped) {
             type = GameExitType.USER_STOPPED;
@@ -138,25 +130,4 @@ final class GameOutputSignals {
         return new CrashAnalysis(findings);
     }
 
-    private static boolean nativeCrashExit(int exitCode) {
-        return switch (exitCode) {
-            case WINDOWS_ACCESS_VIOLATION,
-                 WINDOWS_ILLEGAL_INSTRUCTION,
-                 WINDOWS_INTEGER_DIVIDE_BY_ZERO,
-                 WINDOWS_STACK_OVERFLOW,
-                 WINDOWS_HEAP_CORRUPTION,
-                 WINDOWS_STACK_BUFFER_OVERRUN,
-                 132, 133, 134, 135, 136, 137, 139 -> true;
-            default -> false;
-        };
-    }
-
-    private static boolean containsAny(String text, List<String> markers) {
-        for (String marker : markers) {
-            if (text.contains(marker)) {
-                return true;
-            }
-        }
-        return false;
-    }
 }

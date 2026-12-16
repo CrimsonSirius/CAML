@@ -1,9 +1,7 @@
 package org.chs.camlauncher.backend.launch.command;
 
 import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.backend.metadata.model.Argument;
 import org.chs.camlauncher.backend.metadata.model.LoggingInfo;
-import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -11,23 +9,8 @@ import java.util.List;
 import java.util.Map;
 
 public final class JvmArgumentsBuilder {
-    private static List<String> resolve(
-            List<Argument> arguments,
-            RuleEvaluator evaluator,
-            Map<String, String> placeholders
-    ) {
-        List<String> result = new ArrayList<>();
-        for (Argument argument : arguments) {
-            for (String value : argument.resolve(evaluator)) {
-                result.add(PlaceholderResolver.resolve(value, placeholders));
-            }
-        }
-        return result;
-    }
-
     public List<String> build(LaunchPlan plan, List<Path> classpath) {
-        Map<String, String> placeholders = LaunchPlaceholders.create(plan, classpath);
-        RuleEvaluator ruleEvaluator = new RuleEvaluator(LaunchPlaceholders.features(plan));
+        LaunchPlaceholders placeholders = LaunchPlaceholders.of(plan, classpath);
         List<String> result = new ArrayList<>();
 
         if (plan.options().maxMemoryMb() != null) {
@@ -49,7 +32,7 @@ public final class JvmArgumentsBuilder {
             }
         });
 
-        result.addAll(resolve(plan.manifest().arguments().jvm(), ruleEvaluator, placeholders));
+        result.addAll(placeholders.resolveArguments(plan.manifest().arguments().jvm()));
         LoggingInfo logging = plan.manifest().logging().get("client");
         if (logging != null && logging.argument() != null && logging.file() != null && logging.file().id() != null) {
             String logConfig = plan.instance().assetsDirectory()
@@ -61,25 +44,16 @@ public final class JvmArgumentsBuilder {
                     Map.of("path", logConfig)
             ));
         }
-        result.addAll(PlaceholderResolver.resolve(plan.options().jvmArguments(), placeholders));
+        result.addAll(placeholders.resolve(plan.options().jvmArguments()));
 
-        if (result.stream().noneMatch(argument -> argument.startsWith("-Djava.library.path="))) {
-            result.add("-Djava.library.path=" + plan.nativesDirectory());
+        if (result.stream().noneMatch(argument -> argument.startsWith(LaunchPlaceholders.JAVA_LIBRARY_PATH_PREFIX))) {
+            result.add(LaunchPlaceholders.JAVA_LIBRARY_PATH_PREFIX + plan.nativesDirectory());
         }
-        if (result.stream().noneMatch(JvmArgumentsBuilder::isClasspathOption)) {
+        if (result.stream().noneMatch(ClasspathOptions::isClasspathOption)) {
             result.add("-cp");
-            result.add(placeholders.get("classpath"));
+            result.add(placeholders.values().get("classpath"));
         }
 
         return result.stream().filter(argument -> !argument.isBlank()).toList();
-    }
-
-    private static boolean isClasspathOption(String argument) {
-        return "-cp".equals(argument)
-                || "-classpath".equals(argument)
-                || "--class-path".equals(argument)
-                || argument.startsWith("-cp=")
-                || argument.startsWith("-classpath=")
-                || argument.startsWith("--class-path=");
     }
 }
