@@ -241,7 +241,7 @@ public final class VersionManifestService {
             }
 
             HttpRequest request = HttpRequest.newBuilder(current)
-                    .header("User-Agent", org.chs.camlauncher.version.VersionInfo.userAgent())
+                    .header("User-Agent", org.chs.camlauncher.backend.version.VersionInfo.userAgent())
                     .GET()
                     .build();
             CompletableFuture<HttpResponse<T>> future = httpClient.sendAsync(request, handler);

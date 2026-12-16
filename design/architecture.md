@@ -8,36 +8,36 @@
 CAML 把协议、下载、安装、认证、Java、实例和进程启动集中在纯 Java 后端，把界面、状态绑定
 和用户交互留在 JavaFX 前端。
 
-- `CAMLBackend` 不 import JavaFX，不依赖 `CAMLFront`。
+- `CAMLBackend` 不 import JavaFX，不依赖 `CAMLFront`；版本号、版本比较与更新检查位于此模块。
 - `CAMLFront` 不直接读写文件、不直接发 HTTP、不直接启动进程。
 - `CAMLUI` 只包含 JavaFX 控件、布局和结构 CSS，不依赖后端。
 - `CAMLLanguage` 只包含语言生成器和构建期工具；语言契约、`LanguageService` 和 11 套 JSON
   位于 `CAMLBackend` 的 `language` 包及资源中。
-- `CAMLVersion` 负责版本、更新检查与发布打包编排；其 Java 代码不依赖应用模块，
-  更新服务使用 Gson 与 Log4j API；打包上下文（版本、目录、JDK、运行时模块）由
-  `camlPackaging` 扩展统一提供。
+- `CAMLBuild` 只负责完整构建与发布打包编排（版本属性注入、Linux/Windows 打包、AUR 预发布包与
+  打包冒烟）；不包含运行时 Java 代码，不被应用模块依赖；打包上下文（版本、目录、JDK、运行时模块）
+  由 `camlPackaging` 扩展统一提供。
 
 ## 2. 模块与依赖
 
 ```text
-CAMLFront ──> CAMLBackend ──> CAMLVersion
+CAMLFront ──> CAMLBackend
     │              │
     └──────────────┴──────> CAMLUI
 
 CAMLLanguage（构建期生成器）──> 生成 CAMLBackend 的 lang/*.json
+CAMLBuild（构建期编排）──> 生成 CAMLBackend 的版本属性并打包 CAMLFront
 ```
 
 | 模块 | 职责 | 主要依赖 |
 |---|---|---|
 | `CAMLLanguage` | 语言生成器与构建期工具 | Gson |
-| `CAMLVersion` | 版本读取、回退、User-Agent、数字点版本比较、更新检查、Linux/Windows 打包编排、AUR 预发布包 | Gson、Log4j API；打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 插件实现 |
-| `CAMLBackend` | 元数据、下载、安装、账号、语言运行时、Java、实例、内容、启动、更新入口 | CAMLVersion、Gson、Log4j API、TwelveMonkeys WebP |
+| `CAMLBuild` | 构建期版本属性注入、Linux/Windows 打包编排、AUR 预发布包、打包冒烟 | Gradle/Kotlin build-logic；不进入运行时依赖 |
+| `CAMLBackend` | 元数据、下载、安装、账号、语言运行时、版本号与更新检查、Java、实例、内容、启动 | Gson、Log4j API、TwelveMonkeys WebP |
 | `CAMLUI` | 控件、页面宿主、缩放、结构 CSS | JavaFX Controls |
 | `CAMLFront` | 应用入口、View、ViewModel、异步任务、日志展示 | CAMLBackend、CAMLUI、JavaFX |
 
-`CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端、
-Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应用模块和 Gson/Log4j 以外的
-第三方包、前端不直接使用文件/HTTP/进程。
+`CAMLFront` 的 `ArchitectureBoundaryTest` 固化：后端不依赖 JavaFX/front/ui、UI 不依赖后端和
+前端、前端不直接使用文件/HTTP/进程。
 
 这些规则只约束模块级方向，不约束后端内部包无环或前端只依赖 `backend.api`。当前源码 import
 图仍有 `metadata/runtime/download/io` 和 `modpack/mod/instance/loader` 两个包级强连通簇；
@@ -73,25 +73,27 @@ Language 不依赖 JavaFX/后端/前端/UI、Version 的 Java 代码不依赖应
 | `settings` | `settings.properties` 持久化 |
 | `system` | 系统/设备/内存/依赖信息、目录/链接打开 |
 | `theme` | CSS 主题扫描、默认主题复制、选择持久化 |
+| `update` | GitHub latest 更新检查、结果模型与缓存 |
+| `version` | 启动器版本号、解析与版本比较 |
 
-### 3.1 CAMLVersion 与 build-logic
+### 3.1 CAMLBuild 与 build-logic
 
 | 位置 | 职责 |
 |---|---|
-| `org.chs.camlauncher.version` | `VersionInfo`、`Version`、`BuildProperties` |
-| `org.chs.camlauncher.version.update` | GitHub latest release、版本比较、24 小时缓存、更新结果与错误 |
-| `CAMLVersion/build-logic` 的 `caml.version` / `caml.build-properties` | 构建期写入 `caml-version.properties` / `caml.properties` |
-| `CAMLVersion/build-logic` 的 `caml.packaging.*` | Linux/Windows/AUR/冒烟任务与打包上下文 |
+| `CAMLBackend.version` | `VersionInfo`、`Version`、`VersionOrder`、`BuildProperties` |
+| `CAMLBackend.update` | GitHub latest release、24 小时缓存、更新结果与错误 |
+| `CAMLBuild/build-logic` 的 `caml.version` / `caml.build-properties` | 构建期写入 `CAMLBackend` 的 `caml-version.properties` / `caml.properties` |
+| `CAMLBuild/build-logic` 的 `caml.packaging.*` | Linux/Windows/AUR/冒烟任务与打包上下文 |
 | `CamlPackagingExtension` | `camlPackaging` 扩展：版本、release、JDK、运行时模块、目录、app 项目 |
 | `PackagingLayout` | 产物路径（`linux` / `windows`），命名规则只在一处 |
 | `JdkLocator` / `PackagingJdkValueSource` | 打包 JDK 的候选发现、Zulu 25 校验与执行期延迟解析 |
 | `PackagingSupport` | 主机判断、版本/架构校验、复制、摘要、ICO 编码 |
 
-打包任务注册在 `:CAMLVersion`，被分发的应用是 `:CAMLFront`；两者通过扩展的
+打包任务注册在 `:CAMLBuild`，被分发的应用是 `:CAMLFront`；两者通过扩展的
 `appProjectPath` 与 `appTask("installDist")` 关联，插件里不再出现 `:CAMLFront` 字面量。
 
-Linux 平台脚本 `caml.packaging.linux.gradle.kts` 由 Linux 负责人维护，本轮未改动；它仍按旧约定
-从 `extra` 取路径与辅助函数，由 `caml.packaging.gradle.kts` 末尾的兼容桥供给，迁移后可整段删除。
+Linux 平台脚本 `caml.packaging.linux.gradle.kts` 仍按旧约定从 `extra` 取路径与辅助函数，
+由 `caml.packaging.gradle.kts` 末尾的兼容桥供给，迁移后可整段删除。
 
 ## 4. 生命周期
 

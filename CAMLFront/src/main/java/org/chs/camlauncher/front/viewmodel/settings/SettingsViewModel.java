@@ -26,7 +26,7 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
-import org.chs.camlauncher.version.update.UpdateCheckResult;
+import org.chs.camlauncher.backend.update.UpdateCheckResult;
 
 import java.nio.file.Path;
 import java.util.ArrayList;

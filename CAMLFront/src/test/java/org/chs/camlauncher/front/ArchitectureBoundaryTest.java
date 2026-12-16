@@ -13,8 +13,8 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * 把 README「架构约束」变成可执行的断言。
  *
  * <p>这些边界此前只靠代码评审维持：一次误加的 {@code Files.write} 或 {@code javafx}
- * import 不会被任何测试发现。这里放在 CAMLFront 的测试里，因为它是唯一同时能看到
- * 四个模块字节码的位置。</p>
+ * import 不会被任何测试发现。这里放在 CAMLFront 的测试里，因为它能同时看到后端、UI
+ * 与前端模块的字节码。</p>
  */
 class ArchitectureBoundaryTest {
     private static JavaClasses classes;
@@ -56,21 +56,6 @@ class ArchitectureBoundaryTest {
                         "org.chs.camlauncher.front..",
                         "org.chs.camlauncher.language..")
                 .because("CAMLUI 只依赖 JavaFX 和自身 CSS");
-
-        rule.check(classes);
-    }
-
-    @Test
-    void versionModuleDoesNotDependOnApplicationModules() {
-        ArchRule rule = noClasses()
-                .that().resideInAPackage("org.chs.camlauncher.version..")
-                .should().dependOnClassesThat().resideInAnyPackage(
-                        "javafx..",
-                        "org.chs.camlauncher.backend..",
-                        "org.chs.camlauncher.front..",
-                        "org.chs.camlauncher.ui..",
-                        "org.chs.camlauncher.language..")
-                .because("CAMLVersion 负责版本与更新检查，只能被应用模块依赖，不能反向依赖");
 
         rule.check(classes);
     }
@@ -120,15 +105,4 @@ class ArchitectureBoundaryTest {
         noScene.check(classes);
     }
 
-    @Test
-    void versionModuleOnlyUsesJdkAndGson() {
-        ArchRule rule = com.tngtech.archunit.lang.syntax.ArchRuleDefinition.classes()
-                .that().resideInAPackage("org.chs.camlauncher.version..")
-                .should().onlyDependOnClassesThat().resideInAnyPackage(
-                        "java..", "javax..", "org.chs.camlauncher.version..",
-                        "com.google.gson..", "org.apache.logging.log4j..")
-                .because("CAMLVersion 的版本与更新服务只允许额外依赖 Gson 与 Log4j API");
-
-        rule.check(classes);
-    }
 }

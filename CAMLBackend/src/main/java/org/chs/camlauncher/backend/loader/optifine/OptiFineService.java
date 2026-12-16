@@ -9,7 +9,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;

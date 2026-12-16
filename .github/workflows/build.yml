@@ -85,7 +85,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-reports-${{ runner.os }}
-          # 用通配覆盖全部模块。手写清单曾漏掉 CAMLVersion，新增模块时也不必再改这里；
+          # 用通配覆盖全部模块。手写清单曾漏掉构建模块，新增模块时也不必再改这里；
           # CAMLUI 无测试（NO-SOURCE），不会产生目录，因此不影响匹配结果。
           path: |
             */build/reports/tests/test

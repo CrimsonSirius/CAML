@@ -5,11 +5,11 @@
 ## 1. 边界
 
 1. `:CAMLFront:assemble` / `installDist`：普通 Java 应用和运行时 jar。
-2. `CAMLVersion/build-logic/src/main/kotlin/caml.packaging*.gradle.kts`：预编译 convention plugin，
+2. `CAMLBuild/build-logic/src/main/kotlin/caml.packaging*.gradle.kts`：预编译 convention plugin，
    注册 Linux/Windows 打包任务。
-3. `CAMLVersion` 应用 `caml.packaging`，继续作为版本、更新和打包入口。
+3. `CAMLBuild` 应用 `caml.packaging`，只作为构建与打包入口；运行时版本、更新和语言都在 `CAMLBackend`。
 4. 打包上下文拆成类型化实现，都在
-   `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：
+   `CAMLBuild/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：
 
    | 文件 | 职责 |
    |---|---|
@@ -23,7 +23,7 @@
    Linux 平台脚本（`caml.packaging.linux.gradle.kts`）仍按旧约定从 `extra` 读取路径与辅助函数，
    由 `caml.packaging.gradle.kts` 末尾的「兼容桥」把类型化上下文映射成旧键；Linux 脚本迁移到扩展后
    该块可整段删除。
-5. `CAMLVersion/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
+5. `CAMLBuild/build-logic/src/main/kotlin/org/chs/camlauncher/gradle/`：配置缓存友好的 Task 类。
 6. 根项目提供同名任务别名，保持 README 与 CI 命令不变。
 7. jpackage：Zulu 25 生成自带裁剪运行时的 app-image。
 8. 平台外壳：deb/rpm、Windows EXE/ZIP、许可证、图标、校验文件、GPG 签名。
@@ -38,8 +38,8 @@ app-image 中出现该 jar。
 - `-PcamlRelease`：默认 `1`，用于 deb/rpm/EXE 的 release 段。
 - `-PcamlJdkHome`：Zulu 25 JDK 根目录；显式指定时必须合格，否则打包失败。
 - Gradle 不读取 Git tag；`v*` tag 只由 CI 解析为 `-PcamlVersion`。
-- 三个参数只在 `camlPackaging` 扩展里解析一次；构建期 `caml-version.properties` 与包名同源，
-  `caml.version` 插件不再另读一遍 `-PcamlVersion`。
+- 打包时 `camlPackaging` 扩展把版本号注入 `CAMLBackend` 的版本属性任务，`caml-version.properties`
+  与包名同源。
 - PowerShell 5.1 会把不带引号的 `-PcamlVersion=1.2.3` 拆成 `-PcamlVersion` 与 `.2.3`，
   报 `Task '.2.3' not found`；Windows 上统一写成 `"-PcamlVersion=1.2.3"`。
 
@@ -116,7 +116,7 @@ packageWindows
 
 EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScreen 可能提示。
 
-以上任务定义在 `:CAMLVersion`，根项目只提供同名别名；本地可执行例如
+以上任务定义在 `:CAMLBuild`，根项目只提供同名别名；本地可执行例如
 `./gradlew packageLinux --configuration-cache "-PcamlVersion=1.2.3"`（PowerShell 必须加引号：
 `.\gradlew.bat packageWindows "-PcamlVersion=1.2.3"`）。
 
@@ -139,7 +139,7 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - Linux/Windows matrix：`test`，Linux 使用 Xvfb。
 - Linux 额外构建 `distZip`。
 - 上传测试报告、覆盖率、调试产物。
-- 测试报告与覆盖率 artifact 用 `*/build/...` 通配覆盖全部模块（含 `CAMLVersion`），
+- 测试报告与覆盖率 artifact 用 `*/build/...` 通配覆盖全部模块，
   新增模块无需再改 workflow；两个 upload 步骤都设 `if-no-files-found: error`。
 
 ### 7.2 Package Linux / Windows
@@ -151,7 +151,7 @@ EXE 使用 WiX；Windows runner 需要 WiX 3.x。发布包未签名，SmartScree
 - 在 Arch 容器中用 AUR PKGBUILD 执行 `makepkg`，上传 `caml-aur-package` artifact；CI 只构建
   校验，不自动推送 AUR。
 - 上传 artifact。
-- 打包任务由 `CAMLVersion/build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
+- 打包任务由 `CAMLBuild/build-logic` 的自定义 Task 类执行，支持 `--configuration-cache`；
   Linux 已验证 `packageLinux`、`smokeTestPackagedApp` 和 `collectPackages`。
 
 本地冒烟必须同时传 `-PcamlVersion`，与打包版本一致。

@@ -8,7 +8,7 @@ import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.loader.LoaderMetaSupport;
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.io.IOException;
 import java.net.URI;

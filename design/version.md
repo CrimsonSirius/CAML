@@ -1,6 +1,6 @@
 # CAML 启动器版本与更新
 
-> 最后核对：2026-12-11。
+> 最后核对：2026-12-16。
 > L2/L3 与剩余更新能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 当前状态
@@ -14,19 +14,21 @@
 
 ## 2. 版本号来源
 
-`CAMLVersion`：
+`CAMLBackend.version`：
 
 ```text
 -Dcaml.version
-  → caml-version.properties（构建期生成）
+  → caml-version.properties（CAMLBuild 构建期写入 CAMLBackend 资源）
   → dev
 ```
 
-- 发布打包由 `CAMLVersion/build-logic` 的 `caml.packaging.*` 预编译插件实现，`CAMLVersion` 负责应用；
-  根项目保留同名任务别名。
+- 发布打包由 `CAMLBuild/build-logic` 的 `caml.packaging.*` 预编译插件实现，`CAMLBuild` 负责应用；
+  根项目保留同名任务别名。`CAMLBuild` 不包含运行时 Java 代码，不被应用模块依赖。
+- `caml.version` 插件应用于 `CAMLBackend`，生成 `caml-version.properties`；`caml.packaging` 把打包版本
+  注入该任务，保证资源与包名同源。
 - 打包上下文（版本、release、JDK、运行时模块、目录布局、被分发项目）由 `camlPackaging`
   扩展统一提供；平台脚本只注册任务并读扩展，不再用 `extra` 传值或传函数。
-- 更新检查与结果模型位于 `CAMLVersion.version.update`；缓存读写使用 Gson。
+- 更新检查与结果模型位于 `CAMLBackend.update`；缓存读写使用 Gson。
 - `VersionInfo.version()` 返回最终版本。
 - `VersionInfo.source()` 返回 SYSTEM_PROPERTY/BUNDLED/FALLBACK。
 - `VersionInfo.userAgent()` 统一为 `CAML/<version>`。
@@ -41,8 +43,8 @@
 - 未传入 `-PcamlVersion` 时打包任务失败。
 - Gradle 不读取 Git tag；tag 由 CI 解析成 `-PcamlVersion`。
 - 非 tag 构建使用 `.github/next-version.txt`，`identity` job 要求大于已发布最高 tag。
-- `-PcamlVersion` 只在 `camlPackaging` 扩展里解析一次，`caml-version.properties` 与包名
-  取同一个值；构建期注入与打包命名不会再各自读一遍。
+- 打包时 `-PcamlVersion` 由 `camlPackaging` 扩展统一注入 `CAMLBackend` 的版本属性任务，
+  `caml-version.properties` 与包名取同一个值。
 - PowerShell 5.1 需写成 `"-PcamlVersion=1.2.3"`；不带引号会被拆成 `-PcamlVersion` 和 `.2.3`。
 
 ## 4. 显示出口

@@ -4,7 +4,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;

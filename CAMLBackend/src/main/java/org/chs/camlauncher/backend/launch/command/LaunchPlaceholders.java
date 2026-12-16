@@ -1,7 +1,7 @@
 package org.chs.camlauncher.backend.launch.command;
 
 import org.chs.camlauncher.backend.launch.LaunchPlan;
-import org.chs.camlauncher.version.VersionInfo;
+import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.File;
 import java.nio.file.Path;

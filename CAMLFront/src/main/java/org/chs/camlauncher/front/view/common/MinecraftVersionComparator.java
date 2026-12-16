@@ -1,6 +1,6 @@
 package org.chs.camlauncher.front.view.common;
 
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.util.Comparator;
 

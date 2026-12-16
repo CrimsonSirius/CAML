@@ -2,7 +2,7 @@ package org.chs.camlauncher.backend.loader.optifine;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
-import org.chs.camlauncher.version.VersionOrder;
+import org.chs.camlauncher.backend.version.VersionOrder;
 
 import java.util.Objects;
 

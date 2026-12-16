@@ -69,8 +69,7 @@ PR 描述建议包含：
 - `CAMLUI` 不依赖后端，结构 CSS 只使用 `-caml-*` 颜色令牌。
 - 内置语言 JSON（位于 `CAMLBackend/src/main/resources/lang`）由 `CAMLLanguage` 生成器生成，
   不直接手改 JSON。
-- `CAMLVersion` 的 Java 代码只允许依赖 JDK、Gson 与 Log4j API，不引入其他第三方包
-  （`ArchitectureBoundaryTest#versionModuleOnlyUsesJdkAndGson` 固化该边界）。
+- `CAMLBuild` 只负责构建与打包编排，不包含运行时 Java 代码，也不被应用模块依赖。
 - 不引入第三方 Minecraft 启动库，不提交 Minecraft 客户端、assets、libraries 或游戏资源。
 
 ## 文档规则
