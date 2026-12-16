@@ -5,12 +5,35 @@ import javafx.collections.ObservableList;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.file.Path;
 
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 
 class TasksViewModelTest {
+    @TempDir
+    Path dataDirectory;
+
+    private UiTextTestScope uiText;
+
+    @BeforeEach
+    void initializeUiText() throws Exception {
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
     @Test
     void keepsSelectionInViewModelAndClearsIt() {
         ObservableList<DownloadTask> tasks = FXCollections.observableArrayList();

@@ -5,10 +5,11 @@ import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
-import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -24,13 +25,22 @@ class InstancesViewModelTest {
     @TempDir
     Path tempDirectory;
 
+    private UiTextTestScope uiText;
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
     @Test
     void navigatesBetweenListDetailAndContentPages() throws Exception {
         Path game = Files.createDirectories(tempDirectory.resolve("game"));
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
                 tempDirectory.resolve("data"), game))) {
             backend.start();
-            UiText.initialize(backend.settings().languageService());
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
             FrontendServices services = new FrontendServices(backend);
             try {
                 HomeViewModel home = new HomeViewModel(services);

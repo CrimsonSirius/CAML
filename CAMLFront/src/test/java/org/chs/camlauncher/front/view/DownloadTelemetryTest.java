@@ -2,11 +2,11 @@ package org.chs.camlauncher.front.view;
 
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -22,14 +22,18 @@ class DownloadTelemetryTest {
     @TempDir
     Path dataDirectory;
 
-    private LanguageService languageService;
+    private UiTextTestScope uiText;
 
     @BeforeEach
     void useChineseLocale() throws Exception {
-        languageService = new LanguageService(dataDirectory, new SettingsService(dataDirectory));
-        languageService.initialize();
-        languageService.switchLanguage(LanguageSelectionMode.MANUAL, "zh_cn");
-        UiText.initialize(languageService);
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
     }
 
     @Test
@@ -56,7 +60,7 @@ class DownloadTelemetryTest {
 
     @Test
     void translatesStageCodesWithCurrentLocale() throws Exception {
-        languageService.switchLanguage(LanguageSelectionMode.MANUAL, "en_us");
+        uiText.languageService().switchLanguage(LanguageSelectionMode.MANUAL, "en_us");
         DownloadTelemetry telemetry = new DownloadTelemetry();
 
         telemetry.onStage(DownloadStage.of("loader.installer.download", "Forge"));

@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.backend.system.SystemMemoryInfo;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.AppPage;
 import org.chs.camlauncher.front.viewmodel.download.DownloadCategory;
@@ -23,6 +24,7 @@ import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsSection;
 import org.chs.camlauncher.backend.language.contract.LanguageFallbackMode;
 import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -40,6 +42,15 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class MainViewOverlayTest {
     @TempDir
     Path tempDirectory;
+
+    private UiTextTestScope uiText;
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
 
     @Test
     void blockingOverlayCannotBeDismissedByScrimClick() {
@@ -60,8 +71,8 @@ class MainViewOverlayTest {
         try (CAMLBackend backend = new CAMLBackend(
                 new BackendConfig(dataDirectory, gameDirectory))) {
             backend.start();
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
             onFxThread(() -> {
-                UiText.initialize(backend.settings().languageService());
                 LaunchSettings launchSettings = new LaunchSettings(
                         2048, gameDirectory, true, "1.21.4", null, null, true, "");
                 MainViewModel viewModel = new MainViewModel(backend, launchSettings,
@@ -98,8 +109,8 @@ class MainViewOverlayTest {
         try (CAMLBackend backend = new CAMLBackend(
                 new BackendConfig(dataDirectory, gameDirectory))) {
             backend.start();
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
             onFxThread(() -> {
-                UiText.initialize(backend.settings().languageService());
                 LaunchSettings launchSettings = new LaunchSettings(
                         2048, gameDirectory, true, "1.21.4", null, null, true, "");
                 MainViewModel viewModel = new MainViewModel(backend, launchSettings,
