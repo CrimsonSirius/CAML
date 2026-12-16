@@ -12,8 +12,13 @@ public record ForgeVersion(String gameVersion, String version, URI installerUri)
         implements LoaderVersion {
     public ForgeVersion {
         Objects.requireNonNull(gameVersion, "gameVersion");
-        Objects.requireNonNull(version, "version");
+        version = normalizeVersion(gameVersion, Objects.requireNonNull(version, "version"));
         Objects.requireNonNull(installerUri, "installerUri");
+    }
+
+    static String normalizeVersion(String gameVersion, String version) {
+        String prefix = gameVersion + "-";
+        return version.startsWith(prefix) ? version.substring(prefix.length()) : version;
     }
 
     public String versionId() {
