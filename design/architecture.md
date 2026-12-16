@@ -162,7 +162,7 @@ facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持
 
 版本隔离只有 FULL/NONE。FULL 让 `--gameDir` 指向版本目录；NONE 指向游戏根目录。
 `libraries` 和 `assets` 始终来自根目录。整合包实例存在 `.caml-modpack.json` 时，启动和
-实例内容入口强制 FULL。
+实例内容入口强制 FULL；该策略统一由 `InstanceLayout` / `GameDataLayout` 判断。
 
 ## 7. 核心链路
 
@@ -200,7 +200,9 @@ BackendDownloads
 目录 fsync 在平台支持时执行，否则 best-effort。新实例先 staging，实例扫描忽略
 `.caml-version-install-*` 与 `.caml-modpack-stage-*`。staging 创建时同步写入 `.caml-install`
 恢复记录，后端启动时按已知游戏目录恢复：保留已发布目标，删除未发布 staging；已提交共享库作为
-additive 缓存保留。发布顺序仍是先库后版本，不宣称跨资源绝对原子。
+additive 缓存保留。版本 staging 必须直接位于 `versions/` 下且不能指向目标实例目录；
+实例路径与版本继承链分别由 `InstanceLayout`、`VersionInheritanceResolver` 统一解析。
+发布顺序仍是先库后版本，不宣称跨资源绝对原子。
 
 ### 7.3 启动与退出
 

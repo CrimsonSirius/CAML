@@ -35,4 +35,19 @@ class InstanceEnvironmentResolverTest {
         assertEquals("1.21.4", environment.gameVersion());
         assertEquals(ModLoader.FABRIC, environment.loader());
     }
+
+    @Test
+    void missingParentFallsBackToDeclaredParentId() throws Exception {
+        Path instance = game.resolve("versions").resolve("orphan");
+        Files.createDirectories(instance);
+        Files.writeString(instance.resolve("orphan.json"), """
+                {"id":"orphan","inheritsFrom":"missing-parent",
+                 "mainClass":"net.minecraft.client.main.Main","libraries":[]}
+                """);
+
+        InstanceEnvironment environment = InstanceEnvironmentResolver.resolve(
+                game, "orphan", new MetadataService());
+
+        assertEquals("missing-parent", environment.gameVersion());
+    }
 }

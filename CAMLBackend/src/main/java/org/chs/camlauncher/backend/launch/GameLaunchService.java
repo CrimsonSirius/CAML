@@ -21,7 +21,6 @@ import org.chs.camlauncher.backend.launch.process.GameExit;
 import org.chs.camlauncher.backend.launch.process.GameExitEnricher;
 import org.chs.camlauncher.backend.launch.process.ProcessLauncher;
 import org.chs.camlauncher.backend.launch.process.ProcessListener;
-import org.chs.camlauncher.backend.modpack.ModpackLayout;
 import org.chs.camlauncher.backend.runtime.advisor.JavaVersionAdvisor;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.chs.camlauncher.backend.runtime.model.*;
@@ -342,14 +341,10 @@ public final class GameLaunchService {
                 gameDirectory.resolve("libraries"))) {
             JavaRuntime java = selectJava(installed, context);
 
-            VersionIsolationMode effectiveIsolation =
-                    ModpackLayout.isModpack(installed.versionDirectory())
-                            ? VersionIsolationMode.FULL
-                            : isolationMode;
-            Path gameDataDirectory = GameDataLayout.resolve(
+            Path gameDataDirectory = GameDataLayout.resolveForInstance(
                     installed.gameDirectory(),
                     installed.versionDirectory(),
-                    effectiveIsolation
+                    isolationMode
             );
             if (context.autoGameLanguage()) {
                 GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale());

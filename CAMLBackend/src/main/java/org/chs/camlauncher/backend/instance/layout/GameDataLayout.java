@@ -1,5 +1,6 @@
 package org.chs.camlauncher.backend.instance.layout;
 
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Objects;
 
@@ -7,7 +8,32 @@ import java.util.Objects;
  * 按 FULL/NONE 解析游戏数据目录。
  */
 public final class GameDataLayout {
+    public static final String MODPACK_MARKER_FILE = ".caml-modpack.json";
+
     private GameDataLayout() {
+    }
+
+    public static boolean isModpack(Path versionDirectory) {
+        return versionDirectory != null
+                && Files.isRegularFile(versionDirectory.resolve(MODPACK_MARKER_FILE));
+    }
+
+    public static VersionIsolationMode effectiveIsolation(
+            Path versionDirectory,
+            VersionIsolationMode configuredMode
+    ) {
+        Objects.requireNonNull(versionDirectory, "versionDirectory");
+        Objects.requireNonNull(configuredMode, "configuredMode");
+        return isModpack(versionDirectory) ? VersionIsolationMode.FULL : configuredMode;
+    }
+
+    public static Path resolveForInstance(
+            Path gameDirectory,
+            Path versionDirectory,
+            VersionIsolationMode configuredMode
+    ) {
+        return resolve(gameDirectory, versionDirectory,
+                effectiveIsolation(versionDirectory, configuredMode));
     }
 
     /**

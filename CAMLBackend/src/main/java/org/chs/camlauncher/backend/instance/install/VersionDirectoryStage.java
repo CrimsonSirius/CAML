@@ -2,10 +2,9 @@ package org.chs.camlauncher.backend.instance.install;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.instance.name.InstancePaths;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.DurableFiles;
-import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
 import java.nio.file.Files;
@@ -37,14 +36,14 @@ public final class VersionDirectoryStage implements AutoCloseable {
     public static VersionDirectoryStage create(Path gameDirectory, String instanceId)
             throws IOException {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionsDirectory = gameDirectory.resolve("versions");
+        InstancePaths paths = InstancePaths.of(gameDirectory, instanceId);
+        Path versionsDirectory = paths.versionsDirectory();
         Files.createDirectories(versionsDirectory);
-        Path target = SafePaths.resolveChild(versionsDirectory, instance, "version id");
+        Path target = paths.versionDirectory();
         Path staged = Files.createTempDirectory(versionsDirectory, VERSION_STAGE_PREFIX);
         VersionDirectoryStage stage = new VersionDirectoryStage(staged, target);
         try {
-            stage.writeJournal(instance);
+            stage.writeJournal(paths.instanceId().value());
             return stage;
         } catch (IOException | RuntimeException e) {
             stage.close();
@@ -59,21 +58,33 @@ public final class VersionDirectoryStage implements AutoCloseable {
             Path gameDirectory, String instanceId, Path stagedDirectory) throws IOException {
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(stagedDirectory, "stagedDirectory");
-        String instance = InstanceNameRules.validate(instanceId);
-        Path versionsDirectory = gameDirectory.resolve("versions").toAbsolutePath().normalize();
-        Path target = SafePaths.resolveChild(versionsDirectory, instance, "version id");
-        Path staged = stagedDirectory.toAbsolutePath().normalize();
-        if (!versionsDirectory.equals(staged.getParent()) || staged.equals(target)) {
-            throw new IOException("版本 staging 目录无效: " + stagedDirectory);
-        }
+        InstancePaths paths = InstancePaths.of(gameDirectory, instanceId);
+        Path staged = validateStagingDirectory(gameDirectory, instanceId, stagedDirectory);
+        Path target = paths.versionDirectory();
         VersionDirectoryStage stage = new VersionDirectoryStage(staged, target);
         try {
-            stage.writeJournal(instance);
+            stage.writeJournal(paths.instanceId().value());
             return stage;
         } catch (IOException | RuntimeException e) {
             stage.close();
             throw e;
         }
+    }
+
+    static Path validateStagingDirectory(
+            Path gameDirectory,
+            String instanceId,
+            Path stagedDirectory
+    ) throws IOException {
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(stagedDirectory, "stagedDirectory");
+        InstancePaths paths = InstancePaths.of(gameDirectory, instanceId);
+        Path versionsDirectory = paths.versionsDirectory();
+        Path staged = stagedDirectory.toAbsolutePath().normalize();
+        if (!versionsDirectory.equals(staged.getParent()) || staged.equals(paths.versionDirectory())) {
+            throw new IOException("版本 staging 目录无效: " + stagedDirectory);
+        }
+        return staged;
     }
 
     private static void deleteRecursively(Path root) throws IOException {
@@ -129,11 +140,18 @@ public final class VersionDirectoryStage implements AutoCloseable {
         }
         String instance;
         try {
-            instance = InstanceNameRules.validate(Files.readString(journal).trim());
+            instance = Files.readString(journal).trim();
         } catch (RuntimeException e) {
             throw new IOException("版本安装恢复记录损坏: " + journal, e);
         }
-        Path target = SafePaths.resolveChild(versionsDirectory, instance, "version id");
+        InstancePaths paths;
+        try {
+            paths = InstancePaths.of(versionsDirectory.getParent(), instance);
+        } catch (RuntimeException e) {
+            throw new IOException("版本安装恢复记录损坏: " + journal, e);
+        }
+        instance = paths.instanceId().value();
+        Path target = paths.versionDirectory();
         boolean published = Files.exists(target);
         deleteRecursively(staged);
         Files.deleteIfExists(journal);

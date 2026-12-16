@@ -73,6 +73,18 @@ class InstanceModIconServiceTest {
     }
 
     @Test
+    void loadsIconFromCaseInsensitiveDisabledJar() throws Exception {
+        Path game = root.resolve("game");
+        Path mods = game.resolve("versions").resolve("1.21.4").resolve("mods");
+        Files.createDirectories(mods);
+        byte[] icon = new byte[]{12, 13};
+        writeJar(mods.resolve("demo.jar.DISABLED"), new Entry("icon.png", icon));
+
+        assertArrayEquals(icon, InstanceModIconService.load(
+                game, "1.21.4", "demo.jar", VersionIsolationMode.FULL));
+    }
+
+    @Test
     void returnsEmptyWhenJarHasNoIcon() throws Exception {
         Path game = root.resolve("game");
         Path mods = game.resolve("versions").resolve("1.21.4").resolve("mods");

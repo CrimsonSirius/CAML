@@ -84,6 +84,21 @@ class VersionDirectoryStageTest {
     }
 
     @Test
+    void rejectsStagingOutsideVersionsDirectoryAndTargetItself() throws Exception {
+        Path outside = gameDirectory.resolve("libraries/stage");
+        Files.createDirectories(outside);
+        Path target = gameDirectory.resolve("versions/demo");
+        Files.createDirectories(target);
+
+        assertThrows(IOException.class,
+                () -> VersionDirectoryStage.adopt(gameDirectory, "demo", outside));
+        assertThrows(IOException.class,
+                () -> VersionDirectoryStage.adopt(gameDirectory, "demo", gameDirectory));
+        assertThrows(IOException.class,
+                () -> VersionDirectoryStage.adopt(gameDirectory, "demo", target));
+    }
+
+    @Test
     void publishFailureKeepsCommittedLibrariesAndCleansAggregate() throws Exception {
         Path library = commitLibrary();
         Path target = gameDirectory.resolve("versions/demo");

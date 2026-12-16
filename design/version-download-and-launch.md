@@ -34,6 +34,8 @@
 - `libraries` 子在前、父在后；
 - `jar`/`assetIndex`/`downloads`/`logging` 等按子优先、父回退合并；
 - 最终 `id` 由安装调用链改为实例目录名。
+本地父版本链读取统一经过 `VersionInheritanceResolver`；安装保持缺父/循环失败，实例环境
+探测保持缺父回退、循环停止的宽容语义。
 
 ## 5. 安装入口
 
@@ -102,6 +104,8 @@ DownloadExecutor
 ## 9. 实例命名与隔离
 
 - 实例名由 `InstanceNameRules` 校验；当前允许 staging 前缀和部分尾随空格，属于待修复项。
+- 实例路径统一由 `InstanceId`、`InstancePaths` 和 `InstanceLayout` 解析；内容文件禁用状态
+  由 `ContentFileResolver` 统一识别，Mod 元数据由 `ModMetadataReader` 统一读取。
 - FULL：`--gameDir` 指向 `versions/<id>`。
 - NONE：`--gameDir` 指向游戏根目录。
 - 整合包实例存在 `.caml-modpack.json` 时，启动和实例内容入口强制 FULL。

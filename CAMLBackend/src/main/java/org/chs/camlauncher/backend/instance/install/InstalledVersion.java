@@ -1,6 +1,8 @@
 package org.chs.camlauncher.backend.instance.install;
 
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
+import org.chs.camlauncher.backend.instance.name.InstancePaths;
 
 import java.nio.file.Path;
 
@@ -30,7 +32,7 @@ public record InstalledVersion(
                 manifest,
                 gameDirectory,
                 normalized,
-                normalized.resolve(id + ".json"),
+                InstancePaths.versionJson(normalized, InstanceId.of(id)),
                 relocatedClientJar,
                 librariesDirectory,
                 assetsDirectory,

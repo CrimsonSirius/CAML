@@ -42,4 +42,20 @@ class InstanceModToggleTest {
                     .mods().get(0).enabled());
         }
     }
+
+    @Test
+    void enablesCaseInsensitiveDisabledModFile() throws Exception {
+        Path game = root.resolve("game");
+        Path mods = game.resolve("versions").resolve("1.21.4").resolve("mods");
+        Files.createDirectories(mods);
+        Files.writeString(mods.resolve("demo.jar.DISABLED"), "jar");
+
+        CAMLBackend backend = new CAMLBackend(new BackendConfig(root.resolve("data"), game));
+        try (backend) {
+            backend.instances().setModDisabled(game, "1.21.4", "demo.jar", false);
+
+            assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(mods.resolve("demo.jar.DISABLED")));
+        }
+    }
 }
