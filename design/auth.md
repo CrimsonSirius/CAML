@@ -1,6 +1,6 @@
 # CAML 账号与认证
 
-> 最后核对：2026-12-09。
+> 最后核对：2026-12-16。
 
 ## 1. 支持范围
 
@@ -19,6 +19,10 @@
 - `AccountService`：列表、默认账号、实例账号、登录、刷新、角色切换。
 - `AccountStore`：`accounts.json` 与 AES-GCM 密文。
 - `SecretCipher`：`secret.key` 与 token 加解密。
+- `UuidCodec`：profile id / UUID 规范化、转换与忽略大小写/横线比较。
+- `AuthError`：认证错误码与异常构造的集中入口。
+- `AuthHttpClient`：认证链路共用的 HTTP 传输（超时、重定向、User-Agent、JSON/form）。
+- `AccountStatus` / `AccountSummary.needsLogin()`：账号凭据可用状态的统一计算。
 - `AuthServerService` / `YggdrasilClient`：第三方认证。
 - `MicrosoftAuthService`：设备码、Xbox、XSTS、Minecraft Services。
 - `AuthlibInjectorService`：固定版本下载、SHA-256 校验、`-javaagent`。
@@ -29,7 +33,7 @@
 - UUID 为 `UUID.nameUUIDFromBytes("OfflinePlayer:" + username)`。
 - 同名用户名生成稳定 UUID。
 - `OfflineAccount.login()` 生成随机 access token；该 token 只用于本次启动，不持久化。
-- 用户名未统一 `trim`，直接 API 调用时首尾空格会产生不同 UUID；前端应传已去空格值。
+- `OfflineAccount` 与 `offlineUuid()` 统一去掉用户名首尾空白，避免同名不同 UUID。
 
 ## 4. Microsoft
 
@@ -45,7 +49,7 @@
 现状：
 
 - 设备码 token 端点使用 `login.microsoftonline.com/consumers/oauth2/v2.0/token`。
-- refresh 仍使用 `login.live.com/oauth20_token.srf`，与设备码端点不一致，属于待修复项。
+- refresh 与设备码共用同一个 v2.0 token 端点，不再使用 `login.live.com`。
 - 许可证检查只判断 items 非空，未精确匹配 `game_minecraft`。
 - access/refresh token 加密保存；`StoredAccount`/`MicrosoftSession` 的 `toString()` 脱敏。
 
@@ -54,7 +58,9 @@
 - `authserver` metadata、authenticate、refresh、validate。
 - 多角色 profile 切换。
 - 服务器 5xx/限流按“暂不可用”分类；已有 token 可继续使用。
-- refresh 响应缺少 `availableProfiles` 时当前会收缩角色列表，属于待修复项。
+- authenticate、refresh、validate 的 429 统一为 `YggdrasilUnavailableException`。
+- refresh 响应缺少 `availableProfiles` 时，`YggdrasilProfiles` 会保留已知角色并用响应更新同 id
+  角色名，多角色列表不再收缩。
 - 允许 `http://` 认证服务器，密码/token 可能明文过网；应默认 HTTPS，仅 loopback 例外。
 
 ## 6. 凭据存储
@@ -63,8 +69,10 @@
 - `secret.key` 为 32 字节 AES key；AES/GCM/NoPadding、12 字节 IV、128 位 tag。
 - 索引损坏时隔离为 `accounts.json.corrupt-*`，再按空列表继续。
 - key 缺失/损坏时隔离并重建；旧密文随后无法解密，需要重新登录。
-- `clientToken` 仍以明文写入 `settings.properties`；如果“token”泛指所有令牌，文档和实现都
-  需要明确该例外。
+- 账号级 `clientToken` 与 access/refresh 一样经 `SecretCipher` 加密；旧版明文值读取时兼容，
+  下一次保存后转为密文。
+- `settings.properties` 的 `clientToken` 仅作为 Yggdrasil authenticate 的默认种子，不是账号
+  凭据，仍以明文保存。
 - key 与密文同在本机目录，未接系统 keychain。
 
 ## 7. 默认账号与实例账号
@@ -85,13 +93,14 @@
 
 - 前端不接触 token 明文；公开登录 DTO 只包含 `AccountSummary`。
 - `GameLaunch` 不再公开 `AuthSession`/`LaunchPlan`；`AuthSession`/`LaunchPlan` 已脱敏。
-- 同一账号并发 refresh 没有 single-flight，可能后写覆盖先写。
+- 同一账号的登录解析、角色切换与 refresh 按账号串行，并通过 refresh 版本号合并并发解析；
+  写回前重新读取最新账号，避免后写覆盖先写。
 - 删除账号与清理默认/实例绑定不是原子操作。
 - 认证服务器预设读取仍有一处在 FX 线程同步读盘。
 
 ## 10. 测试
 
 已覆盖：离线 UUID、账号模型、Microsoft 设备码流程、Yggdrasil authenticate/refresh/validate、
-账号索引/密钥损坏隔离、auth server store。
-缺口：并发 refresh、refresh 端点精确断言、多角色保留、authlib-injector 服务、HTTP 策略、
-token 脱敏回归、FX 线程读盘。
+账号索引/密钥损坏隔离、auth server store、UUID 规范化、clientToken 加密与旧明文迁移、
+并发 refresh 合并、refresh 端点精确断言、多角色保留。
+缺口：authlib-injector 服务、HTTP 策略、FX 线程读盘。

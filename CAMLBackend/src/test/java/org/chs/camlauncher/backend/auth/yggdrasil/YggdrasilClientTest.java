@@ -129,7 +129,7 @@ class YggdrasilClientTest {
                 {"error":"TooManyRequests"}
                 """), exchange -> respond(exchange, 429, "{}"));
 
-        BackendException failure = assertThrows(BackendException.class,
+        YggdrasilUnavailableException failure = assertThrows(YggdrasilUnavailableException.class,
                 () -> new YggdrasilClient().authenticate(apiRoot(server), "steve", "pw", "client-1"));
 
         assertEquals("auth.error.tooManyRequests", failure.error().code());
@@ -153,6 +153,24 @@ class YggdrasilClientTest {
         assertEquals(2, session.profiles().size(), "多角色账号应保留全部角色供界面切换");
         assertEquals("Alex", session.profiles().get(1).name());
         assertEquals(PROFILE_ID, session.selectedProfile().id());
+    }
+
+    @Test
+    void refreshKeepsKnownProfilesWhenResponseOmitsAvailableProfiles() throws Exception {
+        String second = "9a8b7c6d5e4f30211234567890abcdef";
+        HttpServer server = start(null, exchange -> respond(exchange, 200, """
+                {"accessToken":"token-2","clientToken":"client-1",
+                 "selectedProfile":{"id":"%s","name":"Alex"}}
+                """.formatted(second)));
+
+        YggdrasilSession session = new YggdrasilClient().refresh(
+                apiRoot(server), "token-1", "client-1", second, "Alex",
+                List.of(new YggdrasilProfile(PROFILE_ID, "Steve"),
+                        new YggdrasilProfile(second, "Alex"))).orElseThrow();
+
+        assertEquals(2, session.profiles().size(), "响应缺少 availableProfiles 时不应收缩角色列表");
+        assertEquals("Alex", session.selectedProfile().name());
+        assertEquals("Steve", session.profile(PROFILE_ID).orElseThrow().name());
     }
 
     @Test

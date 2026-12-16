@@ -35,12 +35,12 @@
 
 | 能力 | 状态 | 说明 |
 |---|---|---|
-| 同账号 refresh single-flight | 未开始 | 并发可能覆盖 token |
-| Microsoft refresh 端点统一 | 未开始 | 当前用 `login.live.com` |
+| 同账号 refresh single-flight | 完成 | 账号级锁 + refresh 版本号，合并并发解析，写回前重读最新账号 |
+| Microsoft refresh 端点统一 | 完成 | 设备码与 refresh 共用 v2.0 token 端点 |
 | Yggdrasil 默认 HTTPS | 未开始 | 当前允许 HTTP |
 | 系统 keychain | 未开始 | key 与密文同在本机目录 |
 | 认证预设异步加载 | 未开始 | 设置页仍有一处 FX 线程读盘 |
-| 多角色 refresh 保留 | 部分 | 响应缺 `availableProfiles` 会收缩 |
+| 多角色 refresh 保留 | 完成 | 已知角色与响应合并，不再收缩 |
 
 ## 4. Java 运行时
 

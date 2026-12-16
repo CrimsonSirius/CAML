@@ -5,14 +5,16 @@ import java.util.UUID;
 
 public record OfflineAccount(String username) implements Account {
     public OfflineAccount {
+        username = username == null ? null : username.trim();
         if (username == null || username.isBlank()) {
             throw new IllegalArgumentException("username must not be blank");
         }
     }
 
     public static UUID offlineUuid(String username) {
+        String normalized = username == null ? "" : username.trim();
         return UUID.nameUUIDFromBytes(
-                ("OfflinePlayer:" + username).getBytes(StandardCharsets.UTF_8)
+                ("OfflinePlayer:" + normalized).getBytes(StandardCharsets.UTF_8)
         );
     }
 

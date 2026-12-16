@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.auth.yggdrasil;
 
 import org.chs.camlauncher.backend.auth.AuthSession;
+import org.chs.camlauncher.backend.auth.UuidCodec;
 
 import java.util.List;
 import java.util.Optional;
@@ -45,16 +46,7 @@ public record YggdrasilSession(
      * 把 32 位无横线的角色 ID 转换为标准 UUID；已带横线时直接解析。
      */
     public static UUID profileUuid(String profileId) {
-        String raw = profileId == null ? "" : profileId.trim();
-        if (raw.length() == 32) {
-            String dashed = raw.substring(0, 8)
-                    + "-" + raw.substring(8, 12)
-                    + "-" + raw.substring(12, 16)
-                    + "-" + raw.substring(16, 20)
-                    + "-" + raw.substring(20);
-            return UUID.fromString(dashed);
-        }
-        return UUID.fromString(raw);
+        return UuidCodec.toUuid(profileId);
     }
 
     public UUID uuid() {

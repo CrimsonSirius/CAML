@@ -10,7 +10,6 @@ import org.chs.camlauncher.backend.auth.microsoft.MicrosoftSession;
 import org.chs.camlauncher.backend.auth.store.AccountStore;
 import org.chs.camlauncher.backend.auth.store.StoredAccount;
 import org.chs.camlauncher.backend.auth.yggdrasil.*;
-import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.settings.SettingsService;
 
@@ -43,6 +42,8 @@ public final class AccountService {
      * 未持久化凭据的会话：账号 id → 带 token 的账号。
      */
     private final Map<String, StoredAccount> transientSessions = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Object> accountLocks = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Long> refreshVersions = new ConcurrentHashMap<>();
 
     public AccountService(AccountStore store,
                           AuthServerService servers,
@@ -77,14 +78,7 @@ public final class AccountService {
     // ------------------------------------------------------------------ 查询
 
     private static String yggdrasilAccountId(String profileId) {
-        return "yggdrasil:" + normalizeUuid(profileId);
-    }
-
-    private static String normalizeUuid(String value) {
-        if (value == null) {
-            return "";
-        }
-        return value.replace("-", "").toLowerCase(Locale.ROOT);
+        return "yggdrasil:" + UuidCodec.canonical(profileId);
     }
 
     private static String blankToEmpty(String value) {
@@ -94,6 +88,34 @@ public final class AccountService {
     private static String hostOf(String apiRoot) {
         String host = URI.create(apiRoot).getHost();
         return host == null ? apiRoot : host;
+    }
+
+    private Object accountLock(String accountId) {
+        return accountLocks.computeIfAbsent(accountId, ignored -> new Object());
+    }
+
+    private long refreshVersion(String accountId) {
+        return refreshVersions.getOrDefault(accountId, 0L);
+    }
+
+    private void bumpRefreshVersion(String accountId) {
+        refreshVersions.merge(accountId, 1L, Long::sum);
+    }
+
+    private StoredAccount currentAccount(String accountId) throws IOException {
+        StoredAccount stored = store.find(accountId).orElseThrow(() ->
+                AuthError.exception(AuthError.ACCOUNT_MISSING, accountId));
+        return transientSessions.getOrDefault(stored.id(), stored);
+    }
+
+    private static boolean sameCredentialState(StoredAccount left, StoredAccount right) {
+        return Objects.equals(left.accessToken(), right.accessToken())
+                && Objects.equals(left.clientToken(), right.clientToken())
+                && Objects.equals(left.refreshToken(), right.refreshToken())
+                && Objects.equals(left.uuid(), right.uuid())
+                && Objects.equals(left.displayName(), right.displayName())
+                && left.expiresAt() == right.expiresAt()
+                && Objects.equals(left.profiles(), right.profiles());
     }
 
     public List<AccountSummary> list() throws IOException {
@@ -233,10 +255,10 @@ public final class AccountService {
             throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
         if (username == null || username.isBlank()) {
-            throw new BackendException(BackendError.of("auth.error.usernameRequired"));
+            throw AuthError.exception(AuthError.USERNAME_REQUIRED);
         }
         if (password == null || password.isEmpty()) {
-            throw new BackendException(BackendError.of("auth.error.passwordRequired"));
+            throw AuthError.exception(AuthError.PASSWORD_REQUIRED);
         }
 
         // metadata 只是扩展信息：拿不到时用主机名兜底，凭据登录本身不受影响。
@@ -248,23 +270,26 @@ public final class AccountService {
                 yggdrasilAccountId(session.profileId()),
                 AccountType.YGGDRASIL,
                 session.username(),
-                normalizeUuid(session.profileId()),
+                UuidCodec.canonical(session.profileId()),
                 normalized,
                 info == null ? hostOf(normalized) : info.serverName(),
                 remember ? session.accessToken() : "",
                 blankToEmpty(session.clientToken()),
                 session.profiles());
 
-        if (remember) {
-            transientSessions.remove(account.id());
-        } else {
-            transientSessions.put(account.id(),
-                    account.withToken(session.accessToken(), blankToEmpty(session.clientToken())));
+        synchronized (accountLock(account.id())) {
+            if (remember) {
+                transientSessions.remove(account.id());
+            } else {
+                transientSessions.put(account.id(),
+                        account.withToken(session.accessToken(), blankToEmpty(session.clientToken())));
+            }
+            store.upsert(account);
+            bumpRefreshVersion(account.id());
+            LOGGER.info("已登录第三方账号 {} @ {}{}", session.username(),
+                    account.serverName(), remember ? "" : "（未保存凭据）");
+            return summary(account);
         }
-        store.upsert(account);
-        LOGGER.info("已登录第三方账号 {} @ {}{}", session.username(),
-                account.serverName(), remember ? "" : "（未保存凭据）");
-        return summary(account);
     }
 
     // ------------------------------------------------------------------ 启动解析
@@ -275,7 +300,7 @@ public final class AccountService {
     public AccountSummary loginMicrosoft(Consumer<MicrosoftDeviceCode> deviceCodeListener)
             throws IOException, InterruptedException {
         MicrosoftSession session = microsoft.login(deviceCodeListener);
-        String uuid = normalizeUuid(session.profileId().toString());
+        String uuid = UuidCodec.canonical(session.profileId().toString());
         StoredAccount account = new StoredAccount(
                 "microsoft:" + uuid,
                 AccountType.MICROSOFT,
@@ -287,10 +312,13 @@ public final class AccountService {
                 "",
                 session.refreshToken(),
                 session.expiresAt());
-        store.upsert(account);
-        transientSessions.remove(account.id());
-        LOGGER.info("已登录微软账号 {}", session.profileName());
-        return summary(account);
+        synchronized (accountLock(account.id())) {
+            store.upsert(account);
+            transientSessions.remove(account.id());
+            bumpRefreshVersion(account.id());
+            LOGGER.info("已登录微软账号 {}", session.profileName());
+            return summary(account);
+        }
     }
 
     /**
@@ -298,14 +326,16 @@ public final class AccountService {
      */
     public AccountSummary addOfflineAccount(String username) throws IOException {
         if (username == null || username.isBlank()) {
-            throw new BackendException(BackendError.of("auth.error.usernameRequired"));
+            throw AuthError.exception(AuthError.USERNAME_REQUIRED);
         }
         String name = username.trim();
-        String uuid = normalizeUuid(OfflineAccount.offlineUuid(name).toString());
+        String uuid = UuidCodec.canonical(OfflineAccount.offlineUuid(name).toString());
         StoredAccount account = new StoredAccount(
                 "offline:" + uuid, AccountType.OFFLINE, name, uuid, "", "", "", "");
-        store.upsert(account);
-        return summary(account);
+        synchronized (accountLock(account.id())) {
+            store.upsert(account);
+            return summary(account);
+        }
     }
 
     /**
@@ -315,12 +345,14 @@ public final class AccountService {
         if (accountId == null || accountId.isBlank()) {
             return;
         }
-        transientSessions.remove(accountId);
-        store.remove(accountId);
-        if (settings.defaultAccountId().filter(accountId::equals).isPresent()) {
-            settings.setDefaultAccountId(null);
+        synchronized (accountLock(accountId)) {
+            transientSessions.remove(accountId);
+            store.remove(accountId);
+            if (settings.defaultAccountId().filter(accountId::equals).isPresent()) {
+                settings.setDefaultAccountId(null);
+            }
+            settings.clearInstanceAccount(accountId);
         }
-        settings.clearInstanceAccount(accountId);
     }
 
     /**
@@ -331,32 +363,39 @@ public final class AccountService {
      */
     public AccountSummary switchProfile(String accountId, String profileId)
             throws IOException, InterruptedException {
-        StoredAccount account = store.find(accountId).orElseThrow(() -> new BackendException(
-                BackendError.of("auth.error.accountMissing", accountId)));
-        if (account.type() != AccountType.YGGDRASIL) {
-            throw new BackendException(BackendError.of("auth.error.accountRequired"));
+        StoredAccount before = currentAccount(accountId);
+        long beforeVersion = refreshVersion(accountId);
+        synchronized (accountLock(accountId)) {
+            StoredAccount account = currentAccount(accountId);
+            if (account.type() != AccountType.YGGDRASIL) {
+                throw AuthError.exception(AuthError.ACCOUNT_REQUIRED);
+            }
+            YggdrasilProfile target = account.profilesOrDefault().stream()
+                    .filter(profile -> UuidCodec.sameId(profile.id(), profileId))
+                    .findFirst()
+                    .orElseThrow(() -> AuthError.exception(
+                            AuthError.PROFILE_MISSING, profileId));
+            if ((refreshVersion(accountId) != beforeVersion
+                    || !sameCredentialState(before, account))
+                    && UuidCodec.sameId(account.uuid(), target.id())) {
+                return summary(account);
+            }
+            if (!account.hasToken()) {
+                throw AuthError.exception(AuthError.LOGIN_REQUIRED,
+                        account.displayName(), account.serverName());
+            }
+            Optional<YggdrasilSession> refreshed = client.refresh(account.apiRoot(),
+                    account.accessToken(), account.clientToken(), target.id(), target.name(),
+                    account.profilesOrDefault());
+            if (refreshed.isEmpty()) {
+                throw AuthError.exception(AuthError.LOGIN_EXPIRED,
+                        account.displayName(), account.serverName());
+            }
+            YggdrasilSession session = refreshed.get();
+            StoredAccount updated = persistSession(account, session);
+            LOGGER.info("已为账号 {} 切换角色: {}", account.id(), updated.displayName());
+            return summary(updated);
         }
-        YggdrasilProfile target = account.profilesOrDefault().stream()
-                .filter(profile -> profile.sameId(profileId))
-                .findFirst()
-                .orElseThrow(() -> new BackendException(BackendError.of(
-                        "auth.error.profileMissing", profileId)));
-
-        StoredAccount effective = transientSessions.getOrDefault(account.id(), account);
-        if (!effective.hasToken()) {
-            throw new BackendException(BackendError.of(
-                    "auth.error.loginRequired", account.displayName(), account.serverName()));
-        }
-        Optional<YggdrasilSession> refreshed = client.refresh(account.apiRoot(),
-                effective.accessToken(), effective.clientToken(), target.id(), target.name());
-        if (refreshed.isEmpty()) {
-            throw new BackendException(BackendError.of(
-                    "auth.error.loginExpired", account.displayName(), account.serverName()));
-        }
-        YggdrasilSession session = refreshed.get();
-        StoredAccount updated = persistSession(account, session);
-        LOGGER.info("已为账号 {} 切换角色: {}", account.id(), updated.displayName());
-        return summary(updated);
     }
 
     /**
@@ -389,67 +428,75 @@ public final class AccountService {
      */
     public ResolvedAccount resolveById(String accountId) throws IOException, InterruptedException {
         if (accountId == null || accountId.isBlank()) {
-            throw new BackendException(BackendError.of("auth.error.accountRequired"));
+            throw AuthError.exception(AuthError.ACCOUNT_REQUIRED);
         }
-        StoredAccount account = store.find(accountId).orElseThrow(() -> new BackendException(
-                BackendError.of("auth.error.accountMissing", accountId)));
-        // 未记住登录的账号只在内存里有 token，这里取出完整会话。
-        return resolveStored(transientSessions.getOrDefault(account.id(), account));
+        StoredAccount before = currentAccount(accountId);
+        long beforeVersion = refreshVersion(accountId);
+        synchronized (accountLock(accountId)) {
+            // 未记住登录的账号只在内存里有 token，这里取出完整会话。
+            StoredAccount account = currentAccount(accountId);
+            boolean refreshedElsewhere = refreshVersion(accountId) != beforeVersion
+                    || !sameCredentialState(before, account);
+            return resolveStored(account, refreshedElsewhere);
+        }
     }
 
     // ------------------------------------------------------------------ 工具
 
-    private ResolvedAccount resolveStored(StoredAccount account)
+    private ResolvedAccount resolveStored(StoredAccount account, boolean refreshedElsewhere)
             throws IOException, InterruptedException {
         return switch (account.type()) {
             case OFFLINE -> new ResolvedAccount(
                     new OfflineAccount(account.displayName()).login(), Optional.empty(),
                     summary(account));
-            case YGGDRASIL -> resolveYggdrasil(account);
+            case YGGDRASIL -> resolveYggdrasil(account, refreshedElsewhere);
             case MICROSOFT -> resolveMicrosoft(account);
         };
     }
 
-    private ResolvedAccount resolveYggdrasil(StoredAccount account)
+    private ResolvedAccount resolveYggdrasil(StoredAccount account, boolean refreshedElsewhere)
             throws IOException, InterruptedException {
         if (!account.hasToken()) {
-            throw new BackendException(BackendError.of(
-                    "auth.error.loginRequired", account.displayName(), account.serverName()));
+            throw AuthError.exception(AuthError.LOGIN_REQUIRED,
+                    account.displayName(), account.serverName());
         }
 
         String accessToken = account.accessToken();
         String clientToken = account.clientToken();
         String profileId = account.uuid();
         String profileName = account.displayName();
-        try {
-            // 直接 refresh 而不是先 validate：refresh 会带上 selectedProfile，
-            // 这样“token 未绑定角色”（LittleSkin 多角色账号）的旧凭据也能在启动时自愈，
-            // 否则 token 虽然有效，进服务器时仍会被 session 服务拒绝。
-            Optional<YggdrasilSession> refreshed = client.refresh(
-                    account.apiRoot(), accessToken, clientToken, profileId, profileName);
-            if (refreshed.isPresent()) {
-                YggdrasilSession session = refreshed.get();
-                accessToken = session.accessToken();
-                clientToken = blankToEmpty(session.clientToken());
-                profileId = session.profileId();
-                profileName = session.username();
-                // 角色名可能在服务器侧被修改：把最新角色信息一并写回，
-                // 否则下次启动仍会用旧名字拼接启动参数。
-                account = persistSession(account, session);
-                LOGGER.info("已刷新第三方账号 {} 的凭据", session.username());
-            } else if (!client.validate(account.apiRoot(), accessToken, clientToken)) {
-                // 服务器拒绝刷新且现有 token 也无效：只能重新登录。
-                throw new BackendException(BackendError.of(
-                        "auth.error.loginExpired", account.displayName(), account.serverName()));
+        if (!refreshedElsewhere) {
+            try {
+                // 直接 refresh 而不是先 validate：refresh 会带上 selectedProfile，
+                // 这样“token 未绑定角色”（LittleSkin 多角色账号）的旧凭据也能在启动时自愈，
+                // 否则 token 虽然有效，进服务器时仍会被 session 服务拒绝。
+                Optional<YggdrasilSession> refreshed = client.refresh(
+                        account.apiRoot(), accessToken, clientToken, profileId, profileName,
+                        account.profilesOrDefault());
+                if (refreshed.isPresent()) {
+                    YggdrasilSession session = refreshed.get();
+                    accessToken = session.accessToken();
+                    clientToken = blankToEmpty(session.clientToken());
+                    profileId = session.profileId();
+                    profileName = session.username();
+                    // 角色名可能在服务器侧被修改：把最新角色信息一并写回，
+                    // 否则下次启动仍会用旧名字拼接启动参数。
+                    account = persistSession(account, session);
+                    LOGGER.info("已刷新第三方账号 {} 的凭据", session.username());
+                } else if (!client.validate(account.apiRoot(), accessToken, clientToken)) {
+                    // 服务器拒绝刷新且现有 token 也无效：只能重新登录。
+                    throw AuthError.exception(AuthError.LOGIN_EXPIRED,
+                            account.displayName(), account.serverName());
+                }
+            } catch (YggdrasilUnavailableException e) {
+                // 认证服务器暂时不可用（5xx、限流、网络失败）时继续使用现有 token：
+                // 单人生存不依赖它，多人服务器的校验由游戏自己完成。
+                LOGGER.warn("无法刷新第三方账号凭据，继续使用现有 token: {}", account.apiRoot(), e);
+            } catch (BackendException e) {
+                throw e;
+            } catch (IOException e) {
+                LOGGER.warn("无法校验第三方账号凭据，继续使用现有 token: {}", account.apiRoot(), e);
             }
-        } catch (YggdrasilUnavailableException e) {
-            // 认证服务器暂时不可用（5xx、限流、网络失败）时继续使用现有 token：
-            // 单人生存不依赖它，多人服务器的校验由游戏自己完成。
-            LOGGER.warn("无法刷新第三方账号凭据，继续使用现有 token: {}", account.apiRoot(), e);
-        } catch (BackendException e) {
-            throw e;
-        } catch (IOException e) {
-            LOGGER.warn("无法校验第三方账号凭据，继续使用现有 token: {}", account.apiRoot(), e);
         }
 
         AuthServerInfo info = servers.fetchOrRemember(account.apiRoot());
@@ -481,6 +528,7 @@ public final class AccountService {
         } else {
             store.upsert(updated);
         }
+        bumpRefreshVersion(account.id());
         return updated;
     }
 
@@ -491,26 +539,28 @@ public final class AccountService {
                 || System.currentTimeMillis() >= account.expiresAt();
         if (expired) {
             if (account.refreshToken().isBlank()) {
-                throw new BackendException(BackendError.of(
-                        "auth.error.loginExpired", account.displayName(), account.serverName()));
+                throw AuthError.exception(AuthError.LOGIN_EXPIRED,
+                        account.displayName(), account.serverName());
             }
             MicrosoftSession refreshed;
             try {
                 refreshed = microsoft.refresh(account.refreshToken());
             } catch (BackendException e) {
-                if ("auth.microsoft.loginExpired".equals(e.error().code())) {
-                    throw new BackendException(BackendError.of(
-                            "auth.error.loginExpired", account.displayName(), account.serverName()), e);
+                if (AuthError.isCode(e, AuthError.MICROSOFT_LOGIN_EXPIRED)) {
+                    throw AuthError.exception(AuthError.of(
+                            AuthError.LOGIN_EXPIRED,
+                            account.displayName(), account.serverName()), e);
                 }
                 throw e;
             }
-            if (!normalizeUuid(refreshed.profileId().toString()).equals(account.uuid())) {
-                throw new BackendException(BackendError.of("auth.microsoft.profileChanged"));
+            if (!UuidCodec.sameId(refreshed.profileId().toString(), account.uuid())) {
+                throw AuthError.exception(AuthError.MICROSOFT_PROFILE_CHANGED);
             }
             account = account.withMicrosoftTokens(
                     refreshed.profileName(), refreshed.accessToken(),
                     refreshed.refreshToken(), refreshed.expiresAt());
             store.upsert(account);
+            bumpRefreshVersion(account.id());
             accessToken = refreshed.accessToken();
             LOGGER.info("已刷新微软账号 {} 的凭据", refreshed.profileName());
         }
@@ -525,7 +575,12 @@ public final class AccountService {
     }
 
     private AccountSummary summary(StoredAccount account) {
-        boolean hasToken = account.hasToken() || transientSessions.containsKey(account.id());
+        StoredAccount effective = transientSessions.getOrDefault(account.id(), account);
+        boolean needsLogin = switch (account.type()) {
+            case OFFLINE -> false;
+            case YGGDRASIL -> !effective.hasToken();
+            case MICROSOFT -> !usableMicrosoftCredentials(effective);
+        };
         return new AccountSummary(
                 account.id(),
                 account.displayName(),
@@ -534,7 +589,14 @@ public final class AccountService {
                 account.apiRoot(),
                 account.serverName(),
                 account.profilesOrDefault(),
-                account.type() == AccountType.YGGDRASIL && !hasToken);
+                needsLogin);
+    }
+
+    private static boolean usableMicrosoftCredentials(StoredAccount account) {
+        if (!account.refreshToken().isBlank()) {
+            return true;
+        }
+        return account.hasToken() && System.currentTimeMillis() < account.expiresAt();
     }
 
     /**

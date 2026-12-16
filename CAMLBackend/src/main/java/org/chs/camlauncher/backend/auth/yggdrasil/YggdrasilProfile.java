@@ -1,5 +1,7 @@
 package org.chs.camlauncher.backend.auth.yggdrasil;
 
+import org.chs.camlauncher.backend.auth.UuidCodec;
+
 /**
  * 认证服务器上的一个角色档案（Minecraft profile）。
  *
@@ -16,9 +18,9 @@ public record YggdrasilProfile(String id, String name) {
     }
 
     /**
-     * 忽略大小写比较角色 id，用于判断“当前选中角色”是否仍是同一个。
+     * 忽略大小写与横线比较角色 id，用于判断“当前选中角色”是否仍是同一个。
      */
     public boolean sameId(String profileId) {
-        return profileId != null && id.equalsIgnoreCase(profileId.trim());
+        return UuidCodec.sameId(id, profileId);
     }
 }

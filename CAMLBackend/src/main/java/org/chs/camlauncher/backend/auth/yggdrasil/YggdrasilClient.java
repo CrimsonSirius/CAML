@@ -6,17 +6,15 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
-import org.chs.camlauncher.backend.error.BackendError;
+import org.chs.camlauncher.backend.auth.AuthError;
+import org.chs.camlauncher.backend.auth.AuthHttpClient;
+import org.chs.camlauncher.backend.auth.UuidCodec;
 import org.chs.camlauncher.backend.error.BackendException;
-import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
-import java.time.Duration;
 import java.util.*;
 
 /**
@@ -33,20 +31,21 @@ import java.util.*;
 public final class YggdrasilClient {
     private static final Logger LOGGER = LogManager.getLogger(YggdrasilClient.class);
 
-    private static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(15);
-    private static final Duration REQUEST_TIMEOUT = Duration.ofSeconds(30);
     private static final String AGENT_NAME = "Minecraft";
     private static final int AGENT_VERSION = 1;
-    private static final int HTTP_TOO_MANY_REQUESTS = 429;
 
-    private final HttpClient httpClient;
+    private final AuthHttpClient http;
 
     public YggdrasilClient() {
-        this(defaultClient());
+        this(new AuthHttpClient());
     }
 
     public YggdrasilClient(HttpClient httpClient) {
-        this.httpClient = Objects.requireNonNull(httpClient, "httpClient");
+        this(new AuthHttpClient(httpClient));
+    }
+
+    private YggdrasilClient(AuthHttpClient http) {
+        this.http = Objects.requireNonNull(http, "http");
     }
 
     private static List<YggdrasilProfile> parseProfiles(JsonElement element) {
@@ -69,39 +68,12 @@ public final class YggdrasilClient {
         if (object == null) {
             return null;
         }
-        String id = canonicalProfileId(stringValue(object.get("id")));
+        String id = UuidCodec.canonicalOrNull(stringValue(object.get("id")));
         if (id == null) {
             return null;
         }
         String name = stringValue(object.get("name"));
         return new YggdrasilProfile(id, name == null ? "" : name);
-    }
-
-    /**
-     * 把角色 id 规范化为 32 位小写十六进制。
-     *
-     * <p>Yggdrasil 规范里 {@code id} 是 32 位无横线字符串，但个别实现会返回带横线的
-     * UUID 或大写十六进制。统一规范化后，账号存储里的 {@code uuid}、角色列表和
-     * {@code selectedProfile} 比较才能始终一致；格式不合法时返回 {@code null}，
-     * 由调用方按“响应里没有这个角色”处理，而不是在启动时才抛 UUID 解析异常。</p>
-     */
-    private static String canonicalProfileId(String value) {
-        if (value == null) {
-            return null;
-        }
-        String raw = value.trim().replace("-", "");
-        if (raw.length() != 32 || !raw.matches("[0-9a-fA-F]{32}")) {
-            return null;
-        }
-        return raw.toLowerCase(Locale.ROOT);
-    }
-
-    private static boolean isServerSideFailure(int status) {
-        return status >= 500;
-    }
-
-    private static boolean isSuccess(int status) {
-        return status >= 200 && status < 300;
     }
 
     private static JsonObject parseObject(String body, String apiRoot) throws BackendException {
@@ -113,7 +85,7 @@ public final class YggdrasilClient {
         } catch (RuntimeException ignored) {
             // 统一转换成结构化错误，避免把原始响应写进界面文案。
         }
-        throw new BackendException(BackendError.of("auth.error.responseInvalid", apiRoot));
+        throw AuthError.exception(AuthError.RESPONSE_INVALID, apiRoot);
     }
 
     /**
@@ -158,30 +130,17 @@ public final class YggdrasilClient {
         return element == null || !element.isJsonPrimitive() ? null : element.getAsString();
     }
 
-    private static HttpClient defaultClient() {
-        return HttpClient.newBuilder()
-                .connectTimeout(CONNECT_TIMEOUT)
-                .followRedirects(HttpClient.Redirect.NORMAL)
-                .build();
-    }
-
     /**
      * 拉取认证服务器 metadata；地址会先规范化。
      */
     public AuthServerInfo fetchServer(String apiRoot) throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
-        HttpRequest request = HttpRequest.newBuilder(URI.create(normalized))
-                .timeout(REQUEST_TIMEOUT)
-                .header("Accept", "application/json")
-                .header("User-Agent", VersionInfo.userAgent())
-                .GET()
-                .build();
-        HttpResponse<String> response = send(request, normalized);
-        if (!isSuccess(response.statusCode())) {
+        HttpResponse<String> response = get(URI.create(normalized), normalized);
+        if (!AuthHttpClient.isSuccess(response.statusCode())) {
             // metadata 属于可选扩展：拿不到时调用方会回退到缓存或跳过 prefetched，
             // 因此统一按“暂时不可用”处理，不让 metadata 阻塞登录。
-            throw new YggdrasilUnavailableException(BackendError.of(
-                    "auth.error.metadataUnavailable", normalized, response.statusCode()));
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.METADATA_UNAVAILABLE, normalized, response.statusCode()));
         }
 
         JsonObject root = parseObject(response.body(), normalized);
@@ -220,34 +179,37 @@ public final class YggdrasilClient {
         body.add("agent", agent);
         body.addProperty("requestUser", false);
 
-        HttpResponse<String> response = post(normalized + "/authserver/authenticate", body, normalized);
+        HttpResponse<String> response = postJson(
+                URI.create(normalized + "/authserver/authenticate"), body, normalized);
         int status = response.statusCode();
         if (status == 401 || status == 403) {
             LOGGER.debug("认证被拒绝（{}）: {}", status, errorMessage(response.body()));
-            throw new BackendException(BackendError.of("auth.error.invalidCredentials", normalized));
+            throw AuthError.exception(AuthError.INVALID_CREDENTIALS, normalized);
         }
-        if (status == HTTP_TOO_MANY_REQUESTS) {
-            throw new BackendException(BackendError.of("auth.error.tooManyRequests", normalized));
+        if (AuthHttpClient.isTooManyRequests(status)) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.TOO_MANY_REQUESTS, normalized));
         }
-        if (isServerSideFailure(status)) {
-            throw new YggdrasilUnavailableException(BackendError.of(
-                    "auth.error.requestFailed", normalized, status));
+        if (AuthHttpClient.isServerFailure(status)) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.REQUEST_FAILED, normalized, status));
         }
-        if (!isSuccess(status)) {
+        if (!AuthHttpClient.isSuccess(status)) {
             LOGGER.debug("认证请求失败（{}）: {}", status, errorMessage(response.body()));
-            throw new BackendException(BackendError.of(
-                    "auth.error.requestFailed", normalized, status));
+            throw AuthError.exception(AuthError.REQUEST_FAILED, normalized, status);
         }
 
         JsonObject root = parseObject(response.body(), normalized);
-        YggdrasilSession session = parseSession(root, normalized, clientToken, true, null, null);
+        YggdrasilSession session = parseSession(root, normalized, clientToken, true,
+                null, null, List.of());
         if (asObject(root.get("selectedProfile")) == null) {
             // 部分服务器（如 LittleSkin）在账号拥有多个角色时只返回 availableProfiles、
             // 不把 token 绑定到任何角色，之后的 validate/refresh 与进入服务器都会被拒绝。
             // Yggdrasil 允许用 refresh + selectedProfile 补一次绑定，这里就地完成。
             try {
                 session = refresh(normalized, session.accessToken(), session.clientToken(),
-                        session.profileId(), session.username()).orElse(session);
+                        session.profileId(), session.username(), session.profiles())
+                        .orElse(session);
             } catch (YggdrasilUnavailableException e) {
                 // 绑定失败不影响本次登录：启动时会再尝试一次。
                 LOGGER.warn("登录成功但无法绑定角色，启动时会重试: {}", normalized, e);
@@ -263,7 +225,7 @@ public final class YggdrasilClient {
      */
     public Optional<YggdrasilSession> refresh(String apiRoot, String accessToken, String clientToken)
             throws IOException, InterruptedException {
-        return refresh(apiRoot, accessToken, clientToken, null, null);
+        return refresh(apiRoot, accessToken, clientToken, null, null, List.of());
     }
 
     /**
@@ -280,6 +242,19 @@ public final class YggdrasilClient {
     public Optional<YggdrasilSession> refresh(String apiRoot, String accessToken, String clientToken,
                                               String profileId, String profileName)
             throws IOException, InterruptedException {
+        return refresh(apiRoot, accessToken, clientToken, profileId, profileName, List.of());
+    }
+
+    /**
+     * 在保留调用方已知角色列表的前提下刷新凭据。
+     *
+     * <p>部分服务器 refresh 响应不带 {@code availableProfiles}；传入已知列表可避免
+     * 多角色账号被收缩成单个角色。响应中的同 id 角色仍会覆盖已知姓名。</p>
+     */
+    public Optional<YggdrasilSession> refresh(String apiRoot, String accessToken, String clientToken,
+                                              String profileId, String profileName,
+                                              List<YggdrasilProfile> knownProfiles)
+            throws IOException, InterruptedException {
         String normalized = AuthServerInfo.normalizeApiRoot(apiRoot);
         JsonObject body = new JsonObject();
         body.addProperty("accessToken", accessToken);
@@ -293,24 +268,25 @@ public final class YggdrasilClient {
             body.add("selectedProfile", selectedProfile);
         }
 
-        HttpResponse<String> response = post(normalized + "/authserver/refresh", body, normalized);
+        HttpResponse<String> response = postJson(
+                URI.create(normalized + "/authserver/refresh"), body, normalized);
         int status = response.statusCode();
-        if (status == HTTP_TOO_MANY_REQUESTS) {
-            throw new YggdrasilUnavailableException(BackendError.of(
-                    "auth.error.tooManyRequests", normalized));
+        if (AuthHttpClient.isTooManyRequests(status)) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.TOO_MANY_REQUESTS, normalized));
         }
-        if (isServerSideFailure(status)) {
-            throw new YggdrasilUnavailableException(BackendError.of(
-                    "auth.error.requestFailed", normalized, status));
+        if (AuthHttpClient.isServerFailure(status)) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.REQUEST_FAILED, normalized, status));
         }
-        if (!isSuccess(status)) {
+        if (!AuthHttpClient.isSuccess(status)) {
             // token 过期、被吊销，或服务器不接受把 token 绑定到该角色：
             // 统一按“需要重新登录”处理，避免把服务器原文直接抛到界面。
             LOGGER.debug("refresh 被拒绝（{}）: {}", status, errorMessage(response.body()));
             return Optional.empty();
         }
         return Optional.of(parseSession(parseObject(response.body(), normalized), normalized,
-                clientToken, false, profileId, profileName));
+                clientToken, false, profileId, profileName, knownProfiles));
     }
 
     /**
@@ -323,16 +299,21 @@ public final class YggdrasilClient {
         body.addProperty("accessToken", accessToken);
         body.addProperty("clientToken", clientToken);
 
-        HttpResponse<String> response = post(normalized + "/authserver/validate", body, normalized);
+        HttpResponse<String> response = postJson(
+                URI.create(normalized + "/authserver/validate"), body, normalized);
         int status = response.statusCode();
-        if (status == 204 || isSuccess(status)) {
+        if (status == 204 || AuthHttpClient.isSuccess(status)) {
             return true;
         }
         if (status == 400 || status == 401 || status == 403) {
             return false;
         }
-        throw new YggdrasilUnavailableException(BackendError.of(
-                "auth.error.requestFailed", normalized, status));
+        if (AuthHttpClient.isTooManyRequests(status)) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.TOO_MANY_REQUESTS, normalized));
+        }
+        throw new YggdrasilUnavailableException(AuthError.of(
+                AuthError.REQUEST_FAILED, normalized, status));
     }
 
     /**
@@ -344,62 +325,58 @@ public final class YggdrasilClient {
      */
     private YggdrasilSession parseSession(JsonObject root, String apiRoot,
                                           String requestedClientToken, boolean login,
-                                          String fallbackId, String fallbackName)
+                                          String fallbackId, String fallbackName,
+                                          List<YggdrasilProfile> knownProfiles)
             throws BackendException {
         String accessToken = stringValue(root.get("accessToken"));
         if (accessToken == null || accessToken.isBlank()) {
-            throw new BackendException(BackendError.of("auth.error.responseInvalid", apiRoot));
+            throw AuthError.exception(AuthError.RESPONSE_INVALID, apiRoot);
         }
         String clientToken = stringValue(root.get("clientToken"));
         if (clientToken == null || clientToken.isBlank()) {
             clientToken = requestedClientToken;
         }
 
-        List<YggdrasilProfile> profiles = parseProfiles(root.get("availableProfiles"));
+        List<YggdrasilProfile> incoming = parseProfiles(root.get("availableProfiles"));
+        List<YggdrasilProfile> available = YggdrasilProfiles.merge(knownProfiles, incoming, null);
         YggdrasilProfile selected = parseProfile(root.get("selectedProfile"));
         if (selected == null) {
-            selected = profiles.stream()
+            selected = available.stream()
                     .filter(profile -> profile.sameId(fallbackId))
                     .findFirst()
-                    .orElse(profiles.isEmpty() ? null : profiles.get(0));
+                    .orElse(available.isEmpty() ? null : available.get(0));
         }
         if (selected == null && fallbackId != null && !fallbackId.isBlank()
                 && fallbackName != null && !fallbackName.isBlank()) {
             selected = new YggdrasilProfile(fallbackId, fallbackName);
         }
         if (selected == null) {
-            throw new BackendException(BackendError.of(
-                    login ? "auth.error.noSelectedProfile" : "auth.error.responseInvalid", apiRoot));
+            throw AuthError.exception(
+                    login ? AuthError.NO_SELECTED_PROFILE : AuthError.RESPONSE_INVALID, apiRoot);
         }
-        YggdrasilProfile chosen = selected;
-        if (profiles.stream().noneMatch(profile -> profile.sameId(chosen.id()))) {
-            List<YggdrasilProfile> merged = new ArrayList<>(profiles);
-            merged.add(chosen);
-            profiles = List.copyOf(merged);
-        }
-        return new YggdrasilSession(chosen.name(), chosen.id(), accessToken, clientToken,
+        List<YggdrasilProfile> profiles = YggdrasilProfiles.merge(
+                knownProfiles, incoming, selected);
+        return new YggdrasilSession(selected.name(), selected.id(), accessToken, clientToken,
                 profiles);
     }
 
-    private HttpResponse<String> post(String url, JsonObject body, String apiRoot)
-            throws IOException, InterruptedException {
-        HttpRequest request = HttpRequest.newBuilder(URI.create(url))
-                .timeout(REQUEST_TIMEOUT)
-                .header("Content-Type", "application/json; charset=utf-8")
-                .header("Accept", "application/json")
-                .header("User-Agent", VersionInfo.userAgent())
-                .POST(HttpRequest.BodyPublishers.ofString(body.toString(), StandardCharsets.UTF_8))
-                .build();
-        return send(request, apiRoot);
-    }
-
-    private HttpResponse<String> send(HttpRequest request, String apiRoot)
+    private HttpResponse<String> get(URI uri, String apiRoot)
             throws IOException, InterruptedException {
         try {
-            return httpClient.send(request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return http.get(uri);
         } catch (IOException e) {
-            throw new YggdrasilUnavailableException(BackendError.of(
-                    "network.requestFailed", apiRoot, request.uri().toString()), e);
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.NETWORK_REQUEST_FAILED, apiRoot, uri.toString()), e);
+        }
+    }
+
+    private HttpResponse<String> postJson(URI uri, JsonObject body, String apiRoot)
+            throws IOException, InterruptedException {
+        try {
+            return http.postJson(uri, body);
+        } catch (IOException e) {
+            throw new YggdrasilUnavailableException(AuthError.of(
+                    AuthError.NETWORK_REQUEST_FAILED, apiRoot, uri.toString()), e);
         }
     }
 }

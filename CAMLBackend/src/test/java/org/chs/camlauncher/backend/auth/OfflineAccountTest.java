@@ -28,4 +28,13 @@ class OfflineAccountTest {
         assertThrows(IllegalArgumentException.class, () -> new OfflineAccount("   "));
         assertThrows(IllegalArgumentException.class, () -> new OfflineAccount(null));
     }
+
+    @Test
+    void ignoresSurroundingWhitespace() {
+        OfflineAccount account = new OfflineAccount("  Steve  ");
+
+        assertEquals("Steve", account.username());
+        assertEquals(OfflineAccount.offlineUuid("Steve"), OfflineAccount.offlineUuid("  Steve  "));
+        assertEquals(new OfflineAccount("Steve").login().uuid(), account.login().uuid());
+    }
 }

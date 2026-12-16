@@ -89,14 +89,39 @@ class AccountModelTest {
         StoredAccount loaded = store.find("yggdrasil:abc").orElseThrow();
         assertEquals("Steve", loaded.displayName());
         assertEquals("plaintext-access-token", loaded.accessToken());
+        assertEquals("client-token", loaded.clientToken());
         assertEquals(AccountType.YGGDRASIL, loaded.type());
 
         String raw = Files.readString(store.accountsFile(), StandardCharsets.UTF_8);
         assertFalse(raw.contains("plaintext-access-token"), "落盘内容不应包含明文 token");
+        assertFalse(raw.contains("client-token"), "落盘内容不应包含明文 clientToken");
         assertTrue(raw.contains("enc:v1:"));
 
         store.remove("yggdrasil:abc");
         assertTrue(store.load().isEmpty());
+    }
+
+    @Test
+    void accountStoreMigratesLegacyPlaintextClientToken(@TempDir Path dataDirectory) throws Exception {
+        Path directory = dataDirectory.resolve("accounts");
+        Files.createDirectories(directory);
+        Files.writeString(directory.resolve("accounts.json"), """
+                {"version":1,"accounts":[{"id":"yggdrasil:abc","type":"yggdrasil",
+                 "displayName":"Steve","uuid":"2c1f0b1d4c364f6c8c19ad0b9f77f0a1",
+                 "apiRoot":"https://example.com/api/yggdrasil","serverName":"Example",
+                 "accessToken":"legacy-access","clientToken":"legacy-client",
+                 "refreshToken":"","expiresAt":0,"profiles":[]}]}
+                """, StandardCharsets.UTF_8);
+        AccountStore store = new AccountStore(dataDirectory, new JsonService());
+
+        StoredAccount loaded = store.find("yggdrasil:abc").orElseThrow();
+        assertEquals("legacy-access", loaded.accessToken());
+        assertEquals("legacy-client", loaded.clientToken());
+
+        store.upsert(loaded);
+        String raw = Files.readString(store.accountsFile(), StandardCharsets.UTF_8);
+        assertFalse(raw.contains("legacy-access"));
+        assertFalse(raw.contains("legacy-client"));
     }
 
     @Test
