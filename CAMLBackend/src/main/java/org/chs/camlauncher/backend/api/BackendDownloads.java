@@ -6,32 +6,32 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadPolicy;
-import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
-import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.error.BackendRuntimeException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
-import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.LoaderVersionCache;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
-import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricService;
 import org.chs.camlauncher.backend.loader.forge.ForgeService;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
+import org.chs.camlauncher.backend.loader.install.LoaderInstallDispatcher;
+import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeService;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
-import org.chs.camlauncher.backend.loader.optifine.OptiFineInstaller;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineService;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
-import org.chs.camlauncher.backend.loader.quilt.QuiltInstaller;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
@@ -49,6 +49,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -64,20 +65,16 @@ public final class BackendDownloads {
     private final VersionManifestService versionManifestService;
     private final AtomicLong versionManifestGeneration = new AtomicLong();
     private final LoaderVersionCache loaderVersionCache = new LoaderVersionCache();
-    private final DownloadPlanner downloadPlanner;
-    private final AssetDownloadPlanner assetDownloadPlanner;
     private final ModService modService;
     private final ModpackInstaller modpackInstaller;
     private final ModIconService modIconService;
     private final VersionInstaller versionInstaller;
     private final FabricService fabricService;
-    private final FabricInstaller fabricInstaller;
     private final ForgeService forgeService;
     private final NeoForgeService neoForgeService;
     private final QuiltService quiltService;
-    private final QuiltInstaller quiltInstaller;
     private final OptiFineService optiFineService;
-    private final OptiFineInstaller optiFineInstaller;
+    private final LoaderInstallDispatcher dispatcher;
     private final ExternalLoaderInstaller externalLoaderInstaller;
     private final InstallerApprovalService installerApprovalService;
     private final DownloadSourceProvider sourceProvider;
@@ -89,20 +86,16 @@ public final class BackendDownloads {
             Path dataDirectory,
             SettingsService settingsService,
             VersionManifestService versionManifestService,
-            DownloadPlanner downloadPlanner,
-            AssetDownloadPlanner assetDownloadPlanner,
             ModService modService,
             ModpackInstaller modpackInstaller,
             ModIconService modIconService,
             VersionInstaller versionInstaller,
             FabricService fabricService,
-            FabricInstaller fabricInstaller,
             ForgeService forgeService,
             NeoForgeService neoForgeService,
             QuiltService quiltService,
-            QuiltInstaller quiltInstaller,
             OptiFineService optiFineService,
-            OptiFineInstaller optiFineInstaller,
+            LoaderInstallDispatcher dispatcher,
             ExternalLoaderInstaller externalLoaderInstaller,
             InstallerApprovalService installerApprovalService,
             DownloadSourceProvider sourceProvider
@@ -111,21 +104,16 @@ public final class BackendDownloads {
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
         this.versionManifestService = Objects.requireNonNull(
                 versionManifestService, "versionManifestService");
-        this.downloadPlanner = Objects.requireNonNull(downloadPlanner, "downloadPlanner");
-        this.assetDownloadPlanner = Objects.requireNonNull(
-                assetDownloadPlanner, "assetDownloadPlanner");
         this.modService = Objects.requireNonNull(modService, "modService");
         this.modpackInstaller = Objects.requireNonNull(modpackInstaller, "modpackInstaller");
         this.modIconService = Objects.requireNonNull(modIconService, "modIconService");
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.fabricService = Objects.requireNonNull(fabricService, "fabricService");
-        this.fabricInstaller = Objects.requireNonNull(fabricInstaller, "fabricInstaller");
         this.forgeService = Objects.requireNonNull(forgeService, "forgeService");
         this.neoForgeService = Objects.requireNonNull(neoForgeService, "neoForgeService");
         this.quiltService = Objects.requireNonNull(quiltService, "quiltService");
-        this.quiltInstaller = Objects.requireNonNull(quiltInstaller, "quiltInstaller");
         this.optiFineService = Objects.requireNonNull(optiFineService, "optiFineService");
-        this.optiFineInstaller = Objects.requireNonNull(optiFineInstaller, "optiFineInstaller");
+        this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
         this.externalLoaderInstaller = Objects.requireNonNull(
                 externalLoaderInstaller, "externalLoaderInstaller");
         this.installerApprovalService = Objects.requireNonNull(
@@ -303,6 +291,23 @@ public final class BackendDownloads {
         return modIconService.load(iconUrl);
     }
 
+    public InstalledVersion installInstance(InstallRequest request, DownloadListener listener,
+            DownloadCancellationToken token) throws IOException, InterruptedException {
+        return dispatcher.installNew(Objects.requireNonNull(request, "request"), listener, token);
+    }
+
+    private InstalledVersion installLegacy(String gameVersion, String instanceId, Path directory,
+            LoaderSpec loader, DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        InstallRequest request;
+        try {
+            request = new InstallRequest(gameVersion, InstanceId.of(instanceId), directory, loader);
+        } catch (BackendRuntimeException e) {
+            throw new BackendException(e.error(), e);
+        }
+        return installInstance(request, listener, token);
+    }
+
     public InstalledVersion installVersion(
             String versionId, Path gameDirectory, DownloadListener listener)
             throws IOException, InterruptedException {
@@ -320,17 +325,9 @@ public final class BackendDownloads {
             String versionId, String instanceId, Path gameDirectory, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        Objects.requireNonNull(gameDirectory, "gameDirectory");
-        InstanceNameRules.ensureNewInstance(gameDirectory, instanceId);
-        return versionInstaller.install(
-                versionId,
-                instanceId,
-                gameDirectory,
-                MANIFEST_URI,
-                dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),
-                listener,
-                token
-        );
+        return installLegacy(versionId, instanceId, gameDirectory,
+                new LoaderSpec.Vanilla(),
+                listener, token);
     }
 
     public List<FabricLoaderVersion> fetchFabricLoaderVersions(String gameVersion)
@@ -358,8 +355,9 @@ public final class BackendDownloads {
             FabricApiVersion apiVersion, Path gameDirectory, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        return fabricInstaller.install(gameVersion, instanceId, loaderVersion, apiVersion,
-                gameDirectory, listener, token);
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.Fabric(loaderVersion, Optional.ofNullable(apiVersion)),
+                listener, token);
     }
 
     public List<ForgeVersion> fetchForgeVersions(String gameVersion)
@@ -386,10 +384,9 @@ public final class BackendDownloads {
             String gameVersion, String instanceId, ForgeVersion version,
             Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        Objects.requireNonNull(version, "version");
-        return externalLoaderInstaller.install(
-                "Forge", gameVersion, instanceId, version.installerUri(),
-                gameDirectory, listener, token);
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.Forge(version, Optional.empty()),
+                listener, token);
     }
 
     public InstalledVersion installNeoForgeVersion(
@@ -404,10 +401,9 @@ public final class BackendDownloads {
             String gameVersion, String instanceId, NeoForgeVersion version,
             Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        Objects.requireNonNull(version, "version");
-        return externalLoaderInstaller.install(
-                "NeoForge", gameVersion, instanceId, version.installerUri(),
-                gameDirectory, listener, token);
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.NeoForge(version),
+                listener, token);
     }
 
     public List<OptiFineVersion> fetchOptiFineVersions(String gameVersion)
@@ -441,8 +437,9 @@ public final class BackendDownloads {
             QuiltApiVersion apiVersion, Path gameDirectory, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        return quiltInstaller.install(gameVersion, instanceId, loaderVersion, apiVersion,
-                gameDirectory, listener, token);
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.Quilt(loaderVersion, Optional.ofNullable(apiVersion)),
+                listener, token);
     }
 
     public InstalledVersion installForgeOptiFineVersion(
@@ -458,10 +455,9 @@ public final class BackendDownloads {
             OptiFineVersion optiFineVersion, Path gameDirectory, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        Objects.requireNonNull(forgeVersion, "forgeVersion");
-        Objects.requireNonNull(optiFineVersion, "optiFineVersion");
-        return optiFineInstaller.install(gameVersion, instanceId, forgeVersion,
-                optiFineVersion, gameDirectory, listener, token);
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.Forge(forgeVersion, Optional.of(optiFineVersion)),
+                listener, token);
     }
 
     private void publishPolicy(DownloadPolicy policy) {

@@ -1,0 +1,68 @@
+package org.chs.camlauncher.backend.loader.install;
+
+import org.chs.camlauncher.backend.error.BackendRuntimeException;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
+import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
+import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
+import org.junit.jupiter.api.Test;
+
+import java.net.URI;
+import java.nio.file.Path;
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class InstallRequestTest {
+    private static final URI URL = URI.create("https://example.invalid/a.jar");
+
+    private static InstallRequest request(LoaderSpec spec) {
+        return new InstallRequest("1.20.1", InstanceId.of("test"), Path.of("game"), spec);
+    }
+
+    @Test
+    void validatesShapeAndJavaAdvice() {
+        assertFalse(request(new LoaderSpec.Vanilla()).loader().needsJavaAdvice());
+        assertFalse(new LoaderSpec.Fabric("0.16", Optional.empty()).needsJavaAdvice());
+        assertFalse(new LoaderSpec.Quilt("0.25", Optional.empty()).needsJavaAdvice());
+        assertTrue(new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
+                Optional.empty()).needsJavaAdvice());
+        assertTrue(new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL)).needsJavaAdvice());
+        assertThrows(IllegalArgumentException.class, () -> new LoaderSpec.Fabric(" ", Optional.empty()));
+        assertThrows(NullPointerException.class, () -> new LoaderSpec.Quilt("1", null));
+        assertThrows(NullPointerException.class, () -> request(null));
+        assertThrows(IllegalArgumentException.class, () -> InstanceId.of("bad/name"));
+    }
+
+    @Test
+    void checksIdentityBeforeIo() {
+        var same = InstanceId.of("1.20.1");
+        var dir = Path.of("game");
+        assertDoesNotThrow(() -> new InstallRequest("1.20.1", same, dir, new LoaderSpec.Vanilla()));
+        var conflict = assertThrows(BackendRuntimeException.class, () ->
+                new InstallRequest("1.20.1", same, dir, new LoaderSpec.Fabric("1", Optional.empty())));
+        assertEquals("download.setup.nameSameAsLoader", conflict.error().code());
+        assertThrows(IllegalArgumentException.class, () -> request(
+                new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21", URL))));
+        assertThrows(IllegalArgumentException.class, () -> request(
+                new LoaderSpec.Forge(new ForgeVersion("1.19", "45", URL), Optional.empty())));
+    }
+
+    @Test
+    void reusesOptiFineRule() {
+        var opti = new OptiFineVersion("1.20.1", "HD_U", "I6", "a.jar", null, URL);
+        var ok = new ForgeVersion("1.20.1", "47.4.26", URL);
+        var bad = new ForgeVersion("1.20.1", "47.4.27", URL);
+        assertTrue(request(new LoaderSpec.Forge(ok, Optional.of(opti))).loader().needsJavaAdvice());
+        var error = assertThrows(BackendRuntimeException.class, () ->
+                request(new LoaderSpec.Forge(bad, Optional.of(opti))));
+        assertEquals("download.setup.optifineForgeConflict", error.error().code());
+        var wrong = new OptiFineVersion("1.20.2", "HD_U", "I6", "a.jar", null, URL);
+        assertThrows(IllegalArgumentException.class, () ->
+                request(new LoaderSpec.Forge(ok, Optional.of(wrong))));
+    }
+}

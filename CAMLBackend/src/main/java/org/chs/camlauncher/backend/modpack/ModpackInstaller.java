@@ -10,8 +10,6 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
-import org.chs.camlauncher.backend.instance.install.InstalledVersion;
-import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
@@ -21,12 +19,14 @@ import org.chs.camlauncher.backend.io.SafeArchiveExtractor;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
+import org.chs.camlauncher.backend.loader.install.InstallRequest;
+import org.chs.camlauncher.backend.loader.install.LoaderInstallDispatcher;
 import org.chs.camlauncher.backend.loader.quilt.QuiltInstaller;
+import org.chs.camlauncher.backend.mod.model.InstalledContent;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModSource;
-import org.chs.camlauncher.backend.mod.model.InstalledContent;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 
 import java.io.IOException;
@@ -39,14 +39,9 @@ import java.util.*;
  * 将 Modrinth .mrpack 或 CurseForge ZIP 安装为新的完全隔离实例。
  */
 public final class ModpackInstaller {
-    private final VersionInstaller versionInstaller;
-    private final FabricInstaller fabricInstaller;
-    private final QuiltInstaller quiltInstaller;
-    private final ExternalLoaderInstaller externalLoaderInstaller;
+    private final LoaderInstallDispatcher dispatcher;
     private final FileDownloader fileDownloader;
     private final CurseForgeClient curseForge;
-    private final URI manifestUri;
-    private final Path manifestCacheFile;
     private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
     private volatile int archiveMaxEntries = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
     private volatile long archiveMaxEntryBytes = ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES;
@@ -75,15 +70,16 @@ public final class ModpackInstaller {
             URI manifestUri,
             Path manifestCacheFile
     ) {
-        this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
-        this.fabricInstaller = Objects.requireNonNull(fabricInstaller, "fabricInstaller");
-        this.quiltInstaller = Objects.requireNonNull(quiltInstaller, "quiltInstaller");
-        this.externalLoaderInstaller = Objects.requireNonNull(
-                externalLoaderInstaller, "externalLoaderInstaller");
+        this(new LoaderInstallDispatcher(versionInstaller, fabricInstaller, quiltInstaller,
+                externalLoaderInstaller, Optional.empty(), manifestUri, manifestCacheFile),
+                fileDownloader, curseForge);
+    }
+
+    public ModpackInstaller(LoaderInstallDispatcher dispatcher, FileDownloader fileDownloader,
+                            CurseForgeClient curseForge) {
+        this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.curseForge = Objects.requireNonNull(curseForge, "curseForge");
-        this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
-        this.manifestCacheFile = Objects.requireNonNull(manifestCacheFile, "manifestCacheFile");
     }
 
     static void finalizeStagedVersion(
@@ -121,17 +117,6 @@ public final class ModpackInstaller {
             AtomicFiles.createOnly(stagedJar, SafePaths.resolveChild(
                     versionDirectory, finalId + ".jar", "final client jar"));
         }
-    }
-
-    private static URI forgeInstaller(String minecraft, String loader) {
-        String full = loader.startsWith(minecraft + "-") ? loader : minecraft + "-" + loader;
-        return URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
-                + full + "/forge-" + full + "-installer.jar");
-    }
-
-    private static URI neoforgeInstaller(String loader) {
-        return URI.create("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
-                + loader + "/neoforge-" + loader + "-installer.jar");
     }
 
     private static String curseForgeDirectory(int classId) {
@@ -201,10 +186,9 @@ public final class ModpackInstaller {
             token.throwIfCancelled();
             ModpackArchive archiveInfo = readArchive(
                     archive, file.fileName(), extractionGuard, token);
-            String minecraft = archiveInfo.dependencies().get("minecraft");
-            if (minecraft == null || minecraft.isBlank()) {
-                throw new BackendException(BackendError.of("modpack.error.missingMinecraft"));
-            }
+            InstallRequest request = ModpackInstallRequestMapper.map(
+                    archiveInfo.dependencies(), stagedInstance, gameDirectory, file.fileName());
+            String minecraft = request.gameVersion();
             token.throwIfCancelled();
             return InstallationCoordinator.withInstallLocks(
                     gameDirectory, List.of(instance, minecraft, stagedInstance),
@@ -212,17 +196,14 @@ public final class ModpackInstaller {
                 InstanceNameRules.ensureNewInstance(gameDirectory, instance);
                 try (VersionDirectoryStage stage = VersionDirectoryStage.adopt(
                              gameDirectory, instance, stagedDirectory)) {
-                    LoaderInstall loader = installLoader(
-                            archiveInfo.dependencies(), stagedInstance, gameDirectory,
-                            listener, token, libraryTransaction);
+                    LoaderInstallDispatcher.Result loader = dispatcher.installStaged(
+                            request, listener, token, libraryTransaction);
                     installContent(archive, stagedDirectory, archiveInfo, file, listener, token,
                             extractionGuard);
                     token.throwIfCancelled();
                     libraryTransaction.materialize();
-                    if (loader != null) {
-                        ExternalLoaderInstaller.verifyInstalledLibraries(
-                                loader.loaderName(), loader.installed());
-                    }
+                    ExternalLoaderInstaller.verifyInstalledLibraries(
+                            loader.loaderName(), loader.installed());
                     finalizeStagedVersion(stagedDirectory, stagedInstance, instance);
                     token.throwIfCancelled();
                     libraryTransaction.commit();
@@ -312,88 +293,6 @@ public final class ModpackInstaller {
             throw e;
         } catch (IOException | RuntimeException e) {
             throw invalidArchive(displayName, e);
-        }
-    }
-
-    private LoaderInstall installLoader(
-            Map<String, String> dependencies,
-            String instance,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            SharedLibraryTransaction libraryTransaction
-    ) throws IOException, InterruptedException {
-        String minecraft = dependencies.get("minecraft");
-        if (minecraft == null || minecraft.isBlank()) {
-            throw new BackendException(BackendError.of("modpack.error.missingMinecraft"));
-        }
-        String fabric = dependencies.get("fabric-loader");
-        String quilt = dependencies.get("quilt-loader");
-        String forge = dependencies.get("forge");
-        String neoforge = dependencies.get("neoforge");
-        if (neoforge == null) {
-            neoforge = dependencies.get("neo-forge");
-        }
-        for (String key : dependencies.keySet()) {
-            if (!java.util.Set.of("minecraft", "fabric-loader", "quilt-loader",
-                    "forge", "neoforge", "neo-forge").contains(key)) {
-                throw new BackendException(BackendError.of(
-                        "modpack.error.unsupportedLoader", key));
-            }
-        }
-        if (fabric != null && !fabric.isBlank()) {
-            if (libraryTransaction == null) {
-                return new LoaderInstall("Fabric", fabricInstaller.install(
-                        minecraft, instance, fabric, null,
-                        gameDirectory, listener, token));
-            } else {
-                return new LoaderInstall("Fabric", fabricInstaller.install(
-                        minecraft, instance, fabric, null,
-                        gameDirectory, listener, token, libraryTransaction));
-            }
-        } else if (quilt != null && !quilt.isBlank()) {
-            if (libraryTransaction == null) {
-                return new LoaderInstall("Quilt", quiltInstaller.install(
-                        minecraft, instance, quilt, null,
-                        gameDirectory, listener, token));
-            } else {
-                return new LoaderInstall("Quilt", quiltInstaller.install(
-                        minecraft, instance, quilt, null,
-                        gameDirectory, listener, token, libraryTransaction));
-            }
-        } else if (neoforge != null && !neoforge.isBlank()) {
-            return new LoaderInstall("NeoForge", installExternalLoader(
-                    "neoforge", minecraft, instance, neoforgeInstaller(neoforge),
-                    gameDirectory, listener, token, libraryTransaction));
-        } else if (forge != null && !forge.isBlank()) {
-            return new LoaderInstall("Forge", installExternalLoader(
-                    "forge", minecraft, instance, forgeInstaller(minecraft, forge),
-                    gameDirectory, listener, token, libraryTransaction));
-        } else {
-            return new LoaderInstall("Vanilla", versionInstaller.install(
-                    minecraft, instance, gameDirectory,
-                    manifestUri, manifestCacheFile, listener, token));
-        }
-    }
-
-    private InstalledVersion installExternalLoader(
-            String loaderName,
-            String minecraft,
-            String instance,
-            URI installerUri,
-            Path gameDirectory,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            SharedLibraryTransaction libraryTransaction
-    ) throws IOException, InterruptedException {
-        if (libraryTransaction == null) {
-            return externalLoaderInstaller.install(
-                    loaderName, minecraft, instance, installerUri,
-                    gameDirectory, listener, token);
-        } else {
-            return externalLoaderInstaller.install(
-                    loaderName, minecraft, instance, installerUri,
-                    gameDirectory, listener, token, libraryTransaction);
         }
     }
 
@@ -566,8 +465,4 @@ public final class ModpackInstaller {
             return modrinth != null ? modrinth.dependencies() : curseForge.dependencies();
         }
     }
-
-    private record LoaderInstall(String loaderName, InstalledVersion installed) {
-    }
-
 }
