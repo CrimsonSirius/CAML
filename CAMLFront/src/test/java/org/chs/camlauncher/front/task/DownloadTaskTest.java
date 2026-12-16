@@ -1,10 +1,8 @@
 package org.chs.camlauncher.front.task;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -20,13 +18,18 @@ class DownloadTaskTest {
     @TempDir
     Path dataDirectory;
 
+    private UiTextTestScope uiText;
+
     @BeforeEach
     void initializeText() throws Exception {
-        LanguageService language = new LanguageService(
-                dataDirectory, new SettingsService(dataDirectory));
-        language.initialize();
-        language.switchLanguage(LanguageSelectionMode.MANUAL, "zh_cn");
-        UiText.initialize(language);
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreText() {
+        if (uiText != null) {
+            uiText.close();
+        }
     }
 
     @Test

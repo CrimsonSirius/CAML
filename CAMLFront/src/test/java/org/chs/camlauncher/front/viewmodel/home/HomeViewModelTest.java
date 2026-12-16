@@ -6,7 +6,9 @@ import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.text.AccountChoice;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -18,6 +20,15 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class HomeViewModelTest {
     @TempDir
     Path tempDirectory;
+
+    private UiTextTestScope uiText;
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
 
     @Test
     void reportsMissingGameDirectoryBeforeStartingSession() throws Exception {
@@ -87,7 +98,7 @@ class HomeViewModelTest {
 
     private FrontendServices services(CAMLBackend backend) {
         backend.start();
-        UiText.initialize(backend.settings().languageService());
+        uiText = UiTextTestScope.adopt(backend.settings().languageService());
         return new FrontendServices(backend);
     }
 

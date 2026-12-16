@@ -7,14 +7,12 @@ import javafx.scene.Scene;
 import javafx.scene.control.Label;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.api.BackendStatus;
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.backend.system.DeviceInfo;
 import org.chs.camlauncher.backend.system.ProjectDependency;
 import org.chs.camlauncher.backend.system.SystemInfo;
-import org.chs.camlauncher.front.text.UiText;
-import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.ui.theme.CamlTheme;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -37,13 +35,18 @@ class AboutSettingsViewTest {
         FxTestSupport.ensureStarted();
     }
 
+    private UiTextTestScope uiText;
+
     @BeforeEach
     void useChineseLocale() throws Exception {
-        LanguageService languageService = new LanguageService(
-                dataDirectory, new SettingsService(dataDirectory));
-        languageService.initialize();
-        languageService.switchLanguage(LanguageSelectionMode.MANUAL, "zh_cn");
-        UiText.initialize(languageService);
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
     }
 
     @Test

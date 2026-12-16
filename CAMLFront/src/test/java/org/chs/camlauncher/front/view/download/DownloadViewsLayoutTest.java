@@ -8,16 +8,14 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
-import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.ui.theme.CamlTheme;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -43,13 +41,18 @@ class DownloadViewsLayoutTest {
         FxTestSupport.ensureStarted();
     }
 
+    private UiTextTestScope uiText;
+
     @BeforeEach
     void useChineseLocale() throws Exception {
-        LanguageService languageService = new LanguageService(
-                dataDirectory, new SettingsService(dataDirectory));
-        languageService.initialize();
-        languageService.switchLanguage(LanguageSelectionMode.MANUAL, "zh_cn");
-        UiText.initialize(languageService);
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
     }
 
     @Test

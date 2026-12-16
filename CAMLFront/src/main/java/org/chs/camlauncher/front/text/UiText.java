@@ -26,6 +26,12 @@ public final class UiText {
         provider = Objects.requireNonNull(languageProvider, "languageProvider");
     }
 
+    static LanguageTextProvider replaceProvider(LanguageTextProvider nextProvider) {
+        LanguageTextProvider previous = provider;
+        provider = nextProvider;
+        return previous;
+    }
+
     public static String tr(String key, Object... args) {
         return requireProvider().text(key, args);
     }

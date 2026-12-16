@@ -2,8 +2,13 @@ package org.chs.camlauncher.front.viewmodel.download;
 
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -11,6 +16,23 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DownloadTaskRunnerTest {
+    @TempDir
+    Path dataDirectory;
+
+    private UiTextTestScope uiText;
+
+    @BeforeEach
+    void initializeUiText() throws Exception {
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
     @Test
     void successCompletesTaskAndRunsCallbacksInOrder() {
         DownloadTaskList tasks = new DownloadTaskList();

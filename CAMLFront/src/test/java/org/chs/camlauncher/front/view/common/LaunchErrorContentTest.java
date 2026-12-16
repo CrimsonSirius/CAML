@@ -4,9 +4,8 @@ import javafx.scene.Node;
 import javafx.scene.control.Button;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
@@ -31,27 +30,25 @@ class LaunchErrorContentTest {
 
     @Test
     void offersRetryAndCloseActions() throws Exception {
-        SettingsService settings = new SettingsService(dataDirectory);
-        LanguageService language = new LanguageService(dataDirectory, settings);
-        language.initialize();
-        UiText.initialize(language);
-        AtomicBoolean retried = new AtomicBoolean();
-        AtomicBoolean closed = new AtomicBoolean();
+        try (UiTextTestScope ignored = UiTextTestScope.initialize(dataDirectory)) {
+            AtomicBoolean retried = new AtomicBoolean();
+            AtomicBoolean closed = new AtomicBoolean();
 
-        Node content = onFxThread(() -> LaunchErrorContent.create(
-                "boom", () -> retried.set(true), () -> closed.set(true)));
+            Node content = onFxThread(() -> LaunchErrorContent.create(
+                    "boom", () -> retried.set(true), () -> closed.set(true)));
 
-        VBox dialog = (VBox) content;
-        HBox actions = (HBox) dialog.getChildren().getLast();
-        Button retry = (Button) actions.getChildren().get(0);
-        Button close = (Button) actions.getChildren().get(1);
-        assertEquals(UiText.tr("common.retry"), retry.getText());
-        assertEquals(UiText.tr("common.close"), close.getText());
+            VBox dialog = (VBox) content;
+            HBox actions = (HBox) dialog.getChildren().getLast();
+            Button retry = (Button) actions.getChildren().get(0);
+            Button close = (Button) actions.getChildren().get(1);
+            assertEquals(UiText.tr("common.retry"), retry.getText());
+            assertEquals(UiText.tr("common.close"), close.getText());
 
-        retry.fire();
-        assertTrue(retried.get());
-        assertFalse(closed.get());
-        close.fire();
-        assertTrue(closed.get());
+            retry.fire();
+            assertTrue(retried.get());
+            assertFalse(closed.get());
+            close.fire();
+            assertTrue(closed.get());
+        }
     }
 }

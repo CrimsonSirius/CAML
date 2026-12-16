@@ -4,12 +4,13 @@ import org.chs.camlauncher.front.view.FxTestSupport;
 
 import javafx.scene.Scene;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.language.LanguageService;
 import org.chs.camlauncher.backend.settings.SettingsService;
-import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlTextField;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -30,12 +31,22 @@ class DownloadSettingsViewArchiveTest {
         FxTestSupport.ensureStarted();
     }
 
+    private UiTextTestScope uiText;
+
+    @BeforeEach
+    void initializeUiText() throws Exception {
+        uiText = UiTextTestScope.initialize(dataDirectory);
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
     @Test
     void resetsAndSavesArchiveLimits() throws Exception {
-        SettingsService settings = new SettingsService(dataDirectory);
-        LanguageService language = new LanguageService(dataDirectory, settings);
-        language.initialize();
-        UiText.initialize(language);
         AtomicReference<long[]> saved = new AtomicReference<>();
 
         onFxThread(() -> {
@@ -78,10 +89,6 @@ class DownloadSettingsViewArchiveTest {
 
     @Test
     void invalidLimitsDoNotCallSave() throws Exception {
-        SettingsService settings = new SettingsService(dataDirectory);
-        LanguageService language = new LanguageService(dataDirectory, settings);
-        language.initialize();
-        UiText.initialize(language);
         AtomicReference<long[]> saved = new AtomicReference<>();
 
         onFxThread(() -> {

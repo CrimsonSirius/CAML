@@ -1,7 +1,5 @@
 package org.chs.camlauncher.front.text;
 
-import org.chs.camlauncher.backend.language.LanguageService;
-import org.chs.camlauncher.backend.settings.SettingsService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -18,9 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * 崩溃界面文案的兜底行为。
  *
- * <p>注意 {@link UiText#initialize} 是全局一次性状态，无法重置，因此这里不去断言
- * "未初始化"这条路径，而是选择对两种状态都成立、结果恒定的用例：缺失键与
- * 已初始化后的正式键。</p>
+ * <p>需要初始化的用例通过 {@link UiTextTestScope} 限定作用域并在结束后恢复，
+ * 其余用例继续验证 UiText 未初始化时的兜底文案。</p>
  */
 class CrashTextTest {
     private static final String MISSING_KEY = "crash.window.absentInEveryLocale";
@@ -78,14 +75,11 @@ class CrashTextTest {
 
     @Test
     void initializedLanguageTableWinsOverFallback() throws Exception {
-        SettingsService settings = new SettingsService(dataDirectory);
-        LanguageService language = new LanguageService(dataDirectory, settings);
-        language.initialize();
-        UiText.initialize(language);
-
-        assertEquals(UiText.tr("crash.window.title"),
-                CrashText.tr("crash.window.title", "内置中文", "built-in english"));
-        assertNotEquals("内置中文",
-                CrashText.tr("crash.window.title", "内置中文", "built-in english"));
+        try (UiTextTestScope ignored = UiTextTestScope.initialize(dataDirectory)) {
+            assertEquals(UiText.tr("crash.window.title"),
+                    CrashText.tr("crash.window.title", "内置中文", "built-in english"));
+            assertNotEquals("内置中文",
+                    CrashText.tr("crash.window.title", "内置中文", "built-in english"));
+        }
     }
 }
