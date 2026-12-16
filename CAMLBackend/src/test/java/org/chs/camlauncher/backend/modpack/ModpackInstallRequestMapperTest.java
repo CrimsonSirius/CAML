@@ -61,6 +61,25 @@ class ModpackInstallRequestMapperTest {
     }
 
     @Test
+    void mapsForgeShortAndFullVersionsToEquivalentSpecs() throws Exception {
+        var shortRequest = map(Map.of("minecraft", "1.20.1", "forge", "47.4.27"));
+        var fullRequest = map(Map.of("minecraft", "1.20.1", "forge", "1.20.1-47.4.27"));
+
+        var shortForge = assertInstanceOf(LoaderSpec.Forge.class, shortRequest.loader());
+        var fullForge = assertInstanceOf(LoaderSpec.Forge.class, fullRequest.loader());
+        assertEquals("47.4.27", shortForge.version().version());
+        assertEquals("47.4.27", fullForge.version().version());
+        assertEquals("1.20.1-forge-47.4.27", shortForge.version().versionId());
+        assertEquals("1.20.1-forge-47.4.27", fullForge.version().versionId());
+        assertEquals("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                        + "1.20.1-47.4.27/forge-1.20.1-47.4.27-installer.jar",
+                fullForge.version().installerUri().toString());
+        assertEquals(shortForge.version(), fullForge.version());
+        assertEquals(shortForge, fullForge);
+        assertEquals(shortRequest, fullRequest);
+    }
+
+    @Test
     void rejectsAmbiguousOrMissingInputs() {
         assertEquals("modpack.error.missingMinecraft",
                 assertThrows(BackendException.class, () -> map(Map.of())).error().code());

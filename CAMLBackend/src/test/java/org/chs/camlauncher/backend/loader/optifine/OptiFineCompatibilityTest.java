@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 
 import java.net.URI;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -23,6 +24,20 @@ class OptiFineCompatibilityTest {
         OptiFineVersion optiFine = optiFine("1.21.1", "HD_U", "J1");
 
         assertTrue(OptiFineCompatibility.isForgeCompatible(forge("52.0.16"), optiFine));
+    }
+
+    @Test
+    void treatsFullMavenVersionInputAsNormalizedForgeVersion() {
+        OptiFineVersion optiFine = optiFine("1.20.1", "HD_U", "I6");
+        ForgeVersion shortVersion = forge("47.4.27");
+        ForgeVersion fullVersion = forge("1.20.1-47.4.27");
+
+        assertEquals(shortVersion, fullVersion);
+        assertFalse(OptiFineCompatibility.isForgeCompatible(shortVersion, optiFine));
+        assertFalse(OptiFineCompatibility.isForgeCompatible(fullVersion, optiFine));
+        assertEquals(OptiFineCompatibility.incompatibleError(shortVersion, optiFine),
+                OptiFineCompatibility.incompatibleError(fullVersion, optiFine));
+        assertTrue(OptiFineCompatibility.isForgeCompatible(forge("1.20.1-47.4.26"), optiFine));
     }
 
     private static ForgeVersion forge(String version) {

@@ -18,16 +18,17 @@ import java.util.List;
  */
 public final class ForgeService extends MavenLoaderService<ForgeVersion> {
     private static final URI METADATA_URI = URI.create(
-            "https://maven.minecraftforge.net/net/minecraftforge/forge/maven-metadata.xml"
+            ForgeVersionFactory.DEFAULT_MAVEN_BASE + "maven-metadata.xml"
     );
-    private static final String MAVEN_BASE = "https://maven.minecraftforge.net/net/minecraftforge/forge/";
+    private final ForgeVersionFactory versionFactory;
 
     public ForgeService() {
         this(DownloadSourceProvider.defaults());
     }
 
     public ForgeService(DownloadSourceProvider sourceProvider) {
-        this(new MavenMetadataClient(sourceProvider), METADATA_URI, MAVEN_BASE, sourceProvider);
+        this(new MavenMetadataClient(sourceProvider), METADATA_URI,
+                ForgeVersionFactory.DEFAULT_MAVEN_BASE, sourceProvider);
     }
 
     public ForgeService(MavenMetadataClient metadataClient, URI metadataUri, String mavenBase) {
@@ -37,6 +38,7 @@ public final class ForgeService extends MavenLoaderService<ForgeVersion> {
     public ForgeService(MavenMetadataClient metadataClient, URI metadataUri, String mavenBase,
                         DownloadSourceProvider sourceProvider) {
         super("Forge", metadataClient, metadataUri, mavenBase, sourceProvider);
+        this.versionFactory = new ForgeVersionFactory(this.mavenBase);
     }
 
     private static boolean isForgeVersion(String prefix, String fullVersion) {
@@ -77,12 +79,7 @@ public final class ForgeService extends MavenLoaderService<ForgeVersion> {
             if (!isForgeVersion(prefix, fullVersion)) {
                 continue;
             }
-            String version = fullVersion.substring(prefix.length());
-            result.add(new ForgeVersion(
-                    gameVersion,
-                    version,
-                    URI.create(mavenBase + fullVersion + "/forge-" + fullVersion + "-installer.jar")
-            ));
+            result.add(versionFactory.create(gameVersion, fullVersion));
         }
         result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         return List.copyOf(result);
@@ -103,12 +100,7 @@ public final class ForgeService extends MavenLoaderService<ForgeVersion> {
                 continue;
             }
             String version = object.get("version").getAsString();
-            String fullVersion = gameVersion + "-" + version;
-            result.add(new ForgeVersion(
-                    gameVersion,
-                    version,
-                    URI.create(mavenBase + fullVersion + "/forge-" + fullVersion + "-installer.jar")
-            ));
+            result.add(versionFactory.create(gameVersion, version));
         }
         result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         if (result.isEmpty()) {
