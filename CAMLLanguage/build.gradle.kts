@@ -20,3 +20,12 @@ tasks.register<JavaExec>("generateTranslation") {
     args(rootProject.layout.projectDirectory
             .dir("CAMLBackend/src/main/resources/lang").asFile.absolutePath)
 }
+
+tasks.test {
+    // 生成器测试直接比对 Backend 的运行时资源目录，不引入模块间项目依赖。
+    systemProperty(
+        "caml.runtimeLanguageResources",
+        rootProject.layout.projectDirectory
+            .dir("CAMLBackend/src/main/resources/lang").asFile.absolutePath
+    )
+}

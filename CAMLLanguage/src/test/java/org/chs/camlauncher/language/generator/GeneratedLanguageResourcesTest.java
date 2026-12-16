@@ -1,7 +1,5 @@
-package org.chs.camlauncher.backend.language;
+package org.chs.camlauncher.language.generator;
 
-import org.chs.camlauncher.backend.language.contract.LanguageConstants;
-import org.chs.camlauncher.language.generator.LanguageTranslationGenerator;
 import org.chs.camlauncher.language.generator.lang.BOCNGenerator;
 import org.chs.camlauncher.language.generator.lang.DEDEGenerator;
 import org.chs.camlauncher.language.generator.lang.ENUSGenerator;
@@ -27,7 +25,6 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.TreeMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,8 +32,9 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 
-/** 校验开发期生成器与已提交语言资源的一致性。 */
+/** 校验开发期生成器与 CAMLBackend 内置语言资源的一致性。 */
 class GeneratedLanguageResourcesTest {
+    private static final String RESOURCE_PROPERTY = "caml.runtimeLanguageResources";
     private static final List<LanguageTranslationGenerator> GENERATORS = List.of(
             new ZHCNGenerator(),
             new ZHTWGenerator(),
@@ -67,11 +65,12 @@ class GeneratedLanguageResourcesTest {
     @Test
     void generatedFilesMatchBundledResources(@TempDir Path directory) throws Exception {
         Map<String, Map<String, String>> generated = generated(directory);
+        Map<String, Map<String, String>> bundled = bundled();
 
-        assertEquals(Set.copyOf(LanguageConstants.BUNDLED_LOCALES), generated.keySet(),
-                "BUNDLED_LOCALES 必须与生成器一一对应");
-        for (String locale : LanguageConstants.BUNDLED_LOCALES) {
-            assertEquals(generated.get(locale), readBundled(locale),
+        assertEquals(bundled.keySet(), generated.keySet(),
+                "CAMLBackend 内置语言资源必须与生成器一一对应");
+        for (String locale : bundled.keySet()) {
+            assertEquals(generated.get(locale), bundled.get(locale),
                     "lang/" + locale + ".json 与生成器输出不一致");
         }
     }
@@ -100,13 +99,24 @@ class GeneratedLanguageResourcesTest {
         return Map.copyOf(result);
     }
 
-    private static Map<String, String> readBundled(String locale) throws Exception {
-        InputStream input = GeneratedLanguageResourcesTest.class
-                .getResourceAsStream("/lang/" + locale + ".json");
-        if (input == null) {
-            throw new IllegalStateException("Missing bundled language: " + locale);
+    private static Map<String, Map<String, String>> bundled() throws Exception {
+        String configured = System.getProperty(RESOURCE_PROPERTY);
+        if (configured == null || configured.isBlank()) {
+            throw new IllegalStateException("缺少系统属性 " + RESOURCE_PROPERTY);
         }
-        return readJson(input);
+        Map<String, Map<String, String>> result = new TreeMap<>();
+        try (var files = Files.list(Path.of(configured))) {
+            for (Path file : files
+                    .filter(path -> path.getFileName().toString().endsWith(".json"))
+                    .toList()) {
+                String name = file.getFileName().toString();
+                String locale = name.substring(0, name.length() - ".json".length());
+                try (InputStream input = Files.newInputStream(file)) {
+                    result.put(locale, readJson(input));
+                }
+            }
+        }
+        return Map.copyOf(result);
     }
 
     private static Map<String, String> readJson(InputStream input) throws Exception {

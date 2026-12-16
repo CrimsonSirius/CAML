@@ -81,6 +81,7 @@ val stageWindowsInput = tasks.register<Sync>("stageWindowsInput") {
     into(windows.inputDirectory)
     from(packaging.appInstallLibDirectory) {
         include("*.jar")
+        exclude("CAMLLanguage-*.jar", "CAMLLanguage.jar")
     }
 }
 

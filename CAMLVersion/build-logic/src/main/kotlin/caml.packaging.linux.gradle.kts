@@ -76,6 +76,7 @@ val stageLinuxInput = project.tasks.register<Sync>("stageLinuxInput") {
     into(linuxInputDirectory)
     from(frontInstallLibDirectory) {
         include("*.jar")
+        exclude("CAMLLanguage-*.jar", "CAMLLanguage.jar")
     }
 }
 

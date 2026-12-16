@@ -152,7 +152,7 @@ AUR 发布步骤见 [packaging/aur/README.md](packaging/aur/README.md)。
 - 启动命令使用 `List<String>` 构建，不拼接 shell 字符串；未知占位符会在启动前失败。
 - Forge/NeoForge/OptiFine installer 是外部 Java 子进程；其内部网络不继承 CAML 的镜像、代理、
   重试和超时设置。
-- 发布包不包含 Minecraft 客户端 jar、assets、libraries 或游戏资源。
+- 发布包不包含 Minecraft 客户端 jar、assets、libraries、游戏资源或 `CAMLLanguage` 生成器。
 
 ## 文档
 
