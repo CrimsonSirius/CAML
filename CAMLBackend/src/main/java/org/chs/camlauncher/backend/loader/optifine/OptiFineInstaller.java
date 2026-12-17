@@ -17,6 +17,7 @@ import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
@@ -127,30 +128,33 @@ public final class OptiFineInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        return install(gameVersion, instanceId, forgeVersion, optiFineVersion, gameDirectory,
+                listener, token, VersionIsolationMode.FULL);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            ForgeVersion forgeVersion,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            VersionIsolationMode isolationMode
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(forgeVersion, "forgeVersion");
         Objects.requireNonNull(optiFineVersion, "optiFineVersion");
+        Objects.requireNonNull(isolationMode, "isolationMode");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
-        URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
-        requireApproval(installerUri, token);
-        return InstallationCoordinator.withInstallLocks(
-                gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction -> {
-                    InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
-                    try (VersionDirectoryStage stage = VersionDirectoryStage.create(
-                            gameDirectory, normalizedInstanceId)) {
-                        InstalledVersion installed;
-                        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
-                                gameDirectory.resolve("libraries"))) {
-                            installed = installWithForge(
-                                    gameVersion, normalizedInstanceId, forgeVersion,
-                                    optiFineVersion, installerUri, gameDirectory, listener, token,
-                                    libraryTransaction, stage);
-                        }
-                        return completeInstallation(installed, stage, libraryTransaction, token);
-                    }
-                });
+        return executeInstallation(gameVersion, normalizedInstanceId, optiFineVersion,
+                gameDirectory, token, (installerUri, libraryTransaction, versionStage) ->
+                        installWithForge(
+                                gameVersion, normalizedInstanceId, forgeVersion,
+                                optiFineVersion, installerUri, gameDirectory, listener, token,
+                                isolationMode, libraryTransaction, versionStage));
     }
 
     public InstalledVersion installStandalone(
@@ -175,6 +179,30 @@ public final class OptiFineInstaller {
             throw new IllegalArgumentException("gameVersion mismatch: "
                     + gameVersion + " / " + optiFineVersion.gameVersion());
         }
+        return executeInstallation(gameVersion, normalizedInstanceId, optiFineVersion,
+                gameDirectory, token, (installerUri, libraryTransaction, versionStage) ->
+                        installStandaloneInternal(
+                                gameVersion, normalizedInstanceId, optiFineVersion,
+                                installerUri, gameDirectory, listener, token,
+                                libraryTransaction, versionStage));
+    }
+
+    private InstalledVersion executeInstallation(
+            String gameVersion,
+            String instanceId,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            DownloadCancellationToken token,
+            InstallAction action
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(token, "token");
+        token.throwIfCancelled();
+        Objects.requireNonNull(gameVersion, "gameVersion");
+        Objects.requireNonNull(instanceId, "instanceId");
+        Objects.requireNonNull(optiFineVersion, "optiFineVersion");
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(action, "action");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
         URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
         requireApproval(installerUri, token);
         return InstallationCoordinator.withInstallLocks(
@@ -182,15 +210,17 @@ public final class OptiFineInstaller {
                     InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
                     try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                             gameDirectory, normalizedInstanceId)) {
-                        InstalledVersion installed;
+                        InstallOutcome outcome;
                         try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                                 gameDirectory.resolve("libraries"))) {
-                            installed = installStandaloneInternal(
-                                    gameVersion, normalizedInstanceId, optiFineVersion,
-                                    installerUri, gameDirectory, listener, token,
-                                    libraryTransaction, stage);
+                            outcome = action.execute(installerUri, libraryTransaction, stage);
                         }
-                        return completeInstallation(installed, stage, libraryTransaction, token);
+                        try (outcome) {
+                            return completeInstallation(
+                                    outcome.installed(), stage, libraryTransaction, token,
+                                    outcome.pending(), () -> {
+                                    });
+                        }
                     }
                 });
     }
@@ -218,21 +248,40 @@ public final class OptiFineInstaller {
             VersionDirectoryStage stage, SharedLibraryTransaction libraryTransaction,
             DownloadCancellationToken token, Runnable afterLibraryCommit)
             throws IOException, InterruptedException {
+        return completeInstallation(installed, stage, libraryTransaction, token,
+                PendingOptiFineMod.noop(), afterLibraryCommit);
+    }
+
+    static InstalledVersion completeInstallation(InstalledVersion installed,
+            VersionDirectoryStage stage, SharedLibraryTransaction libraryTransaction,
+            DownloadCancellationToken token, PendingOptiFineMod pending,
+            Runnable afterLibraryCommit) throws IOException, InterruptedException {
         Objects.requireNonNull(installed, "installed");
         Objects.requireNonNull(stage, "stage");
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
         Objects.requireNonNull(token, "token");
+        Objects.requireNonNull(pending, "pending");
         Objects.requireNonNull(afterLibraryCommit, "afterLibraryCommit");
         token.throwIfCancelled();
         libraryTransaction.materialize();
         ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
         token.throwIfCancelled();
+        pending.publishIfNeeded();
         libraryTransaction.commit();
         afterLibraryCommit.run();
-        return stage.commit(installed);
+        try {
+            InstalledVersion published = stage.commit(installed);
+            pending.markCommitted();
+            return published;
+        } catch (IOException | RuntimeException | Error e) {
+            if (stage.isCommitted()) {
+                pending.markCommitted();
+            }
+            throw e;
+        }
     }
 
-    private InstalledVersion installWithForge(
+    private InstallOutcome installWithForge(
             String gameVersion,
             String instanceId,
             ForgeVersion forgeVersion,
@@ -241,6 +290,7 @@ public final class OptiFineInstaller {
             Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token,
+            VersionIsolationMode isolationMode,
             SharedLibraryTransaction libraryTransaction,
             VersionDirectoryStage versionStage
     ) throws IOException, InterruptedException {
@@ -294,15 +344,17 @@ public final class OptiFineInstaller {
                     token,
                     libraryTransaction
             );
-            if (modernForge) {
-                OptiFineForgeIntegration.installModernForgeMod(generated, installed);
-            }
             token.throwIfCancelled();
-            return installed;
+            PendingOptiFineMod pending = modernForge
+                    ? OptiFineForgeIntegration.prepareModernForgeMod(
+                            generated, instanceId, gameDirectory, versionStage.directory(),
+                            isolationMode)
+                    : PendingOptiFineMod.noop();
+            return new InstallOutcome(installed, pending);
         }
     }
 
-    private InstalledVersion installStandaloneInternal(
+    private InstallOutcome installStandaloneInternal(
             String gameVersion,
             String instanceId,
             OptiFineVersion optiFineVersion,
@@ -355,7 +407,26 @@ public final class OptiFineInstaller {
                     libraryTransaction
             );
             token.throwIfCancelled();
-            return installed;
+            return new InstallOutcome(installed, PendingOptiFineMod.noop());
+        }
+    }
+
+    @FunctionalInterface
+    private interface InstallAction {
+        InstallOutcome execute(URI installerUri, SharedLibraryTransaction libraryTransaction,
+                VersionDirectoryStage versionStage) throws IOException, InterruptedException;
+    }
+
+    private record InstallOutcome(InstalledVersion installed, PendingOptiFineMod pending)
+            implements AutoCloseable {
+        private InstallOutcome {
+            Objects.requireNonNull(installed, "installed");
+            Objects.requireNonNull(pending, "pending");
+        }
+
+        @Override
+        public void close() {
+            pending.close();
         }
     }
 

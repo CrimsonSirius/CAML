@@ -3,15 +3,17 @@ package org.chs.camlauncher.backend.loader.optifine;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
+import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstancePaths;
 import org.chs.camlauncher.backend.io.AtomicFiles;
+import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
@@ -48,22 +50,33 @@ final class OptiFineForgeIntegration {
         mergeManifest(forgeJson, optiFineProfile);
     }
 
-    static void installModernForgeMod(OptiFineInstallerRunner.GeneratedOptiFine generated,
-            InstalledVersion forge) throws IOException {
+    static PendingOptiFineMod prepareModernForgeMod(
+            OptiFineInstallerRunner.GeneratedOptiFine generated,
+            String instanceId,
+            Path gameDirectory,
+            Path versionStagingDirectory,
+            VersionIsolationMode isolationMode) throws IOException {
         Objects.requireNonNull(generated, "generated");
-        Objects.requireNonNull(forge, "forge");
+        Objects.requireNonNull(instanceId, "instanceId");
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(versionStagingDirectory, "versionStagingDirectory");
+        Objects.requireNonNull(isolationMode, "isolationMode");
         Path jar = findOptiFineJar(generated.librariesDirectory(), generated.profile());
-        Path versionMods = forge.versionDirectory().resolve("mods");
-        Files.createDirectories(versionMods);
-        Files.copy(jar, versionMods.resolve(jar.getFileName()),
-                StandardCopyOption.REPLACE_EXISTING);
-
-        Path rootMods = forge.gameDirectory().resolve("mods");
-        if (!rootMods.equals(versionMods)) {
-            Files.createDirectories(rootMods);
-            Files.copy(jar, rootMods.resolve(jar.getFileName()),
-                    StandardCopyOption.REPLACE_EXISTING);
+        String fileName = jar.getFileName().toString();
+        Path finalVersionDirectory = InstancePaths.of(gameDirectory, instanceId)
+                .versionDirectory();
+        VersionIsolationMode effectiveIsolation = GameDataLayout.effectiveIsolation(
+                finalVersionDirectory, isolationMode);
+        if (effectiveIsolation == VersionIsolationMode.FULL) {
+            Path versionMods = SafePaths.resolveChild(
+                    versionStagingDirectory, "mods", "version mods directory");
+            Path target = SafePaths.resolveChild(versionMods, fileName, "OptiFine mod file");
+            AtomicFiles.copyReplacing(jar, target);
+            return PendingOptiFineMod.noop();
         }
+        Path rootMods = SafePaths.resolveChild(gameDirectory, "mods", "shared mods directory");
+        Path target = SafePaths.resolveChild(rootMods, fileName, "OptiFine mod file");
+        return PendingOptiFineMod.prepare(jar, gameDirectory, target);
     }
 
     static void mergeManifest(JsonObject forge, JsonObject optiFine) {

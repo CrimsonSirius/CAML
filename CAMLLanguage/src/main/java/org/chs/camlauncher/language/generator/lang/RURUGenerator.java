@@ -157,6 +157,7 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "Название сборки ещё не проверено; повторите попытку позже.");
         t.put("download.setup.noGameDirectoryLong", "Каталог игры не задан; сначала сохраните его в настройках.");
         t.put("download.setup.optifineRequiresForge", "OptiFine можно установить только вместе с Forge.");
+        t.put("download.setup.optifineModConflict", "В общем каталоге mods обнаружен конфликтующий файл OptiFine: %s. Удалите или переместите его перед установкой.");
 
         // Подсказки загрузчиков
         t.put("download.prompt.loading.fabric", "Загрузка версий Fabric...");

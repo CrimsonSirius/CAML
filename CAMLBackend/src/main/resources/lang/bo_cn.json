@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "རྩེད་མོའི་སྣེའུ་མ་སྒྲིགས། སྔོན་ལ་སྒྲིག་བཀོད་ནང་ཉར་ཚགས་བྱོས",
   "download.setup.optifineForgeConflict": "Forge %s དང་ OptiFine %s མི་མཐུན། Forge %s ཡང་ན་སྔ་མའི་པར་གཞི་འདེམས",
   "download.setup.optifineIncompatibleForge": "ད་ལྟའི་ Forge དང་ OptiFine མི་མཐུན",
+  "download.setup.optifineModConflict": "མཉམ་སྤྱོད mods ཐོ་ཁོངས་ནང་ OptiFine ཡིག་ཆ་འགལ་བ་ཡོད། %s ། སྔོན་ལ་དེ་བཟོ་བཅོས་བྱོས།",
   "download.setup.optifineRequiresForge": "OptiFine ནི་ Forge དང་མཉམ་དུ་ལས་སྒྲིག་བྱེད་ཐུབ",
   "download.setup.optifineSwitched": "Forge དང་ OptiFine མི་མཐུན། Forge %s ལ་རང་བཞིན་བརྗེས",
   "download.setup.option.fabric": "Fabric པར་གཞི་འདེམས",

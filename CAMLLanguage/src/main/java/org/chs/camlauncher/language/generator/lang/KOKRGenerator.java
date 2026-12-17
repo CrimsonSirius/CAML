@@ -157,6 +157,7 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "인스턴스 이름이 아직 검사를 통과하지 못했습니다. 잠시 후 다시 시도하세요.");
         t.put("download.setup.noGameDirectoryLong", "게임 디렉터리가 설정되지 않았습니다. 먼저 설정에서 저장하세요.");
         t.put("download.setup.optifineRequiresForge", "OptiFine은 Forge와 함께만 설치할 수 있습니다.");
+        t.put("download.setup.optifineModConflict", "공유 mods 디렉터리에 충돌하는 OptiFine 파일이 있습니다: %s. 설치하기 전에 먼저 처리하세요.");
 
         // 로더 안내
         t.put("download.prompt.loading.fabric", "Fabric 버전을 가져오는 중...");

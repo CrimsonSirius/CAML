@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "Directorium ludi non positum est; primum in optionibus serva.",
   "download.setup.optifineForgeConflict": "Forge %s cum OptiFine %s non congruit. Forge %s vel vetustiorem elige.",
   "download.setup.optifineIncompatibleForge": "Forge praesens cum OptiFine non congruit",
+  "download.setup.optifineModConflict": "In communi fasciculo mods file OptiFine repugnans iam est: %s. Ante institutionem eam amove.",
   "download.setup.optifineRequiresForge": "OptiFine solum cum Forge installari potest.",
   "download.setup.optifineSwitched": "Forge et OptiFine inter se non congruunt; ad Forge %s transmissum est",
   "download.setup.option.fabric": "Versionem Fabric eligere",

@@ -46,7 +46,10 @@
 - OptiFine：无哈希确认 → 官方 installer 下载与执行（工具 Java 17+）→ 独立安装使用生成的版本
   配置构造实例 Profile，并把本地生成库绑定到 `optifine-standalone/`；Forge 组合在 Forge 安装
   后合并清单，旧版 Forge 将变换后的补丁库放入 `optifine-forge/`。历史 `optifine/` 目录不改写，
-  避免影响升级前已安装的 Forge 实例。
+  避免影响升级前已安装的 Forge 实例。现代 Forge 的 OptiFine mod 只发布到当前实例的游戏数据
+  目录：FULL 直接写入版本 staging 的 `mods/`，随版本目录一起提交；NONE 先复制到游戏根目录
+  同文件系统的临时文件，在 `OptiFineInstaller` 最后一次取消检查后按原子只创建语义发布到共享
+  `mods/`，不会同时写入两个运行目录。
 - Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize/校验 → 标记 → 发布。
 
 外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
@@ -68,6 +71,14 @@ best-effort。
 恢复：目标目录已存在则保留，否则删除未发布 staging；两类已知的无主版本/Modpack staging 也会清理。
 已提交共享库按 additive 缓存保留，不回滚或删除，后续安装可以复用。版本目录移动仍是尽力原子。
 Mod 更新和系统临时目录的强杀/断电清理不属于这套恢复记录，仍待统一。
+
+共享 `mods/` 中的 OptiFine mod 采用独立的所有权约定：目标已存在且字节一致时只复用、不取得
+删除权；目标内容不同、同名非普通文件、目录归属不明，或共享 `mods/` 中存在其他版本的
+OptiFine 文件时，保留原文件并以 `download.setup.optifineModConflict` 报告冲突。发布和回滚
+按规范化共享 `mods/` 目录串行化，锁只覆盖最终发布/回滚的短操作。普通失败只删除本次实际创建
+且文件身份与 SHA-256 仍匹配的目标；外部替换的文件和用户目录不会被回滚删除。共享库提交后
+不再响应普通取消，但共享库已提交而版本目录最终未发布时仍只能保留 additive 共享库，这是现有
+跨资源提交边界。
 
 ## 6. 下载计划
 

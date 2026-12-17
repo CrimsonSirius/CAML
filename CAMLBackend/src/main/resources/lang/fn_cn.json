@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "比赛名录还没被安放，请先到安放们里拯救比赛名录。",
   "download.setup.optifineForgeConflict": "铁砧 %s 和 光罚款 %s 犯冲，请揪出铁砧 %s 或更早的译本。",
   "download.setup.optifineIncompatibleForge": "当前铁砧与光罚款不相容",
+  "download.setup.optifineModConflict": "大伙儿共用的 mods 地方已经蹲着一个不对付的 OptiFine：%s，先把它请走再装。",
   "download.setup.optifineRequiresForge": "光罚款只能跟铁砧一起打进。",
   "download.setup.optifineSwitched": "铁砧和光罚款不相容，已自动拨动到铁砧 %s",
   "download.setup.option.fabric": "揪出布料版本",

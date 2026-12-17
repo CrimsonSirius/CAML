@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "尚未設定遊戲位置，請先至設定中儲存遊戲位置。",
   "download.setup.optifineForgeConflict": "Forge %s 與 OptiFine %s 不相容，請選擇 Forge %s 或更早版本。",
   "download.setup.optifineIncompatibleForge": "目前 Forge 與 OptiFine 不相容",
+  "download.setup.optifineModConflict": "共用 mods 目錄中存在衝突的 OptiFine 檔案：%s。請先處理該檔案後再安裝。",
   "download.setup.optifineRequiresForge": "OptiFine 只能與 Forge 一起安裝。",
   "download.setup.optifineSwitched": "Forge 與 OptiFine 不相容，已自動切換 Forge %s",
   "download.setup.option.fabric": "選擇 Fabric 版本",

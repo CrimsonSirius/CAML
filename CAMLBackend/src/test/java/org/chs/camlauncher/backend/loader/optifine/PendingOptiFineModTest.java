@@ -1,0 +1,209 @@
+package org.chs.camlauncher.backend.loader.optifine;
+
+import org.chs.camlauncher.backend.error.BackendException;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class PendingOptiFineModTest {
+    private static final String FILE_NAME = "OptiFine-1.20.1_HD_U_I6.jar";
+
+    @Test
+    void reusesByteIdenticalExistingTargetWithoutDeletionOwnership(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Files.writeString(target, "identical", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "identical");
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            pending.publishIfNeeded();
+            pending.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("identical", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void rejectsDifferentExistingTargetAndPreservesOriginal(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Files.writeString(target, "original", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "different");
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            assertEquals("original", Files.readString(target, StandardCharsets.UTF_8));
+        }
+
+        assertEquals("original", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void rejectsOtherOptiFineVersionInSharedMods(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path existing = mods.resolve("OptiFine-1.20.1_HD_U_I5.jar");
+        Files.writeString(existing, "other-version", StandardCharsets.UTF_8);
+        Path sentinel = mods.resolve("unrelated.jar");
+        Files.writeString(sentinel, "unrelated", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "new");
+        Path target = mods.resolve(FILE_NAME);
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            assertFalse(Files.exists(target));
+        }
+
+        assertEquals("other-version", Files.readString(existing, StandardCharsets.UTF_8));
+        assertEquals("unrelated", Files.readString(sentinel, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void concurrentInstancesPublishSerializedValidTarget(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path target = mods.resolve(FILE_NAME);
+        Path first = generatedJar(root.resolve("first"), "same-content");
+        Path second = generatedJar(root.resolve("second"), "same-content");
+        PendingOptiFineMod firstPending = PendingOptiFineMod.prepare(first, game, target);
+        PendingOptiFineMod secondPending = PendingOptiFineMod.prepare(second, game, target);
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> firstRun = executor.submit(() -> publishAndCommit(
+                    firstPending, start));
+            Future<Boolean> secondRun = executor.submit(() -> publishAndCommit(
+                    secondPending, start));
+            start.countDown();
+            assertTrue(firstRun.get(20, TimeUnit.SECONDS));
+            assertTrue(secondRun.get(20, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+            firstPending.close();
+            secondPending.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("same-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void closeBeforePublishCleansTemporaryFile(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "content");
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            assertTrue(hasTempFile(game));
+        }
+
+        assertFalse(Files.exists(target));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void closeWithoutCommitRollsBackCreatedTarget(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "content");
+
+        PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target);
+        pending.publishIfNeeded();
+        assertTrue(Files.isRegularFile(target));
+        pending.close();
+
+        assertFalse(Files.exists(target));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void closePreservesExternallyReplacedFile(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "created-content");
+
+        PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target);
+        pending.publishIfNeeded();
+        Files.delete(target);
+        Files.writeString(target, "external-content", StandardCharsets.UTF_8);
+        pending.close();
+
+        assertEquals("external-content", Files.readString(target, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void closePreservesExternallyReplacedFileWithIdenticalBytes(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "same-bytes");
+
+        PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target);
+        pending.publishIfNeeded();
+        Files.delete(target);
+        Files.writeString(target, "same-bytes", StandardCharsets.UTF_8);
+        pending.close();
+
+        assertEquals("same-bytes", Files.readString(target, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void rejectsNonRegularTarget(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods").resolve(FILE_NAME));
+        Path source = generatedJar(root, "content");
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            assertTrue(Files.isDirectory(target));
+        }
+        assertFalse(hasTempFile(game));
+    }
+
+    private static boolean publishAndCommit(PendingOptiFineMod pending, CountDownLatch start)
+            throws Exception {
+        start.await(5, TimeUnit.SECONDS);
+        pending.publishIfNeeded();
+        pending.markCommitted();
+        return true;
+    }
+
+    private static Path generatedJar(Path root, String content) throws Exception {
+        Path source = Files.createDirectories(root.resolve("generated")).resolve(FILE_NAME);
+        Files.writeString(source, content, StandardCharsets.UTF_8);
+        return source;
+    }
+
+    private static boolean hasTempFile(Path gameDirectory) throws Exception {
+        try (var paths = Files.list(gameDirectory)) {
+            return paths.anyMatch(path -> path.getFileName().toString()
+                    .startsWith(".caml-optifine-mod-"));
+        }
+    }
+}

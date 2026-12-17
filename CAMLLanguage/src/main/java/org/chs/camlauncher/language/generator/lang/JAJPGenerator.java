@@ -157,6 +157,7 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "インスタンス名はまだ確認されていません。しばらくしてから再度お試しください。");
         t.put("download.setup.noGameDirectoryLong", "ゲームディレクトリが設定されていません。先に設定で保存してください。");
         t.put("download.setup.optifineRequiresForge", "OptiFine は Forge と一緒にしかインストールできません。");
+        t.put("download.setup.optifineModConflict", "共有 mods ディレクトリに競合する OptiFine ファイルがあります: %s。インストール前に処理してください。");
 
         // ローダー選択のヒント
         t.put("download.prompt.loading.fabric", "Fabric バージョンを取得しています...");

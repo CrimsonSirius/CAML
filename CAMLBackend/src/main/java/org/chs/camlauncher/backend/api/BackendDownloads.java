@@ -293,7 +293,23 @@ public final class BackendDownloads {
 
     public InstalledVersion installInstance(InstallRequest request, DownloadListener listener,
             DownloadCancellationToken token) throws IOException, InterruptedException {
-        return dispatcher.installNew(Objects.requireNonNull(request, "request"), listener, token);
+        InstallRequest actual = Objects.requireNonNull(request, "request");
+        return installInstance(actual, resolveInstallIsolationMode(actual), listener, token);
+    }
+
+    public InstalledVersion installInstance(InstallRequest request,
+            VersionIsolationMode isolationMode, DownloadListener listener,
+            DownloadCancellationToken token) throws IOException, InterruptedException {
+        return dispatcher.installNew(Objects.requireNonNull(request, "request"),
+                Objects.requireNonNull(isolationMode, "isolationMode"), listener, token);
+    }
+
+    private VersionIsolationMode resolveInstallIsolationMode(InstallRequest request)
+            throws IOException {
+        if (request.loader() instanceof LoaderSpec.Forge forge && forge.optiFine().isPresent()) {
+            return settingsService.versionIsolationMode();
+        }
+        return VersionIsolationMode.FULL;
     }
 
     private InstalledVersion installLegacy(String gameVersion, String instanceId, Path directory,

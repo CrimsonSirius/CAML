@@ -157,6 +157,7 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "Der Instanzname wurde noch nicht geprüft; versuche es gleich noch einmal.");
         t.put("download.setup.noGameDirectoryLong", "Das Spielverzeichnis ist nicht festgelegt; speichere es zuerst in den Einstellungen.");
         t.put("download.setup.optifineRequiresForge", "OptiFine kann nur zusammen mit Forge installiert werden.");
+        t.put("download.setup.optifineModConflict", "Im gemeinsam genutzten mods-Verzeichnis befindet sich eine widersprüchliche OptiFine-Datei: %s. Bitte vor der Installation entfernen oder verschieben.");
 
         // Loader-Hinweise
         t.put("download.prompt.loading.fabric", "Lade Fabric-Versionen...");

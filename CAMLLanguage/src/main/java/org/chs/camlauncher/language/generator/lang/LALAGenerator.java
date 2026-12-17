@@ -157,6 +157,7 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "Nomen instantiae nondum probationem transiit; mox rursus tenta.");
         t.put("download.setup.noGameDirectoryLong", "Directorium ludi non positum est; primum in optionibus serva.");
         t.put("download.setup.optifineRequiresForge", "OptiFine solum cum Forge installari potest.");
+        t.put("download.setup.optifineModConflict", "In communi fasciculo mods file OptiFine repugnans iam est: %s. Ante institutionem eam amove.");
 
         // Monita loader
         t.put("download.prompt.loading.fabric", "Versiones Fabric leguntur...");

@@ -157,6 +157,7 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "Le nom de l’instance n’a pas encore été validé ; réessayez dans un instant.");
         t.put("download.setup.noGameDirectoryLong", "Le répertoire de jeu n’est pas défini ; enregistrez-le d’abord dans les paramètres.");
         t.put("download.setup.optifineRequiresForge", "OptiFine ne peut être installé qu’avec Forge.");
+        t.put("download.setup.optifineModConflict", "Un fichier OptiFine incompatible se trouve dans le dossier mods partagé : %s. Supprimez-le ou déplacez-le avant l’installation.");
 
         // Invites des loaders
         t.put("download.prompt.loading.fabric", "Chargement des versions de Fabric...");

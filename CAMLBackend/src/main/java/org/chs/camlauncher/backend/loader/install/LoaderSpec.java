@@ -52,25 +52,22 @@ public sealed interface LoaderSpec {
         }
     }
 
-    default boolean needsJavaAdvice() {
+    default InstallJavaAdvice javaAdvice() {
         return switch (this) {
-            case Forge f -> true;
-            case NeoForge n -> true;
-            case OptiFine o -> true;
-            case Fabric f -> false;
-            case Quilt q -> false;
-            case Vanilla v -> false;
+            case Vanilla v -> InstallJavaAdvice.NONE;
+            case Fabric f -> InstallJavaAdvice.NONE;
+            case Quilt q -> InstallJavaAdvice.NONE;
+            case OptiFine o -> InstallJavaAdvice.GAME;
+            case Forge f -> InstallJavaAdvice.FORGE;
+            case NeoForge n -> InstallJavaAdvice.FORGE;
         };
     }
 
+    default boolean needsJavaAdvice() {
+        return javaAdvice() != InstallJavaAdvice.NONE;
+    }
+
     default boolean usesForgeJavaAdvice() {
-        return switch (this) {
-            case Forge f -> true;
-            case NeoForge n -> true;
-            case OptiFine o -> false;
-            case Fabric f -> false;
-            case Quilt q -> false;
-            case Vanilla v -> false;
-        };
+        return javaAdvice() == InstallJavaAdvice.FORGE;
     }
 }

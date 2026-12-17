@@ -155,6 +155,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "事例名字还没通过检查，请稍后再试。");
         t.put("download.setup.noGameDirectoryLong", "比赛名录还没被安放，请先到安放们里拯救比赛名录。");
         t.put("download.setup.optifineRequiresForge", "光罚款只能跟铁砧一起打进。");
+        t.put("download.setup.optifineModConflict", "大伙儿共用的 mods 地方已经蹲着一个不对付的 OptiFine：%s，先把它请走再装。");
 
         // 加载器下拉框提示
         t.put("download.prompt.loading.fabric", "正在获取布料版本...");

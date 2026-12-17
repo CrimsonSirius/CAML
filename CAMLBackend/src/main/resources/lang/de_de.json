@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "Das Spielverzeichnis ist nicht festgelegt; speichere es zuerst in den Einstellungen.",
   "download.setup.optifineForgeConflict": "Forge %s ist nicht mit OptiFine %s kompatibel. Wähle Forge %s oder älter.",
   "download.setup.optifineIncompatibleForge": "Das aktuelle Forge ist mit OptiFine inkompatibel",
+  "download.setup.optifineModConflict": "Im gemeinsam genutzten mods-Verzeichnis befindet sich eine widersprüchliche OptiFine-Datei: %s. Bitte vor der Installation entfernen oder verschieben.",
   "download.setup.optifineRequiresForge": "OptiFine kann nur zusammen mit Forge installiert werden.",
   "download.setup.optifineSwitched": "Forge und OptiFine sind inkompatibel; zu Forge %s gewechselt",
   "download.setup.option.fabric": "Fabric-Version auswählen",

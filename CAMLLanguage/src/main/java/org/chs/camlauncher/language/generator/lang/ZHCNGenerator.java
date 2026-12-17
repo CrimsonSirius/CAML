@@ -244,6 +244,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "实例名尚未通过检查，请稍候再试。");
         t.put("download.setup.noGameDirectoryLong", "尚未设置游戏位置，请先到设置中保存游戏位置。");
         t.put("download.setup.optifineRequiresForge", "OptiFine 只能与 Forge 一起安装。");
+        t.put("download.setup.optifineModConflict", "共享 mods 目录中存在冲突的 OptiFine 文件：%s。请先处理该文件后再安装。");
 
         // 加载器下拉框提示
         t.put("download.prompt.loading.fabric", "正在获取 Fabric 版本...");

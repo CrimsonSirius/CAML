@@ -2,8 +2,8 @@ package org.chs.camlauncher.backend.loader.optifine;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
-import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -102,7 +102,7 @@ class OptiFineForgeIntegrationTest {
     }
 
     @Test
-    void copiesOptiFineJarToModernForgeMods(@TempDir Path root) throws Exception {
+    void fullIsolationWritesOnlyVersionStagingMods(@TempDir Path root) throws Exception {
         Path staging = Files.createTempDirectory(root, "optifine-generated-");
         Path jar = staging.resolve(
                 "libraries/optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar");
@@ -111,20 +111,68 @@ class OptiFineForgeIntegrationTest {
                 {"libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                 """).getAsJsonObject();
         Path gameDirectory = root.resolve("game");
-        Path versionDirectory = gameDirectory.resolve("versions/forge-instance");
-        InstalledVersion forge = new InstalledVersion(
-                "forge-instance", null, gameDirectory, versionDirectory,
-                null, null, null, null, null);
+        Path rootMods = Files.createDirectories(gameDirectory.resolve("mods"));
+        Path sentinel = rootMods.resolve("sentinel.jar");
+        Files.writeString(sentinel, "keep-root-file", StandardCharsets.UTF_8);
+        Path versionStaging = Files.createDirectories(
+                gameDirectory.resolve("versions/.caml-version-install-test"));
 
         try (OptiFineInstallerRunner.GeneratedOptiFine generated =
                      new OptiFineInstallerRunner.GeneratedOptiFine(staging, generatedProfile)) {
-            OptiFineForgeIntegration.installModernForgeMod(generated, forge);
+            try (PendingOptiFineMod pending = OptiFineForgeIntegration.prepareModernForgeMod(
+                    generated, "forge-instance", gameDirectory, versionStaging,
+                    VersionIsolationMode.FULL)) {
+                pending.publishIfNeeded();
+                pending.markCommitted();
+            }
         }
 
-        assertTrue(Files.isRegularFile(versionDirectory.resolve(
+        assertTrue(Files.isRegularFile(versionStaging.resolve(
                 "mods/OptiFine-1.20.1_HD_U_I6.jar")));
-        assertTrue(Files.isRegularFile(gameDirectory.resolve(
-                "mods/OptiFine-1.20.1_HD_U_I6.jar")));
+        assertFalse(Files.exists(rootMods.resolve("OptiFine-1.20.1_HD_U_I6.jar")));
+        assertEquals("keep-root-file", Files.readString(sentinel, StandardCharsets.UTF_8));
+        assertFalse(hasOptiFineTempFile(gameDirectory));
+    }
+
+    @Test
+    void noneIsolationPublishesOnlySharedRootModsAfterPrepare(@TempDir Path root)
+            throws Exception {
+        Path staging = Files.createTempDirectory(root, "optifine-generated-");
+        Path jar = staging.resolve(
+                "libraries/optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar");
+        createJar(jar, Map.of("mods.toml", "mod"));
+        JsonObject generatedProfile = JsonParser.parseString("""
+                {"libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
+                """).getAsJsonObject();
+        Path gameDirectory = root.resolve("game");
+        Path rootMods = Files.createDirectories(gameDirectory.resolve("mods"));
+        Path sentinel = rootMods.resolve("sentinel.jar");
+        Files.writeString(sentinel, "keep-root-file", StandardCharsets.UTF_8);
+        Path versionStaging = Files.createDirectories(
+                gameDirectory.resolve("versions/.caml-version-install-test"));
+
+        try (OptiFineInstallerRunner.GeneratedOptiFine generated =
+                     new OptiFineInstallerRunner.GeneratedOptiFine(staging, generatedProfile);
+             PendingOptiFineMod pending = OptiFineForgeIntegration.prepareModernForgeMod(
+                     generated, "forge-instance", gameDirectory, versionStaging,
+                     VersionIsolationMode.NONE)) {
+            assertFalse(Files.exists(rootMods.resolve("OptiFine-1.20.1_HD_U_I6.jar")));
+            assertTrue(hasOptiFineTempFile(gameDirectory));
+            pending.publishIfNeeded();
+            pending.markCommitted();
+        }
+
+        assertTrue(Files.isRegularFile(rootMods.resolve("OptiFine-1.20.1_HD_U_I6.jar")));
+        assertFalse(Files.exists(versionStaging.resolve("mods/OptiFine-1.20.1_HD_U_I6.jar")));
+        assertEquals("keep-root-file", Files.readString(sentinel, StandardCharsets.UTF_8));
+        assertFalse(hasOptiFineTempFile(gameDirectory));
+    }
+
+    private static boolean hasOptiFineTempFile(Path directory) throws Exception {
+        try (var paths = Files.list(directory)) {
+            return paths.anyMatch(path -> path.getFileName().toString()
+                    .startsWith(".caml-optifine-mod-"));
+        }
     }
 
     private static void createJar(Path jar, Map<String, String> entries) throws Exception {

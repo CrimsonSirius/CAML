@@ -159,6 +159,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "The instance name has not passed the check yet; try again shortly.");
         t.put("download.setup.noGameDirectoryLong", "Game directory is not set; save it in settings first.");
         t.put("download.setup.optifineRequiresForge", "OptiFine can only be installed with Forge.");
+        t.put("download.setup.optifineModConflict", "A conflicting OptiFine file exists in the shared mods directory: %s. Resolve it before installing.");
 
         // Loader prompts
         t.put("download.prompt.loading.fabric", "Loading Fabric versions...");
