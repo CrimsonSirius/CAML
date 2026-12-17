@@ -171,6 +171,10 @@ public final class VersionDirectoryStage implements AutoCloseable {
         return directory;
     }
 
+    public boolean isCommitted() {
+        return committed;
+    }
+
     public InstalledVersion commit(InstalledVersion installed) throws IOException {
         Path target = commitDirectory();
         return installed.relocateVersionDirectory(target);

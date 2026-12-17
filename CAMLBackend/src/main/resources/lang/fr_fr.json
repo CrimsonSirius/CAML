@@ -224,6 +224,7 @@
   "download.setup.noGameDirectoryLong": "Le répertoire de jeu n’est pas défini ; enregistrez-le d’abord dans les paramètres.",
   "download.setup.optifineForgeConflict": "Forge %s n’est pas compatible avec OptiFine %s. Choisissez Forge %s ou une version antérieure.",
   "download.setup.optifineIncompatibleForge": "Le Forge actuel est incompatible avec OptiFine",
+  "download.setup.optifineModConflict": "Un fichier OptiFine incompatible se trouve dans le dossier mods partagé : %s. Supprimez-le ou déplacez-le avant l’installation.",
   "download.setup.optifineRequiresForge": "OptiFine ne peut être installé qu’avec Forge.",
   "download.setup.optifineSwitched": "Forge et OptiFine sont incompatibles ; passage à Forge %s",
   "download.setup.option.fabric": "Sélectionner la version de Fabric",

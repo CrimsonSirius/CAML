@@ -26,21 +26,37 @@ class InstallRequestTest {
 
     @Test
     void validatesShapeAndJavaAdvice() {
-        assertFalse(request(new LoaderSpec.Vanilla()).loader().needsJavaAdvice());
-        assertFalse(new LoaderSpec.Fabric("0.16", Optional.empty()).needsJavaAdvice());
-        assertFalse(new LoaderSpec.Quilt("0.25", Optional.empty()).needsJavaAdvice());
-        assertTrue(new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
-                Optional.empty()).needsJavaAdvice());
-        assertTrue(new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL)).needsJavaAdvice());
+        var vanilla = new LoaderSpec.Vanilla();
+        var fabric = new LoaderSpec.Fabric("0.16", Optional.empty());
+        var quilt = new LoaderSpec.Quilt("0.25", Optional.empty());
+        var forge = new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
+                Optional.empty());
+        var neoForge = new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL));
         var optiFine = new LoaderSpec.OptiFine(
                 new OptiFineVersion("1.20.1", "HD_U", "I6", "a.jar", null, URL));
+        var forgeOptiFine = new LoaderSpec.Forge(
+                new ForgeVersion("1.20.1", "47.4.26", URL), Optional.of(optiFine.version()));
+
+        assertEquals(InstallJavaAdvice.NONE, vanilla.javaAdvice());
+        assertEquals(InstallJavaAdvice.NONE, fabric.javaAdvice());
+        assertEquals(InstallJavaAdvice.NONE, quilt.javaAdvice());
+        assertEquals(InstallJavaAdvice.FORGE, forge.javaAdvice());
+        assertEquals(InstallJavaAdvice.FORGE, neoForge.javaAdvice());
+        assertEquals(InstallJavaAdvice.GAME, optiFine.javaAdvice());
+        assertEquals(InstallJavaAdvice.FORGE, forgeOptiFine.javaAdvice());
+
+        assertFalse(vanilla.needsJavaAdvice());
+        assertFalse(fabric.needsJavaAdvice());
+        assertFalse(quilt.needsJavaAdvice());
+        assertTrue(forge.needsJavaAdvice());
+        assertTrue(neoForge.needsJavaAdvice());
         assertTrue(optiFine.needsJavaAdvice());
         assertFalse(optiFine.usesForgeJavaAdvice());
-        assertTrue(new LoaderSpec.Forge(new ForgeVersion("1.20.1", "47", URL),
-                Optional.empty()).usesForgeJavaAdvice());
-        assertTrue(new LoaderSpec.NeoForge(new NeoForgeVersion("1.21", "21.0", URL))
-                .usesForgeJavaAdvice());
-        assertFalse(new LoaderSpec.Fabric("0.16", Optional.empty()).usesForgeJavaAdvice());
+        assertTrue(forge.usesForgeJavaAdvice());
+        assertTrue(neoForge.usesForgeJavaAdvice());
+        assertTrue(forgeOptiFine.needsJavaAdvice());
+        assertTrue(forgeOptiFine.usesForgeJavaAdvice());
+        assertFalse(fabric.usesForgeJavaAdvice());
         assertThrows(IllegalArgumentException.class, () -> new LoaderSpec.Fabric(" ", Optional.empty()));
         assertThrows(NullPointerException.class, () -> new LoaderSpec.Quilt("1", null));
         assertThrows(NullPointerException.class, () -> request(null));

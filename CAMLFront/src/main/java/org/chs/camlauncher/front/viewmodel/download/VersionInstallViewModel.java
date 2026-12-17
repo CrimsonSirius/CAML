@@ -3,8 +3,10 @@ package org.chs.camlauncher.front.viewmodel.download;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
+import org.chs.camlauncher.backend.loader.install.InstallJavaAdvice;
 import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
@@ -50,7 +52,8 @@ final class VersionInstallViewModel {
                              Consumer<JavaCompatibilityCheck> onJavaWarning,
                              Consumer<String> onCheckError) {
         Objects.requireNonNull(request, "request");
-        if (!request.loader().needsJavaAdvice()) {
+        InstallJavaAdvice advice = request.loader().javaAdvice();
+        if (advice == InstallJavaAdvice.NONE) {
             startVersionInstallNow(request, onStarted);
             return;
         }
@@ -60,7 +63,7 @@ final class VersionInstallViewModel {
         long generation = javaCheckGuard.next();
         javaCheckTask = context.runCheck(UiText.tr("settings.game.java.checking"),
                 () -> context.launch().inspectJavaForLoaderInstall(
-                        request.gameVersion(), request.loader().usesForgeJavaAdvice()),
+                        request.gameVersion(), advice == InstallJavaAdvice.FORGE),
                 check -> {
                     if (!javaCheckGuard.isCurrent(generation)) {
                         return;
@@ -86,9 +89,14 @@ final class VersionInstallViewModel {
     void startVersionInstallNow(InstallRequest request,
                                 Consumer<DownloadTask> onStarted) {
         String id = request.instanceId().value();
+        LaunchSettings settings = launchSettings.get();
+        VersionIsolationMode isolationMode = settings == null || settings.fullVersionIsolation()
+                ? VersionIsolationMode.FULL
+                : VersionIsolationMode.NONE;
         DownloadTaskRunner.Start<InstalledVersion> starter = (telemetry, token, success, failure) ->
                 context.runDownload(InstallPresentation.operation(request),
-                        () -> context.downloads().installInstance(request, telemetry, token),
+                        () -> context.downloads().installInstance(
+                                request, isolationMode, telemetry, token),
                         success, failure);
         runner.start(new DownloadTaskRunner.Spec("download.progress.title", new Object[]{id}, id),
                 starter,

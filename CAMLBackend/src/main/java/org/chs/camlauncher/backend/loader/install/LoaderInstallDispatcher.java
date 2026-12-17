@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
@@ -46,7 +47,14 @@ public final class LoaderInstallDispatcher {
 
     public InstalledVersion installNew(InstallRequest request, DownloadListener listener,
             DownloadCancellationToken token) throws IOException, InterruptedException {
-        return dispatch(request, listener, token, Optional.empty()).installed();
+        return installNew(request, VersionIsolationMode.FULL, listener, token);
+    }
+
+    public InstalledVersion installNew(InstallRequest request, VersionIsolationMode isolationMode,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        return dispatch(request, Objects.requireNonNull(isolationMode, "isolationMode"),
+                listener, token, Optional.empty()).installed();
     }
 
     public Result installStaged(InstallRequest request, DownloadListener listener,
@@ -61,11 +69,13 @@ public final class LoaderInstallDispatcher {
                 || !InstanceInstallLock.isHeldByCurrentThread(request.gameDirectory(), request.gameVersion())) {
             throw new IllegalStateException("staged instance and base version locks required");
         }
-        return dispatch(request, listener, token, Optional.of(transaction));
+        return dispatch(request, VersionIsolationMode.FULL, listener, token,
+                Optional.of(transaction));
     }
 
-    private Result dispatch(InstallRequest request, DownloadListener listener,
-            DownloadCancellationToken token, Optional<SharedLibraryTransaction> tx)
+    private Result dispatch(InstallRequest request, VersionIsolationMode isolationMode,
+            DownloadListener listener, DownloadCancellationToken token,
+            Optional<SharedLibraryTransaction> tx)
             throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token").throwIfCancelled();
         String game = request.gameVersion();
@@ -97,7 +107,8 @@ public final class LoaderInstallDispatcher {
                                 "modpack.error.unsupportedLoader", "OptiFine"));
                     }
                     yield new Result("Forge + OptiFine", optiFine.orElseThrow().install(
-                            game, id, f.version(), f.optiFine().orElseThrow(), dir, listener, token));
+                            game, id, f.version(), f.optiFine().orElseThrow(), dir, listener, token,
+                            isolationMode));
                 }
                 yield new Result("Forge", external(tx.isPresent() ? "forge" : "Forge",
                         request, f.version().installerUri(), listener, token, tx));

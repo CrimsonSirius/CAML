@@ -157,6 +157,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameNotChecked", "བཟོ་བཅོས་ཀྱི་མིང་ད་དུང་ཞིབ་བཤེར་མ་བྱུང་། ཏིང་ངེར་ཡང་བསྐྱར་ཚོད་ལྟ་བྱོས");
         t.put("download.setup.noGameDirectoryLong", "རྩེད་མོའི་སྣེའུ་མ་སྒྲིགས། སྔོན་ལ་སྒྲིག་བཀོད་ནང་ཉར་ཚགས་བྱོས");
         t.put("download.setup.optifineRequiresForge", "OptiFine ནི་ Forge དང་མཉམ་དུ་ལས་སྒྲིག་བྱེད་ཐུབ");
+        t.put("download.setup.optifineModConflict", "མཉམ་སྤྱོད mods ཐོ་ཁོངས་ནང་ OptiFine ཡིག་ཆ་འགལ་བ་ཡོད། %s ། སྔོན་ལ་དེ་བཟོ་བཅོས་བྱོས།");
 
         // འཇུག་ཆས་འདེམས་སྐབས་ཀྱི་བརྡ་སྟོན
         t.put("download.prompt.loading.fabric", "Fabric པར་གཞི་ལེན་བཞིན...");

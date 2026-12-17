@@ -9,6 +9,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
@@ -28,7 +29,12 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -36,6 +42,7 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OptiFineStandaloneInstallerTest {
@@ -146,7 +153,11 @@ class OptiFineStandaloneInstallerTest {
             );
             JavaLocator javaLocator = new JavaLocator(root.resolve("managed-java"));
             InstallerApprovalService approval = new InstallerApprovalService();
-            approval.setApproval(installer -> CompletableFuture.completedFuture(true));
+            List<String> approvals = new ArrayList<>();
+            approval.setApproval(installer -> {
+                approvals.add(installer.loaderName());
+                return CompletableFuture.completedFuture(true);
+            });
             ExternalLoaderInstaller externalLoaderInstaller = new ExternalLoaderInstaller(
                     versionInstaller, javaLocator, fileDownloader, metadata,
                     manifestUri, manifestCache, approval, sources);
@@ -198,9 +209,112 @@ class OptiFineStandaloneInstallerTest {
                     gameDirectory.resolve("versions/1.20.1/1.20.1.json")));
             assertTrue(Files.isRegularFile(
                     gameDirectory.resolve("versions/1.20.1/1.20.1.jar")));
+            assertEquals(List.of("OptiFine"), approvals);
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void standaloneRejectionStopsBeforeInstallerStarts(@TempDir Path root) throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        List<String> approvals = new ArrayList<>();
+        InstallerApprovalService approval = new InstallerApprovalService();
+        approval.setApproval(installer -> {
+            approvals.add(installer.loaderName());
+            return CompletableFuture.completedFuture(false);
+        });
+        OptiFineInstaller installer = newInstaller(root, approval,
+                DownloadSourceProvider.defaults());
+        OptiFineVersion version = new OptiFineVersion(
+                "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null,
+                URI.create("http://127.0.0.1:1/optifine-installer.jar"));
+
+        BackendException error = assertThrows(BackendException.class, () ->
+                installer.installStandalone("1.20.1", "MyOptiFine", version,
+                        gameDirectory, DownloadListener.NONE,
+                        new DownloadCancellationToken()));
+
+        assertEquals("loader.installer.unverifiedRejected", error.error().code());
+        assertEquals(List.of("OptiFine"), approvals);
+        assertFalse(Files.exists(gameDirectory.resolve("versions/MyOptiFine")));
+        assertFalse(hasInstallTemporaryDirectory(gameDirectory));
+    }
+
+    @Test
+    void standaloneActionExceptionCleansTemporaryDirectories(@TempDir Path root) throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        Set<String> beforeTemp = optiFineTempDirectories();
+
+        try (FakeInstallerServer server = new FakeInstallerServer(root.resolve("fake-action"))) {
+            InstallerApprovalService approval = new InstallerApprovalService();
+            approval.setApproval(installer -> CompletableFuture.completedFuture(true));
+            OptiFineInstaller installer = newInstaller(root, approval,
+                    DownloadSourceProvider.defaults());
+            OptiFineVersion version = new OptiFineVersion(
+                    "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null,
+                    server.uri());
+            DownloadListener listener = new DownloadListener() {
+                @Override
+                public void onProgress(DownloadProgress progress) {
+                }
+
+                @Override
+                public void onStage(String stage) {
+                    if ("optifine.files.merge".equals(stage)) {
+                        throw new IllegalStateException("boom");
+                    }
+                }
+            };
+
+            assertThrows(IllegalStateException.class, () ->
+                    installer.installStandalone("1.20.1", "MyOptiFine", version,
+                            gameDirectory, listener, new DownloadCancellationToken()));
+        }
+
+        assertFalse(Files.exists(gameDirectory.resolve("versions/MyOptiFine")));
+        assertFalse(hasInstallTemporaryDirectory(gameDirectory));
+        assertEquals(beforeTemp, optiFineTempDirectories());
+    }
+
+    @Test
+    void standaloneInterruptionCleansTemporaryDirectories(@TempDir Path root) throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        Set<String> beforeTemp = optiFineTempDirectories();
+
+        try (FakeInstallerServer server = new FakeInstallerServer(root.resolve("fake-interrupt"))) {
+            InstallerApprovalService approval = new InstallerApprovalService();
+            approval.setApproval(installer -> CompletableFuture.completedFuture(true));
+            OptiFineInstaller installer = newInstaller(root, approval,
+                    DownloadSourceProvider.defaults());
+            OptiFineVersion version = new OptiFineVersion(
+                    "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null,
+                    server.uri());
+            DownloadCancellationToken token = new DownloadCancellationToken();
+            DownloadListener listener = new DownloadListener() {
+                @Override
+                public void onProgress(DownloadProgress progress) {
+                }
+
+                @Override
+                public void onStage(String stage) {
+                    if ("optifine.installer.run".equals(stage)) {
+                        token.cancel();
+                    }
+                }
+            };
+
+            assertThrows(InterruptedException.class, () ->
+                    installer.installStandalone("1.20.1", "MyOptiFine", version,
+                            gameDirectory, listener, token));
+        }
+
+        assertFalse(Files.exists(gameDirectory.resolve("versions/MyOptiFine")));
+        assertFalse(hasInstallTemporaryDirectory(gameDirectory));
+        assertEquals(beforeTemp, optiFineTempDirectories());
     }
 
     private static void installBaseVersion(Path gameDirectory) throws IOException {
@@ -216,6 +330,79 @@ class OptiFineStandaloneInstallerTest {
                 """, StandardCharsets.UTF_8);
         Files.write(versionDirectory.resolve("1.20.1.jar"),
                 "base-client".getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static OptiFineInstaller newInstaller(Path root, InstallerApprovalService approval,
+            DownloadSourceProvider sources) {
+        FileDownloader fileDownloader = new FileDownloader();
+        MetadataService metadata = new MetadataService();
+        VersionInstaller versionInstaller = new VersionInstaller(
+                metadata,
+                new VersionManifestService(sources),
+                new DownloadPlanner(sources),
+                new AssetDownloadPlanner(sources),
+                fileDownloader
+        );
+        JavaLocator javaLocator = new JavaLocator(root.resolve("managed-java"));
+        URI manifestUri = URI.create("https://example.invalid/version_manifest_v2.json");
+        Path manifestCache = root.resolve("manifest-cache.json");
+        ExternalLoaderInstaller externalLoaderInstaller = new ExternalLoaderInstaller(
+                versionInstaller, javaLocator, fileDownloader, metadata,
+                manifestUri, manifestCache, approval, sources);
+        return new OptiFineInstaller(
+                versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
+                manifestUri, manifestCache, new OptiFineService(), approval, sources);
+    }
+
+    private static boolean hasInstallTemporaryDirectory(Path gameDirectory) throws IOException {
+        try (Stream<Path> paths = Files.walk(gameDirectory, 2)) {
+            return paths.anyMatch(path -> {
+                String name = path.getFileName().toString();
+                return name.startsWith(".caml-optifine-install-")
+                        || name.startsWith(".caml-version-install-");
+            });
+        }
+    }
+
+    private static Set<String> optiFineTempDirectories() throws IOException {
+        Path temp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (!Files.isDirectory(temp)) {
+            return Set.of();
+        }
+        try (Stream<Path> paths = Files.list(temp)) {
+            return paths.map(path -> path.getFileName().toString())
+                    .filter(name -> name.startsWith("caml-optifine-"))
+                    .collect(Collectors.toCollection(HashSet::new));
+        }
+    }
+
+    private static final class FakeInstallerServer implements AutoCloseable {
+        private final HttpServer server;
+        private final URI uri;
+
+        private FakeInstallerServer(Path workspace) throws Exception {
+            Path fakeInstaller = buildFakeInstallerJar(workspace);
+            byte[] installerBytes = Files.readAllBytes(fakeInstaller);
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.createContext("/optifine-installer.jar", exchange -> {
+                exchange.sendResponseHeaders(200, installerBytes.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(installerBytes);
+                }
+            });
+            server.start();
+            uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/optifine-installer.jar");
+        }
+
+        private URI uri() {
+            return uri;
+        }
+
+        @Override
+        public void close() {
+            server.stop(0);
+        }
     }
 
     private static Path buildFakeInstallerJar(Path workspace) throws Exception {
