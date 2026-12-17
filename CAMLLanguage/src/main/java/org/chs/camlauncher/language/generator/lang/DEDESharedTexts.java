@@ -133,6 +133,7 @@ final class DEDESharedTexts {
         // Allgemein
         t.put("common.close", "Schließen");
         t.put("common.reset", "Zurücksetzen");
+        t.put("common.clear", "Leeren");
 
         // Grenzen beim Entpacken
         t.put("download.settings.archive.description",

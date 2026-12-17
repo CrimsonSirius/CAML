@@ -52,6 +52,10 @@ class OptiFineForgeIntegrationTest {
                 }
                 """).getAsJsonObject();
         Path librariesRoot = root.resolve("libraries");
+        Path existingForgePatch = librariesRoot.resolve(
+                "optifine/OptiFine/1.12.2_HD_U_G5/OptiFine-1.12.2_HD_U_G5.jar");
+        Files.createDirectories(existingForgePatch.getParent());
+        Files.writeString(existingForgePatch, "old-forge-patch", StandardCharsets.UTF_8);
 
         try (OptiFineInstallerRunner.GeneratedOptiFine generated =
                      new OptiFineInstallerRunner.GeneratedOptiFine(staging, generatedProfile);
@@ -69,7 +73,10 @@ class OptiFineForgeIntegrationTest {
                 "optifine-forge/launchwrapper-of/2.1/launchwrapper-of-2.1.jar");
         assertTrue(Files.isRegularFile(relocatedOptiFine));
         assertTrue(Files.isRegularFile(relocatedLaunchWrapper));
-        assertFalse(Files.exists(librariesRoot.resolve("optifine")));
+        assertEquals("old-forge-patch",
+                Files.readString(existingForgePatch, StandardCharsets.UTF_8));
+        assertFalse(Files.exists(librariesRoot.resolve(
+                "optifine/launchwrapper-of/2.1/launchwrapper-of-2.1.jar")));
         assertFalse(zipEntries(relocatedOptiFine).contains("META-INF/mods.toml"));
         assertTrue(zipEntries(relocatedOptiFine).contains("patch.class"));
         assertFalse(zipEntries(relocatedLaunchWrapper).contains("META-INF/mods.toml"));

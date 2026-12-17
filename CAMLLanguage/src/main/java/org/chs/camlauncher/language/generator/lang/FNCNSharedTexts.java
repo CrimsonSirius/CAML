@@ -107,6 +107,7 @@ final class FNCNSharedTexts {
         // 通用
         t.put("common.close", "关喽");
         t.put("common.reset", "恢复原样");
+        t.put("common.clear", "清除");
 
         // 解压限制
         t.put("download.settings.archive.description", "解整合包和地图时候的门槛。");

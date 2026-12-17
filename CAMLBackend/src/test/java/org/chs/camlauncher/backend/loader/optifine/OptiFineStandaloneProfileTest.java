@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader.optifine;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -14,14 +15,15 @@ import java.nio.file.Path;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class OptiFineStandaloneProfileTest {
     private static final URI DOWNLOAD_URI = URI.create("https://example.invalid/optifine.jar");
 
     @Test
-    void preparesModernProfileAndBindsOnlyExistingLocalLibraries(@TempDir Path root)
+    void preparesModernProfileAndBindsStandaloneLibraries(@TempDir Path root)
             throws Exception {
-        Path libraries = root.resolve("libraries");
+        Path libraries = Files.createDirectories(root.resolve("staging/libraries"));
         writeFile(libraries.resolve(
                 "optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar"));
         writeFile(libraries.resolve(
@@ -56,7 +58,7 @@ class OptiFineStandaloneProfileTest {
                 """);
 
         JsonObject profile = OptiFineStandaloneProfile.prepare(
-                generated, "1.20.1", "MyOptiFine", optiFine("1.20.1", "I6"), libraries);
+                generated, "1.20.1", "MyOptiFine", optiFine("1.20.1", "I6"));
 
         assertEquals("MyOptiFine", profile.get("id").getAsString());
         assertEquals("1.20.1", profile.get("inheritsFrom").getAsString());
@@ -65,10 +67,23 @@ class OptiFineStandaloneProfileTest {
         assertEquals("[\"--tweakClass\",\"optifine.OptiFineTweaker\"]",
                 profile.getAsJsonObject("arguments").get("game").toString());
         assertEquals("1.20.1-OptiFine_HD_U_I6", generated.get("id").getAsString());
+        OptiFineStandaloneProfile.ensurePatchLibraryFile(
+                profile, optiFine("1.20.1", "I6"), libraries);
+        try (SharedLibraryTransaction transaction =
+                     SharedLibraryTransaction.begin(root.resolve("libraries"))) {
+            OptiFineGeneratedLibraries.prepareAndMerge(
+                    profile,
+                    libraries,
+                    OptiFineGeneratedLibraries.Layout.STANDALONE,
+                    transaction,
+                    null
+            );
+        }
 
         JsonObject patch = library(profile, 0);
         JsonObject patchArtifact = artifact(patch);
-        assertEquals("optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar",
+        assertEquals("optifine-standalone/OptiFine/1.20.1_HD_U_I6/"
+                        + "OptiFine-1.20.1_HD_U_I6.jar",
                 patchArtifact.get("path").getAsString());
         assertFalse(patchArtifact.has("url"));
         assertFalse(patchArtifact.has("sha1"));
@@ -76,7 +91,8 @@ class OptiFineStandaloneProfileTest {
         assertFalse(patch.has("checksums"));
 
         JsonObject launchWrapperArtifact = artifact(library(profile, 1));
-        assertEquals("optifine/launchwrapper-of/2.3/launchwrapper-of-2.3.jar",
+        assertEquals("optifine-standalone/launchwrapper-of/2.3/"
+                        + "launchwrapper-of-2.3.jar",
                 launchWrapperArtifact.get("path").getAsString());
         assertFalse(launchWrapperArtifact.has("url"));
 
@@ -85,11 +101,15 @@ class OptiFineStandaloneProfileTest {
                 remoteArtifact.get("url").getAsString());
         assertEquals("com/example/remote/1.0/remote-1.0.jar",
                 remoteArtifact.get("path").getAsString());
+        assertFalse(Files.exists(libraries.resolve("optifine")));
+        assertTrue(Files.isRegularFile(libraries.resolve(
+                "optifine-standalone/OptiFine/1.20.1_HD_U_I6/"
+                        + "OptiFine-1.20.1_HD_U_I6.jar")));
     }
 
     @Test
     void preservesLegacyMinecraftArguments(@TempDir Path root) throws Exception {
-        Path libraries = root.resolve("libraries");
+        Path libraries = Files.createDirectories(root.resolve("staging/libraries"));
         writeFile(libraries.resolve(
                 "optifine/OptiFine/1.12.2_HD_U_G5/OptiFine-1.12.2_HD_U_G5.jar"));
         JsonObject generated = parse("""
@@ -103,12 +123,25 @@ class OptiFineStandaloneProfileTest {
                 """);
 
         JsonObject profile = OptiFineStandaloneProfile.prepare(
-                generated, "1.12.2", "MyOptiFine", optiFine("1.12.2", "G5"), libraries);
+                generated, "1.12.2", "MyOptiFine", optiFine("1.12.2", "G5"));
 
         assertEquals("--username ${auth_player_name} --tweakClass optifine.OptiFineTweaker",
                 profile.get("minecraftArguments").getAsString());
         assertFalse(profile.has("arguments"));
-        assertEquals("optifine/OptiFine/1.12.2_HD_U_G5/OptiFine-1.12.2_HD_U_G5.jar",
+        OptiFineStandaloneProfile.ensurePatchLibraryFile(
+                profile, optiFine("1.12.2", "G5"), libraries);
+        try (SharedLibraryTransaction transaction =
+                     SharedLibraryTransaction.begin(root.resolve("libraries"))) {
+            OptiFineGeneratedLibraries.prepareAndMerge(
+                    profile,
+                    libraries,
+                    OptiFineGeneratedLibraries.Layout.STANDALONE,
+                    transaction,
+                    null
+            );
+        }
+        assertEquals("optifine-standalone/OptiFine/1.12.2_HD_U_G5/"
+                        + "OptiFine-1.12.2_HD_U_G5.jar",
                 artifact(library(profile, 0)).get("path").getAsString());
     }
 
@@ -125,14 +158,14 @@ class OptiFineStandaloneProfileTest {
                          "mainClass":"net.minecraft.launchwrapper.Launch",
                          "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                         """),
-                "1.20.1", "MyOptiFine", requested, libraries));
+                "1.20.1", "MyOptiFine", requested));
 
         assertThrows(IOException.class, () -> OptiFineStandaloneProfile.prepare(
                 parse("""
                         {"id":"1.20.1-OptiFine_HD_U_I6","inheritsFrom":"1.20.1",
                          "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                         """),
-                "1.20.1", "MyOptiFine", requested, libraries));
+                "1.20.1", "MyOptiFine", requested));
 
         assertThrows(IOException.class, () -> OptiFineStandaloneProfile.prepare(
                 parse("""
@@ -140,7 +173,7 @@ class OptiFineStandaloneProfileTest {
                          "mainClass":"net.minecraft.launchwrapper.Launch",
                          "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I7"}]}
                         """),
-                "1.20.1", "MyOptiFine", requested, libraries));
+                "1.20.1", "MyOptiFine", requested));
 
         assertThrows(IOException.class, () -> OptiFineStandaloneProfile.prepare(
                 parse("""
@@ -148,17 +181,19 @@ class OptiFineStandaloneProfileTest {
                          "mainClass":"net.minecraft.launchwrapper.Launch",
                          "libraries":[]}
                         """),
-                "1.20.1", "MyOptiFine", requested, libraries));
+                "1.20.1", "MyOptiFine", requested));
 
         Path missingLibraries = root.resolve("missing-libraries");
         Files.createDirectories(missingLibraries);
-        assertThrows(IOException.class, () -> OptiFineStandaloneProfile.prepare(
+        JsonObject valid = OptiFineStandaloneProfile.prepare(
                 parse("""
                         {"id":"1.20.1-OptiFine_HD_U_I6","inheritsFrom":"1.20.1",
                          "mainClass":"net.minecraft.launchwrapper.Launch",
                          "libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                         """),
-                "1.20.1", "MyOptiFine", requested, missingLibraries));
+                "1.20.1", "MyOptiFine", requested);
+        assertThrows(IOException.class, () -> OptiFineStandaloneProfile.ensurePatchLibraryFile(
+                valid, requested, missingLibraries));
     }
 
     private static OptiFineVersion optiFine(String gameVersion, String patch) {

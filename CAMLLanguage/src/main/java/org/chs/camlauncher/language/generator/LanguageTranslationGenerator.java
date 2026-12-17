@@ -126,6 +126,7 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("launch.javaAdvice.linuxLegacy",
                 "Legacy Linux x86-64 instances are usually limited to Java 8.");
         translations.putIfAbsent("common.reset", "Reset");
+        translations.putIfAbsent("common.clear", "Clear");
         translations.putIfAbsent("operation.addGameLocation", "Add game folder");
         translations.putIfAbsent("settings.game.location.add", "Add folder");
         translations.putIfAbsent("settings.game.location.addTitle", "Add game folder");

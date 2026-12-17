@@ -129,6 +129,7 @@ final class LALASharedTexts {
         // Communia
         t.put("common.close", "Claudere");
         t.put("common.reset", "Restituere");
+        t.put("common.clear", "Purgare");
 
         // Fines extractionis
         t.put("download.settings.archive.description",

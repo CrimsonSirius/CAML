@@ -17,6 +17,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         // Common
         t.put("common.back", "Back");
         t.put("common.cancel", "Cancel");
+        t.put("common.clear", "Clear");
         t.put("common.retry", "Retry");
         t.put("common.browse", "Browse");
         t.put("common.save", "Save");

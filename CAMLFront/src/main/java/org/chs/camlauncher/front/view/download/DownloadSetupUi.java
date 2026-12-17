@@ -9,6 +9,7 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 
 import java.util.List;
@@ -52,13 +53,30 @@ final class DownloadSetupUi {
     }
 
     static HBox optionBar(String title, Node control) {
+        return optionBar(title, control, null);
+    }
+
+    static <T> HBox selectorBar(String title, CamlComboBox<T> selector, Runnable onClear) {
+        CamlButton clear = CamlButton.outlined(UiText.tr("common.clear"));
+        clear.getStyleClass().add("app-download-option-clear");
+        if (selector.getId() != null) {
+            clear.setId(selector.getId() + "-clear");
+        }
+        clear.setOnAction(event -> onClear.run());
+        clear.disableProperty().bind(selector.valueProperty().isNull());
+        return optionBar(title, selector, clear);
+    }
+
+    private static HBox optionBar(String title, Node control, Node action) {
         Label titleLabel = new Label(title);
         titleLabel.getStyleClass().add("app-download-option-title");
 
         Region spacer = new Region();
         HBox.setHgrow(spacer, Priority.ALWAYS);
 
-        HBox bar = new HBox(titleLabel, spacer, control);
+        HBox bar = action == null
+                ? new HBox(titleLabel, spacer, control)
+                : new HBox(titleLabel, spacer, control, action);
 
         bar.setAlignment(Pos.CENTER_LEFT);
         bar.setMaxWidth(Double.MAX_VALUE);

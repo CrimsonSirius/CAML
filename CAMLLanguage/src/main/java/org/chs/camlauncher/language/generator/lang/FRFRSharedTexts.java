@@ -133,6 +133,7 @@ final class FRFRSharedTexts {
         // Commun
         t.put("common.close", "Fermer");
         t.put("common.reset", "Réinitialiser");
+        t.put("common.clear", "Effacer");
 
         // Limites d'extraction
         t.put("download.settings.archive.description",
