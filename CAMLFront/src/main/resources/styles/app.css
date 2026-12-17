@@ -206,6 +206,11 @@
     -fx-pref-width: 17.5em;
 }
 
+.app-download-option-bar .app-download-option-clear {
+    -fx-font-size: 0.9em;
+    -fx-padding: 0.45em 0.8em;
+}
+
 .app-download-primary-button {
     -fx-min-height: 2.888889em;
     -fx-font-size: 1.125em;

@@ -148,10 +148,7 @@ public final class OptiFineInstaller {
                                     optiFineVersion, installerUri, gameDirectory, listener, token,
                                     libraryTransaction, stage);
                         }
-                        libraryTransaction.materialize();
-                        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
-                        libraryTransaction.commit();
-                        return stage.commit(installed);
+                        return completeInstallation(installed, stage, libraryTransaction, token);
                     }
                 });
     }
@@ -193,13 +190,7 @@ public final class OptiFineInstaller {
                                     installerUri, gameDirectory, listener, token,
                                     libraryTransaction, stage);
                         }
-                        token.throwIfCancelled();
-                        libraryTransaction.materialize();
-                        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
-                        token.throwIfCancelled();
-                        libraryTransaction.commit();
-                        token.throwIfCancelled();
-                        return stage.commit(installed);
+                        return completeInstallation(installed, stage, libraryTransaction, token);
                     }
                 });
     }
@@ -211,6 +202,34 @@ public final class OptiFineInstaller {
             throw new BackendException(BackendError.of(
                     "loader.installer.unverifiedRejected", "OptiFine"));
         }
+    }
+
+    /**
+     * 统一共享库与版本目录的最终提交顺序；共享库 commit 之后不再响应普通取消。
+     */
+    static InstalledVersion completeInstallation(InstalledVersion installed,
+            VersionDirectoryStage stage, SharedLibraryTransaction libraryTransaction,
+            DownloadCancellationToken token) throws IOException, InterruptedException {
+        return completeInstallation(installed, stage, libraryTransaction, token, () -> {
+        });
+    }
+
+    static InstalledVersion completeInstallation(InstalledVersion installed,
+            VersionDirectoryStage stage, SharedLibraryTransaction libraryTransaction,
+            DownloadCancellationToken token, Runnable afterLibraryCommit)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(installed, "installed");
+        Objects.requireNonNull(stage, "stage");
+        Objects.requireNonNull(libraryTransaction, "libraryTransaction");
+        Objects.requireNonNull(token, "token");
+        Objects.requireNonNull(afterLibraryCommit, "afterLibraryCommit");
+        token.throwIfCancelled();
+        libraryTransaction.materialize();
+        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
+        token.throwIfCancelled();
+        libraryTransaction.commit();
+        afterLibraryCommit.run();
+        return stage.commit(installed);
     }
 
     private InstalledVersion installWithForge(
@@ -313,11 +332,19 @@ public final class OptiFineInstaller {
                     generated.profile(),
                     gameVersion,
                     instanceId,
-                    optiFineVersion,
-                    generated.librariesDirectory()
+                    optiFineVersion
+            );
+            OptiFineStandaloneProfile.ensurePatchLibraryFile(
+                    profile, optiFineVersion, generated.librariesDirectory());
+            token.throwIfCancelled();
+            OptiFineGeneratedLibraries.prepareAndMerge(
+                    profile,
+                    generated.librariesDirectory(),
+                    OptiFineGeneratedLibraries.Layout.STANDALONE,
+                    libraryTransaction,
+                    null
             );
             token.throwIfCancelled();
-            libraryTransaction.merge(generated.librariesDirectory());
             InstalledVersion installed = versionInstaller.installProfileInto(
                     instanceId,
                     gameDirectory,

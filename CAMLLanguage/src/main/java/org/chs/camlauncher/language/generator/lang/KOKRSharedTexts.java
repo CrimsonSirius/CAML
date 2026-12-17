@@ -118,6 +118,7 @@ final class KOKRSharedTexts {
         // 공통
         t.put("common.close", "닫기");
         t.put("common.reset", "초기화");
+        t.put("common.clear", "지우기");
 
         // 압축 해제 제한
         t.put("download.settings.archive.description", "모드팩과 월드를 압축 해제할 때 적용되는 제한입니다.");

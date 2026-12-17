@@ -180,6 +180,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("launch.javaAdvice.launchWrapper", "旧版 LaunchWrapper 实例通常建议使用 Java 8。");
         t.put("launch.javaAdvice.linuxLegacy", "Linux x86_64 旧版本通常建议使用 Java 8。");
         t.put("common.reset", "恢复默认");
+        t.put("common.clear", "清除");
         t.put("operation.saveArchiveExtractionLimits", "保存解压限制");
         t.put("download.settings.archive.title", "解压限制");
         t.put("download.settings.archive.description", "应用于整合包和地图解压过程。");

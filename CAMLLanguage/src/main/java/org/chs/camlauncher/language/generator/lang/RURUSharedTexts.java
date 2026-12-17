@@ -130,6 +130,7 @@ final class RURUSharedTexts {
         // Общее
         t.put("common.close", "Закрыть");
         t.put("common.reset", "Сбросить");
+        t.put("common.clear", "Очистить");
 
         // Ограничения распаковки
         t.put("download.settings.archive.description",

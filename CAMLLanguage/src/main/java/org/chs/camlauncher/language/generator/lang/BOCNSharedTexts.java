@@ -125,6 +125,7 @@ final class BOCNSharedTexts {
         // སྤྱི་ཡོངས
         t.put("common.close", "བརྒྱབ་པ");
         t.put("common.reset", "སླར་གསོ");
+        t.put("common.clear", "སུབ་པ");
 
         // ཕྱིར་བཏོན་གྱི་ཚད་བཀག
         t.put("download.settings.archive.description", "Mod ཚོགས་པ་དང་སྒྱུ་ལུད་ཕྱིར་བཏོན་སྐབས་བཀོལ་བའི་ཚད་བཀག");

@@ -59,13 +59,28 @@ final class DownloadLoaderSelectors {
         loadLoaderVersions();
         options = new VBox(
                 versionInfoBar,
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.forge"), forgeSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.optifine"), optiFineSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.fabric"), fabricLoaderSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.fabricApi"), fabricApiSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.quilt"), quiltLoaderSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.quiltApi"), quiltApiSelector),
-                DownloadSetupUi.optionBar(UiText.tr("download.setup.option.neoforge"), neoForgeSelector)
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.forge"), forgeSelector,
+                        () -> clearSelector(forgeSelector, UiText.tr("download.prompt.select.forge"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.optifine"), optiFineSelector,
+                        () -> clearSelector(optiFineSelector,
+                                UiText.tr("download.prompt.select.optifine"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.fabric"),
+                        fabricLoaderSelector,
+                        () -> clearSelector(fabricLoaderSelector,
+                                UiText.tr("download.prompt.select.fabric"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.fabricApi"),
+                        fabricApiSelector,
+                        () -> clearSelector(fabricApiSelector,
+                                UiText.tr("download.prompt.fabricFirst"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.quilt"), quiltLoaderSelector,
+                        () -> clearSelector(quiltLoaderSelector,
+                                UiText.tr("download.prompt.select.quilt"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.quiltApi"), quiltApiSelector,
+                        () -> clearSelector(quiltApiSelector,
+                                UiText.tr("download.prompt.quiltFirst"))),
+                DownloadSetupUi.selectorBar(UiText.tr("download.setup.option.neoforge"), neoForgeSelector,
+                        () -> clearSelector(neoForgeSelector,
+                                UiText.tr("download.prompt.select.neoforge")))
         );
         options.getStyleClass().add("app-download-setup-options");
     }
@@ -120,18 +135,20 @@ final class DownloadLoaderSelectors {
             return;
         }
         cancelLoaderTasks();
-        updatingLoaders = true;
-        DownloadSetupUi.resetSelector(fabricLoaderSelector, UiText.tr("download.prompt.loading.fabric"));
-        DownloadSetupUi.resetSelector(fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
-        DownloadSetupUi.resetSelector(forgeSelector, UiText.tr("download.prompt.loading.forge"));
-        DownloadSetupUi.resetSelector(optiFineSelector, UiText.tr("download.prompt.select.optifine"));
-        DownloadSetupUi.resetSelector(neoForgeSelector, UiText.tr("download.prompt.loading.neoforge"));
-        DownloadSetupUi.resetSelector(quiltLoaderSelector, UiText.tr("download.prompt.loading.quilt"));
-        DownloadSetupUi.resetSelector(quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
-        updatingLoaders = false;
-        updateFabricApiState();
-        updateOptiFineState();
-        updateQuiltApiState();
+        suppressLoaderEvents(() -> {
+            DownloadSetupUi.resetSelector(fabricLoaderSelector,
+                    UiText.tr("download.prompt.loading.fabric"));
+            DownloadSetupUi.resetSelector(fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
+            DownloadSetupUi.resetSelector(forgeSelector, UiText.tr("download.prompt.loading.forge"));
+            DownloadSetupUi.resetSelector(optiFineSelector,
+                    UiText.tr("download.prompt.select.optifine"));
+            DownloadSetupUi.resetSelector(neoForgeSelector,
+                    UiText.tr("download.prompt.loading.neoforge"));
+            DownloadSetupUi.resetSelector(quiltLoaderSelector,
+                    UiText.tr("download.prompt.loading.quilt"));
+            DownloadSetupUi.resetSelector(quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
+        });
+        refreshDependentStates();
         loadLoaderVersions();
     }
 
@@ -140,7 +157,60 @@ final class DownloadLoaderSelectors {
         scope.close();
     }
 
+    private void suppressLoaderEvents(Runnable action) {
+        boolean previous = updatingLoaders;
+        updatingLoaders = true;
+        try {
+            action.run();
+        } finally {
+            updatingLoaders = previous;
+        }
+    }
+
+    private void refreshDependentStates() {
+        suppressLoaderEvents(() -> {
+            updateFabricApiState();
+            updateQuiltApiState();
+            updateOptiFineState();
+        });
+    }
+
+    private void clearSelector(CamlComboBox<?> selector, String prompt) {
+        suppressLoaderEvents(() -> DownloadSetupUi.clearSelection(selector, prompt));
+        refreshDependentStates();
+        onSelectionChanged.run();
+        updateAutoName();
+    }
+
+    private void updateAutoName() {
+        ForgeVersion forge = forgeSelector.getValue();
+        OptiFineVersion optiFine = optiFineSelector.getValue();
+        if (forge != null) {
+            onAutoName.accept(forge.versionId()
+                    + (optiFine == null ? "" : "-optifine-" + optiFine.version()));
+        } else if (optiFine != null) {
+            onAutoName.accept(standaloneOptiFineName(optiFine));
+        } else if (fabricLoaderSelector.getValue() != null) {
+            onAutoName.accept("fabric-loader-" + fabricLoaderSelector.getValue().version()
+                    + "-" + gameVersion);
+        } else if (quiltLoaderSelector.getValue() != null) {
+            onAutoName.accept("quilt-loader-" + quiltLoaderSelector.getValue().version()
+                    + "-" + gameVersion);
+        } else if (neoForgeSelector.getValue() != null) {
+            onAutoName.accept(neoForgeSelector.getValue().versionId());
+        } else {
+            onAutoName.accept(gameVersion);
+        }
+    }
+
     private void configureSelectors() {
+        forgeSelector.setId("download-loader-forge");
+        optiFineSelector.setId("download-loader-optifine");
+        fabricLoaderSelector.setId("download-loader-fabric");
+        fabricApiSelector.setId("download-loader-fabric-api");
+        quiltLoaderSelector.setId("download-loader-quilt");
+        quiltApiSelector.setId("download-loader-quilt-api");
+        neoForgeSelector.setId("download-loader-neoforge");
         configureFabricSelectors();
         configureForgeSelector();
         configureOptiFineSelector();
@@ -166,14 +236,12 @@ final class DownloadLoaderSelectors {
             if (updatingLoaders) {
                 return;
             }
-            onSelectionChanged.run();
-            if (loader == null) {
-                updateFabricApiState();
-                return;
+            if (loader != null) {
+                clearOtherLoaders(fabricLoaderSelector);
             }
-            clearOtherLoaders(fabricLoaderSelector);
-            updateFabricApiState();
-            onAutoName.accept("fabric-loader-" + loader.version() + "-" + gameVersion);
+            refreshDependentStates();
+            onSelectionChanged.run();
+            updateAutoName();
         });
 
         fabricApiSelector.setPromptText(UiText.tr("download.prompt.fabricFirst"));
@@ -210,45 +278,27 @@ final class DownloadLoaderSelectors {
             if (updatingLoaders) {
                 return;
             }
-            onSelectionChanged.run();
             if (forge == null) {
-                updateFabricApiState();
-                updateOptiFineState();
-                updateQuiltApiState();
-                OptiFineVersion standalone = optiFineSelector.getValue();
-                onAutoName.accept(standalone == null
-                        ? gameVersion : standaloneOptiFineName(standalone));
+                refreshDependentStates();
+                onSelectionChanged.run();
+                updateAutoName();
                 return;
             }
             OptiFineVersion optiFine = optiFineSelector.getValue();
             if (optiFine != null && !OptiFineCompatibility.isForgeCompatible(forge, optiFine)) {
-                updatingLoaders = true;
-                DownloadSetupUi.clearSelection(
-                        optiFineSelector, UiText.tr("download.prompt.select.optifine"));
-                updatingLoaders = false;
-                updateOptiFineState();
-                onAutoName.accept(forge.versionId());
+                suppressLoaderEvents(() -> DownloadSetupUi.clearSelection(
+                        optiFineSelector, UiText.tr("download.prompt.select.optifine")));
+                refreshDependentStates();
+                onSelectionChanged.run();
+                updateAutoName();
                 onStatus.accept(ErrorText.translate(
                         OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
                 return;
             }
-            updatingLoaders = true;
-            DownloadSetupUi.clearSelection(
-                    fabricLoaderSelector, UiText.tr("download.prompt.select.fabric"));
-            DownloadSetupUi.clearSelection(
-                    fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
-            DownloadSetupUi.clearSelection(
-                    neoForgeSelector, UiText.tr("download.prompt.select.neoforge"));
-            DownloadSetupUi.clearSelection(
-                    quiltLoaderSelector, UiText.tr("download.prompt.select.quilt"));
-            DownloadSetupUi.clearSelection(
-                    quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
-            updatingLoaders = false;
-            updateFabricApiState();
-            updateOptiFineState();
-            updateQuiltApiState();
-            onAutoName.accept(forge.versionId()
-                    + (optiFine == null ? "" : "-optifine-" + optiFine.version()));
+            clearOtherLoaders(forgeSelector);
+            refreshDependentStates();
+            onSelectionChanged.run();
+            updateAutoName();
         });
     }
 
@@ -273,16 +323,16 @@ final class DownloadLoaderSelectors {
             }
             ForgeVersion forge = forgeSelector.getValue();
             if (optiFine == null) {
+                refreshDependentStates();
                 onSelectionChanged.run();
-                onAutoName.accept(forge == null ? gameVersion : forge.versionId());
+                updateAutoName();
                 return;
             }
             if (forge == null) {
                 clearOtherLoaders(optiFineSelector);
-                updateFabricApiState();
-                updateQuiltApiState();
+                refreshDependentStates();
                 onSelectionChanged.run();
-                onAutoName.accept(standaloneOptiFineName(optiFine));
+                updateAutoName();
                 return;
             }
             if (!OptiFineCompatibility.isForgeCompatible(forge, optiFine)) {
@@ -291,20 +341,24 @@ final class DownloadLoaderSelectors {
                         .findFirst()
                         .orElse(null);
                 if (compatible == null) {
-                    DownloadSetupUi.clearSelection(
-                            optiFineSelector, UiText.tr("download.setup.noCompatibleOptiFine"));
+                    suppressLoaderEvents(() -> DownloadSetupUi.clearSelection(
+                            optiFineSelector,
+                            UiText.tr("download.setup.noCompatibleOptiFine")));
+                    refreshDependentStates();
+                    onSelectionChanged.run();
+                    updateAutoName();
                     onStatus.accept(ErrorText.translate(
                             OptiFineCompatibility.incompatibleError(forge, optiFine)), true);
                     return;
                 }
-                updatingLoaders = true;
-                forgeSelector.setValue(compatible);
-                updatingLoaders = false;
-                forge = compatible;
+                ForgeVersion target = compatible;
+                suppressLoaderEvents(() -> forgeSelector.setValue(target));
                 onStatus.accept(UiText.tr(
                         "download.setup.optifineSwitched", compatible.version()), false);
             }
-            onAutoName.accept(forge.versionId() + "-optifine-" + optiFine.version());
+            refreshDependentStates();
+            onSelectionChanged.run();
+            updateAutoName();
         });
     }
 
@@ -327,28 +381,15 @@ final class DownloadLoaderSelectors {
             }
         });
         neoForgeSelector.valueProperty().addListener((observable, oldValue, neoForge) -> {
-            if (updatingLoaders || neoForge == null) {
+            if (updatingLoaders) {
                 return;
             }
+            if (neoForge != null) {
+                clearOtherLoaders(neoForgeSelector);
+            }
+            refreshDependentStates();
             onSelectionChanged.run();
-            updatingLoaders = true;
-            DownloadSetupUi.clearSelection(
-                    forgeSelector, UiText.tr("download.prompt.select.forge"));
-            DownloadSetupUi.clearSelection(
-                    fabricLoaderSelector, UiText.tr("download.prompt.select.fabric"));
-            DownloadSetupUi.clearSelection(
-                    fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
-            DownloadSetupUi.clearSelection(
-                    optiFineSelector, UiText.tr("download.prompt.select.optifine"));
-            DownloadSetupUi.clearSelection(
-                    quiltLoaderSelector, UiText.tr("download.prompt.select.quilt"));
-            DownloadSetupUi.clearSelection(
-                    quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
-            updatingLoaders = false;
-            updateFabricApiState();
-            updateOptiFineState();
-            updateQuiltApiState();
-            onAutoName.accept(neoForge.versionId());
+            updateAutoName();
         });
     }
 
@@ -370,15 +411,12 @@ final class DownloadLoaderSelectors {
             if (updatingLoaders) {
                 return;
             }
-            onSelectionChanged.run();
-            if (loader == null) {
-                updateQuiltApiState();
-                return;
+            if (loader != null) {
+                clearOtherLoaders(quiltLoaderSelector);
             }
-            clearOtherLoaders(quiltLoaderSelector);
-            updateFabricApiState();
-            updateQuiltApiState();
-            onAutoName.accept("quilt-loader-" + loader.version() + "-" + gameVersion);
+            refreshDependentStates();
+            onSelectionChanged.run();
+            updateAutoName();
         });
 
         quiltApiSelector.setPromptText(UiText.tr("download.prompt.quiltFirst"));
@@ -398,34 +436,32 @@ final class DownloadLoaderSelectors {
     }
 
     private void clearOtherLoaders(CamlComboBox<?> selected) {
-        updatingLoaders = true;
-        if (selected != forgeSelector) {
-            DownloadSetupUi.clearSelection(
-                    forgeSelector, UiText.tr("download.prompt.select.forge"));
-        }
-        if (selected != neoForgeSelector) {
-            DownloadSetupUi.clearSelection(
-                    neoForgeSelector, UiText.tr("download.prompt.select.neoforge"));
-        }
-        if (selected != fabricLoaderSelector) {
-            DownloadSetupUi.clearSelection(
-                    fabricLoaderSelector, UiText.tr("download.prompt.select.fabric"));
-            DownloadSetupUi.clearSelection(
-                    fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
-        }
-        if (selected != forgeSelector && selected != optiFineSelector) {
-            DownloadSetupUi.clearSelection(
-                    optiFineSelector, UiText.tr("download.prompt.select.optifine"));
-        }
-        if (selected != quiltLoaderSelector) {
-            DownloadSetupUi.clearSelection(
-                    quiltLoaderSelector, UiText.tr("download.prompt.select.quilt"));
-            DownloadSetupUi.clearSelection(
-                    quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
-        }
-        updatingLoaders = false;
-        updateOptiFineState();
-        updateQuiltApiState();
+        suppressLoaderEvents(() -> {
+            if (selected != forgeSelector) {
+                DownloadSetupUi.clearSelection(
+                        forgeSelector, UiText.tr("download.prompt.select.forge"));
+            }
+            if (selected != neoForgeSelector) {
+                DownloadSetupUi.clearSelection(
+                        neoForgeSelector, UiText.tr("download.prompt.select.neoforge"));
+            }
+            if (selected != fabricLoaderSelector) {
+                DownloadSetupUi.clearSelection(
+                        fabricLoaderSelector, UiText.tr("download.prompt.select.fabric"));
+                DownloadSetupUi.clearSelection(
+                        fabricApiSelector, UiText.tr("download.prompt.fabricFirst"));
+            }
+            if (selected != forgeSelector && selected != optiFineSelector) {
+                DownloadSetupUi.clearSelection(
+                        optiFineSelector, UiText.tr("download.prompt.select.optifine"));
+            }
+            if (selected != quiltLoaderSelector) {
+                DownloadSetupUi.clearSelection(
+                        quiltLoaderSelector, UiText.tr("download.prompt.select.quilt"));
+                DownloadSetupUi.clearSelection(
+                        quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
+            }
+        });
     }
 
     private void loadLoaderVersions() {
@@ -541,8 +577,8 @@ final class DownloadLoaderSelectors {
                 || neoForgeSelector.getValue() != null
                 || quiltLoaderSelector.getValue() != null;
         if (conflictingLoader) {
-            DownloadSetupUi.clearSelection(
-                    optiFineSelector, UiText.tr("download.prompt.select.optifine"));
+            suppressLoaderEvents(() -> DownloadSetupUi.clearSelection(
+                    optiFineSelector, UiText.tr("download.prompt.select.optifine")));
             optiFineSelector.setDisable(true);
             return;
         }

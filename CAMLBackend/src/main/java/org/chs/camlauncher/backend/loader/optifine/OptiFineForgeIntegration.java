@@ -27,8 +27,6 @@ import java.util.zip.ZipOutputStream;
 final class OptiFineForgeIntegration {
     static final String LAUNCH_WRAPPER_MAIN = "net.minecraft.launchwrapper.Launch";
     private static final String OPTIFINE_FORGE_TWEAKER = "optifine.OptiFineForgeTweaker";
-    private static final String OPTIFINE_LIBRARIES = "optifine";
-    private static final String RELOCATED_OPTIFINE_LIBRARIES = "optifine-forge";
 
     private OptiFineForgeIntegration() {
     }
@@ -39,13 +37,14 @@ final class OptiFineForgeIntegration {
         Objects.requireNonNull(forgeJson, "forgeJson");
         Objects.requireNonNull(generated, "generated");
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
-        Path libraries = generated.librariesDirectory();
-        relocateTransformedLibraries(libraries);
         JsonObject optiFineProfile = generated.profile();
-        OptiFineStandaloneProfile.bindLocalLibraries(optiFineProfile, libraries,
-                OptiFineForgeIntegration::legacyLibraryPath);
-        removeModsToml(libraries.resolve(RELOCATED_OPTIFINE_LIBRARIES));
-        libraryTransaction.merge(libraries);
+        OptiFineGeneratedLibraries.prepareAndMerge(
+                optiFineProfile,
+                generated.librariesDirectory(),
+                OptiFineGeneratedLibraries.Layout.LEGACY_FORGE,
+                libraryTransaction,
+                OptiFineForgeIntegration::removeModsToml
+        );
         mergeManifest(forgeJson, optiFineProfile);
     }
 
@@ -65,25 +64,6 @@ final class OptiFineForgeIntegration {
             Files.copy(jar, rootMods.resolve(jar.getFileName()),
                     StandardCopyOption.REPLACE_EXISTING);
         }
-    }
-
-    private static void relocateTransformedLibraries(Path libraries) throws IOException {
-        Path source = libraries.resolve(OPTIFINE_LIBRARIES);
-        if (!Files.isDirectory(source)) {
-            return;
-        }
-        Path target = libraries.resolve(RELOCATED_OPTIFINE_LIBRARIES);
-        if (Files.exists(target)) {
-            throw new IOException("OptiFine 临时库目标目录已存在: " + target);
-        }
-        Files.move(source, target);
-    }
-
-    private static String legacyLibraryPath(String relativePath) {
-        String prefix = OPTIFINE_LIBRARIES + "/";
-        return relativePath.startsWith(prefix)
-                ? RELOCATED_OPTIFINE_LIBRARIES + "/" + relativePath.substring(prefix.length())
-                : relativePath;
     }
 
     static void mergeManifest(JsonObject forge, JsonObject optiFine) {

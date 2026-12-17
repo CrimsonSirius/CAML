@@ -190,8 +190,8 @@ BackendDownloads
 - Forge/NeoForge：哈希检查/无哈希确认 → installer 归档 → installer 子进程 → 版本 staging
   → 短时共享库写事务 → 校验 → 发布。
 - OptiFine：无哈希确认 → 官方 installer（工具 Java 17+）→ 独立安装从生成的版本配置构造自定义
-  Profile 并绑定本地生成库，或 Forge 组合在 Forge 安装后合并清单；旧版 Forge 将变换后的补丁库
-  隔离到独立共享库路径 → 校验 → 发布。
+  Profile 并把本地补丁库绑定到 `optifine-standalone/`，Forge 组合使用 `optifine-forge/` 并在
+  Forge 安装后合并清单；历史 `optifine/` 路径保持不变 → 校验 → 共享库提交后发布版本目录。
 - Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize → 校验 →
   `.caml-modpack.json` → 发布。
 

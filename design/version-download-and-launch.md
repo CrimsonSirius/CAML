@@ -44,8 +44,9 @@
 - Forge/NeoForge：installer 归档 → installer 子进程 → 版本 staging → 短时共享库写事务
   → 校验 → 发布。
 - OptiFine：无哈希确认 → 官方 installer 下载与执行（工具 Java 17+）→ 独立安装使用生成的版本
-  配置构造实例 Profile，并将本地生成库绑定为显式 artifact path；Forge 组合在 Forge 安装后合并
-  清单，旧版 Forge 把经过变换的补丁库放入独立共享库路径。
+  配置构造实例 Profile，并把本地生成库绑定到 `optifine-standalone/`；Forge 组合在 Forge 安装
+  后合并清单，旧版 Forge 将变换后的补丁库放入 `optifine-forge/`。历史 `optifine/` 目录不改写，
+  避免影响升级前已安装的 Forge 实例。
 - Modpack：隐藏 staging → loader 库暂存 → overrides/文件 → materialize/校验 → 标记 → 发布。
 
 外部 installer 没有可用 SHA-1 时，后端在写入版本目录/共享库之前暂停，并通过
@@ -61,7 +62,8 @@
 读取结束。journal、备份、committed 标记和库文件替换执行 `force`；目录 fsync 为平台相关的
 best-effort。
 原版、外部 loader 和 Modpack 当前都先提交共享库事务，再提交 `VersionDirectoryStage`；该顺序
-避免“版本已发布但共享库未提交”，但不构成跨资源原子事务。`VersionDirectoryStage` 创建时写入
+避免“版本已发布但共享库未提交”，但不构成跨资源原子事务；OptiFine 在共享库事务提交后不再
+响应普通取消，避免共享库已提交而版本目录被取消清理。`VersionDirectoryStage` 创建时写入
 `.caml-install` 恢复记录，发布或普通失败后清理。后端启动时只读枚举默认、当前和历史游戏目录并执行
 恢复：目标目录已存在则保留，否则删除未发布 staging；两类已知的无主版本/Modpack staging 也会清理。
 已提交共享库按 additive 缓存保留，不回滚或删除，后续安装可以复用。版本目录移动仍是尽力原子。

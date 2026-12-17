@@ -125,6 +125,7 @@ final class JAJPSharedTexts {
         // 共通
         t.put("common.close", "閉じる");
         t.put("common.reset", "リセット");
+        t.put("common.clear", "クリア");
 
         // 展開制限
         t.put("download.settings.archive.description", "Mod パックとワールドの展開時に適用される制限です。");

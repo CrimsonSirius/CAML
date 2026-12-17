@@ -8,7 +8,6 @@ import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
-import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.junit.jupiter.api.Test;
 
 import java.net.URI;

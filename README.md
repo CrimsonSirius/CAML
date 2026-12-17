@@ -22,7 +22,8 @@ CAML 是 Java 25 + JavaFX 的 Minecraft 启动器，采用五模块结构：纯 
 
 ## 已实现能力
 
-- 原版、Fabric、Quilt、Forge、NeoForge、OptiFine（独立或与 Forge 组合）安装。
+- 原版、Fabric、Quilt、Forge、NeoForge、OptiFine（独立或与 Forge 组合）安装；独立 OptiFine
+  与 Forge 组合使用分离的共享库目录，避免覆盖已有实例文件。
 - 官方版本清单与单版本 JSON、`inheritsFrom`、`arguments`、`rules`、`libraries`、`assetIndex`、
   `javaVersion`、`downloads` 和 Log4j 配置。
 - 官方 / BMCLAPI 镜像 / 自定义下载源：默认官方优先并回退镜像，只有用户显式选择镜像模式时

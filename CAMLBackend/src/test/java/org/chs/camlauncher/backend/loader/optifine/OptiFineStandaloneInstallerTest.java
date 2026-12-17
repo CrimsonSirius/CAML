@@ -113,6 +113,11 @@ class OptiFineStandaloneInstallerTest {
             throws Exception {
         Path gameDirectory = root.resolve("game");
         installBaseVersion(gameDirectory);
+        Path existingForgePatch = gameDirectory.resolve(
+                "libraries/optifine/OptiFine/1.20.1_HD_U_I6/"
+                        + "OptiFine-1.20.1_HD_U_I6.jar");
+        Files.createDirectories(existingForgePatch.getParent());
+        Files.writeString(existingForgePatch, "old-forge-patch", StandardCharsets.UTF_8);
         Path fakeInstaller = buildFakeInstallerJar(root.resolve("fake-installer"));
         byte[] installerBytes = Files.readAllBytes(fakeInstaller);
 
@@ -175,13 +180,19 @@ class OptiFineStandaloneInstallerTest {
             JsonObject patchLibrary = findLibrary(profile, "optifine:OptiFine:1.20.1_HD_U_I6");
             JsonObject artifact = patchLibrary.getAsJsonObject("downloads")
                     .getAsJsonObject("artifact");
-            assertEquals("optifine/OptiFine/1.20.1_HD_U_I6/OptiFine-1.20.1_HD_U_I6.jar",
+            assertEquals("optifine-standalone/OptiFine/1.20.1_HD_U_I6/"
+                            + "OptiFine-1.20.1_HD_U_I6.jar",
                     artifact.get("path").getAsString());
             assertFalse(artifact.has("url"));
             assertTrue(Files.isRegularFile(gameDirectory.resolve(
-                    "libraries/optifine/OptiFine/1.20.1_HD_U_I6/"
+                    "libraries/optifine-standalone/OptiFine/1.20.1_HD_U_I6/"
                             + "OptiFine-1.20.1_HD_U_I6.jar")));
             assertTrue(Files.isRegularFile(gameDirectory.resolve(
+                    "libraries/optifine-standalone/launchwrapper-of/2.3/"
+                            + "launchwrapper-of-2.3.jar")));
+            assertEquals("old-forge-patch",
+                    Files.readString(existingForgePatch, StandardCharsets.UTF_8));
+            assertFalse(Files.exists(gameDirectory.resolve(
                     "libraries/optifine/launchwrapper-of/2.3/launchwrapper-of-2.3.jar")));
             assertTrue(Files.isRegularFile(
                     gameDirectory.resolve("versions/1.20.1/1.20.1.json")));

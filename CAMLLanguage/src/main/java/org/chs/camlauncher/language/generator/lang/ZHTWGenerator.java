@@ -184,6 +184,7 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("launch.javaAdvice.launchWrapper", "舊版 LaunchWrapper 實例通常建議使用 Java 8。");
         t.put("launch.javaAdvice.linuxLegacy", "Linux x86_64 舊版本通常建議使用 Java 8。");
         t.put("common.reset", "恢復預設");
+        t.put("common.clear", "清除");
         t.put("operation.saveArchiveExtractionLimits", "儲存解壓限制");
         t.put("download.settings.archive.title", "解壓限制");
         t.put("download.settings.archive.description", "套用於整合包和地圖解壓過程。");
