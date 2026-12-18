@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.instance.VersionInheritanceResolver;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
@@ -36,6 +37,24 @@ public final class VersionInstaller {
     private final FileDownloader fileDownloader;
     private final VersionInheritanceResolver inheritanceResolver;
     private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
+
+    private record DownloadExecution(DownloadTaskSnapshot explicitSnapshot, int legacyConcurrency) {
+        private static DownloadExecution explicit(DownloadTaskSnapshot snapshot) {
+            return new DownloadExecution(Objects.requireNonNull(snapshot, "snapshot"), 0);
+        }
+
+        private static DownloadExecution legacy(int concurrency) {
+            return new DownloadExecution(null, DownloadConcurrency.clamp(concurrency));
+        }
+
+        private DownloadSourceSnapshot sources() {
+            return explicitSnapshot == null ? null : explicitSnapshot.sources();
+        }
+
+        private int concurrency() {
+            return explicitSnapshot == null ? legacyConcurrency : explicitSnapshot.concurrency();
+        }
+    }
 
     public VersionInstaller() {
         this(
@@ -170,6 +189,34 @@ public final class VersionInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        return install(versionId, instanceId, gameDirectory, manifestUri, manifestCacheFile,
+                DownloadExecution.legacy(downloadConcurrency), listener, token);
+    }
+
+    public InstalledVersion install(
+            String versionId,
+            String instanceId,
+            Path gameDirectory,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return install(versionId, instanceId, gameDirectory, manifestUri, manifestCacheFile,
+                DownloadExecution.explicit(snapshot), listener, token);
+    }
+
+    private InstalledVersion install(
+            String versionId,
+            String instanceId,
+            Path gameDirectory,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadExecution execution,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         Objects.requireNonNull(versionId, "versionId");
@@ -187,8 +234,8 @@ public final class VersionInstaller {
                 DownloadListener.notifyStage(listener, DownloadStage.of("version.checkLocal"));
                 String localJson = Files.readString(localVersionFile, StandardCharsets.UTF_8);
                 InstalledVersion installed = complete(
-                        normalizedInstanceId, gameDirectory, localJson, listener, token, false,
-                        libraryTransaction, null);
+                        normalizedInstanceId, gameDirectory, localJson, execution, listener,
+                        token, false, libraryTransaction, null);
                 if (ownsTransaction) {
                     libraryTransaction.commit();
                 }
@@ -197,8 +244,10 @@ public final class VersionInstaller {
             InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
 
             // 2. 本地没有该版本，才需要访问官方版本清单。
-            VersionManifest manifest = manifestService.fetchManifestOrCache(
-                    manifestUri, manifestCacheFile);
+            DownloadSourceSnapshot sources = execution.sources();
+            VersionManifest manifest = sources == null
+                    ? manifestService.fetchManifestOrCache(manifestUri, manifestCacheFile)
+                    : manifestService.fetchManifestOrCache(manifestUri, manifestCacheFile, sources);
             VersionManifest.Version remoteVersion = manifest.versions().stream()
                     .filter(version -> versionId.equals(version.id()))
                     .findFirst()
@@ -206,9 +255,11 @@ public final class VersionInstaller {
                             "Unknown version: " + versionId
                                     + " (本地未安装，官方版本清单中也不存在该版本 ID)"));
 
-            String versionJson = manifestService.fetchVersionJson(remoteVersion);
+            String versionJson = sources == null
+                    ? manifestService.fetchVersionJson(remoteVersion)
+                    : manifestService.fetchVersionJson(remoteVersion, sources);
             return completeNewInstance(normalizedInstanceId, gameDirectory, versionJson,
-                    listener, token, libraryTransaction, ownsTransaction);
+                    execution, listener, token, libraryTransaction, ownsTransaction);
         });
     }
 
@@ -246,6 +297,32 @@ public final class VersionInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
+        return installProfile(instanceId, gameDirectory, versionJson,
+                DownloadExecution.legacy(downloadConcurrency), listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion installProfile(
+            String instanceId,
+            Path gameDirectory,
+            String versionJson,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        return installProfile(instanceId, gameDirectory, versionJson,
+                DownloadExecution.explicit(snapshot), listener, token, libraryTransaction);
+    }
+
+    private InstalledVersion installProfile(
+            String instanceId,
+            Path gameDirectory,
+            String versionJson,
+            DownloadExecution execution,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         instanceId = validateInstanceId(instanceId);
@@ -261,7 +338,7 @@ public final class VersionInstaller {
                 gameDirectory, normalizedInstanceId, transaction -> {
             InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
             return completeNewInstance(normalizedInstanceId, gameDirectory, versionJson,
-                    listener, token, transaction, ownsTransaction);
+                    execution, listener, token, transaction, ownsTransaction);
         });
     }
 
@@ -280,6 +357,34 @@ public final class VersionInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
+        return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
+                DownloadExecution.legacy(downloadConcurrency), listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion installProfileInto(
+            String instanceId,
+            Path gameDirectory,
+            Path versionDirectory,
+            String versionJson,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
+                DownloadExecution.explicit(snapshot), listener, token, libraryTransaction);
+    }
+
+    private InstalledVersion installProfileInto(
+            String instanceId,
+            Path gameDirectory,
+            Path versionDirectory,
+            String versionJson,
+            DownloadExecution execution,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         String normalizedInstanceId = validateInstanceId(instanceId);
@@ -294,14 +399,15 @@ public final class VersionInstaller {
         if (SharedLibraryTransaction.current(librariesRoot) != libraryTransaction) {
             throw new IllegalStateException("installProfileInto 必须持有共享库事务");
         }
-        return complete(normalizedInstanceId, gameDirectory, versionJson, listener, token,
-                true, libraryTransaction, stagedDirectory);
+        return complete(normalizedInstanceId, gameDirectory, versionJson, execution, listener,
+                token, true, libraryTransaction, stagedDirectory);
     }
 
     private InstalledVersion completeNewInstance(
             String instanceId,
             Path gameDirectory,
             String versionJson,
+            DownloadExecution execution,
             DownloadListener listener,
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction,
@@ -312,6 +418,7 @@ public final class VersionInstaller {
                     instanceId,
                     gameDirectory,
                     versionJson,
+                    execution,
                     listener,
                     token,
                     true,
@@ -334,6 +441,7 @@ public final class VersionInstaller {
             String versionId,
             Path gameDirectory,
             String versionJson,
+            DownloadExecution execution,
             DownloadListener listener,
             DownloadCancellationToken token,
             boolean writeVersionJson,
@@ -343,6 +451,7 @@ public final class VersionInstaller {
         token.throwIfCancelled();
         VersionInfo parsed = metadata.parseVersionInfo(versionJson);
         VersionInfo resolved = resolve(parsed, gameDirectory, versionId);
+        DownloadSourceSnapshot sources = execution.sources();
 
         Path versionsDirectory = InstancePaths.of(gameDirectory, versionId).versionsDirectory();
         Path versionDirectory = versionDirectoryOverride == null
@@ -362,11 +471,13 @@ public final class VersionInstaller {
 
         token.throwIfCancelled();
         DownloadListener.notifyStage(listener, DownloadStage.of("version.downloadFiles"));
-        DownloadPlan plan = downloadPlanner.plan(resolved, gameDirectory, clientJarId);
+        DownloadPlan plan = sources == null
+                ? downloadPlanner.plan(resolved, gameDirectory, clientJarId)
+                : downloadPlanner.plan(resolved, gameDirectory, clientJarId, sources);
         if (stagedClientJar != null) {
             plan = redirectClientJar(plan, clientJar, stagedClientJar);
         }
-        downloadPlan(plan, gameDirectory, listener, token, libraryTransaction);
+        downloadPlan(plan, gameDirectory, execution, listener, token, libraryTransaction);
 
         Path assetIndexFile = null;
         if (resolved.assetIndex() != null) {
@@ -377,8 +488,10 @@ public final class VersionInstaller {
                     resolved.assetIndex().id() + ".json",
                     "asset index");
             AssetIndexFile index = metadata.readAssetIndex(assetIndexFile);
-            downloadPlan(assetDownloadPlanner.plan(index, assetsDirectory), gameDirectory,
-                    listener, token, libraryTransaction);
+            DownloadPlan assetPlan = sources == null
+                    ? assetDownloadPlanner.plan(index, assetsDirectory)
+                    : assetDownloadPlanner.plan(index, assetsDirectory, sources);
+            downloadPlan(assetPlan, gameDirectory, execution, listener, token, libraryTransaction);
         }
 
         if (writeVersionJson) {
@@ -400,8 +513,8 @@ public final class VersionInstaller {
         );
     }
 
-    private void downloadPlan(DownloadPlan plan, Path gameDirectory, DownloadListener listener,
-                              DownloadCancellationToken token,
+    private void downloadPlan(DownloadPlan plan, Path gameDirectory, DownloadExecution execution,
+                              DownloadListener listener, DownloadCancellationToken token,
                               SharedLibraryTransaction libraryTransaction)
             throws IOException, InterruptedException {
         List<DownloadItem> missing = plan.missing();
@@ -439,7 +552,7 @@ public final class VersionInstaller {
             }
             DownloadExecutor.download(
                     missing,
-                    downloadConcurrency,
+                    execution.concurrency(),
                     listener,
                     (item, itemListener) -> fileDownloader.download(
                             item, itemListener, null, token),
