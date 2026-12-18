@@ -210,16 +210,21 @@ public final class OptiFineInstaller {
                     InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
                     try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                             gameDirectory, normalizedInstanceId)) {
-                        InstallOutcome outcome;
-                        try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
-                                gameDirectory.resolve("libraries"))) {
-                            outcome = action.execute(installerUri, libraryTransaction, stage);
-                        }
-                        try (outcome) {
+                        InstallOutcome outcome = null;
+                        try {
+                            try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
+                                    gameDirectory.resolve("libraries"))) {
+                                outcome = action.execute(installerUri, libraryTransaction, stage);
+                            }
+                            InstallOutcome created = Objects.requireNonNull(outcome, "outcome");
                             return completeInstallation(
-                                    outcome.installed(), stage, libraryTransaction, token,
-                                    outcome.pending(), () -> {
+                                    created.installed(), stage, libraryTransaction, token,
+                                    created.pending(), () -> {
                                     });
+                        } finally {
+                            if (outcome != null) {
+                                outcome.close();
+                            }
                         }
                     }
                 });
