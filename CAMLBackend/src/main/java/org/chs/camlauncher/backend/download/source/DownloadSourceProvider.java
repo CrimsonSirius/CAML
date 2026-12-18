@@ -11,6 +11,7 @@ import java.util.List;
  * 时才改为镜像优先、官方回退。</p>
  */
 public final class DownloadSourceProvider {
+    private final Object updateLock = new Object();
     private volatile DownloadSourceSnapshot snapshot;
 
     public DownloadSourceProvider() {
@@ -35,12 +36,20 @@ public final class DownloadSourceProvider {
     }
 
     public void update(DownloadSourceMode mode, String customApi) {
-        snapshot = DownloadSourceSnapshot.create(mode, customApi);
+        synchronized (updateLock) {
+            snapshot = DownloadSourceSnapshot.create(mode, customApi);
+        }
     }
 
     public void replaceSources(List<DownloadSource> sources) {
-        DownloadSourceSnapshot current = snapshot;
-        snapshot = DownloadSourceSnapshot.of(current.mode(), current.customApi(), sources);
+        synchronized (updateLock) {
+            DownloadSourceSnapshot current = snapshot;
+            snapshot = DownloadSourceSnapshot.of(current.mode(), current.customApi(), sources);
+        }
+    }
+
+    public DownloadSourceSnapshot snapshot() {
+        return snapshot;
     }
 
     public DownloadSourceMode mode() {

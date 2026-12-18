@@ -51,12 +51,22 @@ public final class SourceAwareHttpClient {
     }
 
     public String getText(URI uri, Duration timeout, String accept) throws IOException, InterruptedException {
-        return get(uri, timeout, accept, HttpResponse.BodyHandlers.ofString());
+        return getText(uri, timeout, accept, sourceProvider.snapshot());
+    }
+
+    public String getText(URI uri, Duration timeout, String accept, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return get(uri, timeout, accept, HttpResponse.BodyHandlers.ofString(), sources);
     }
 
     public byte[] getBytes(URI uri, Duration timeout, String accept)
             throws IOException, InterruptedException {
-        return get(uri, timeout, accept, HttpResponse.BodyHandlers.ofByteArray());
+        return getBytes(uri, timeout, accept, sourceProvider.snapshot());
+    }
+
+    public byte[] getBytes(URI uri, Duration timeout, String accept, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return get(uri, timeout, accept, HttpResponse.BodyHandlers.ofByteArray(), sources);
     }
 
     /**
@@ -65,7 +75,14 @@ public final class SourceAwareHttpClient {
     public <T> Optional<T> getParsedText(URI uri, Duration timeout, String accept,
                                          ResponseParser<String, T> parser)
             throws IOException, InterruptedException {
-        return getParsed(uri, timeout, accept, HttpResponse.BodyHandlers.ofString(), parser);
+        return getParsedText(uri, timeout, accept, sourceProvider.snapshot(), parser);
+    }
+
+    public <T> Optional<T> getParsedText(URI uri, Duration timeout, String accept,
+                                         DownloadSourceSnapshot sources,
+                                         ResponseParser<String, T> parser)
+            throws IOException, InterruptedException {
+        return getParsed(uri, timeout, accept, HttpResponse.BodyHandlers.ofString(), sources, parser);
     }
 
     /**
@@ -74,16 +91,26 @@ public final class SourceAwareHttpClient {
     public <T> Optional<T> getParsedBytes(URI uri, Duration timeout, String accept,
                                           ResponseParser<byte[], T> parser)
             throws IOException, InterruptedException {
-        return getParsed(uri, timeout, accept, HttpResponse.BodyHandlers.ofByteArray(), parser);
+        return getParsedBytes(uri, timeout, accept, sourceProvider.snapshot(), parser);
+    }
+
+    public <T> Optional<T> getParsedBytes(URI uri, Duration timeout, String accept,
+                                          DownloadSourceSnapshot sources,
+                                          ResponseParser<byte[], T> parser)
+            throws IOException, InterruptedException {
+        return getParsed(uri, timeout, accept, HttpResponse.BodyHandlers.ofByteArray(), sources, parser);
     }
 
     private <T> T get(URI original, Duration timeout, String accept,
-                      HttpResponse.BodyHandler<T> bodyHandler)
+                      HttpResponse.BodyHandler<T> bodyHandler,
+                      DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
+        List<URI> candidates = List.copyOf(
+                Objects.requireNonNull(sources, "sources").candidates(original));
         IOException lastFailure = null;
         URI lastUri = null;
         for (int round = 1; round <= retryPolicy.maxAttempts(); round++) {
-            for (URI candidate : sourceProvider.candidates(original)) {
+            for (URI candidate : candidates) {
                 lastUri = candidate;
                 try {
                     return send(candidate, timeout, accept, bodyHandler);
@@ -104,14 +131,17 @@ public final class SourceAwareHttpClient {
 
     private <T, R> Optional<R> getParsed(URI original, Duration timeout, String accept,
                                          HttpResponse.BodyHandler<T> bodyHandler,
+                                         DownloadSourceSnapshot sources,
                                          ResponseParser<T, R> parser)
             throws IOException, InterruptedException {
+        List<URI> candidates = List.copyOf(
+                Objects.requireNonNull(sources, "sources").candidates(original));
         Objects.requireNonNull(parser, "parser");
         IOException lastFailure = null;
         URI lastUri = null;
         boolean lastWasEmpty = false;
         for (int round = 1; round <= retryPolicy.maxAttempts(); round++) {
-            for (URI candidate : sourceProvider.candidates(original)) {
+            for (URI candidate : candidates) {
                 lastUri = candidate;
                 try {
                     Optional<R> parsed = parser.parse(send(candidate, timeout, accept, bodyHandler));

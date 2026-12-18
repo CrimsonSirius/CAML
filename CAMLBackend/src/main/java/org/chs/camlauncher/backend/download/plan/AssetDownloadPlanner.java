@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.DownloadUrl;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.model.AssetIndexFile;
 import org.chs.camlauncher.backend.metadata.model.AssetObject;
@@ -44,6 +45,12 @@ public final class AssetDownloadPlanner {
     }
 
     public DownloadPlan plan(AssetIndexFile index, Path assetsDirectory) {
+        return plan(index, assetsDirectory, sourceProvider.snapshot());
+    }
+
+    public DownloadPlan plan(AssetIndexFile index, Path assetsDirectory,
+                             DownloadSourceSnapshot sources) {
+        Objects.requireNonNull(sources, "sources");
         Map<Path, DownloadItem> items = new LinkedHashMap<>();
         for (AssetObject object : index.objects().values()) {
             String hash = object.hash();
@@ -59,7 +66,7 @@ public final class AssetDownloadPlanner {
                     baseUri, hash.substring(0, 2) + "/" + hash).toString();
             items.putIfAbsent(destination.toAbsolutePath().normalize(), new DownloadItem(
                     "asset " + hash,
-                    sourceProvider.candidates(url),
+                    sources.candidates(url),
                     destination,
                     hash,
                     object.size() == null ? -1 : object.size()
