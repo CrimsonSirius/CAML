@@ -136,6 +136,115 @@ class ContentSnapshotTest {
     }
 
     @Test
+    void explicitSnapshotWinsWhenInitialDefaultLimitIsLower() throws Exception {
+        byte[] archive = worldZip("level".getBytes(StandardCharsets.UTF_8),
+                "icon".getBytes(StandardCharsets.UTF_8));
+        Path gameDirectory = tempDirectory.resolve("world-explicit-low-default");
+        ModService service = service();
+        service.setArchiveExtractionLimits(1, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        try (BlockingServer server = new BlockingServer(archive)) {
+            server.release();
+            ModFile file = worldFile(server.base(), archive);
+
+            ModDownloadResult result = service.download(
+                    file, ModContentType.WORLD, gameDirectory, "instance",
+                    VersionIsolationMode.NONE, snapshot(10), DownloadListener.NONE,
+                    new DownloadCancellationToken());
+
+            assertEquals(gameDirectory.resolve("saves/MyWorld"), result.path());
+            assertTrue(Files.isRegularFile(result.path().resolve("level.dat")));
+            assertNoWorldTemporaryFiles(gameDirectory.resolve("saves"));
+        }
+    }
+
+    @Test
+    void explicitSnapshotWinsWhenInitialDefaultLimitIsHigher() throws Exception {
+        byte[] archive = worldZip("level".getBytes(StandardCharsets.UTF_8),
+                "icon".getBytes(StandardCharsets.UTF_8));
+        Path gameDirectory = tempDirectory.resolve("world-explicit-high-default");
+        ModService service = service();
+        service.setArchiveExtractionLimits(10, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        try (BlockingServer server = new BlockingServer(archive)) {
+            server.release();
+            ModFile file = worldFile(server.base(), archive);
+
+            BackendException error = assertThrows(BackendException.class, () -> service.download(
+                    file, ModContentType.WORLD, gameDirectory, "instance",
+                    VersionIsolationMode.NONE, snapshot(1), DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertWorldEntryLimitFailure(error, 1);
+            assertNoWorldTemporaryFiles(gameDirectory.resolve("saves"));
+            assertFalse(Files.exists(gameDirectory.resolve("saves/MyWorld")));
+        }
+    }
+
+    @Test
+    void legacyEntryKeepsInitialLimitWhenDefaultDropsDuringTransfer() throws Exception {
+        byte[] archive = worldZip("level".getBytes(StandardCharsets.UTF_8),
+                "icon".getBytes(StandardCharsets.UTF_8));
+        Path gameDirectory = tempDirectory.resolve("world-legacy-drop");
+        ModService service = service();
+        service.setArchiveExtractionLimits(10, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        try (BlockingServer server = new BlockingServer(archive);
+             ExecutorService callers = Executors.newSingleThreadExecutor()) {
+            ModFile file = worldFile(server.base(), archive);
+            Future<ModDownloadResult> task = callers.submit(() -> service.download(
+                    file, ModContentType.WORLD, gameDirectory, "instance",
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertTrue(server.awaitRequest(5), "世界下载未到达服务端");
+            service.setArchiveExtractionLimits(1, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            server.release();
+
+            ModDownloadResult result = task.get(10, TimeUnit.SECONDS);
+            assertEquals(gameDirectory.resolve("saves/MyWorld"), result.path());
+            assertTrue(Files.isRegularFile(result.path().resolve("level.dat")));
+            assertNoWorldTemporaryFiles(gameDirectory.resolve("saves"));
+        }
+    }
+
+    @Test
+    void legacyEntryKeepsInitialLimitWhenDefaultRisesDuringTransfer() throws Exception {
+        byte[] archive = worldZip("level".getBytes(StandardCharsets.UTF_8),
+                "icon".getBytes(StandardCharsets.UTF_8));
+        Path gameDirectory = tempDirectory.resolve("world-legacy-rise");
+        ModService service = service();
+        service.setArchiveExtractionLimits(1, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        try (BlockingServer server = new BlockingServer(archive);
+             ExecutorService callers = Executors.newSingleThreadExecutor()) {
+            ModFile file = worldFile(server.base(), archive);
+            Future<ModDownloadResult> task = callers.submit(() -> service.download(
+                    file, ModContentType.WORLD, gameDirectory, "instance",
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertTrue(server.awaitRequest(5), "世界下载未到达服务端");
+            service.setArchiveExtractionLimits(10, ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            server.release();
+
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> task.get(10, TimeUnit.SECONDS));
+            assertTrue(failure.getCause() instanceof BackendException,
+                    () -> "unexpected cause: " + failure.getCause());
+            assertWorldEntryLimitFailure((BackendException) failure.getCause(), 1);
+            assertNoWorldTemporaryFiles(gameDirectory.resolve("saves"));
+            assertFalse(Files.exists(gameDirectory.resolve("saves/MyWorld")));
+        }
+    }
+
+    @Test
     void failedWorldExtractionLeavesNoPartialFiles() throws Exception {
         byte[] archive = worldZip("level".getBytes(StandardCharsets.UTF_8),
                 "icon".getBytes(StandardCharsets.UTF_8));

@@ -677,7 +677,6 @@ class ModpackInstallerTest {
                             """.formatted(files)).getBytes(StandardCharsets.UTF_8),
                     "overrides/config/example.txt", "configured".getBytes(StandardCharsets.UTF_8)
             ));
-            server.serve("/pack.mrpack", modpack);
 
             ModpackInstaller installer = snapshotInstaller(
                     wrongProvider(server),
@@ -688,7 +687,14 @@ class ModpackInstallerTest {
             installer.setArchiveExtractionLimits(1,
                     ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
                     ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
-            gate.setInstaller(installer);
+            AtomicBoolean defaultsChanged = new AtomicBoolean();
+            server.serve("/pack.mrpack", exchange -> {
+                if (defaultsChanged.compareAndSet(false, true)) {
+                    installer.setDownloadConcurrency(5);
+                    installer.setArchiveExtractionLimits(1, 1, 1);
+                }
+                respond(exchange, modpack);
+            });
             DownloadTaskSnapshot snapshot = explicitSnapshot(2, 20, chosenSources(server));
             ModFile file = modFileAt(server.base(), "pack.mrpack", modpack);
 
@@ -708,7 +714,7 @@ class ModpackInstallerTest {
             assertEquals(2, gate.maxActive.get(), "内容下载应使用显式快照并发度");
             assertEquals(0, gate.twoArrived.getCount());
             assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到快照并发度");
-            assertTrue(gate.defaultsChanged.get());
+            assertTrue(defaultsChanged.get());
             assertTrue(server.requests().contains(
                     "/chosen/meta.fabricmc.net/v2/versions/loader/1.21.4/0.20.1/profile/json"));
             assertTrue(server.requests().contains(
@@ -781,7 +787,6 @@ class ModpackInstallerTest {
                             """.formatted(cfRefs)).getBytes(StandardCharsets.UTF_8),
                     "overrides/config/example.txt", "configured".getBytes(StandardCharsets.UTF_8)
             ));
-            server.serve("/curse-pack.zip", modpack);
 
             CurseForgeClient curseForge = new CurseForgeClient(
                     HttpClient.newHttpClient(), URI.create(server.base() + "/v1/"), "test-key");
@@ -794,7 +799,14 @@ class ModpackInstallerTest {
             installer.setArchiveExtractionLimits(1,
                     ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
                     ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
-            gate.setInstaller(installer);
+            AtomicBoolean defaultsChanged = new AtomicBoolean();
+            server.serve("/curse-pack.zip", exchange -> {
+                if (defaultsChanged.compareAndSet(false, true)) {
+                    installer.setDownloadConcurrency(5);
+                    installer.setArchiveExtractionLimits(1, 1, 1);
+                }
+                respond(exchange, modpack);
+            });
             DownloadTaskSnapshot snapshot = explicitSnapshot(2, 20, chosenSources(server));
             ModFile file = new ModFile(
                     ModSource.CURSEFORGE, "999", "1000", "Curse Snapshot Pack", "1.0",
@@ -818,7 +830,7 @@ class ModpackInstallerTest {
             assertEquals(2, gate.maxActive.get(), "内容下载应使用显式快照并发度");
             assertEquals(0, gate.twoArrived.getCount());
             assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到快照并发度");
-            assertTrue(gate.defaultsChanged.get());
+            assertTrue(defaultsChanged.get());
             assertFalse(apiKeys.isEmpty());
             assertTrue(apiKeys.stream().allMatch("test-key"::equals),
                     "CurseForge 内容下载应保留认证头");
@@ -827,6 +839,180 @@ class ModpackInstallerTest {
             assertTrue(server.requests().contains(
                     "/chosen/piston-meta.mojang.com/mc/game/version_manifest_v2.json"));
             assertTrue(server.requests().contains("/chosen/piston-meta.mojang.com/version.json"));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void modrinthLegacyEntryFreezesDefaultsBeforeArchiveResponse() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-modrinth-legacy");
+        Map<String, byte[]> contents = new LinkedHashMap<>();
+        for (int index = 0; index < 4; index++) {
+            contents.put("/content/legacy-" + index + ".jar",
+                    ("legacy-content-" + index).getBytes(StandardCharsets.UTF_8));
+        }
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            ContentGate gate = new ContentGate(contents);
+            server.serve("/content/", gate::handle);
+            server.start();
+
+            StringBuilder files = new StringBuilder();
+            int index = 0;
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                if (index++ > 0) {
+                    files.append(',');
+                }
+                String name = entry.getKey().substring("/content/".length());
+                files.append("""
+                        {"path":"mods/%s","downloads":["%s%s"],
+                         "hashes":{"sha1":"%s"},"fileSize":%d,"env":{"client":"required"}}
+                        """.formatted(name, server.base(), entry.getKey(),
+                        HashVerifier.sha1(entry.getValue()), entry.getValue().length));
+            }
+            byte[] modpack = zipEntries(ordered(
+                    "modrinth.index.json", ("""
+                            {"name":"Legacy Modrinth","versionId":"1",
+                             "dependencies":{"minecraft":"1.21.4"},"files":[%s]}
+                            """.formatted(files)).getBytes(StandardCharsets.UTF_8),
+                    "overrides/config/legacy.txt", "legacy".getBytes(StandardCharsets.UTF_8)
+            ));
+            ModpackInstaller installer = snapshotInstaller(
+                    chosenProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("modrinth-legacy-manifest.json"));
+            installer.setDownloadConcurrency(2);
+            installer.setArchiveExtractionLimits(20,
+                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            AtomicBoolean defaultsChanged = new AtomicBoolean();
+            server.serve("/legacy.mrpack", exchange -> {
+                if (defaultsChanged.compareAndSet(false, true)) {
+                    installer.setDownloadConcurrency(5);
+                    installer.setArchiveExtractionLimits(1, 1, 1);
+                }
+                respond(exchange, modpack);
+            });
+            ModFile file = modFileAt(server.base(), "legacy.mrpack", modpack);
+
+            ModDownloadResult result = installer.install(file, gameDirectory, "Legacy Modrinth",
+                    DownloadListener.NONE, new DownloadCancellationToken());
+
+            Path finalDirectory = gameDirectory.resolve("versions/Legacy Modrinth");
+            assertEquals(finalDirectory.toAbsolutePath().normalize(),
+                    result.path().toAbsolutePath().normalize());
+            assertEquals("legacy", Files.readString(finalDirectory.resolve("config/legacy.txt")));
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                String name = entry.getKey().substring("/content/".length());
+                assertEquals(new String(entry.getValue(), StandardCharsets.UTF_8),
+                        Files.readString(finalDirectory.resolve("mods").resolve(name)));
+            }
+            assertEquals(2, gate.maxActive.get(), "旧入口应使用开始时冻结的并发度");
+            assertEquals(0, gate.twoArrived.getCount());
+            assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到初始默认并发度");
+            assertTrue(defaultsChanged.get());
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void curseForgeLegacyEntryFreezesDefaultsBeforeArchiveResponse() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-curseforge-legacy");
+        Map<String, byte[]> contents = new LinkedHashMap<>();
+        for (int index = 0; index < 4; index++) {
+            contents.put("/content/cf-legacy-" + index + ".jar",
+                    ("cf-legacy-content-" + index).getBytes(StandardCharsets.UTF_8));
+        }
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            ContentGate gate = new ContentGate(contents);
+            server.serve("/content/", gate::handle);
+            server.start();
+
+            StringBuilder cfFiles = new StringBuilder();
+            StringBuilder cfRefs = new StringBuilder();
+            int index = 0;
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                if (index > 0) {
+                    cfFiles.append(',');
+                    cfRefs.append(',');
+                }
+                long fileId = 301L + index;
+                String name = entry.getKey().substring("/content/".length());
+                cfFiles.append("""
+                        {"id":%d,"modId":301,"displayName":"CF Legacy %d","fileName":"%s",
+                         "gameVersions":["1.21.4"],"fileLength":%d,
+                         "fileDate":"2026-01-01T00:00:00Z","downloadCount":1,
+                         "downloadUrl":"%s%s","hashes":[{"algo":1,"value":"%s"}]}
+                        """.formatted(fileId, index, name, entry.getValue().length,
+                        server.base(), entry.getKey(), HashVerifier.sha1(entry.getValue())));
+                cfRefs.append("{\"projectID\":301,\"fileID\":%d,\"required\":true}"
+                        .formatted(fileId));
+                index++;
+            }
+            String cfFilesJson = cfFiles.toString();
+            server.serve("/v1/mods/files", exchange -> respond(exchange,
+                    "{\"data\":[" + cfFilesJson + "]}"));
+            server.serve("/v1/mods", exchange -> respond(exchange,
+                    "{\"data\":[{\"id\":301,\"classId\":6}]}"));
+            byte[] modpack = zipEntries(ordered(
+                    "manifest.json", ("""
+                            {
+                              "manifestType": "minecraftModpack",
+                              "name": "Curse Legacy",
+                              "version": "1.0",
+                              "minecraft": {"version": "1.21.4"},
+                              "files": [%s],
+                              "overrides": "overrides"
+                            }
+                            """.formatted(cfRefs)).getBytes(StandardCharsets.UTF_8),
+                    "overrides/config/legacy.txt", "legacy".getBytes(StandardCharsets.UTF_8)
+            ));
+            CurseForgeClient curseForge = new CurseForgeClient(
+                    HttpClient.newHttpClient(), URI.create(server.base() + "/v1/"), "test-key");
+            ModpackInstaller installer = snapshotInstaller(
+                    chosenProvider(server), curseForge,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("curse-legacy-manifest.json"));
+            installer.setDownloadConcurrency(2);
+            installer.setArchiveExtractionLimits(20,
+                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            AtomicBoolean defaultsChanged = new AtomicBoolean();
+            server.serve("/curse-legacy.zip", exchange -> {
+                if (defaultsChanged.compareAndSet(false, true)) {
+                    installer.setDownloadConcurrency(5);
+                    installer.setArchiveExtractionLimits(1, 1, 1);
+                }
+                respond(exchange, modpack);
+            });
+            ModFile file = new ModFile(
+                    ModSource.CURSEFORGE, "999", "1000", "Curse Legacy", "1.0",
+                    "curse-legacy.zip",
+                    List.of(URI.create(server.base() + "/curse-legacy.zip")),
+                    HashVerifier.sha1(modpack), null, modpack.length,
+                    List.of("1.21.4"), List.of(), List.of(), "", 0);
+
+            ModDownloadResult result = installer.install(file, gameDirectory, "Curse Legacy",
+                    DownloadListener.NONE, new DownloadCancellationToken());
+
+            Path finalDirectory = gameDirectory.resolve("versions/Curse Legacy");
+            assertEquals(finalDirectory.toAbsolutePath().normalize(),
+                    result.path().toAbsolutePath().normalize());
+            assertEquals("legacy", Files.readString(finalDirectory.resolve("config/legacy.txt")));
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                String name = entry.getKey().substring("/content/".length());
+                assertEquals(new String(entry.getValue(), StandardCharsets.UTF_8),
+                        Files.readString(finalDirectory.resolve("mods").resolve(name)));
+            }
+            assertEquals(2, gate.maxActive.get(), "旧入口应使用开始时冻结的并发度");
+            assertEquals(0, gate.twoArrived.getCount());
+            assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到初始默认并发度");
+            assertTrue(defaultsChanged.get());
             assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
             assertNoModpackStaging(gameDirectory.resolve("versions"));
         }
@@ -1034,6 +1220,83 @@ class ModpackInstallerTest {
         }
     }
 
+    @Test
+    void failedContentHashVerificationRollsBackStagedModpack() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-content-hash-failure");
+        byte[] goodPack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Existing Pack","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},"files":[]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/config/keep.txt", "old".getBytes(StandardCharsets.UTF_8)
+        ));
+        byte[] badContent = "bad-content".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger badRequests = new AtomicInteger();
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            server.start();
+            server.serve("/good.mrpack", goodPack);
+            server.serve("/bad-content.jar", exchange -> {
+                badRequests.incrementAndGet();
+                respond(exchange, badContent);
+            });
+            byte[] brokenPack = zipEntries(ordered(
+                    "modrinth.index.json", ("""
+                            {"name":"Broken Pack","versionId":"1",
+                             "dependencies":{"minecraft":"1.21.4"},
+                             "files":[{"path":"mods/bad.jar",
+                               "downloads":["%s/bad-content.jar"],
+                               "hashes":{"sha1":"%s"},"fileSize":%d,
+                               "env":{"client":"required"}}]}
+                            """.formatted(server.base(), "0".repeat(40), badContent.length))
+                            .getBytes(StandardCharsets.UTF_8),
+                    "overrides/config/keep.txt", "new".getBytes(StandardCharsets.UTF_8)
+            ));
+            server.serve("/broken.mrpack", brokenPack);
+            FileDownloader singleAttempt = new FileDownloader(HttpClient.newHttpClient(), 1);
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("content-hash-failure-manifest.json"),
+                    singleAttempt);
+            DownloadTaskSnapshot snapshot = explicitSnapshot(1, 10, chosenSources(server));
+            ModFile goodFile = modFileAt(server.base(), "good.mrpack", goodPack);
+            ModFile brokenFile = modFileAt(server.base(), "broken.mrpack", brokenPack);
+
+            ModDownloadResult existing = installer.install(goodFile, gameDirectory,
+                    "Existing Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken());
+            Path existingDirectory = existing.path();
+            String existingJson = Files.readString(
+                    existingDirectory.resolve("Existing Pack.json"));
+            String existingKeep = Files.readString(
+                    existingDirectory.resolve("config/keep.txt"));
+
+            BackendException error = assertThrows(BackendException.class, () -> installer.install(
+                    brokenFile, gameDirectory, "Broken Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertEquals("download.error.failed", error.error().code());
+            assertTrue(hasMessage(error, "SHA-1 mismatch for mods/bad.jar"),
+                    () -> "unexpected cause: " + error.getCause());
+            assertTrue(badRequests.get() > 0, "内容下载请求应实际发生");
+            assertTrue(server.requests().contains("/bad-content.jar"));
+            assertEquals(existingJson, Files.readString(
+                    existingDirectory.resolve("Existing Pack.json")));
+            assertEquals(existingKeep, Files.readString(
+                    existingDirectory.resolve("config/keep.txt")));
+            assertEquals("old", existingKeep);
+            assertTrue(ModpackLayout.isModpack(existingDirectory));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/Broken Pack")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+            try (var entries = Files.list(gameDirectory)) {
+                assertFalse(entries.anyMatch(path -> path.getFileName().toString()
+                        .startsWith(".caml-modpack-")));
+            }
+        }
+    }
+
     private ModpackInstaller installer() {
         VersionInstaller versionInstaller = new VersionInstaller();
         FileDownloader downloader = new FileDownloader();
@@ -1186,7 +1449,16 @@ class ModpackInstallerTest {
             CurseForgeClient curseForge,
             URI manifestUri,
             Path cacheFile) {
-        FileDownloader downloader = new FileDownloader();
+        return snapshotInstaller(defaultProvider, curseForge, manifestUri, cacheFile,
+                new FileDownloader());
+    }
+
+    private static ModpackInstaller snapshotInstaller(
+            DownloadSourceProvider defaultProvider,
+            CurseForgeClient curseForge,
+            URI manifestUri,
+            Path cacheFile,
+            FileDownloader downloader) {
         VersionInstaller versionInstaller = new VersionInstaller(
                 new MetadataService(),
                 new VersionManifestService(defaultProvider),
@@ -1220,6 +1492,11 @@ class ModpackInstallerTest {
     private static DownloadSourceProvider wrongProvider(TestServer server) {
         return DownloadSourceProvider.ofSources(List.of(
                 rewriteSource("wrong", server.base() + "/wrong")));
+    }
+
+    private static DownloadSourceProvider chosenProvider(TestServer server) {
+        return DownloadSourceProvider.ofSources(List.of(
+                rewriteSource("chosen", server.base() + "/chosen")));
     }
 
     private static DownloadSourceSnapshot chosenSources(TestServer server) {
@@ -1440,16 +1717,10 @@ class ModpackInstallerTest {
         private final AtomicInteger maxActive = new AtomicInteger();
         private final AtomicInteger arrivals = new AtomicInteger();
         private final CountDownLatch twoArrived = new CountDownLatch(2);
-        private final AtomicBoolean defaultsChanged = new AtomicBoolean();
         private final AtomicBoolean gateTimedOut = new AtomicBoolean();
-        private volatile ModpackInstaller installer;
 
         private ContentGate(Map<String, byte[]> contents) {
             this.contents = Map.copyOf(contents);
-        }
-
-        private void setInstaller(ModpackInstaller installer) {
-            this.installer = installer;
         }
 
         private void handle(HttpExchange exchange) throws IOException {
@@ -1464,15 +1735,6 @@ class ModpackInstallerTest {
             try {
                 if (arrivals.incrementAndGet() <= 2) {
                     twoArrived.countDown();
-                    if (defaultsChanged.compareAndSet(false, true)) {
-                        ModpackInstaller actual = installer;
-                        if (actual != null) {
-                            actual.setDownloadConcurrency(6);
-                            actual.setArchiveExtractionLimits(1,
-                                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
-                                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
-                        }
-                    }
                     if (!twoArrived.await(4, TimeUnit.SECONDS)) {
                         gateTimedOut.set(true);
                         exchange.sendResponseHeaders(503, -1);
