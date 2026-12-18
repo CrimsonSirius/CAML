@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.download;
 
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
+import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 
 import java.util.Objects;
 
@@ -29,7 +30,10 @@ public final class DownloadPolicyStore {
             DownloadTaskSnapshot previous = current;
             DownloadPolicy previousPolicy = previous.policy();
             boolean sourceChanged = previousPolicy.sourceMode() != policy.sourceMode()
-                    || !previousPolicy.customDownloadApi().equals(policy.customDownloadApi());
+                    || !DownloadSourceFactory.normalizeCustomApi(
+                            previousPolicy.customDownloadApi())
+                            .equals(DownloadSourceFactory.normalizeCustomApi(
+                                    policy.customDownloadApi()));
             DownloadTaskSnapshot updated;
             if (sourceChanged) {
                 DownloadSourceSnapshot sources = DownloadSourceSnapshot.create(

@@ -41,4 +41,16 @@ public final class DownloadSourceFactory {
             return false;
         }
     }
+
+    /**
+     * 规范化自定义 API 地址：去除空白，合法 HTTP(S) 地址去掉一个末尾斜杠。
+     * 非法地址只做 trim，保留配置值与回退模式的区别。
+     */
+    public static String normalizeCustomApi(String value) {
+        String trimmed = value == null ? "" : value.trim();
+        if (isValidCustomApi(trimmed) && trimmed.endsWith("/")) {
+            return trimmed.substring(0, trimmed.length() - 1);
+        }
+        return trimmed;
+    }
 }

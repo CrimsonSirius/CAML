@@ -80,6 +80,25 @@ class DownloadTaskSnapshotTest {
     }
 
     @Test
+    void acceptsEquivalentNormalizedCustomApiAcrossTrailingSlash() {
+        DownloadPolicy policy = DownloadPolicy.defaults().withSource(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/");
+        DownloadSourceSnapshot sources = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example");
+
+        DownloadTaskSnapshot snapshot = DownloadTaskSnapshot.of(policy, sources, 3);
+
+        assertEquals(policy, snapshot.policy());
+        assertSame(sources, snapshot.sources());
+        assertEquals(3, snapshot.sourceRevision());
+        assertThrows(IllegalArgumentException.class, () -> DownloadTaskSnapshot.of(
+                policy,
+                DownloadSourceSnapshot.create(
+                        DownloadSourceMode.CUSTOM, "https://other.example"),
+                0));
+    }
+
+    @Test
     void createsIndependentArchiveGuardsWithUnitConvertedLimits() throws Exception {
         DownloadPolicy policy = new DownloadPolicy(
                 2, 10, 1, 2, DownloadSourceMode.OFFICIAL, "");

@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.download;
 
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
+import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 
 import java.util.Objects;
@@ -21,7 +22,8 @@ public final class DownloadTaskSnapshot {
             throw new IllegalArgumentException("sourceRevision must not be negative");
         }
         if (policy.sourceMode() != sources.mode()
-                || !policy.customDownloadApi().equals(sources.customApi())) {
+                || !DownloadSourceFactory.normalizeCustomApi(policy.customDownloadApi())
+                        .equals(DownloadSourceFactory.normalizeCustomApi(sources.customApi()))) {
             throw new IllegalArgumentException("policy source does not match snapshot sources");
         }
         this.sourceRevision = sourceRevision;

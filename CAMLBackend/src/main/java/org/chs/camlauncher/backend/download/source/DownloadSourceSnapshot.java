@@ -37,7 +37,7 @@ public final class DownloadSourceSnapshot {
         List<DownloadSource> copy = List.copyOf(Objects.requireNonNull(sources, "sources"));
         String mirrorRoot = actual == DownloadSourceMode.CUSTOM
                 && DownloadSourceFactory.isValidCustomApi(normalizedCustom)
-                ? trimTrailingSlash(normalizedCustom)
+                ? DownloadSourceFactory.normalizeCustomApi(normalizedCustom)
                 : MirrorDownloadSource.BMCLAPI_ROOT;
         return new DownloadSourceSnapshot(actual, normalizedCustom, mirrorRoot, copy);
     }
@@ -77,10 +77,5 @@ public final class DownloadSourceSnapshot {
     public List<URI> candidates(String url) {
         Objects.requireNonNull(url, "url");
         return DownloadSources.candidates(sources, url);
-    }
-
-    private static String trimTrailingSlash(String value) {
-        String trimmed = value.trim();
-        return trimmed.endsWith("/") ? trimmed.substring(0, trimmed.length() - 1) : trimmed;
     }
 }

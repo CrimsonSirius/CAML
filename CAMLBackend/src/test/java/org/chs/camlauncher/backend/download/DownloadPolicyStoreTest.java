@@ -97,6 +97,31 @@ class DownloadPolicyStoreTest {
     }
 
     @Test
+    void equivalentCustomSourceTrailingSlashReusesSnapshot() {
+        DownloadPolicy withoutSlash = DownloadPolicy.defaults().withSource(
+                DownloadSourceMode.CUSTOM, "https://mirror.example");
+        DownloadPolicyStore store = new DownloadPolicyStore(withoutSlash);
+        DownloadTaskSnapshot initial = store.capture();
+
+        store.publish(withoutSlash.withSource(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/"));
+        DownloadTaskSnapshot withSlash = store.capture();
+
+        assertEquals(0, withSlash.sourceRevision());
+        assertSame(initial.sources(), withSlash.sources());
+        assertEquals("https://mirror.example/", withSlash.policy().customDownloadApi());
+        assertEquals(
+                initial.sources().candidates(MANIFEST),
+                withSlash.sources().candidates(MANIFEST));
+
+        store.publish(withSlash.policy().withSource(
+                DownloadSourceMode.CUSTOM, "  https://mirror.example/  "));
+        DownloadTaskSnapshot repeated = store.capture();
+        assertEquals(0, repeated.sourceRevision());
+        assertSame(initial.sources(), repeated.sources());
+    }
+
+    @Test
     void concurrentPublishAndCaptureSeeConsistentSnapshots() throws Exception {
         DownloadPolicy first = new DownloadPolicy(
                 1, 11, 1, 3, DownloadSourceMode.OFFICIAL, "");
