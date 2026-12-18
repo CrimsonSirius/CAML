@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadIntegrity;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -36,9 +37,7 @@ public final class ModService {
     private final ModSourceClient curseForge;
     private final ModUpdateResolver updateResolver;
     private final FileDownloader fileDownloader;
-    private volatile int archiveMaxEntries = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
-    private volatile long archiveMaxEntryBytes = ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES;
-    private volatile long archiveMaxTotalBytes = ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES;
+    private volatile LegacyArchiveLimits legacyArchiveLimits = LegacyArchiveLimits.DEFAULTS;
 
     public ModService(ModrinthClient modrinth, CurseForgeClient curseForge,
                       FileDownloader fileDownloader) {
@@ -75,9 +74,8 @@ public final class ModService {
 
     public void setArchiveExtractionLimits(int maxEntries, long maxEntryBytes, long maxTotalBytes) {
         new ArchiveExtractionGuard(maxEntries, maxEntryBytes, maxTotalBytes);
-        this.archiveMaxEntries = maxEntries;
-        this.archiveMaxEntryBytes = maxEntryBytes;
-        this.archiveMaxTotalBytes = maxTotalBytes;
+        this.legacyArchiveLimits = new LegacyArchiveLimits(
+                maxEntries, maxEntryBytes, maxTotalBytes);
     }
 
     public ModSearchPage search(ModSearchQuery query) throws IOException, InterruptedException {
@@ -153,15 +151,50 @@ public final class ModService {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        LegacyArchiveLimits limits = legacyArchiveLimits;
+        return downloadInternal(file, type, gameDirectory, instanceId, isolationMode,
+                null, limits, listener, token);
+    }
+
+    public ModDownloadResult download(
+            ModFile file,
+            ModContentType type,
+            Path gameDirectory,
+            String instanceId,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return downloadInternal(file, type, gameDirectory, instanceId, isolationMode,
+                snapshot, null, listener, token);
+    }
+
+    private ModDownloadResult downloadInternal(
+            ModFile file,
+            ModContentType type,
+            Path gameDirectory,
+            String instanceId,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            LegacyArchiveLimits legacyLimits,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(file, "file");
         Objects.requireNonNull(type, "type");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(isolationMode, "isolationMode");
         Objects.requireNonNull(token, "token");
         String instance = InstanceNameRules.validate(instanceId);
+        ArchiveExtractionGuard worldGuard = type == ModContentType.WORLD
+                ? (snapshot != null ? snapshot.newArchiveGuard() : legacyLimits.newGuard())
+                : null;
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(gameDirectory, instance)) {
             if (type == ModContentType.WORLD) {
-                return downloadWorld(file, gameDirectory, instance, isolationMode, listener, token);
+                return downloadWorld(file, gameDirectory, instance, isolationMode, worldGuard,
+                        listener, token);
             }
             if (!file.hasDownloadUri()) {
                 throw new BackendException(
@@ -227,6 +260,7 @@ public final class ModService {
             Path gameDirectory,
             String instanceId,
             VersionIsolationMode isolationMode,
+            ArchiveExtractionGuard extractionGuard,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
@@ -240,8 +274,7 @@ public final class ModService {
         Path archive = savesDirectory.resolve(".caml-world-" + UUID.randomUUID() + ".zip");
         try {
             downloadFile(file, archive, listener, token);
-            Path installed = new WorldInstaller(new ArchiveExtractionGuard(
-                    archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalBytes))
+            Path installed = new WorldInstaller(extractionGuard)
                     .install(archive, savesDirectory, file.fileName(), token);
             LOGGER.info("地图下载完成: {} -> {}", file.name(), installed);
             return new InstalledContent(installed, file);
@@ -325,6 +358,17 @@ public final class ModService {
             return null;
         }
         return bestState.poll(query, chunkSize);
+    }
+
+    private record LegacyArchiveLimits(int maxEntries, long maxEntryBytes, long maxTotalBytes) {
+        private static final LegacyArchiveLimits DEFAULTS = new LegacyArchiveLimits(
+                ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES,
+                ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        private ArchiveExtractionGuard newGuard() {
+            return new ArchiveExtractionGuard(maxEntries, maxEntryBytes, maxTotalBytes);
+        }
     }
 
     private static final class SearchState {

@@ -42,10 +42,7 @@ public final class ModpackInstaller {
     private final LoaderInstallDispatcher dispatcher;
     private final FileDownloader fileDownloader;
     private final CurseForgeClient curseForge;
-    private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
-    private volatile int archiveMaxEntries = ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES;
-    private volatile long archiveMaxEntryBytes = ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES;
-    private volatile long archiveMaxTotalBytes = ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES;
+    private volatile LegacyDefaults legacyDefaults = LegacyDefaults.DEFAULTS;
 
     public ModpackInstaller(
             VersionInstaller versionInstaller,
@@ -149,22 +146,53 @@ public final class ModpackInstaller {
         return new BackendException(BackendError.of("modpack.error.invalidArchive", displayName), cause);
     }
 
-    public void setDownloadConcurrency(int downloadConcurrency) {
-        this.downloadConcurrency = DownloadConcurrency.clamp(downloadConcurrency);
+    public synchronized void setDownloadConcurrency(int downloadConcurrency) {
+        int clamped = DownloadConcurrency.clamp(downloadConcurrency);
+        LegacyDefaults current = legacyDefaults;
+        this.legacyDefaults = new LegacyDefaults(clamped, current.archiveMaxEntries(),
+                current.archiveMaxEntryBytes(), current.archiveMaxTotalBytes());
     }
 
-    public void setArchiveExtractionLimits(int maxEntries, long maxEntryBytes, long maxTotalBytes) {
-        ArchiveExtractionGuard guard = new ArchiveExtractionGuard(
-                maxEntries, maxEntryBytes, maxTotalBytes);
-        this.archiveMaxEntries = maxEntries;
-        this.archiveMaxEntryBytes = maxEntryBytes;
-        this.archiveMaxTotalBytes = maxTotalBytes;
+    public synchronized void setArchiveExtractionLimits(int maxEntries, long maxEntryBytes,
+                                                       long maxTotalBytes) {
+        new ArchiveExtractionGuard(maxEntries, maxEntryBytes, maxTotalBytes);
+        LegacyDefaults current = legacyDefaults;
+        this.legacyDefaults = new LegacyDefaults(current.concurrency(), maxEntries,
+                maxEntryBytes, maxTotalBytes);
     }
 
     public ModDownloadResult install(
             ModFile file,
             Path gameDirectory,
             String instanceName,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        LegacyDefaults defaults = legacyDefaults;
+        return installInternal(file, gameDirectory, instanceName, null,
+                defaults.newArchiveGuard(), defaults.concurrency(), listener, token);
+    }
+
+    public ModDownloadResult install(
+            ModFile file,
+            Path gameDirectory,
+            String instanceName,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return installInternal(file, gameDirectory, instanceName, snapshot,
+                snapshot.newArchiveGuard(), snapshot.concurrency(), listener, token);
+    }
+
+    private ModDownloadResult installInternal(
+            ModFile file,
+            Path gameDirectory,
+            String instanceName,
+            DownloadTaskSnapshot snapshot,
+            ArchiveExtractionGuard extractionGuard,
+            int concurrency,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
@@ -178,8 +206,6 @@ public final class ModpackInstaller {
         Path archive = Files.createTempFile(gameDirectory, ".caml-modpack-", ".mrpack");
         String stagedInstance = ".caml-modpack-stage-" + UUID.randomUUID().toString().replace("-", "");
         Path stagedDirectory = gameDirectory.resolve("versions").resolve(stagedInstance);
-        ArchiveExtractionGuard extractionGuard = new ArchiveExtractionGuard(
-                archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalBytes);
         try {
             InstanceNameRules.ensureNewInstance(gameDirectory, instance);
             downloadArchive(file, archive, listener, token);
@@ -196,10 +222,13 @@ public final class ModpackInstaller {
                 InstanceNameRules.ensureNewInstance(gameDirectory, instance);
                 try (VersionDirectoryStage stage = VersionDirectoryStage.adopt(
                              gameDirectory, instance, stagedDirectory)) {
-                    LoaderInstallDispatcher.Result loader = dispatcher.installStaged(
-                            request, listener, token, libraryTransaction);
-                    installContent(archive, stagedDirectory, archiveInfo, file, listener, token,
-                            extractionGuard);
+                    LoaderInstallDispatcher.Result loader = snapshot == null
+                            ? dispatcher.installStaged(
+                                    request, listener, token, libraryTransaction)
+                            : dispatcher.installStaged(
+                                    request, snapshot, listener, token, libraryTransaction);
+                    installContent(archive, stagedDirectory, archiveInfo, file, concurrency,
+                            listener, token, extractionGuard);
                     token.throwIfCancelled();
                     libraryTransaction.materialize();
                     ExternalLoaderInstaller.verifyInstalledLibraries(
@@ -222,6 +251,7 @@ public final class ModpackInstaller {
             Path instanceDirectory,
             ModpackArchive archiveInfo,
             ModFile file,
+            int concurrency,
             DownloadListener listener,
             DownloadCancellationToken token,
             ArchiveExtractionGuard extractionGuard
@@ -230,7 +260,8 @@ public final class ModpackInstaller {
         if (archiveInfo.modrinth() != null) {
             extractOverrides(archive, instanceDirectory, file.fileName(), extractionGuard, token);
             token.throwIfCancelled();
-            downloadFiles(archiveInfo.modrinth(), instanceDirectory, file.fileName(), listener, token);
+            downloadFiles(archiveInfo.modrinth(), instanceDirectory, file.fileName(), concurrency,
+                    listener, token);
             token.throwIfCancelled();
             ModpackLayout.writeMarker(instanceDirectory, archiveInfo.modrinth(), file);
         } else {
@@ -238,7 +269,7 @@ public final class ModpackInstaller {
             extractOverrides(archive, instanceDirectory, file.fileName(),
                     manifest.overrides() + "/", extractionGuard, token);
             token.throwIfCancelled();
-            downloadCurseForgeFiles(manifest, instanceDirectory, listener, token);
+            downloadCurseForgeFiles(manifest, instanceDirectory, concurrency, listener, token);
             token.throwIfCancelled();
             ModpackLayout.writeMarker(instanceDirectory, manifest, file);
         }
@@ -334,6 +365,18 @@ public final class ModpackInstaller {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        downloadFiles(index, instanceDirectory, displayName, legacyDefaults.concurrency(),
+                listener, token);
+    }
+
+    void downloadFiles(
+            ModrinthModpackIndex index,
+            Path instanceDirectory,
+            String displayName,
+            int concurrency,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         token.throwIfCancelled();
         List<ResolvedModpackFile> resolved = new ArrayList<>();
         for (ModrinthModpackIndex.File file : index.files()) {
@@ -359,12 +402,23 @@ public final class ModpackInstaller {
             resolved.add(new ResolvedModpackFile(
                     target, file.path(), file.downloads(), integrity, file.size(), Map.of()));
         }
-        downloadResolvedFiles(resolved, listener, token);
+        downloadResolvedFiles(resolved, concurrency, listener, token);
     }
 
     void downloadCurseForgeFiles(
             CurseForgeModpackManifest manifest,
             Path instanceDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        downloadCurseForgeFiles(manifest, instanceDirectory, legacyDefaults.concurrency(),
+                listener, token);
+    }
+
+    void downloadCurseForgeFiles(
+            CurseForgeModpackManifest manifest,
+            Path instanceDirectory,
+            int concurrency,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
@@ -432,10 +486,11 @@ public final class ModpackInstaller {
                     modFile.size(), headers));
         }
 
-        downloadResolvedFiles(resolved, listener, token);
+        downloadResolvedFiles(resolved, concurrency, listener, token);
     }
 
     private void downloadResolvedFiles(List<ResolvedModpackFile> files,
+                                       int concurrency,
                                        DownloadListener listener,
                                        DownloadCancellationToken token)
             throws IOException, InterruptedException {
@@ -450,7 +505,7 @@ public final class ModpackInstaller {
             items.add(file.downloadItem());
             byDestination.put(file.destination(), file);
         }
-        DownloadExecutor.download(items, downloadConcurrency, listener,
+        DownloadExecutor.download(items, concurrency, listener,
                 (item, progress) -> fileDownloader.download(item, progress,
                         byDestination.get(item.destination()).integrity().validator(item.label()),
                         token), token);
@@ -463,6 +518,20 @@ public final class ModpackInstaller {
     ) {
         Map<String, String> dependencies() {
             return modrinth != null ? modrinth.dependencies() : curseForge.dependencies();
+        }
+    }
+
+    private record LegacyDefaults(int concurrency, int archiveMaxEntries,
+                                  long archiveMaxEntryBytes, long archiveMaxTotalBytes) {
+        private static final LegacyDefaults DEFAULTS = new LegacyDefaults(
+                DownloadConcurrency.DEFAULT,
+                ArchiveExtractionGuard.DEFAULT_MAX_ENTRIES,
+                ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+
+        private ArchiveExtractionGuard newArchiveGuard() {
+            return new ArchiveExtractionGuard(
+                    archiveMaxEntries, archiveMaxEntryBytes, archiveMaxTotalBytes);
         }
     }
 }
