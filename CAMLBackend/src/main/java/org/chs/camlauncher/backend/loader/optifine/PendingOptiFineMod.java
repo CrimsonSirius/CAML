@@ -40,7 +40,8 @@ final class PendingOptiFineMod implements AutoCloseable {
     private static final Logger LOGGER = LogManager.getLogger(PendingOptiFineMod.class);
     private static final String TEMP_PREFIX = ".caml-optifine-mod-";
     private static final String TEMP_SUFFIX = ".tmp";
-    private static final Map<Path, ReentrantLock> DIRECTORY_LOCKS = new ConcurrentHashMap<>();
+    private static final int DIRECTORY_LOCK_STRIPES = 64;
+    private static final ReentrantLock[] DIRECTORY_LOCKS = createDirectoryLocks();
     private static final Map<Path, TargetState> TARGET_STATES = new ConcurrentHashMap<>();
 
     private final Path temporary;
@@ -280,7 +281,15 @@ final class PendingOptiFineMod implements AutoCloseable {
     private static ReentrantLock lockFor(Path modsDirectory) {
         Path normalized = Objects.requireNonNull(modsDirectory, "modsDirectory")
                 .toAbsolutePath().normalize();
-        return DIRECTORY_LOCKS.computeIfAbsent(normalized, ignored -> new ReentrantLock());
+        return DIRECTORY_LOCKS[Math.floorMod(normalized.hashCode(), DIRECTORY_LOCKS.length)];
+    }
+
+    private static ReentrantLock[] createDirectoryLocks() {
+        ReentrantLock[] locks = new ReentrantLock[DIRECTORY_LOCK_STRIPES];
+        for (int index = 0; index < locks.length; index++) {
+            locks[index] = new ReentrantLock();
+        }
+        return locks;
     }
 
     private static BackendException conflict(String conflictingName) {
