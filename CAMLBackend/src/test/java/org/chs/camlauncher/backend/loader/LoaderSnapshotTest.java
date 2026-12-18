@@ -25,9 +25,13 @@ import org.chs.camlauncher.backend.loader.fabric.FabricInstaller;
 import org.chs.camlauncher.backend.loader.fabric.FabricService;
 import org.chs.camlauncher.backend.loader.forge.ForgeService;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.forge.ForgeVersionFactory;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.install.LoaderInstallDispatcher;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
+import org.chs.camlauncher.backend.loader.neoforge.NeoForgeService;
+import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
+import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersionFactory;
 import org.chs.camlauncher.backend.loader.quilt.QuiltInstaller;
 import org.chs.camlauncher.backend.loader.quilt.QuiltService;
 import org.chs.camlauncher.backend.metadata.MetadataService;
@@ -510,6 +514,244 @@ class LoaderSnapshotTest {
         assertEquals(0, wrongCalls.get());
     }
 
+    @Test
+    void oldMavenEntryUsesInjectedMetadataClientSource() throws Exception {
+        String forgeXml = """
+                <metadata><versioning><versions>
+                  <version>1.21.4-52.0.0</version>
+                </versions></versioning></metadata>
+                """;
+        String neoXml = """
+                <metadata><versioning><versions>
+                  <version>21.1.265</version>
+                </versions></versioning></metadata>
+                """;
+        try (TestServer server = new TestServer()) {
+            server.serve("/injected/forge.xml", forgeXml.getBytes(StandardCharsets.UTF_8));
+            server.serve("/injected/neo.xml", neoXml.getBytes(StandardCharsets.UTF_8));
+            server.recordNotFound("/wrong/");
+            server.start();
+
+            String base = server.base();
+            MavenMetadataClient forgeClient = new MavenMetadataClient(
+                    HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+                    DownloadSourceProvider.ofSources(List.of(fixedSource(
+                            "injected", URI.create(base + "/injected/forge.xml"))))
+            );
+            MavenMetadataClient neoClient = new MavenMetadataClient(
+                    HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+                    DownloadSourceProvider.ofSources(List.of(fixedSource(
+                            "injected", URI.create(base + "/injected/neo.xml"))))
+            );
+            ForgeService forgeService = new ForgeService(
+                    forgeClient,
+                    URI.create("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                            + "maven-metadata.xml"),
+                    ForgeVersionFactory.DEFAULT_MAVEN_BASE
+            );
+            NeoForgeService neoForgeService = new NeoForgeService(
+                    neoClient,
+                    URI.create("https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+                            + "maven-metadata.xml"),
+                    NeoForgeVersionFactory.DEFAULT_MAVEN_BASE
+            );
+
+            ForgeVersion forge = forgeService.fetchVersions("1.21.4").getFirst();
+            NeoForgeVersion neo = neoForgeService.fetchVersions("1.21.1").getFirst();
+
+            assertEquals("52.0.0", forge.version());
+            assertEquals("21.1.265", neo.version());
+            assertEquals(List.of("/injected/forge.xml", "/injected/neo.xml"),
+                    server.requests());
+        }
+    }
+
+    @Test
+    void oldFabricAndQuiltInstallEntriesUseServiceProfileSources() throws Exception {
+        try (TestServer server = new TestServer()) {
+            server.serve(
+                    "/injected/meta.fabricmc.net/v2/versions/loader/1.21.4/test-loader/profile/json",
+                    """
+                    {"id":"fabric-loader-test-1.21.4","inheritsFrom":"1.21.4",
+                     "mainClass":"net.fabricmc.loader.impl.launch.knot.KnotClient"}
+                    """);
+            server.serve(
+                    "/injected/meta.quiltmc.org/v3/versions/loader/1.21.4/test-loader/profile/json",
+                    """
+                    {"id":"quilt-loader-test-1.21.4","inheritsFrom":"1.21.4",
+                     "mainClass":"org.quiltmc.loader.impl.launch.knot.KnotClient"}
+                    """);
+            server.recordNotFound("/wrong/");
+            server.start();
+
+            Path gameDirectory = tempDirectory.resolve("game-old-services");
+            installBaseVersion(gameDirectory, "1.21.4");
+            DownloadSourceProvider serviceProvider = DownloadSourceProvider.ofSources(List.of(
+                    rewriteSource("service", server.base() + "/injected", new AtomicInteger())));
+            DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(List.of(
+                    rewriteSource("wrong", server.base() + "/wrong", new AtomicInteger())));
+            FileDownloader fileDownloader = new FileDownloader();
+            VersionInstaller versionInstaller = versionInstaller(wrongProvider, fileDownloader);
+            FabricService fabricService = new FabricService(
+                    HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+                    new Gson(),
+                    URI.create("https://meta.fabricmc.net/"),
+                    URI.create("https://api.modrinth.com/"),
+                    serviceProvider
+            );
+            FabricInstaller fabricInstaller = new FabricInstaller(
+                    versionInstaller,
+                    fabricService,
+                    fileDownloader,
+                    URI.create("https://example.invalid/version_manifest_v2.json"),
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    wrongProvider
+            );
+            QuiltService quiltService = new QuiltService(
+                    HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+                    new Gson(),
+                    URI.create("https://meta.quiltmc.org/"),
+                    URI.create("https://api.modrinth.com/"),
+                    serviceProvider
+            );
+            QuiltInstaller quiltInstaller = new QuiltInstaller(
+                    versionInstaller,
+                    quiltService,
+                    fileDownloader,
+                    URI.create("https://example.invalid/version_manifest_v2.json"),
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    wrongProvider
+            );
+
+            InstalledVersion fabric = fabricInstaller.install(
+                    "1.21.4", "fabric-old", "test-loader", null, gameDirectory,
+                    DownloadListener.NONE);
+            InstalledVersion quilt = quiltInstaller.install(
+                    "1.21.4", "quilt-old", "test-loader", null, gameDirectory,
+                    DownloadListener.NONE);
+
+            assertEquals("fabric-old", fabric.id());
+            assertEquals("quilt-old", quilt.id());
+            assertTrue(server.requests().contains(
+                    "/injected/meta.fabricmc.net/v2/versions/loader/1.21.4/"
+                            + "test-loader/profile/json"));
+            assertTrue(server.requests().contains(
+                    "/injected/meta.quiltmc.org/v3/versions/loader/1.21.4/"
+                            + "test-loader/profile/json"));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+        }
+    }
+
+    @Test
+    void oldExternalLoaderEntryKeepsNestedVersionInstallerSources() throws Exception {
+        byte[] clientBytes = "base-client".getBytes(StandardCharsets.UTF_8);
+        String versionJson = """
+                {
+                  "id": "1.20.1",
+                  "type": "release",
+                  "mainClass": "base.Main",
+                  "javaVersion": {"component": "test", "majorVersion": 25},
+                  "downloads": {
+                    "client": {
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://piston-data.mojang.com/client.jar"
+                    }
+                  },
+                  "libraries": []
+                }
+                """.formatted(sha1(clientBytes), clientBytes.length);
+        byte[] versionBytes = versionJson.getBytes(StandardCharsets.UTF_8);
+        String manifestJson = """
+                {
+                  "latest": {"release": "1.20.1", "snapshot": "1.20.1"},
+                  "versions": [{
+                    "id": "1.20.1",
+                    "type": "release",
+                    "url": "https://piston-meta.mojang.com/version.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "%s"
+                  }]
+                }
+                """.formatted(sha1(versionBytes));
+        byte[] libraryBytes = "forge-installer-library".getBytes(StandardCharsets.UTF_8);
+        Path installerJar = tempDirectory.resolve("fake-forge-old.jar");
+        createFakeInstallerJar(installerJar, """
+                [{
+                  "name": "org.example:forge-installer-lib:1.0",
+                  "downloads": {"artifact": {
+                    "url": "https://maven.example/forge-lib.jar",
+                    "path": "org/example/forge-installer-lib/1.0/forge-installer-lib-1.0.jar",
+                    "sha1": "%s",
+                    "size": %d
+                  }}
+                }]
+                """.formatted(sha1(libraryBytes), libraryBytes.length));
+        byte[] installerBytes = Files.readAllBytes(installerJar);
+        String installerSha1 = sha1(installerBytes);
+
+        try (TestServer server = new TestServer()) {
+            server.serve("/injected/piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+                    manifestJson.getBytes(StandardCharsets.UTF_8));
+            server.serve("/injected/piston-meta.mojang.com/version.json", versionBytes);
+            server.serve("/injected/piston-data.mojang.com/client.jar", clientBytes);
+            server.serve("/extern/maven.example/forge-installer.jar.sha1",
+                    (installerSha1 + "\n").getBytes(StandardCharsets.UTF_8));
+            server.serve("/extern/maven.example/forge-installer.jar", installerBytes);
+            server.serve("/extern/maven.example/forge-lib.jar", libraryBytes);
+            server.recordNotFound("/wrong/");
+            server.start();
+
+            DownloadSourceProvider injectedProvider = DownloadSourceProvider.ofSources(List.of(
+                    rewriteSource("injected", server.base() + "/injected", new AtomicInteger())));
+            DownloadSourceProvider externProvider = DownloadSourceProvider.ofSources(List.of(
+                    rewriteSource("extern", server.base() + "/extern", new AtomicInteger())));
+            Path gameDirectory = tempDirectory.resolve("game-forge-old");
+            FileDownloader fileDownloader = new FileDownloader();
+            VersionInstaller versionInstaller = versionInstaller(injectedProvider, fileDownloader);
+            ExternalLoaderInstaller external = new ExternalLoaderInstaller(
+                    versionInstaller,
+                    new JavaLocator(),
+                    fileDownloader,
+                    new MetadataService(),
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    autoApprove(),
+                    externProvider
+            );
+
+            InstalledVersion installed = external.install(
+                    "Forge",
+                    "1.20.1",
+                    "forge-old",
+                    URI.create("https://maven.example/forge-installer.jar"),
+                    gameDirectory,
+                    DownloadListener.NONE
+            );
+
+            assertEquals("forge-old", installed.id());
+            assertArrayEquals(libraryBytes, Files.readAllBytes(gameDirectory.resolve(
+                    "libraries/org/example/forge-installer-lib/1.0/"
+                            + "forge-installer-lib-1.0.jar")));
+            assertTrue(server.requests().contains(
+                    "/injected/piston-meta.mojang.com/mc/game/version_manifest_v2.json"));
+            assertTrue(server.requests().contains(
+                    "/injected/piston-meta.mojang.com/version.json"));
+            assertTrue(server.requests().contains(
+                    "/injected/piston-data.mojang.com/client.jar"));
+            assertTrue(server.requests().contains(
+                    "/extern/maven.example/forge-installer.jar.sha1"));
+            assertTrue(server.requests().contains(
+                    "/extern/maven.example/forge-installer.jar"));
+            assertTrue(server.requests().contains(
+                    "/extern/maven.example/forge-lib.jar"));
+            assertTrue(server.requests().stream().noneMatch(path ->
+                    path.contains("piston-") && !path.startsWith("/injected/")));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+        }
+    }
+
     private static VersionInstaller versionInstaller(
             DownloadSourceProvider provider, FileDownloader fileDownloader) {
         return new VersionInstaller(
@@ -589,6 +831,20 @@ class LoaderSnapshotTest {
                         ? ""
                         : "?" + original.getRawQuery();
                 return List.of(URI.create(base + "/" + host + path + query));
+            }
+        };
+    }
+
+    private static DownloadSource fixedSource(String name, URI candidate) {
+        return new DownloadSource() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public List<URI> candidates(URI original) {
+                return List.of(candidate);
             }
         };
     }

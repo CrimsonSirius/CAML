@@ -44,7 +44,7 @@ public final class FabricInstaller {
     ) {
         Objects.requireNonNull(versionInstaller, "versionInstaller");
         FabricService service = Objects.requireNonNull(fabricService, "fabricService");
-        this.installer = new ProfileLoaderInstaller(
+        this.installer = ProfileLoaderInstaller.withSnapshotSource(
                 versionInstaller,
                 Objects.requireNonNull(fileDownloader, "fileDownloader"),
                 Objects.requireNonNull(manifestUri, "manifestUri"),
@@ -53,6 +53,8 @@ public final class FabricInstaller {
                 "Fabric",
                 "fabric",
                 "Fabric API",
+                (gameVersion, loaderVersion) ->
+                        service.fetchLoaderProfile(gameVersion, loaderVersion),
                 (gameVersion, loaderVersion, sources) ->
                         service.fetchLoaderProfile(gameVersion, loaderVersion, sources)
         );

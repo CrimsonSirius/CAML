@@ -44,7 +44,7 @@ public final class QuiltInstaller {
     ) {
         Objects.requireNonNull(versionInstaller, "versionInstaller");
         QuiltService service = Objects.requireNonNull(quiltService, "quiltService");
-        this.installer = new ProfileLoaderInstaller(
+        this.installer = ProfileLoaderInstaller.withSnapshotSource(
                 versionInstaller,
                 Objects.requireNonNull(fileDownloader, "fileDownloader"),
                 Objects.requireNonNull(manifestUri, "manifestUri"),
@@ -53,6 +53,8 @@ public final class QuiltInstaller {
                 "Quilt",
                 "quilt",
                 "Quilted Fabric API",
+                (gameVersion, loaderVersion) ->
+                        service.fetchLoaderProfile(gameVersion, loaderVersion),
                 (gameVersion, loaderVersion, sources) ->
                         service.fetchLoaderProfile(gameVersion, loaderVersion, sources)
         );
