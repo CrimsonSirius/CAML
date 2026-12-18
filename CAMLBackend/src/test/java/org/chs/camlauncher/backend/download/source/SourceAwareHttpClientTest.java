@@ -124,7 +124,7 @@ class SourceAwareHttpClientTest {
     }
 
     @Test
-    void explicitGetTextUsesProvidedSnapshotAcrossTransportFailure() throws Exception {
+    void explicitGetTextUsesProvidedSnapshotAcrossHttpError() throws Exception {
         CountDownLatch a1Entered = new CountDownLatch(1);
         CountDownLatch switchDone = new CountDownLatch(1);
         try (LocalServer server = new LocalServer()) {
