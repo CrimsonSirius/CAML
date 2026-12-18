@@ -91,6 +91,19 @@ class DownloadSourceSnapshotTest {
     }
 
     @Test
+    void customTrailingSlashProducesSameMirrorRootAndCandidates() {
+        DownloadSourceSnapshot withoutSlash = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example");
+        DownloadSourceSnapshot withSlash = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/");
+
+        assertEquals(withoutSlash.mirrorRoot(), withSlash.mirrorRoot());
+        assertEquals(withoutSlash.mirrorApiRoot(), withSlash.mirrorApiRoot());
+        assertEquals(withoutSlash.candidates(MANIFEST), withSlash.candidates(MANIFEST));
+        assertEquals("https://mirror.example/", withSlash.customApi());
+    }
+
+    @Test
     void nullModeDefaultsToOfficial() {
         DownloadSourceSnapshot snapshot = DownloadSourceSnapshot.create(null, null);
 
