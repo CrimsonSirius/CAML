@@ -4,6 +4,9 @@ import org.chs.camlauncher.backend.error.BackendException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Array;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,9 +15,11 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -357,6 +362,23 @@ class PendingOptiFineModTest {
             assertTrue(Files.isDirectory(target));
         }
         assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void directoryLocksAreFixedStripesWithoutPathMapGrowth() throws Exception {
+        Field locksField = PendingOptiFineMod.class.getDeclaredField("DIRECTORY_LOCKS");
+        locksField.setAccessible(true);
+        Object locks = locksField.get(null);
+        assertTrue(locks.getClass().isArray());
+        assertEquals(64, Array.getLength(locks));
+
+        Method lockFor = PendingOptiFineMod.class.getDeclaredMethod("lockFor", Path.class);
+        lockFor.setAccessible(true);
+        ReentrantLock first = (ReentrantLock) lockFor.invoke(
+                null, Path.of("game/mods"));
+        ReentrantLock second = (ReentrantLock) lockFor.invoke(
+                null, Path.of("game/./mods/"));
+        assertSame(first, second);
     }
 
     private static boolean publishAndCommit(PendingOptiFineMod pending, CountDownLatch start)
