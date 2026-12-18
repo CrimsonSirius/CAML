@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.lang.reflect.Array;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.nio.file.AccessDeniedException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -447,6 +449,96 @@ class PendingOptiFineModTest {
         pending.close();
 
         assertEquals("same-bytes", Files.readString(target, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void preservesExternalReplacementWhenPublishedIdentityCannotBeRead(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "created-content");
+        AtomicInteger captures = new AtomicInteger();
+        PendingOptiFineMod.FileIdentityCapture capture = file -> {
+            if (captures.incrementAndGet() == 1) {
+                return PendingOptiFineMod.FileIdentity.capture(file);
+            }
+            Files.writeString(file, "different-external-data", StandardCharsets.UTF_8);
+            throw new AccessDeniedException(file.toString());
+        };
+
+        PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target, capture);
+        try {
+            assertThrows(AccessDeniedException.class, pending::publishIfNeeded);
+            pending.close();
+        } finally {
+            pending.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("different-external-data",
+                Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void preservesReplacementWhenPublishedIdentityDoesNotMatchTemporary(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "created-content");
+        AtomicInteger captures = new AtomicInteger();
+        PendingOptiFineMod.FileIdentityCapture capture = file -> {
+            if (captures.incrementAndGet() == 1) {
+                return PendingOptiFineMod.FileIdentity.capture(file);
+            }
+            Files.delete(file);
+            Files.writeString(file, "replacement-content", StandardCharsets.UTF_8);
+            return PendingOptiFineMod.FileIdentity.capture(file);
+        };
+
+        PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target, capture);
+        try {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            pending.close();
+        } finally {
+            pending.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("replacement-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void keepsSameContentTargetWithoutOwnershipWhenIdentityIsUnknown(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root, "shared-content");
+        AtomicInteger captures = new AtomicInteger();
+        PendingOptiFineMod.FileIdentityCapture capture = file -> {
+            PendingOptiFineMod.FileIdentity identity =
+                    PendingOptiFineMod.FileIdentity.capture(file);
+            if (captures.incrementAndGet() == 1) {
+                return identity;
+            }
+            return new PendingOptiFineMod.FileIdentity(
+                    new Object(),
+                    identity.size(),
+                    identity.creationTime(),
+                    identity.lastModifiedTime());
+        };
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(
+                source, game, target, capture)) {
+            pending.publishIfNeeded();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("shared-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
     }
 
     @Test
