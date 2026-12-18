@@ -7,6 +7,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.version.VersionInfo;
 
 import java.io.IOException;
@@ -69,21 +70,32 @@ public abstract class MavenLoaderService<T> {
 
     public List<T> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
-        String apiRoot = sourceProvider.mirrorApiRoot();
+        return fetchVersions(gameVersion, sourceProvider.snapshot());
+    }
+
+    public List<T> fetchVersions(String gameVersion, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(sources, "sources");
+        String apiRoot = sources.mirrorApiRoot();
         if (apiRoot != null) {
             try {
-                return fetchApiVersions(apiRoot, gameVersion);
+                List<T> versions = fetchApiVersions(apiRoot, gameVersion);
+                if (!versions.isEmpty()) {
+                    return versions;
+                }
+                logger.warn("从 {} 获取 {} 版本为空，回退 Maven 元数据", apiRoot, loaderName);
             } catch (IOException | RuntimeException e) {
                 logger.warn("从 {} 获取 {} 版本失败，回退 Maven 元数据", apiRoot, loaderName, e);
             }
         }
-        return fetchMetadataVersions(gameVersion);
+        return fetchMetadataVersions(gameVersion, sources);
     }
 
     protected abstract List<T> fetchApiVersions(String apiRoot, String gameVersion)
             throws IOException, InterruptedException;
 
-    protected abstract List<T> fetchMetadataVersions(String gameVersion)
+    protected abstract List<T> fetchMetadataVersions(String gameVersion,
+                                                    DownloadSourceSnapshot sources)
             throws IOException, InterruptedException;
 
     protected JsonArray fetchApiJson(URI uri) throws IOException, InterruptedException {

@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader;
 
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.w3c.dom.Document;
 import org.w3c.dom.NodeList;
@@ -87,6 +88,11 @@ public final class MavenMetadataClient {
         return fetchVersions(uri, versions -> !versions.isEmpty());
     }
 
+    public List<String> fetchVersions(URI uri, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return fetchVersions(uri, sources, versions -> !versions.isEmpty());
+    }
+
     /**
      * 只有满足 usable 的版本列表才会被采用，否则继续尝试下一个候选源。
      */
@@ -97,6 +103,23 @@ public final class MavenMetadataClient {
                 uri,
                 Duration.ofSeconds(30),
                 "application/xml,text/xml,*/*",
+                body -> {
+                    List<String> versions = parseVersions(uri, body);
+                    return usable.test(versions) ? Optional.of(versions) : Optional.empty();
+                }
+        ).orElse(List.of());
+    }
+
+    public List<String> fetchVersions(URI uri, DownloadSourceSnapshot sources,
+                                      Predicate<List<String>> usable)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(sources, "sources");
+        Objects.requireNonNull(usable, "usable");
+        return httpClient.getParsedBytes(
+                uri,
+                Duration.ofSeconds(30),
+                "application/xml,text/xml,*/*",
+                sources,
                 body -> {
                     List<String> versions = parseVersions(uri, body);
                     return usable.test(versions) ? Optional.of(versions) : Optional.empty();

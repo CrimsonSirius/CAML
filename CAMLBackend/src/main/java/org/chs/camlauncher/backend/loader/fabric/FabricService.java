@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.annotations.SerializedName;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.loader.LoaderMetaSupport;
 
@@ -66,6 +67,19 @@ public final class FabricService {
         ).orElse(List.of());
     }
 
+    public List<FabricLoaderVersion> fetchLoaderVersions(String gameVersion,
+                                                         DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String game = LoaderMetaSupport.encodePath(gameVersion);
+        return httpClient.getParsedText(
+                metaBase.resolve("v2/versions/loader/" + game),
+                Duration.ofSeconds(30),
+                "application/json",
+                sources,
+                this::parseLoaderVersions
+        ).orElse(List.of());
+    }
+
     private Optional<List<FabricLoaderVersion>> parseLoaderVersions(String text) {
         LoaderEntry[] entries = gson.fromJson(text, LoaderEntry[].class);
         if (entries == null) {
@@ -97,6 +111,18 @@ public final class FabricService {
                 .orElseThrow(() -> new IOException("Fabric Meta 没有返回有效的 Loader profile: " + uri));
     }
 
+    public String fetchLoaderProfile(String gameVersion, String loaderVersion,
+                                     DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String game = LoaderMetaSupport.encodePath(gameVersion);
+        String loader = LoaderMetaSupport.encodePath(loaderVersion);
+        URI uri = metaBase.resolve(
+                "v2/versions/loader/" + game + "/" + loader + "/profile/json");
+        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
+                        sources, LoaderMetaSupport::parseLoaderProfile)
+                .orElseThrow(() -> new IOException("Fabric Meta 没有返回有效的 Loader profile: " + uri));
+    }
+
     public List<FabricApiVersion> fetchApiVersions(String gameVersion)
             throws IOException, InterruptedException {
         String gameFilter = URLEncoder.encode("[\"" + gameVersion + "\"]", StandardCharsets.UTF_8);
@@ -107,6 +133,20 @@ public final class FabricService {
 
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
                         this::parseApiVersions)
+                .orElse(List.of());
+    }
+
+    public List<FabricApiVersion> fetchApiVersions(String gameVersion,
+                                                   DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String gameFilter = URLEncoder.encode("[\"" + gameVersion + "\"]", StandardCharsets.UTF_8);
+        String loaderFilter = URLEncoder.encode("[\"fabric\"]", StandardCharsets.UTF_8);
+        URI uri = modrinthBase.resolve(
+                "v2/project/fabric-api/version?game_versions=" + gameFilter + "&loaders=" + loaderFilter
+        );
+
+        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
+                        sources, this::parseApiVersions)
                 .orElse(List.of());
     }
 

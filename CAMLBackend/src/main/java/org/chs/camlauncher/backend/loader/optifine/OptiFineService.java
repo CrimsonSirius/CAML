@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.version.VersionOrder;
 
@@ -151,29 +152,43 @@ public final class OptiFineService {
 
     public List<OptiFineVersion> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
-        return switch (effectiveMode()) {
-            case OFFICIAL -> fetchOfficialVersionsWithFallback(gameVersion);
-            case MIRROR, CUSTOM -> fetchMirrorVersionsWithFallback(gameVersion);
+        return fetchVersions(gameVersion, sourceProvider.snapshot());
+    }
+
+    public List<OptiFineVersion> fetchVersions(String gameVersion,
+                                               DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(sources, "sources");
+        return switch (effectiveMode(sources)) {
+            case OFFICIAL -> fetchOfficialVersionsWithFallback(gameVersion, sources);
+            case MIRROR, CUSTOM -> fetchMirrorVersionsWithFallback(gameVersion, sources);
         };
     }
 
     public URI resolveDownloadUri(OptiFineVersion version)
             throws IOException, InterruptedException {
+        return resolveDownloadUri(version, sourceProvider.snapshot());
+    }
+
+    public URI resolveDownloadUri(OptiFineVersion version, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(version, "version");
+        Objects.requireNonNull(sources, "sources");
         URI downloadUri = version.downloadUri();
         if (!"optifine.net".equalsIgnoreCase(downloadUri.getHost())) {
             return downloadUri;
         }
 
-        return resolveOfficialDownload(version);
+        return resolveOfficialDownload(version, sources);
     }
 
-    private URI resolveOfficialDownload(OptiFineVersion version)
+    private URI resolveOfficialDownload(OptiFineVersion version, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         URI downloadUri = OFFICIAL_BASE.resolve(
                 "adloadx?f=" + encodeQuery(version.filename()));
 
-        return httpClient.getParsedText(downloadUri, Duration.ofSeconds(30), "text/html", page -> {
+        return httpClient.getParsedText(downloadUri, Duration.ofSeconds(30), "text/html",
+                sources, page -> {
             Matcher matcher = Pattern.compile(
                     "downloadx\\?f=[^\"'&]+(?:&amp;|&)x=[0-9a-fA-F]+"
             ).matcher(page);
@@ -183,44 +198,48 @@ public final class OptiFineService {
         }).orElseThrow(() -> new IOException("无法从 OptiFine 下载页解析安装器地址: " + downloadUri));
     }
 
-    private List<OptiFineVersion> fetchMirrorVersionsWithFallback(String gameVersion)
+    private List<OptiFineVersion> fetchMirrorVersionsWithFallback(
+            String gameVersion, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         try {
-            List<OptiFineVersion> versions = fetchMirrorVersions(gameVersion);
+            List<OptiFineVersion> versions = fetchMirrorVersions(gameVersion, sources);
             if (!versions.isEmpty()) {
                 return versions;
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("OptiFine 镜像源查询失败，尝试官方下载页: {}", gameVersion, e);
         }
-        return fetchOfficialVersions(gameVersion);
+        return fetchOfficialVersions(gameVersion, sources);
     }
 
-    private List<OptiFineVersion> fetchOfficialVersionsWithFallback(String gameVersion)
+    private List<OptiFineVersion> fetchOfficialVersionsWithFallback(
+            String gameVersion, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         try {
-            List<OptiFineVersion> versions = fetchOfficialVersions(gameVersion);
+            List<OptiFineVersion> versions = fetchOfficialVersions(gameVersion, sources);
             if (!versions.isEmpty()) {
                 return versions;
             }
         } catch (IOException | RuntimeException e) {
             LOGGER.warn("OptiFine 官方源查询失败，尝试镜像源: {}", gameVersion, e);
         }
-        return fetchMirrorVersions(gameVersion);
+        return fetchMirrorVersions(gameVersion, sources);
     }
 
-    private List<OptiFineVersion> fetchMirrorVersions(String gameVersion)
+    private List<OptiFineVersion> fetchMirrorVersions(
+            String gameVersion, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         String lookupVersion = toLookupVersion(gameVersion);
         String game = encodePath(lookupVersion);
-        URI uri = mirrorBase().resolve(game);
-        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
-                        text -> parseMirrorVersions(gameVersion, lookupVersion, text))
+        URI uri = mirrorBase(sources).resolve(game);
+        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json", sources,
+                        text -> parseMirrorVersions(gameVersion, lookupVersion, text, sources))
                 .orElse(List.of());
     }
 
     private Optional<List<OptiFineVersion>> parseMirrorVersions(
-            String gameVersion, String lookupVersion, String text) {
+            String gameVersion, String lookupVersion, String text,
+            DownloadSourceSnapshot sources) {
         String game = encodePath(lookupVersion);
         Entry[] entries = gson.fromJson(text, Entry[].class);
         if (entries == null) {
@@ -239,7 +258,7 @@ public final class OptiFineService {
             String filename = blank(entry.filename())
                     ? "OptiFine_" + gameVersion + "_" + entry.type() + "_" + entry.patch() + ".jar"
                     : entry.filename();
-            URI download = mirrorBase().resolve(
+            URI download = mirrorBase(sources).resolve(
                     game + "/" + encodePath(entry.type()) + "/" + encodePath(entry.patch()));
             result.add(new OptiFineVersion(
                     gameVersion,
@@ -256,10 +275,12 @@ public final class OptiFineService {
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 
-    private List<OptiFineVersion> fetchOfficialVersions(String gameVersion)
+    private List<OptiFineVersion> fetchOfficialVersions(
+            String gameVersion, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         String lookupVersion = toLookupVersion(gameVersion);
         return httpClient.getParsedText(officialDownloadsUri, Duration.ofSeconds(30), "text/html",
+                        sources,
                         html -> parseOfficialVersions(gameVersion, lookupVersion, html))
                 .orElse(List.of());
     }
@@ -299,18 +320,18 @@ public final class OptiFineService {
         return result.isEmpty() ? Optional.empty() : Optional.of(List.copyOf(result));
     }
 
-    private DownloadSourceMode effectiveMode() {
-        DownloadSourceMode mode = sourceProvider.mode();
+    private DownloadSourceMode effectiveMode(DownloadSourceSnapshot sources) {
+        DownloadSourceMode mode = sources.mode();
         if (mode == DownloadSourceMode.CUSTOM
-                && !DownloadSourceFactory.isValidCustomApi(sourceProvider.customApi())) {
+                && !DownloadSourceFactory.isValidCustomApi(sources.customApi())) {
             return DownloadSourceMode.OFFICIAL;
         }
         return mode;
     }
 
-    private URI mirrorBase() {
-        if (effectiveMode() == DownloadSourceMode.CUSTOM) {
-            String root = sourceProvider.customApi().trim();
+    private URI mirrorBase(DownloadSourceSnapshot sources) {
+        if (effectiveMode(sources) == DownloadSourceMode.CUSTOM) {
+            String root = sources.customApi().trim();
             if (root.endsWith("/")) {
                 root = root.substring(0, root.length() - 1);
             }

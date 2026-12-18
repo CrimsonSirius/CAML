@@ -26,6 +26,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -39,10 +40,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -127,6 +131,8 @@ class VersionInstallSnapshotTest {
                         "assets/objects/" + hash.substring(0, 2) + "/" + hash)));
             }
 
+            DownloadTaskSnapshot snapshotB = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(4), provider.snapshot(), 0);
             Path gameDirB = tempDirectory.resolve("game-b");
             InstalledVersion installedB = installer.install(
                     "1.21.5",
@@ -134,21 +140,40 @@ class VersionInstallSnapshotTest {
                     gameDirB,
                     VersionManifestService.DEFAULT_MANIFEST_URI,
                     gameDirB.resolve("cache/version_manifest_v2.json"),
-                    DownloadListener.NONE
+                    snapshotB,
+                    DownloadListener.NONE,
+                    new DownloadCancellationToken()
             );
 
-            List<String> allRequests = server.requests();
-            List<String> requestsAfterB = allRequests.subList(
-                    requestsAfterA.size(), allRequests.size());
+            List<String> allRequestsAfterB = server.requests();
+            List<String> requestsAfterB = allRequestsAfterB.subList(
+                    requestsAfterA.size(), allRequestsAfterB.size());
             assertEquals(expectedPaths("/b", fixture), Set.copyOf(requestsAfterB));
             assertTrue(requestsAfterB.stream().allMatch(path -> path.startsWith("/b/")));
             assertArrayEquals(fixture.client(), Files.readAllBytes(installedB.clientJar()));
+
+            Path gameDirC = tempDirectory.resolve("game-c");
+            InstalledVersion installedC = installer.install(
+                    "1.21.5",
+                    "instance-c",
+                    gameDirC,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    gameDirC.resolve("cache/version_manifest_v2.json"),
+                    DownloadListener.NONE
+            );
+
+            List<String> allRequestsAfterC = server.requests();
+            List<String> requestsAfterC = allRequestsAfterC.subList(
+                    allRequestsAfterB.size(), allRequestsAfterC.size());
+            assertEquals(expectedPaths("/b", fixture), Set.copyOf(requestsAfterC));
+            assertTrue(requestsAfterC.stream().allMatch(path -> path.startsWith("/b/")));
+            assertArrayEquals(fixture.client(), Files.readAllBytes(installedC.clientJar()));
         }
     }
 
     @Test
-    void concurrencyChangeMidInstallDoesNotAffectCurrentTask() throws Exception {
-        Fixture fixture = fixture();
+    void legacyEntryCapturesConcurrencyAtInstallStart() throws Exception {
+        Fixture fixture = fixture(12);
         AssetGate oldGate = new AssetGate();
         AssetGate newGate = new AssetGate();
         try (TestServer server = new TestServer()) {
@@ -160,21 +185,7 @@ class VersionInstallSnapshotTest {
                     new MirrorDownloadSource(server.base() + "/old")));
             VersionInstaller installer = installer(provider);
             installer.setDownloadConcurrency(2);
-
-            AtomicBoolean changed = new AtomicBoolean();
-            DownloadListener listener = new DownloadListener() {
-                @Override
-                public void onProgress(DownloadListener.DownloadProgress progress) {
-                }
-
-                @Override
-                public void onStage(String stage) {
-                    if ("version.downloadAssets".equals(stage)
-                            && changed.compareAndSet(false, true)) {
-                        installer.setDownloadConcurrency(8);
-                    }
-                }
-            };
+            AtomicBoolean newConcurrencyApplied = new AtomicBoolean();
 
             Path oldGameDirectory = tempDirectory.resolve("game-old");
             CompletableFuture<InstalledVersion> oldInstall = CompletableFuture.supplyAsync(() -> {
@@ -185,7 +196,8 @@ class VersionInstallSnapshotTest {
                             oldGameDirectory,
                             VersionManifestService.DEFAULT_MANIFEST_URI,
                             oldGameDirectory.resolve("cache/version_manifest_v2.json"),
-                            listener
+                            changeConcurrencyOnAssetsStage(
+                                    installer, 8, newConcurrencyApplied)
                     );
                 } catch (Exception e) {
                     throw new CompletionException(e);
@@ -205,6 +217,7 @@ class VersionInstallSnapshotTest {
                 }
                 InstalledVersion installedOld = oldInstall.get(10, TimeUnit.SECONDS);
                 assertEquals(2, oldGate.maxActive.get());
+                assertTrue(newConcurrencyApplied.get());
                 assertArrayEquals(fixture.client(),
                         Files.readAllBytes(installedOld.clientJar()));
 
@@ -227,14 +240,14 @@ class VersionInstallSnapshotTest {
                 });
 
                 try {
-                    assertTrue(awaitOrFail(newGate.fourArrived, newInstall,
+                    assertTrue(awaitOrFail(newGate.eightArrived, newInstall,
                             5, TimeUnit.SECONDS), () -> "requests=" + server.requests());
-                    assertEquals(4, newGate.maxActive.get());
+                    assertEquals(8, newGate.maxActive.get());
                 } finally {
                     newGate.release();
                 }
                 InstalledVersion installedNew = newInstall.get(10, TimeUnit.SECONDS);
-                assertEquals(4, newGate.maxActive.get());
+                assertEquals(8, newGate.maxActive.get());
                 assertArrayEquals(fixture.client(),
                         Files.readAllBytes(installedNew.clientJar()));
             } finally {
@@ -244,6 +257,104 @@ class VersionInstallSnapshotTest {
                 if (newInstall != null) {
                     newInstall.cancel(true);
                 }
+            }
+        }
+    }
+
+    @Test
+    void explicitSnapshotConcurrencyOverridesSharedField() throws Exception {
+        Fixture fixture = fixture(12);
+        AssetGate twoGate = new AssetGate();
+        AssetGate eightGate = new AssetGate();
+        try (TestServer server = new TestServer()) {
+            serveLegacyFixture(server, "/snap2", fixture, twoGate);
+            serveLegacyFixture(server, "/snap8", fixture, eightGate);
+            server.start();
+
+            DownloadSourceProvider provider = DownloadSourceProvider.ofSources(List.of(
+                    new MirrorDownloadSource(server.base() + "/snap2")));
+            VersionInstaller installer = installer(provider);
+            installer.setDownloadConcurrency(6);
+            AtomicBoolean sharedConcurrencyChanged = new AtomicBoolean();
+
+            DownloadTaskSnapshot snapshot2 = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(2), provider.snapshot(), 0);
+            Path gameDirectory2 = tempDirectory.resolve("game-snap2");
+            CompletableFuture<InstalledVersion> first = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return installer.install(
+                            "1.21.5",
+                            "instance-snap2",
+                            gameDirectory2,
+                            VersionManifestService.DEFAULT_MANIFEST_URI,
+                            gameDirectory2.resolve("cache/version_manifest_v2.json"),
+                            snapshot2,
+                            changeConcurrencyOnAssetsStage(
+                                    installer, 1, sharedConcurrencyChanged),
+                            new DownloadCancellationToken()
+                    );
+                } catch (Exception e) {
+                    throw new CompletionException(e);
+                }
+            });
+
+            try {
+                try {
+                    assertTrue(awaitOrFail(twoGate.twoArrived, first,
+                            5, TimeUnit.SECONDS), () -> "requests=" + server.requests()
+                            + ", maxActive=" + twoGate.maxActive.get());
+                    assertFalse(twoGate.thirdArrived.await(300, TimeUnit.MILLISECONDS));
+                } finally {
+                    twoGate.release();
+                }
+                InstalledVersion installed2 = first.get(10, TimeUnit.SECONDS);
+                assertEquals(2, twoGate.maxActive.get());
+                assertTrue(sharedConcurrencyChanged.get());
+                assertArrayEquals(fixture.client(),
+                        Files.readAllBytes(installed2.clientJar()));
+            } finally {
+                twoGate.release();
+                first.cancel(true);
+            }
+
+            provider.replaceSources(List.of(
+                    new MirrorDownloadSource(server.base() + "/snap8")));
+            DownloadTaskSnapshot snapshot8 = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(8), provider.snapshot(), 0);
+            Path gameDirectory8 = tempDirectory.resolve("game-snap8");
+            CompletableFuture<InstalledVersion> second = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return installer.install(
+                            "1.21.5",
+                            "instance-snap8",
+                            gameDirectory8,
+                            VersionManifestService.DEFAULT_MANIFEST_URI,
+                            gameDirectory8.resolve("cache/version_manifest_v2.json"),
+                            snapshot8,
+                            DownloadListener.NONE,
+                            new DownloadCancellationToken()
+                    );
+                } catch (Exception e) {
+                    throw new CompletionException(e);
+                }
+            });
+
+            try {
+                try {
+                    assertTrue(awaitOrFail(eightGate.eightArrived, second,
+                            5, TimeUnit.SECONDS), () -> "requests=" + server.requests()
+                            + ", maxActive=" + eightGate.maxActive.get());
+                    assertEquals(8, eightGate.maxActive.get());
+                } finally {
+                    eightGate.release();
+                }
+                InstalledVersion installed8 = second.get(10, TimeUnit.SECONDS);
+                assertEquals(8, eightGate.maxActive.get());
+                assertArrayEquals(fixture.client(),
+                        Files.readAllBytes(installed8.clientJar()));
+            } finally {
+                eightGate.release();
+                second.cancel(true);
             }
         }
     }
@@ -260,6 +371,23 @@ class VersionInstallSnapshotTest {
             }
         }
         return true;
+    }
+
+    private static DownloadListener changeConcurrencyOnAssetsStage(
+            VersionInstaller installer, int concurrency, AtomicBoolean changed) {
+        return new DownloadListener() {
+            @Override
+            public void onProgress(DownloadListener.DownloadProgress progress) {
+            }
+
+            @Override
+            public void onStage(String stage) {
+                if ("version.downloadAssets".equals(stage)
+                        && changed.compareAndSet(false, true)) {
+                    installer.setDownloadConcurrency(concurrency);
+                }
+            }
+        };
     }
 
     @Test
@@ -369,6 +497,133 @@ class VersionInstallSnapshotTest {
     }
 
     @Test
+    void explicitInstallProfileUsesChosenSnapshotSource() throws Exception {
+        Fixture fixture = fixture();
+        String profileJson = new String(fixture.versionJson(), StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            serveFixture(server, "/chosen", fixture);
+            serveFixture(server, "/wrong", fixture);
+            server.start();
+
+            DownloadSourceProvider provider = DownloadSourceProvider.ofSources(List.of(
+                    new MirrorDownloadSource(server.base() + "/wrong")));
+            DownloadSourceSnapshot chosenSources = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL,
+                    "",
+                    List.of(new MirrorDownloadSource(server.base() + "/chosen"))
+            );
+            DownloadTaskSnapshot snapshot = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(4), chosenSources, 0);
+            VersionInstaller installer = installer(provider);
+
+            Path gameDirectory = tempDirectory.resolve("game-profile");
+            InstalledVersion installed = installer.installProfile(
+                    "profile-instance",
+                    gameDirectory,
+                    profileJson,
+                    snapshot,
+                    DownloadListener.NONE,
+                    new DownloadCancellationToken(),
+                    null
+            );
+
+            assertEquals("profile-instance", installed.id());
+            assertTrue(Files.isRegularFile(installed.versionJson()));
+            assertEquals(profileJson, Files.readString(installed.versionJson()));
+            assertEquals(
+                    gameDirectory.resolve("versions/profile-instance/profile-instance.json")
+                            .toAbsolutePath().normalize(),
+                    installed.versionJson().toAbsolutePath().normalize());
+            assertArrayEquals(fixture.client(), Files.readAllBytes(installed.clientJar()));
+            assertArrayEquals(fixture.library(), Files.readAllBytes(
+                    gameDirectory.resolve("libraries/com/example/lib/1.0/lib-1.0.jar")));
+            for (byte[] asset : fixture.assets()) {
+                String hash = sha1(asset);
+                assertArrayEquals(asset, Files.readAllBytes(gameDirectory.resolve(
+                        "assets/objects/" + hash.substring(0, 2) + "/" + hash)));
+            }
+            assertEquals(expectedProfilePaths("/chosen", fixture),
+                    Set.copyOf(server.requests()));
+            assertTrue(server.requests().stream()
+                    .noneMatch(path -> path.startsWith("/wrong/")));
+        }
+    }
+
+    @Test
+    void explicitInstallProfileIntoUsesChosenSnapshotAndRollsBackOuterTransaction()
+            throws Exception {
+        Fixture fixture = fixture();
+        String profileJson = new String(fixture.versionJson(), StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            serveFixture(server, "/chosen", fixture);
+            serveFixture(server, "/wrong", fixture);
+            server.start();
+
+            DownloadSourceProvider provider = DownloadSourceProvider.ofSources(List.of(
+                    new MirrorDownloadSource(server.base() + "/wrong")));
+            DownloadSourceSnapshot chosenSources = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL,
+                    "",
+                    List.of(new MirrorDownloadSource(server.base() + "/chosen"))
+            );
+            DownloadTaskSnapshot snapshot = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(4), chosenSources, 0);
+            VersionInstaller installer = installer(provider);
+
+            Path gameDirectory = tempDirectory.resolve("game-profile-into");
+            Path librariesRoot = gameDirectory.resolve("libraries");
+            Path libraryFile = librariesRoot.resolve("com/example/lib/1.0/lib-1.0.jar");
+            Files.createDirectories(libraryFile.getParent());
+            Files.writeString(libraryFile, "old-library", StandardCharsets.UTF_8);
+            String instanceId = "profile-into-instance";
+
+            AtomicReference<Path> stagingDirectory = new AtomicReference<>();
+            InstallationCoordinator.withInstallLocks(gameDirectory, instanceId, transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, instanceId)) {
+                    stagingDirectory.set(stage.directory());
+                    InstalledVersion installed = installer.installProfileInto(
+                            instanceId,
+                            gameDirectory,
+                            stage.directory(),
+                            profileJson,
+                            snapshot,
+                            DownloadListener.NONE,
+                            new DownloadCancellationToken(),
+                            transaction
+                    );
+
+                    assertSame(transaction, SharedLibraryTransaction.current(librariesRoot));
+                    assertFalse(transaction.holdsWriteLock());
+                    assertEquals("old-library", Files.readString(libraryFile, StandardCharsets.UTF_8));
+                    assertTrue(Files.isRegularFile(
+                            stage.directory().resolve(instanceId + ".json")));
+                    assertFalse(stage.isCommitted());
+                    assertFalse(Files.exists(gameDirectory.resolve("versions/" + instanceId)));
+                    assertEquals("profile-into-instance", installed.id());
+
+                    transaction.materialize();
+
+                    assertArrayEquals(fixture.library(), Files.readAllBytes(libraryFile));
+                    assertTrue(transaction.holdsWriteLock());
+                }
+                return null;
+            });
+
+            Path staged = stagingDirectory.get();
+            assertTrue(staged != null);
+            assertFalse(Files.exists(staged));
+            assertEquals("old-library", Files.readString(libraryFile, StandardCharsets.UTF_8));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/" + instanceId)));
+            assertNull(SharedLibraryTransaction.current(librariesRoot));
+            assertEquals(expectedProfilePaths("/chosen", fixture),
+                    Set.copyOf(server.requests()));
+            assertTrue(server.requests().stream()
+                    .noneMatch(path -> path.startsWith("/wrong/")));
+        }
+    }
+
+    @Test
     void legacyEntryKeepsSeparatelyInjectedSources() throws Exception {
         Fixture fixture = fixture();
         try (TestServer server = new TestServer()) {
@@ -471,6 +726,17 @@ class VersionInstallSnapshotTest {
         return paths;
     }
 
+    private static Set<String> expectedProfilePaths(String prefix, Fixture fixture) {
+        Set<String> paths = new LinkedHashSet<>();
+        paths.add(prefix + CLIENT_PATH);
+        paths.add(prefix + LIBRARY_PATH);
+        paths.add(prefix + ASSET_INDEX_PATH);
+        for (String hash : fixture.assetHashes()) {
+            paths.add(prefix + "/assets/" + hash.substring(0, 2) + "/" + hash);
+        }
+        return paths;
+    }
+
     private static void respondAsset(HttpExchange exchange, Fixture fixture)
             throws IOException {
         byte[] content = findAsset(fixture, exchange.getRequestURI().getPath());
@@ -509,14 +775,16 @@ class VersionInstallSnapshotTest {
     }
 
     private static Fixture fixture() {
+        return fixture(4);
+    }
+
+    private static Fixture fixture(int assetCount) {
         byte[] client = "client".getBytes(StandardCharsets.UTF_8);
         byte[] library = "library".getBytes(StandardCharsets.UTF_8);
-        List<byte[]> assets = List.of(
-                "asset-1".getBytes(StandardCharsets.UTF_8),
-                "asset-2".getBytes(StandardCharsets.UTF_8),
-                "asset-3".getBytes(StandardCharsets.UTF_8),
-                "asset-4".getBytes(StandardCharsets.UTF_8)
-        );
+        List<byte[]> assets = new ArrayList<>();
+        for (int index = 1; index <= assetCount; index++) {
+            assets.add(("asset-" + index).getBytes(StandardCharsets.UTF_8));
+        }
         StringBuilder objects = new StringBuilder();
         for (int index = 0; index < assets.size(); index++) {
             if (index > 0) {
@@ -605,7 +873,7 @@ class VersionInstallSnapshotTest {
     private static final class AssetGate {
         private final CountDownLatch twoArrived = new CountDownLatch(1);
         private final CountDownLatch thirdArrived = new CountDownLatch(1);
-        private final CountDownLatch fourArrived = new CountDownLatch(1);
+        private final CountDownLatch eightArrived = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
         private final AtomicInteger active = new AtomicInteger();
         private final AtomicInteger maxActive = new AtomicInteger();
@@ -619,8 +887,8 @@ class VersionInstallSnapshotTest {
             if (current >= 3) {
                 thirdArrived.countDown();
             }
-            if (current >= 4) {
-                fourArrived.countDown();
+            if (current >= 8) {
+                eightArrived.countDown();
             }
             try {
                 if (!release.await(5, TimeUnit.SECONDS)) {

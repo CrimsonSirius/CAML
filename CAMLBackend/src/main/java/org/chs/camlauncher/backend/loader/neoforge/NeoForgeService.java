@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.loader.MavenLoaderService;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
 import org.chs.camlauncher.backend.version.VersionOrder;
@@ -77,12 +78,14 @@ public final class NeoForgeService extends MavenLoaderService<NeoForgeVersion> {
     }
 
     @Override
-    protected List<NeoForgeVersion> fetchMetadataVersions(String gameVersion)
+    protected List<NeoForgeVersion> fetchMetadataVersions(String gameVersion,
+                                                          DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         boolean legacy = NeoForgeVersionFactory.isLegacy(gameVersion);
         URI metadata = legacy ? LEGACY_METADATA_URI : metadataUri;
         List<String> metadataVersions = new ArrayList<>(metadataClient.fetchVersions(
                 metadata,
+                sources,
                 versions -> versions.stream().anyMatch(version ->
                         NeoForgeVersionFactory.matchesMetadataVersion(gameVersion, version))
         ));

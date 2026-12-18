@@ -1,6 +1,7 @@
 package org.chs.camlauncher.backend.loader.optifine;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
@@ -51,25 +52,34 @@ class OptiFineInstallerLeaseCleanupTest {
 
         Class<?> actionClass = null;
         Class<?> outcomeClass = null;
+        Class<?> executionClass = null;
         for (Class<?> nested : OptiFineInstaller.class.getDeclaredClasses()) {
             if ("InstallAction".equals(nested.getSimpleName())) {
                 actionClass = nested;
             } else if ("InstallOutcome".equals(nested.getSimpleName())) {
                 outcomeClass = nested;
+            } else if ("InstallExecution".equals(nested.getSimpleName())) {
+                executionClass = nested;
             }
         }
         assertNotNull(actionClass, "InstallAction");
         assertNotNull(outcomeClass, "InstallOutcome");
+        assertNotNull(executionClass, "InstallExecution");
         Method executeInstallation = OptiFineInstaller.class.getDeclaredMethod(
                 "executeInstallation",
                 String.class,
                 String.class,
                 OptiFineVersion.class,
                 Path.class,
+                executionClass,
                 DownloadCancellationToken.class,
                 actionClass
         );
         executeInstallation.setAccessible(true);
+        Method explicitExecution = executionClass.getDeclaredMethod(
+                "explicit", DownloadTaskSnapshot.class);
+        explicitExecution.setAccessible(true);
+        Object execution = explicitExecution.invoke(null, DownloadTaskSnapshot.defaults());
         Constructor<?> outcomeConstructor = outcomeClass.getDeclaredConstructor(
                 InstalledVersion.class, PendingOptiFineMod.class);
         outcomeConstructor.setAccessible(true);
@@ -81,7 +91,7 @@ class OptiFineInstallerLeaseCleanupTest {
                     if (!"execute".equals(method.getName())) {
                         return null;
                     }
-                    VersionDirectoryStage stage = (VersionDirectoryStage) arguments[2];
+                    VersionDirectoryStage stage = (VersionDirectoryStage) arguments[3];
                     PendingOptiFineMod pending = PendingOptiFineMod.prepare(
                             source, gameDirectory, target);
                     temporaryFile.set(findTempFile(gameDirectory));
@@ -103,6 +113,7 @@ class OptiFineInstallerLeaseCleanupTest {
                         "LeakCheck",
                         optiFine,
                         gameDirectory,
+                        execution,
                         new DownloadCancellationToken(),
                         action));
 

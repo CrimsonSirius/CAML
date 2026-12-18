@@ -4,6 +4,9 @@ import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
+import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.junit.jupiter.api.Test;
@@ -17,6 +20,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
 
@@ -108,6 +112,62 @@ class InstallerLibraryDownloaderTest {
                     0
             ).download("Forge", staging, DownloadListener.NONE, new DownloadCancellationToken());
             assertTrue(Files.isDirectory(staging));
+        }
+    }
+
+    @Test
+    void retriesWithExplicitSourceSnapshot() throws Exception {
+        byte[] libraryBytes = "explicit-source-library".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/lib.jar", exchange -> {
+            if (requests.incrementAndGet() <= 1) {
+                exchange.sendResponseHeaders(500, -1);
+                exchange.close();
+                return;
+            }
+            exchange.sendResponseHeaders(200, libraryBytes.length);
+            try (var output = exchange.getResponseBody()) {
+                output.write(libraryBytes);
+            }
+        });
+        server.start();
+        try {
+            String libraryUrl = "http://127.0.0.1:" + server.getAddress().getPort() + "/lib.jar";
+            Path installer = createInstallerJar(libraryUrl);
+            Path staging = Files.createDirectories(directory.resolve("explicit-staging"));
+            DownloadSourceSnapshot snapshot = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL,
+                    "",
+                    List.of(new DownloadSource() {
+                        @Override
+                        public String name() {
+                            return "chosen";
+                        }
+
+                        @Override
+                        public List<java.net.URI> candidates(java.net.URI original) {
+                            return List.of(original);
+                        }
+                    })
+            );
+            try (InstallerArchive archive = new InstallerArchive(installer, new MetadataService())) {
+                new InstallerLibraryDownloader(
+                        new FileDownloader(client(), 1),
+                        Duration.ZERO,
+                        1,
+                        snapshot,
+                        archive,
+                        2
+                ).download("Forge", staging, DownloadListener.NONE,
+                        new DownloadCancellationToken());
+            }
+
+            assertTrue(Files.isRegularFile(staging.resolve(
+                    "libraries/com/example/lib/1.0/lib-1.0.jar")));
+            assertTrue(requests.get() >= 2);
+        } finally {
+            server.stop(0);
         }
     }
 

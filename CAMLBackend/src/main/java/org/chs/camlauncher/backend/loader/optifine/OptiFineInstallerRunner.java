@@ -9,6 +9,7 @@ import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.loader.ExternalInstallerProcess;
 import org.chs.camlauncher.backend.loader.InstallerArtifact;
@@ -74,9 +75,18 @@ final class OptiFineInstallerRunner {
     GeneratedOptiFine generate(InstalledVersion base, String gameVersion, URI installerUri,
             DownloadListener listener, DownloadCancellationToken token)
             throws IOException, InterruptedException {
+        return generate(base, gameVersion, installerUri, sourceProvider.snapshot(),
+                listener, token);
+    }
+
+    GeneratedOptiFine generate(InstalledVersion base, String gameVersion, URI installerUri,
+            DownloadSourceSnapshot sources, DownloadListener listener,
+            DownloadCancellationToken token)
+            throws IOException, InterruptedException {
         Objects.requireNonNull(base, "base");
         Objects.requireNonNull(gameVersion, "gameVersion");
         Objects.requireNonNull(installerUri, "installerUri");
+        Objects.requireNonNull(sources, "sources");
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
 
@@ -91,7 +101,7 @@ final class OptiFineInstallerRunner {
                     "optifine.installer.download",
                     null,
                     fileDownloader,
-                    sourceProvider,
+                    sources,
                     listener,
                     token
             );

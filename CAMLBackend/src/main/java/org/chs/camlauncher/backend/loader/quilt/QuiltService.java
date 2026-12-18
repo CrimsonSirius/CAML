@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.annotations.SerializedName;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendErrorCarrier;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -92,6 +93,26 @@ public final class QuiltService {
         }
     }
 
+    public List<QuiltLoaderVersion> fetchLoaderVersions(String gameVersion,
+                                                        DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String game = LoaderMetaSupport.encodePath(gameVersion);
+        try {
+            return httpClient.getParsedText(
+                    metaBase.resolve("v3/versions/loader/" + game),
+                    Duration.ofSeconds(30),
+                    "application/json",
+                    sources,
+                    this::parseLoaderVersions
+            ).orElse(List.of());
+        } catch (BackendException e) {
+            if (isNotFound(e)) {
+                return List.of();
+            }
+            throw e;
+        }
+    }
+
     private Optional<List<QuiltLoaderVersion>> parseLoaderVersions(String text) {
         // 官方结构为 [{"loader":{"maven":..,"version":..,"build":..},"hashed":{..},"intermediary":{..}}]
         LoaderEntry[] entries = gson.fromJson(text, LoaderEntry[].class);
@@ -131,6 +152,18 @@ public final class QuiltService {
                 .orElseThrow(() -> new IOException("Quilt Meta 没有返回有效的 Loader profile: " + uri));
     }
 
+    public String fetchLoaderProfile(String gameVersion, String loaderVersion,
+                                     DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String game = LoaderMetaSupport.encodePath(gameVersion);
+        String loader = LoaderMetaSupport.encodePath(loaderVersion);
+        URI uri = metaBase.resolve(
+                "v3/versions/loader/" + game + "/" + loader + "/profile/json");
+        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
+                        sources, LoaderMetaSupport::parseLoaderProfile)
+                .orElseThrow(() -> new IOException("Quilt Meta 没有返回有效的 Loader profile: " + uri));
+    }
+
     public List<QuiltApiVersion> fetchApiVersions(String gameVersion)
             throws IOException, InterruptedException {
         String gameFilter = URLEncoder.encode("[\"" + gameVersion + "\"]", StandardCharsets.UTF_8);
@@ -142,6 +175,21 @@ public final class QuiltService {
 
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
                         this::parseApiVersions)
+                .orElse(List.of());
+    }
+
+    public List<QuiltApiVersion> fetchApiVersions(String gameVersion,
+                                                  DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        String gameFilter = URLEncoder.encode("[\"" + gameVersion + "\"]", StandardCharsets.UTF_8);
+        String loaderFilter = URLEncoder.encode("[\"quilt\"]", StandardCharsets.UTF_8);
+        URI uri = modrinthBase.resolve(
+                "v2/project/" + API_PROJECT + "/version?game_versions=" + gameFilter
+                        + "&loaders=" + loaderFilter
+        );
+
+        return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
+                        sources, this::parseApiVersions)
                 .orElse(List.of());
     }
 

@@ -10,7 +10,9 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.SafePaths;
@@ -42,7 +44,7 @@ final class InstallerLibraryDownloader {
     private final FileDownloader fileDownloader;
     private final Duration retryDelay;
     private final int concurrency;
-    private final DownloadSourceProvider sourceProvider;
+    private final DownloadSourceSnapshot sources;
     private final InstallerArchive archive;
     private final int maxRetryRounds;
 
@@ -53,9 +55,9 @@ final class InstallerLibraryDownloader {
             List<DownloadSource> sources,
             InstallerArchive archive
     ) {
-        this(fileDownloader, retryDelay, concurrency, DownloadSourceProvider.ofSources(sources),
-                archive,
-                DEFAULT_MAX_RETRY_ROUNDS);
+        this(fileDownloader, retryDelay, concurrency,
+                DownloadSourceSnapshot.of(DownloadSourceMode.OFFICIAL, "", sources),
+                archive, DEFAULT_MAX_RETRY_ROUNDS);
     }
 
     InstallerLibraryDownloader(
@@ -66,7 +68,8 @@ final class InstallerLibraryDownloader {
             InstallerArchive archive,
             int maxRetryRounds
     ) {
-        this(fileDownloader, retryDelay, concurrency, DownloadSourceProvider.ofSources(sources),
+        this(fileDownloader, retryDelay, concurrency,
+                DownloadSourceSnapshot.of(DownloadSourceMode.OFFICIAL, "", sources),
                 archive, maxRetryRounds);
     }
 
@@ -77,7 +80,7 @@ final class InstallerLibraryDownloader {
             DownloadSourceProvider sourceProvider,
             InstallerArchive archive
     ) {
-        this(fileDownloader, retryDelay, concurrency, sourceProvider, archive,
+        this(fileDownloader, retryDelay, concurrency, sourceProvider.snapshot(), archive,
                 DEFAULT_MAX_RETRY_ROUNDS);
     }
 
@@ -89,10 +92,33 @@ final class InstallerLibraryDownloader {
             InstallerArchive archive,
             int maxRetryRounds
     ) {
+        this(fileDownloader, retryDelay, concurrency, sourceProvider.snapshot(), archive,
+                maxRetryRounds);
+    }
+
+    InstallerLibraryDownloader(
+            FileDownloader fileDownloader,
+            Duration retryDelay,
+            int concurrency,
+            DownloadSourceSnapshot sources,
+            InstallerArchive archive
+    ) {
+        this(fileDownloader, retryDelay, concurrency, sources, archive,
+                DEFAULT_MAX_RETRY_ROUNDS);
+    }
+
+    InstallerLibraryDownloader(
+            FileDownloader fileDownloader,
+            Duration retryDelay,
+            int concurrency,
+            DownloadSourceSnapshot sources,
+            InstallerArchive archive,
+            int maxRetryRounds
+    ) {
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.retryDelay = Objects.requireNonNull(retryDelay, "retryDelay");
         this.concurrency = concurrency;
-        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        this.sources = Objects.requireNonNull(sources, "sources");
         this.archive = Objects.requireNonNull(archive, "archive");
         if (maxRetryRounds < 0) {
             throw new IllegalArgumentException("maxRetryRounds must not be negative");
@@ -191,7 +217,7 @@ final class InstallerLibraryDownloader {
             }
             items.putIfAbsent(destination.toAbsolutePath().normalize(), new DownloadItem(
                     library.name(),
-                    sourceProvider.candidates(url),
+                    sources.candidates(url),
                     destination,
                     sha1,
                     size == null ? -1 : size
