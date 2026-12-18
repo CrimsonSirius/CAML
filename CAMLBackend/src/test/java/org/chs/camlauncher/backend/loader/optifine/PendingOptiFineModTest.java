@@ -10,6 +10,8 @@ import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -164,6 +166,28 @@ class PendingOptiFineModTest {
     }
 
     @Test
+    void reusingIdenticalTargetStillRejectsOtherOptiFineVersion(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path target = mods.resolve(FILE_NAME);
+        Files.writeString(target, "identical", StandardCharsets.UTF_8);
+        Path preview = mods.resolve("preview_OptiFine_1.20.1_HD_U_I6_pre1.jar");
+        Files.writeString(preview, "preview", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "identical");
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+        }
+
+        assertEquals("identical", Files.readString(target, StandardCharsets.UTF_8));
+        assertEquals("preview", Files.readString(preview, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
     void concurrentInstancesPublishSerializedValidTarget(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("game"));
         Path mods = Files.createDirectories(game.resolve("mods"));
@@ -191,6 +215,82 @@ class PendingOptiFineModTest {
 
         assertTrue(Files.isRegularFile(target));
         assertEquals("same-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void concurrentReuserCommitAndCreatorRollbackKeepSharedTarget(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        creator.publishIfNeeded();
+        reuser.publishIfNeeded();
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> commit = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                reuser.markCommitted();
+                return true;
+            });
+            Future<Boolean> rollback = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                creator.close();
+                return true;
+            });
+            start.countDown();
+            assertTrue(commit.get(20, TimeUnit.SECONDS));
+            assertTrue(rollback.get(20, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+            creator.close();
+            reuser.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("shared-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void concurrentBothFailuresRemoveSharedTarget(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        creator.publishIfNeeded();
+        reuser.publishIfNeeded();
+
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        CountDownLatch start = new CountDownLatch(1);
+        try {
+            Future<Boolean> first = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                creator.close();
+                return true;
+            });
+            Future<Boolean> second = executor.submit(() -> {
+                start.await(5, TimeUnit.SECONDS);
+                reuser.close();
+                return true;
+            });
+            start.countDown();
+            assertTrue(first.get(20, TimeUnit.SECONDS));
+            assertTrue(second.get(20, TimeUnit.SECONDS));
+        } finally {
+            executor.shutdownNow();
+            creator.close();
+            reuser.close();
+        }
+
+        assertFalse(Files.exists(target));
         assertFalse(hasTempFile(game));
     }
 
@@ -379,6 +479,19 @@ class PendingOptiFineModTest {
         ReentrantLock second = (ReentrantLock) lockFor.invoke(
                 null, Path.of("game/./mods/"));
         assertSame(first, second);
+
+        Set<ReentrantLock> fixed = new HashSet<>();
+        for (Object value : (Object[]) locks) {
+            fixed.add((ReentrantLock) value);
+        }
+        Set<ReentrantLock> assigned = new HashSet<>();
+        for (int index = 0; index < 256; index++) {
+            ReentrantLock lock = (ReentrantLock) lockFor.invoke(
+                    null, Path.of("game/dir-" + index + "/mods"));
+            assertTrue(fixed.contains(lock));
+            assigned.add(lock);
+        }
+        assertTrue(assigned.size() <= 64);
     }
 
     private static boolean publishAndCommit(PendingOptiFineMod pending, CountDownLatch start)
