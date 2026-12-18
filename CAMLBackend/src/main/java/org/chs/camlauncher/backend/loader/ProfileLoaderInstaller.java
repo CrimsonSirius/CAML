@@ -3,11 +3,13 @@ package org.chs.camlauncher.backend.loader;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
@@ -40,7 +42,7 @@ public final class ProfileLoaderInstaller {
     private final String loaderName;
     private final String stagePrefix;
     private final String apiLabel;
-    private final LoaderProfileSource profileSource;
+    private final SnapshotLoaderProfileSource profileSource;
 
     public ProfileLoaderInstaller(
             VersionInstaller versionInstaller,
@@ -52,6 +54,21 @@ public final class ProfileLoaderInstaller {
             String stagePrefix,
             String apiLabel,
             LoaderProfileSource profileSource
+    ) {
+        this(versionInstaller, fileDownloader, manifestUri, manifestCacheFile, sourceProvider,
+                loaderName, stagePrefix, apiLabel, adapt(profileSource));
+    }
+
+    public ProfileLoaderInstaller(
+            VersionInstaller versionInstaller,
+            FileDownloader fileDownloader,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadSourceProvider sourceProvider,
+            String loaderName,
+            String stagePrefix,
+            String apiLabel,
+            SnapshotLoaderProfileSource profileSource
     ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
@@ -68,6 +85,37 @@ public final class ProfileLoaderInstaller {
     public interface LoaderProfileSource {
         String fetchLoaderProfile(String gameVersion, String loaderVersion)
                 throws IOException, InterruptedException;
+    }
+
+    @FunctionalInterface
+    public interface SnapshotLoaderProfileSource {
+        String fetchLoaderProfile(String gameVersion, String loaderVersion,
+                                  DownloadSourceSnapshot sources)
+                throws IOException, InterruptedException;
+    }
+
+    private static SnapshotLoaderProfileSource adapt(LoaderProfileSource source) {
+        Objects.requireNonNull(source, "profileSource");
+        return (gameVersion, loaderVersion, sources) ->
+                source.fetchLoaderProfile(gameVersion, loaderVersion);
+    }
+
+    private record LoaderExecution(DownloadTaskSnapshot snapshot, DownloadSourceSnapshot legacySources) {
+        private static LoaderExecution explicit(DownloadTaskSnapshot snapshot) {
+            return new LoaderExecution(Objects.requireNonNull(snapshot, "snapshot"), null);
+        }
+
+        private static LoaderExecution legacy(DownloadSourceSnapshot sources) {
+            return new LoaderExecution(null, Objects.requireNonNull(sources, "sources"));
+        }
+
+        private boolean explicit() {
+            return snapshot != null;
+        }
+
+        private DownloadSourceSnapshot sources() {
+            return snapshot == null ? legacySources : snapshot.sources();
+        }
     }
 
     private static void copyIfDifferent(Path source, Path target) throws IOException {
@@ -122,11 +170,46 @@ public final class ProfileLoaderInstaller {
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        DownloadSourceSnapshot legacySources = sourceProvider.snapshot();
         return InstallationCoordinator.withInstallLocks(
                 gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction ->
                         installLocked(
                                 gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
-                                gameDirectory, listener, token, libraryTransaction, true));
+                                gameDirectory, LoaderExecution.legacy(legacySources),
+                                listener, token, libraryTransaction, true));
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            LoaderApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener
+    ) throws IOException, InterruptedException {
+        return install(gameVersion, instanceId, loaderVersion, apiVersion, gameDirectory,
+                snapshot, listener, new DownloadCancellationToken());
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            LoaderApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        LoaderExecution execution = LoaderExecution.explicit(snapshot);
+        return InstallationCoordinator.withInstallLocks(
+                gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction ->
+                        installLocked(
+                                gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
+                                gameDirectory, execution, listener, token, libraryTransaction, true));
     }
 
     /**
@@ -145,9 +228,32 @@ public final class ProfileLoaderInstaller {
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
         requireOrderedLocks(gameDirectory, normalizedInstanceId, gameVersion);
+        DownloadSourceSnapshot legacySources = sourceProvider.snapshot();
         return InstallationCoordinator.withInstance(gameDirectory, normalizedInstanceId,
                 () -> installLocked(gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
-                        gameDirectory, listener, token, libraryTransaction, false));
+                        gameDirectory, LoaderExecution.legacy(legacySources),
+                        listener, token, libraryTransaction, false));
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            LoaderApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        Objects.requireNonNull(libraryTransaction, "libraryTransaction");
+        String normalizedInstanceId = InstanceNameRules.validate(instanceId);
+        requireOrderedLocks(gameDirectory, normalizedInstanceId, gameVersion);
+        return InstallationCoordinator.withInstance(gameDirectory, normalizedInstanceId,
+                () -> installLocked(gameVersion, normalizedInstanceId, loaderVersion, apiVersion,
+                        gameDirectory, LoaderExecution.explicit(snapshot),
+                        listener, token, libraryTransaction, false));
     }
 
     private void requireOrderedLocks(Path gameDirectory, String instanceId,
@@ -164,6 +270,7 @@ public final class ProfileLoaderInstaller {
             String loaderVersion,
             LoaderApiVersion apiVersion,
             Path gameDirectory,
+            LoaderExecution execution,
             DownloadListener listener,
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction,
@@ -181,22 +288,37 @@ public final class ProfileLoaderInstaller {
         Path targetVersionDirectory = SafePaths.resolveChild(
                 gameDirectory.resolve("versions"), normalizedInstanceId, "version id");
         boolean versionCommitted = false;
+        DownloadSourceSnapshot sources = execution.sources();
         try {
             InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
-            versionInstaller.install(
-                    gameVersion,
-                    gameVersion,
-                    gameDirectory,
-                    manifestUri,
-                    manifestCacheFile,
-                    listener,
-                    token
-            );
+            if (execution.explicit()) {
+                versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        execution.snapshot(),
+                        listener,
+                        token
+                );
+            } else {
+                versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        listener,
+                        token
+                );
+            }
 
             DownloadListener.notifyStage(listener,
                     DownloadStage.of(stagePrefix + ".config.fetch"));
             token.throwIfCancelled();
-            String profileJson = profileSource.fetchLoaderProfile(gameVersion, loaderVersion);
+            String profileJson = profileSource.fetchLoaderProfile(
+                    gameVersion, loaderVersion, sources);
             DownloadListener.notifyStage(listener,
                     DownloadStage.of(stagePrefix + ".loader.install"));
             try (VersionDirectoryStage stage = VersionDirectoryStage.create(
@@ -205,20 +327,33 @@ public final class ProfileLoaderInstaller {
                 Path apiFile = null;
                 try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                         gameDirectory.resolve("libraries"))) {
-                    installed = versionInstaller.installProfileInto(
-                            normalizedInstanceId,
-                            gameDirectory,
-                            stage.directory(),
-                            profileJson,
-                            listener,
-                            token,
-                            libraryTransaction
-                    );
+                    if (execution.explicit()) {
+                        installed = versionInstaller.installProfileInto(
+                                normalizedInstanceId,
+                                gameDirectory,
+                                stage.directory(),
+                                profileJson,
+                                execution.snapshot(),
+                                listener,
+                                token,
+                                libraryTransaction
+                        );
+                    } else {
+                        installed = versionInstaller.installProfileInto(
+                                normalizedInstanceId,
+                                gameDirectory,
+                                stage.directory(),
+                                profileJson,
+                                listener,
+                                token,
+                                libraryTransaction
+                        );
+                    }
                     if (apiVersion != null) {
                         DownloadListener.notifyStage(
                                 listener, DownloadStage.of(stagePrefix + ".api.download"));
                         apiFile = downloadApi(apiVersion, stage.directory().resolve("mods"),
-                                listener, token);
+                                sources, listener, token);
                     }
                 }
 
@@ -252,7 +387,8 @@ public final class ProfileLoaderInstaller {
     }
 
     private Path downloadApi(LoaderApiVersion apiVersion, Path modsDirectory,
-                             DownloadListener listener, DownloadCancellationToken token)
+                             DownloadSourceSnapshot sources, DownloadListener listener,
+                             DownloadCancellationToken token)
             throws IOException, InterruptedException {
         token.throwIfCancelled();
         String filename;
@@ -270,7 +406,7 @@ public final class ProfileLoaderInstaller {
 
         DownloadExecutor.downloadSingle(new DownloadItem(
                         apiVersion.name(),
-                        sourceProvider.candidates(apiVersion.downloadUri()),
+                        sources.candidates(apiVersion.downloadUri()),
                         destination,
                         apiVersion.sha1(),
                         apiVersion.size()

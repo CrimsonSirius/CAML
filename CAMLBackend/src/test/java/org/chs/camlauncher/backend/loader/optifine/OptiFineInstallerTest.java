@@ -6,6 +6,7 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
@@ -125,6 +126,42 @@ class OptiFineInstallerTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void forgeExplicitSnapshotPathApprovesOptiFineBeforeForge(@TempDir Path root)
+            throws Exception {
+        Path gameDirectory = Files.createDirectories(root.resolve("game"));
+        List<String> approvals = new ArrayList<>();
+        InstallerApprovalService approval = new InstallerApprovalService();
+        approval.setApproval(installer -> {
+            approvals.add(installer.loaderName());
+            return CompletableFuture.completedFuture(
+                    "OptiFine".equals(installer.loaderName()));
+        });
+        URI base = URI.create("http://127.0.0.1:1");
+        ForgeVersion forge = new ForgeVersion("1.20.1", "47.4.26",
+                base.resolve("/forge-installer.jar"));
+        OptiFineVersion optiFine = new OptiFineVersion("1.20.1", "HD_U", "I6",
+                "OptiFine_1.20.1_HD_U_I6.jar", null,
+                base.resolve("/optifine-installer.jar"));
+        OptiFineInstaller installer = installer(root, approval);
+
+        BackendException error = assertThrows(BackendException.class, () ->
+                installer.install(
+                        "1.20.1",
+                        "ForgeOptiFineExplicit",
+                        forge,
+                        optiFine,
+                        gameDirectory,
+                        DownloadTaskSnapshot.defaults(),
+                        DownloadListener.NONE,
+                        new DownloadCancellationToken()));
+
+        assertEquals("loader.installer.unverifiedRejected", error.error().code());
+        assertEquals(List.of("OptiFine", "Forge"), approvals);
+        assertFalse(Files.exists(gameDirectory.resolve("versions/ForgeOptiFineExplicit")));
+        assertFalse(Files.exists(gameDirectory.resolve("versions/1.20.1")));
     }
 
     @Test

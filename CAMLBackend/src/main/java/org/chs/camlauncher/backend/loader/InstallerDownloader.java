@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.io.DownloadExecutor;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 
 import java.io.IOException;
 import java.nio.file.Path;
@@ -28,13 +29,27 @@ public final class InstallerDownloader {
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        download(artifact, destination, stageKey, stageArgument, fileDownloader,
+                sourceProvider.snapshot(), listener, token);
+    }
+
+    public static void download(
+            InstallerArtifact artifact,
+            Path destination,
+            String stageKey,
+            String stageArgument,
+            FileDownloader fileDownloader,
+            DownloadSourceSnapshot sources,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         DownloadListener.notifyStage(listener, stageArgument == null
                 ? DownloadStage.of(stageKey)
                 : DownloadStage.of(stageKey, stageArgument));
         token.throwIfCancelled();
         DownloadExecutor.downloadSingle(new DownloadItem(
                         artifact.loaderName() + " installer",
-                        sourceProvider.candidates(artifact.uri()),
+                        sources.candidates(artifact.uri()),
                         destination,
                         artifact.sha1(),
                         -1

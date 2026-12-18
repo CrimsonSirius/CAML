@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader.quilt;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
@@ -52,7 +53,8 @@ public final class QuiltInstaller {
                 "Quilt",
                 "quilt",
                 "Quilted Fabric API",
-                service::fetchLoaderProfile
+                (gameVersion, loaderVersion, sources) ->
+                        service.fetchLoaderProfile(gameVersion, loaderVersion, sources)
         );
     }
 
@@ -78,11 +80,38 @@ public final class QuiltInstaller {
             String loaderVersion,
             QuiltApiVersion apiVersion,
             Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener
+    ) throws IOException, InterruptedException {
+        return installer.install(gameVersion, instanceId, loaderVersion, apiVersion,
+                gameDirectory, snapshot, listener);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            QuiltApiVersion apiVersion,
+            Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         return installer.install(gameVersion, instanceId, loaderVersion, apiVersion,
                 gameDirectory, listener, token);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            QuiltApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return installer.install(gameVersion, instanceId, loaderVersion, apiVersion,
+                gameDirectory, snapshot, listener, token);
     }
 
     /**
@@ -100,5 +129,20 @@ public final class QuiltInstaller {
     ) throws IOException, InterruptedException {
         return installer.install(gameVersion, instanceId, loaderVersion, apiVersion,
                 gameDirectory, listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            String loaderVersion,
+            QuiltApiVersion apiVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        return installer.install(gameVersion, instanceId, loaderVersion, apiVersion,
+                gameDirectory, snapshot, listener, token, libraryTransaction);
     }
 }

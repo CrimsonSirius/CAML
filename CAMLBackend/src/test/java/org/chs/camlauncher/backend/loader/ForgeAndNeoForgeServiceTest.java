@@ -3,8 +3,11 @@ package org.chs.camlauncher.backend.loader;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.loader.forge.ForgeService;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.forge.ForgeVersionFactory;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeService;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.junit.jupiter.api.Test;
@@ -370,6 +373,78 @@ class ForgeAndNeoForgeServiceTest {
         } finally {
             apiServer.stop(0);
             metadataServer.stop(0);
+        }
+    }
+
+    @Test
+    void explicitSnapshotDrivesApiQueriesAndMavenFallbackForForgeAndNeoForge()
+            throws Exception {
+        String legacyNeoJson = """
+                [
+                  {"version":"47.1.5","rawVersion":"1.20.1-47.1.5","mcversion":"1.20.1"},
+                  {"version":"1.20.1-47.1.106","rawVersion":"1.20.1-forge-47.1.106","mcversion":"1.20.1"}
+                ]
+                """;
+        String modernNeoJson = """
+                [{"version":"21.1.265","mcversion":"1.21.1"}]
+                """;
+        String forgeApiJson = """
+                [{"version":"47.4.27","files":[{"category":"installer","format":"jar"}]}]
+                """;
+        String forgeXml = """
+                <metadata><versioning><versions>
+                  <version>1.21.1-52.0.0</version>
+                </versions></versioning></metadata>
+                """;
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/chosen/forge/minecraft/1.20.1",
+                exchange -> respond(exchange, forgeApiJson));
+        server.createContext("/chosen/forge/minecraft/1.21.1",
+                exchange -> respond(exchange, "[]"));
+        server.createContext("/chosen/neoforge/list/1.20.1",
+                exchange -> respond(exchange, legacyNeoJson));
+        server.createContext("/chosen/neoforge/list/1.21.1",
+                exchange -> respond(exchange, modernNeoJson));
+        server.createContext("/maven/net/minecraftforge/forge/maven-metadata.xml",
+                exchange -> respond(exchange, forgeXml));
+        server.start();
+        try {
+            String base = serverRoot(server);
+            DownloadSourceProvider wrongProvider = new DownloadSourceProvider(
+                    DownloadSourceMode.CUSTOM, base + "wrong");
+            DownloadSourceSnapshot apiSources = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.CUSTOM, base + "chosen", List.of());
+            DownloadSourceSnapshot fallbackSources = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.CUSTOM, base + "chosen",
+                    List.of(new MirrorDownloadSource(base)));
+            ForgeService forgeService = new ForgeService(wrongProvider);
+            NeoForgeService neoForgeService = new NeoForgeService(wrongProvider);
+
+            ForgeVersion forge = forgeService.fetchVersions("1.20.1", apiSources).getFirst();
+            assertEquals("47.4.27", forge.version());
+            ForgeVersion fallback = forgeService.fetchVersions("1.21.1", fallbackSources).getFirst();
+            assertEquals("52.0.0", fallback.version());
+
+            List<NeoForgeVersion> legacy = neoForgeService.fetchVersions("1.20.1", apiSources);
+            assertEquals("47.1.106", legacy.getFirst().version());
+            assertEquals(
+                    "https://maven.neoforged.net/releases/net/neoforged/forge/"
+                            + "1.20.1-47.1.106/forge-1.20.1-47.1.106-installer.jar",
+                    legacy.getFirst().installerUri().toString()
+            );
+            NeoForgeVersion modern = neoForgeService.fetchVersions("1.21.1", apiSources).getFirst();
+            assertEquals("21.1.265", modern.version());
+            assertEquals(
+                    "https://maven.neoforged.net/releases/net/neoforged/neoforge/"
+                            + "21.1.265/neoforge-21.1.265-installer.jar",
+                    modern.installerUri().toString()
+            );
+
+            ForgeVersionFactory factory = new ForgeVersionFactory();
+            assertEquals(factory.create("1.20.1", "47.4.27"),
+                    factory.create("1.20.1", "1.20.1-47.4.27"));
+        } finally {
+            server.stop(0);
         }
     }
 

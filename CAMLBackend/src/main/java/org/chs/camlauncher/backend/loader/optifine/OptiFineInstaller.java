@@ -6,9 +6,11 @@ import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadStage;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
@@ -142,19 +144,66 @@ public final class OptiFineInstaller {
             DownloadCancellationToken token,
             VersionIsolationMode isolationMode
     ) throws IOException, InterruptedException {
+        return installWithExecution(gameVersion, instanceId, forgeVersion, optiFineVersion,
+                gameDirectory, isolationMode, InstallExecution.legacy(sourceProvider.snapshot()),
+                listener, token);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            ForgeVersion forgeVersion,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return install(gameVersion, instanceId, forgeVersion, optiFineVersion, gameDirectory,
+                VersionIsolationMode.FULL, snapshot, listener, token);
+    }
+
+    public InstalledVersion install(
+            String gameVersion,
+            String instanceId,
+            ForgeVersion forgeVersion,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return installWithExecution(gameVersion, instanceId, forgeVersion, optiFineVersion,
+                gameDirectory, isolationMode, InstallExecution.explicit(snapshot), listener, token);
+    }
+
+    private InstalledVersion installWithExecution(
+            String gameVersion,
+            String instanceId,
+            ForgeVersion forgeVersion,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            VersionIsolationMode isolationMode,
+            InstallExecution execution,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
         token.throwIfCancelled();
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(forgeVersion, "forgeVersion");
         Objects.requireNonNull(optiFineVersion, "optiFineVersion");
         Objects.requireNonNull(isolationMode, "isolationMode");
+        Objects.requireNonNull(execution, "execution");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
         return executeInstallation(gameVersion, normalizedInstanceId, optiFineVersion,
-                gameDirectory, token, (installerUri, libraryTransaction, versionStage) ->
+                gameDirectory, execution, token,
+                (installerUri, activeExecution, libraryTransaction, versionStage) ->
                         installWithForge(
                                 gameVersion, normalizedInstanceId, forgeVersion,
                                 optiFineVersion, installerUri, gameDirectory, listener, token,
-                                isolationMode, libraryTransaction, versionStage));
+                                isolationMode, activeExecution, libraryTransaction, versionStage));
     }
 
     public InstalledVersion installStandalone(
@@ -162,6 +211,32 @@ public final class OptiFineInstaller {
             String instanceId,
             OptiFineVersion optiFineVersion,
             Path gameDirectory,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return installStandaloneWithExecution(gameVersion, instanceId, optiFineVersion,
+                gameDirectory, InstallExecution.legacy(sourceProvider.snapshot()), listener, token);
+    }
+
+    public InstalledVersion installStandalone(
+            String gameVersion,
+            String instanceId,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        return installStandaloneWithExecution(gameVersion, instanceId, optiFineVersion,
+                gameDirectory, InstallExecution.explicit(snapshot), listener, token);
+    }
+
+    private InstalledVersion installStandaloneWithExecution(
+            String gameVersion,
+            String instanceId,
+            OptiFineVersion optiFineVersion,
+            Path gameDirectory,
+            InstallExecution execution,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
@@ -179,12 +254,14 @@ public final class OptiFineInstaller {
             throw new IllegalArgumentException("gameVersion mismatch: "
                     + gameVersion + " / " + optiFineVersion.gameVersion());
         }
+        Objects.requireNonNull(execution, "execution");
         return executeInstallation(gameVersion, normalizedInstanceId, optiFineVersion,
-                gameDirectory, token, (installerUri, libraryTransaction, versionStage) ->
+                gameDirectory, execution, token,
+                (installerUri, activeExecution, libraryTransaction, versionStage) ->
                         installStandaloneInternal(
                                 gameVersion, normalizedInstanceId, optiFineVersion,
                                 installerUri, gameDirectory, listener, token,
-                                libraryTransaction, versionStage));
+                                activeExecution, libraryTransaction, versionStage));
     }
 
     private InstalledVersion executeInstallation(
@@ -192,6 +269,7 @@ public final class OptiFineInstaller {
             String instanceId,
             OptiFineVersion optiFineVersion,
             Path gameDirectory,
+            InstallExecution execution,
             DownloadCancellationToken token,
             InstallAction action
     ) throws IOException, InterruptedException {
@@ -201,9 +279,12 @@ public final class OptiFineInstaller {
         Objects.requireNonNull(instanceId, "instanceId");
         Objects.requireNonNull(optiFineVersion, "optiFineVersion");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(execution, "execution");
         Objects.requireNonNull(action, "action");
         String normalizedInstanceId = InstanceNameRules.validate(instanceId);
-        URI installerUri = optiFineService.resolveDownloadUri(optiFineVersion);
+        URI installerUri = execution.explicit()
+                ? optiFineService.resolveDownloadUri(optiFineVersion, execution.sources())
+                : optiFineService.resolveDownloadUri(optiFineVersion);
         requireApproval(installerUri, token);
         return InstallationCoordinator.withInstallLocks(
                 gameDirectory, List.of(normalizedInstanceId, gameVersion), libraryTransaction -> {
@@ -214,7 +295,8 @@ public final class OptiFineInstaller {
                         try {
                             try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                                     gameDirectory.resolve("libraries"))) {
-                                outcome = action.execute(installerUri, libraryTransaction, stage);
+                                outcome = action.execute(
+                                        installerUri, execution, libraryTransaction, stage);
                             }
                             InstallOutcome created = Objects.requireNonNull(outcome, "outcome");
                             return completeInstallation(
@@ -296,6 +378,7 @@ public final class OptiFineInstaller {
             DownloadListener listener,
             DownloadCancellationToken token,
             VersionIsolationMode isolationMode,
+            InstallExecution execution,
             SharedLibraryTransaction libraryTransaction,
             VersionDirectoryStage versionStage
     ) throws IOException, InterruptedException {
@@ -308,29 +391,56 @@ public final class OptiFineInstaller {
                     OptiFineCompatibility.incompatibleError(forgeVersion, optiFineVersion));
         }
 
-        InstalledVersion forge = externalLoaderInstaller.installInto(
-                "Forge",
-                gameVersion,
-                instanceId,
-                forgeVersion.installerUri(),
-                gameDirectory,
-                versionStage,
-                listener,
-                token,
-                libraryTransaction
-        );
-        InstalledVersion base = versionInstaller.install(
-                gameVersion,
-                gameVersion,
-                gameDirectory,
-                manifestUri,
-                manifestCacheFile,
-                listener,
-                token
-        );
+        InstalledVersion forge = execution.explicit()
+                ? externalLoaderInstaller.installInto(
+                        "Forge",
+                        gameVersion,
+                        instanceId,
+                        forgeVersion.installerUri(),
+                        gameDirectory,
+                        versionStage,
+                        execution.snapshot(),
+                        listener,
+                        token,
+                        libraryTransaction
+                )
+                : externalLoaderInstaller.installInto(
+                        "Forge",
+                        gameVersion,
+                        instanceId,
+                        forgeVersion.installerUri(),
+                        gameDirectory,
+                        versionStage,
+                        listener,
+                        token,
+                        libraryTransaction
+                );
+        InstalledVersion base = execution.explicit()
+                ? versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        execution.snapshot(),
+                        listener,
+                        token
+                )
+                : versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        listener,
+                        token
+                );
 
         try (OptiFineInstallerRunner.GeneratedOptiFine generated =
-                     runner.generate(base, gameVersion, installerUri, listener, token)) {
+                     execution.explicit()
+                             ? runner.generate(base, gameVersion, installerUri,
+                                     execution.sources(), listener, token)
+                             : runner.generate(base, gameVersion, installerUri, listener, token)) {
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.files.merge"));
             token.throwIfCancelled();
             JsonObject forgeJson = parseJson(forge.versionJson());
@@ -340,15 +450,27 @@ public final class OptiFineInstaller {
                 OptiFineForgeIntegration.installLegacyLibraries(
                         forgeJson, generated, libraryTransaction);
             }
-            InstalledVersion installed = versionInstaller.installProfileInto(
-                    instanceId,
-                    gameDirectory,
-                    versionStage.directory(),
-                    new Gson().toJson(forgeJson),
-                    listener,
-                    token,
-                    libraryTransaction
-            );
+            String forgeProfileJson = new Gson().toJson(forgeJson);
+            InstalledVersion installed = execution.explicit()
+                    ? versionInstaller.installProfileInto(
+                            instanceId,
+                            gameDirectory,
+                            versionStage.directory(),
+                            forgeProfileJson,
+                            execution.snapshot(),
+                            listener,
+                            token,
+                            libraryTransaction
+                    )
+                    : versionInstaller.installProfileInto(
+                            instanceId,
+                            gameDirectory,
+                            versionStage.directory(),
+                            forgeProfileJson,
+                            listener,
+                            token,
+                            libraryTransaction
+                    );
             token.throwIfCancelled();
             PendingOptiFineMod pending = modernForge
                     ? OptiFineForgeIntegration.prepareModernForgeMod(
@@ -367,22 +489,37 @@ public final class OptiFineInstaller {
             Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token,
+            InstallExecution execution,
             SharedLibraryTransaction libraryTransaction,
             VersionDirectoryStage versionStage
     ) throws IOException, InterruptedException {
         token.throwIfCancelled();
-        InstalledVersion base = versionInstaller.install(
-                gameVersion,
-                gameVersion,
-                gameDirectory,
-                manifestUri,
-                manifestCacheFile,
-                listener,
-                token
-        );
+        InstalledVersion base = execution.explicit()
+                ? versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        execution.snapshot(),
+                        listener,
+                        token
+                )
+                : versionInstaller.install(
+                        gameVersion,
+                        gameVersion,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        listener,
+                        token
+                );
         token.throwIfCancelled();
         try (OptiFineInstallerRunner.GeneratedOptiFine generated =
-                     runner.generate(base, gameVersion, installerUri, listener, token)) {
+                     execution.explicit()
+                             ? runner.generate(base, gameVersion, installerUri,
+                                     execution.sources(), listener, token)
+                             : runner.generate(base, gameVersion, installerUri, listener, token)) {
             DownloadListener.notifyStage(listener, DownloadStage.of("optifine.files.merge"));
             token.throwIfCancelled();
             JsonObject profile = OptiFineStandaloneProfile.prepare(
@@ -402,15 +539,27 @@ public final class OptiFineInstaller {
                     null
             );
             token.throwIfCancelled();
-            InstalledVersion installed = versionInstaller.installProfileInto(
-                    instanceId,
-                    gameDirectory,
-                    versionStage.directory(),
-                    new Gson().toJson(profile),
-                    listener,
-                    token,
-                    libraryTransaction
-            );
+            String profileJson = new Gson().toJson(profile);
+            InstalledVersion installed = execution.explicit()
+                    ? versionInstaller.installProfileInto(
+                            instanceId,
+                            gameDirectory,
+                            versionStage.directory(),
+                            profileJson,
+                            execution.snapshot(),
+                            listener,
+                            token,
+                            libraryTransaction
+                    )
+                    : versionInstaller.installProfileInto(
+                            instanceId,
+                            gameDirectory,
+                            versionStage.directory(),
+                            profileJson,
+                            listener,
+                            token,
+                            libraryTransaction
+                    );
             token.throwIfCancelled();
             return new InstallOutcome(installed, PendingOptiFineMod.noop());
         }
@@ -418,8 +567,28 @@ public final class OptiFineInstaller {
 
     @FunctionalInterface
     private interface InstallAction {
-        InstallOutcome execute(URI installerUri, SharedLibraryTransaction libraryTransaction,
-                VersionDirectoryStage versionStage) throws IOException, InterruptedException;
+        InstallOutcome execute(URI installerUri, InstallExecution execution,
+                SharedLibraryTransaction libraryTransaction, VersionDirectoryStage versionStage)
+                throws IOException, InterruptedException;
+    }
+
+    private record InstallExecution(DownloadTaskSnapshot snapshot,
+                                    DownloadSourceSnapshot legacySources) {
+        private static InstallExecution explicit(DownloadTaskSnapshot snapshot) {
+            return new InstallExecution(Objects.requireNonNull(snapshot, "snapshot"), null);
+        }
+
+        private static InstallExecution legacy(DownloadSourceSnapshot sources) {
+            return new InstallExecution(null, Objects.requireNonNull(sources, "sources"));
+        }
+
+        private boolean explicit() {
+            return snapshot != null;
+        }
+
+        private DownloadSourceSnapshot sources() {
+            return snapshot == null ? legacySources : snapshot.sources();
+        }
     }
 
     private record InstallOutcome(InstalledVersion installed, PendingOptiFineMod pending)

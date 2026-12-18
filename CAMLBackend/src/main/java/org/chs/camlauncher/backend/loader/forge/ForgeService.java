@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.loader.MavenLoaderService;
 import org.chs.camlauncher.backend.loader.MavenMetadataClient;
 import org.chs.camlauncher.backend.version.VersionOrder;
@@ -66,11 +67,13 @@ public final class ForgeService extends MavenLoaderService<ForgeVersion> {
     }
 
     @Override
-    protected List<ForgeVersion> fetchMetadataVersions(String gameVersion)
+    protected List<ForgeVersion> fetchMetadataVersions(String gameVersion,
+                                                       DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         String prefix = gameVersion + "-";
         List<String> metadataVersions = new ArrayList<>(metadataClient.fetchVersions(
                 metadataUri,
+                sources,
                 versions -> versions.stream().anyMatch(version -> isForgeVersion(prefix, version))
         ));
 

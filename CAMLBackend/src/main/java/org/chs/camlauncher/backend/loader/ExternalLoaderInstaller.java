@@ -6,6 +6,7 @@ import org.chs.camlauncher.backend.download.*;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.download.source.SourceAwareHttpClient;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -153,6 +154,17 @@ public final class ExternalLoaderInstaller {
         this.downloadConcurrency = DownloadConcurrency.clamp(downloadConcurrency);
     }
 
+    private DownloadTaskSnapshot legacySnapshot() {
+        DownloadSourceSnapshot sources = sourceProvider.snapshot();
+        return DownloadTaskSnapshot.of(
+                DownloadPolicy.defaults()
+                        .withConcurrency(downloadConcurrency)
+                        .withSource(sources.mode(), sources.customApi()),
+                sources,
+                0
+        );
+    }
+
     public InstalledVersion install(
             String loaderName,
             String gameVersion,
@@ -171,18 +183,46 @@ public final class ExternalLoaderInstaller {
             String instanceId,
             URI installerUri,
             Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener
+    ) throws IOException, InterruptedException {
+        return install(loaderName, gameVersion, instanceId, installerUri, gameDirectory,
+                snapshot, listener, new DownloadCancellationToken());
+    }
+
+    public InstalledVersion install(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
+        return install(loaderName, gameVersion, instanceId, installerUri, gameDirectory,
+                legacySnapshot(), listener, token);
+    }
+
+    public InstalledVersion install(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
         PreparedInstall prepared = prepareInstall(
-                loaderName, gameVersion, instanceId, installerUri, gameDirectory, token);
+                loaderName, gameVersion, instanceId, installerUri, gameDirectory, snapshot, token);
         return InstallationCoordinator.withInstallLocks(
                 gameDirectory, List.of(prepared.instanceId(), prepared.gameVersion()),
                 libraryTransaction -> {
                     try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                             gameDirectory, prepared.instanceId())) {
                         InstalledVersion installed = installIntoLocked(
-                                prepared, gameDirectory, stage, listener, token,
+                                prepared, gameDirectory, stage, snapshot, listener, token,
                                 libraryTransaction);
                         DownloadListener.notifyStage(listener,
                                 DownloadStage.of("loader.verify", prepared.loaderName()));
@@ -208,8 +248,24 @@ public final class ExternalLoaderInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
+        return install(loaderName, gameVersion, instanceId, installerUri, gameDirectory,
+                legacySnapshot(), listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion install(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
         PreparedInstall prepared = prepareInstall(
-                loaderName, gameVersion, instanceId, installerUri, gameDirectory, token);
+                loaderName, gameVersion, instanceId, installerUri, gameDirectory, snapshot, token);
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
         requireActiveTransaction(gameDirectory, libraryTransaction);
         requireOrderedLocks(gameDirectory, prepared.instanceId(), prepared.gameVersion());
@@ -217,7 +273,8 @@ public final class ExternalLoaderInstaller {
             try (VersionDirectoryStage stage = VersionDirectoryStage.create(
                     gameDirectory, prepared.instanceId())) {
                 InstalledVersion installed = installIntoLocked(
-                        prepared, gameDirectory, stage, listener, token, libraryTransaction);
+                        prepared, gameDirectory, stage, snapshot, listener, token,
+                        libraryTransaction);
                 return stage.commit(installed);
             }
         });
@@ -237,6 +294,23 @@ public final class ExternalLoaderInstaller {
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
+        return installInto(loaderName, gameVersion, instanceId, installerUri, gameDirectory,
+                versionStage, legacySnapshot(), listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion installInto(
+            String loaderName,
+            String gameVersion,
+            String instanceId,
+            URI installerUri,
+            Path gameDirectory,
+            VersionDirectoryStage versionStage,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(versionStage, "versionStage");
         Objects.requireNonNull(libraryTransaction, "libraryTransaction");
@@ -253,7 +327,7 @@ public final class ExternalLoaderInstaller {
         requireActiveTransaction(gameDirectory, libraryTransaction);
         requireOrderedLocks(gameDirectory, normalizedInstanceId, gameVersion);
         InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
-        String installerSha1 = resolveSha1(installerUri);
+        String installerSha1 = resolveSha1(installerUri, snapshot.sources());
         if (installerSha1 == null && !approvalService.requireApproval(
                 new UnverifiedInstaller(loaderName, installerUri), token)) {
             throw new BackendException(BackendError.of(
@@ -261,8 +335,8 @@ public final class ExternalLoaderInstaller {
         }
         PreparedInstall prepared = new PreparedInstall(
                 loaderName, gameVersion, normalizedInstanceId, installerUri, installerSha1);
-        return installIntoLocked(prepared, gameDirectory, versionStage, listener, token,
-                libraryTransaction);
+        return installIntoLocked(prepared, gameDirectory, versionStage, snapshot, listener,
+                token, libraryTransaction);
     }
 
     private PreparedInstall prepareInstall(
@@ -271,6 +345,7 @@ public final class ExternalLoaderInstaller {
             String instanceId,
             URI installerUri,
             Path gameDirectory,
+            DownloadTaskSnapshot snapshot,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         Objects.requireNonNull(token, "token");
@@ -284,7 +359,7 @@ public final class ExternalLoaderInstaller {
             throw new IllegalArgumentException(
                     "安装 " + loaderName + " 时实例名不能与游戏版本号相同");
         }
-        String installerSha1 = resolveSha1(installerUri);
+        String installerSha1 = resolveSha1(installerUri, snapshot.sources());
         if (installerSha1 == null && !approvalService.requireApproval(
                 new UnverifiedInstaller(loaderName, installerUri), token)) {
             throw new BackendException(BackendError.of(
@@ -314,6 +389,7 @@ public final class ExternalLoaderInstaller {
             PreparedInstall prepared,
             Path gameDirectory,
             VersionDirectoryStage versionStage,
+            DownloadTaskSnapshot snapshot,
             DownloadListener listener,
             DownloadCancellationToken token,
             SharedLibraryTransaction libraryTransaction
@@ -326,6 +402,7 @@ public final class ExternalLoaderInstaller {
                 gameDirectory,
                 manifestUri,
                 manifestCacheFile,
+                snapshot,
                 listener,
                 token
         );
@@ -344,7 +421,7 @@ public final class ExternalLoaderInstaller {
             LoaderInstallFiles.prepareStaging(preparedStaging, prepared.gameVersion(), base);
             Path installerJar = preparedStaging.resolve("installer.jar");
             downloadInstaller(prepared.loaderName(), prepared.installerUri(), installerJar,
-                    prepared.installerSha1(), listener, token);
+                    prepared.installerSha1(), snapshot.sources(), listener, token);
 
             token.throwIfCancelled();
             String installedVersionId;
@@ -353,8 +430,8 @@ public final class ExternalLoaderInstaller {
                 new InstallerLibraryDownloader(
                         fileDownloader,
                         installerLibraryRetryDelay,
-                        downloadConcurrency,
-                        sourceProvider,
+                        snapshot.concurrency(),
+                        snapshot.sources(),
                         archive
                 ).download(prepared.loaderName(), preparedStaging, listener, token);
             }
@@ -385,6 +462,7 @@ public final class ExternalLoaderInstaller {
                     gameDirectory,
                     versionStage.directory(),
                     versionJson,
+                    snapshot,
                     listener,
                     token,
                     libraryTransaction
@@ -435,6 +513,7 @@ public final class ExternalLoaderInstaller {
             URI installerUri,
             Path installerJar,
             String installerSha1,
+            DownloadSourceSnapshot sources,
             DownloadListener listener,
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
@@ -445,7 +524,7 @@ public final class ExternalLoaderInstaller {
                 "loader.installer.download",
                 loaderName,
                 fileDownloader,
-                sourceProvider,
+                sources,
                 listener,
                 token
         );
@@ -499,12 +578,14 @@ public final class ExternalLoaderInstaller {
                 : lastFailure;
     }
 
-    private String resolveSha1(URI installerUri) throws InterruptedException {
+    private String resolveSha1(URI installerUri, DownloadSourceSnapshot sources)
+            throws InterruptedException {
         try {
             Optional<String> sha1 = shaClient.getParsedText(
                     URI.create(installerUri + ".sha1"),
                     Duration.ofSeconds(15),
                     "text/plain",
+                    sources,
                     text -> {
                         Matcher matcher = SHA1_PATTERN.matcher(text);
                         return matcher.find()

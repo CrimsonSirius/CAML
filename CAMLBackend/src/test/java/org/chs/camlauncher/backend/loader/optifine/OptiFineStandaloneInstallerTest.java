@@ -5,10 +5,15 @@ import com.google.gson.JsonParser;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
@@ -34,6 +39,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
@@ -317,6 +323,122 @@ class OptiFineStandaloneInstallerTest {
         assertEquals(beforeTemp, optiFineTempDirectories());
     }
 
+    @Test
+    void explicitSnapshotStandaloneInstallUsesChosenSource(@TempDir Path root) throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        AtomicInteger chosenCalls = new AtomicInteger();
+        AtomicInteger wrongCalls = new AtomicInteger();
+        InstallerApprovalService approval = new InstallerApprovalService();
+        approval.setApproval(installer -> CompletableFuture.completedFuture(true));
+
+        try (FakeInstallerServer server = new FakeInstallerServer(root.resolve("fake-explicit"))) {
+            URI original = URI.create("http://127.0.0.1:1/optifine-installer.jar");
+            DownloadSource chosenSource = countingSource("chosen", chosenCalls, server.uri());
+            DownloadSource wrongSource = countingSource(
+                    "wrong", wrongCalls, URI.create("http://127.0.0.1:1/wrong.jar"));
+            DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(
+                    List.of(wrongSource));
+            DownloadTaskSnapshot snapshot = snapshot(chosenSource);
+            OptiFineInstaller installer = newInstaller(root, approval, wrongProvider);
+            OptiFineVersion version = new OptiFineVersion(
+                    "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null, original);
+
+            InstalledVersion installed = installer.installStandalone(
+                    "1.20.1", "ExplicitOptiFine", version, gameDirectory, snapshot,
+                    DownloadListener.NONE, new DownloadCancellationToken());
+
+            assertEquals("ExplicitOptiFine", installed.id());
+            assertTrue(Files.isRegularFile(installed.versionJson()));
+            assertTrue(Files.isRegularFile(gameDirectory.resolve(
+                    "libraries/optifine-standalone/OptiFine/1.20.1_HD_U_I6/"
+                            + "OptiFine-1.20.1_HD_U_I6.jar")));
+            assertTrue(chosenCalls.get() > 0);
+            assertEquals(0, wrongCalls.get());
+        }
+    }
+
+    @Test
+    void explicitSnapshotStandaloneRejectionStopsBeforeDownload(@TempDir Path root)
+            throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        AtomicInteger chosenCalls = new AtomicInteger();
+        AtomicInteger wrongCalls = new AtomicInteger();
+        InstallerApprovalService approval = new InstallerApprovalService();
+        approval.setApproval(installer -> CompletableFuture.completedFuture(false));
+        URI original = URI.create("http://127.0.0.1:1/optifine-installer.jar");
+        DownloadSource chosenSource = countingSource("chosen", chosenCalls, original);
+        DownloadSource wrongSource = countingSource(
+                "wrong", wrongCalls, URI.create("http://127.0.0.1:1/wrong.jar"));
+        DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(
+                List.of(wrongSource));
+        OptiFineInstaller installer = newInstaller(root, approval, wrongProvider);
+        OptiFineVersion version = new OptiFineVersion(
+                "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null, original);
+
+        BackendException error = assertThrows(BackendException.class, () ->
+                installer.installStandalone(
+                        "1.20.1", "RejectedExplicit", version, gameDirectory,
+                        snapshot(chosenSource), DownloadListener.NONE,
+                        new DownloadCancellationToken()));
+
+        assertEquals("loader.installer.unverifiedRejected", error.error().code());
+        assertFalse(Files.exists(gameDirectory.resolve("versions/RejectedExplicit")));
+        assertFalse(hasInstallTemporaryDirectory(gameDirectory));
+        assertEquals(0, chosenCalls.get());
+        assertEquals(0, wrongCalls.get());
+    }
+
+    @Test
+    void explicitSnapshotStandaloneCancellationCleansTemporaryDirectories(@TempDir Path root)
+            throws Exception {
+        Path gameDirectory = root.resolve("game");
+        installBaseVersion(gameDirectory);
+        AtomicInteger chosenCalls = new AtomicInteger();
+        AtomicInteger wrongCalls = new AtomicInteger();
+        Set<String> beforeTemp = optiFineTempDirectories();
+
+        try (FakeInstallerServer server = new FakeInstallerServer(root.resolve("fake-cancel"))) {
+            InstallerApprovalService approval = new InstallerApprovalService();
+            approval.setApproval(installer -> CompletableFuture.completedFuture(true));
+            DownloadSource chosenSource = countingSource(
+                    "chosen", chosenCalls, server.uri());
+            DownloadSource wrongSource = countingSource(
+                    "wrong", wrongCalls, URI.create("http://127.0.0.1:1/wrong.jar"));
+            DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(
+                    List.of(wrongSource));
+            OptiFineInstaller installer = newInstaller(root, approval, wrongProvider);
+            OptiFineVersion version = new OptiFineVersion(
+                    "1.20.1", "HD_U", "I6", "OptiFine_1.20.1_HD_U_I6.jar", null,
+                    URI.create("http://127.0.0.1:1/optifine-installer.jar"));
+            DownloadCancellationToken token = new DownloadCancellationToken();
+            DownloadListener listener = new DownloadListener() {
+                @Override
+                public void onProgress(DownloadProgress progress) {
+                }
+
+                @Override
+                public void onStage(String stage) {
+                    if ("optifine.installer.run".equals(stage)) {
+                        token.cancel();
+                    }
+                }
+            };
+
+            assertThrows(InterruptedException.class, () ->
+                    installer.installStandalone(
+                            "1.20.1", "CancelledExplicit", version, gameDirectory,
+                            snapshot(chosenSource), listener, token));
+
+            assertFalse(Files.exists(gameDirectory.resolve("versions/CancelledExplicit")));
+            assertFalse(hasInstallTemporaryDirectory(gameDirectory));
+            assertEquals(beforeTemp, optiFineTempDirectories());
+            assertTrue(chosenCalls.get() > 0);
+            assertEquals(0, wrongCalls.get());
+        }
+    }
+
     private static void installBaseVersion(Path gameDirectory) throws IOException {
         Path versionDirectory = Files.createDirectories(
                 gameDirectory.resolve("versions/1.20.1"));
@@ -352,6 +474,31 @@ class OptiFineStandaloneInstallerTest {
         return new OptiFineInstaller(
                 versionInstaller, externalLoaderInstaller, javaLocator, fileDownloader,
                 manifestUri, manifestCache, new OptiFineService(), approval, sources);
+    }
+
+    private static DownloadTaskSnapshot snapshot(DownloadSource chosenSource) {
+        return DownloadTaskSnapshot.of(
+                DownloadPolicy.defaults().withConcurrency(2),
+                DownloadSourceSnapshot.of(
+                        DownloadSourceMode.OFFICIAL, "", List.of(chosenSource)),
+                0
+        );
+    }
+
+    private static DownloadSource countingSource(
+            String name, AtomicInteger calls, URI candidate) {
+        return new DownloadSource() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public List<URI> candidates(URI original) {
+                calls.incrementAndGet();
+                return List.of(candidate);
+            }
+        };
     }
 
     private static boolean hasInstallTemporaryDirectory(Path gameDirectory) throws IOException {
