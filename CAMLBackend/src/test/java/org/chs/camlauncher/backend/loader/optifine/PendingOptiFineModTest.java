@@ -112,6 +112,101 @@ class PendingOptiFineModTest {
     }
 
     @Test
+    void reuserCommitPreventsCreatorRollbackFromDeletingSharedTarget(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        try {
+            creator.publishIfNeeded();
+            reuser.publishIfNeeded();
+            reuser.markCommitted();
+            reuser.close();
+            creator.close();
+        } finally {
+            creator.close();
+            reuser.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("shared-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void creatorCommitAfterReuserFailureKeepsSharedTarget(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        try {
+            creator.publishIfNeeded();
+            reuser.publishIfNeeded();
+            creator.markCommitted();
+            creator.close();
+            reuser.close();
+        } finally {
+            creator.close();
+            reuser.close();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("shared-content", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void bothFailuresRemoveTargetAfterCreatorClosesFirst(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        try {
+            creator.publishIfNeeded();
+            reuser.publishIfNeeded();
+            creator.close();
+            assertTrue(Files.isRegularFile(target));
+            reuser.close();
+        } finally {
+            creator.close();
+            reuser.close();
+        }
+
+        assertFalse(Files.exists(target));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void bothFailuresRemoveTargetAfterReuserClosesFirst(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path creatorSource = generatedJar(root.resolve("creator"), "shared-content");
+        Path reuserSource = generatedJar(root.resolve("reuser"), "shared-content");
+        PendingOptiFineMod creator = PendingOptiFineMod.prepare(creatorSource, game, target);
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuserSource, game, target);
+        try {
+            creator.publishIfNeeded();
+            reuser.publishIfNeeded();
+            reuser.close();
+            assertTrue(Files.isRegularFile(target));
+            creator.close();
+        } finally {
+            creator.close();
+            reuser.close();
+        }
+
+        assertFalse(Files.exists(target));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
     void closeBeforePublishCleansTemporaryFile(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("game"));
         Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
