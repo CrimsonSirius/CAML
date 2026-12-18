@@ -1,15 +1,22 @@
 package org.chs.camlauncher.backend.modpack;import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 
 
+import com.google.gson.Gson;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.ArchiveExtractionGuard;
 import org.chs.camlauncher.backend.loader.FakeForgeInstallerMain;
@@ -30,6 +37,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -41,6 +49,14 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.jar.Attributes;
 import java.util.jar.JarEntry;
 import java.util.jar.JarOutputStream;
@@ -622,6 +638,402 @@ class ModpackInstallerTest {
         assertFalse(Files.exists(instance.resolve("mods/example.jar")));
     }
 
+    @Test
+    void modrinthExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-modrinth-snapshot");
+        Map<String, byte[]> contents = new LinkedHashMap<>();
+        for (int index = 0; index < 6; index++) {
+            contents.put("/content/mod-" + index + ".jar",
+                    ("mod-content-" + index).getBytes(StandardCharsets.UTF_8));
+        }
+
+        try (TestServer server = new TestServer()) {
+            serveFabricLoader(server);
+            ContentGate gate = new ContentGate(contents);
+            server.serve("/content/", gate::handle);
+            server.start();
+
+            StringBuilder files = new StringBuilder();
+            int index = 0;
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                if (index++ > 0) {
+                    files.append(',');
+                }
+                String name = entry.getKey().substring("/content/".length());
+                files.append("""
+                        {"path":"mods/%s","downloads":["%s%s"],
+                         "hashes":{"sha1":"%s"},"fileSize":%d,"env":{"client":"required"}}
+                        """.formatted(name, server.base(), entry.getKey(),
+                        HashVerifier.sha1(entry.getValue()), entry.getValue().length));
+            }
+            byte[] modpack = zipEntries(ordered(
+                    "modrinth.index.json", ("""
+                            {
+                              "name": "Modrinth Snapshot Pack",
+                              "versionId": "1",
+                              "dependencies": {"minecraft": "1.21.4", "fabric-loader": "0.20.1"},
+                              "files": [%s]
+                            }
+                            """.formatted(files)).getBytes(StandardCharsets.UTF_8),
+                    "overrides/config/example.txt", "configured".getBytes(StandardCharsets.UTF_8)
+            ));
+            server.serve("/pack.mrpack", modpack);
+
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server),
+                    null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("modrinth-snapshot-manifest.json"));
+            installer.setDownloadConcurrency(1);
+            installer.setArchiveExtractionLimits(1,
+                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            gate.setInstaller(installer);
+            DownloadTaskSnapshot snapshot = explicitSnapshot(2, 20, chosenSources(server));
+            ModFile file = modFileAt(server.base(), "pack.mrpack", modpack);
+
+            ModDownloadResult result = installer.install(file, gameDirectory,
+                    "Modrinth Snapshot Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken());
+
+            Path finalDirectory = gameDirectory.resolve("versions/Modrinth Snapshot Pack");
+            assertEquals(finalDirectory.toAbsolutePath().normalize(),
+                    result.path().toAbsolutePath().normalize());
+            assertEquals("configured", Files.readString(finalDirectory.resolve("config/example.txt")));
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                String name = entry.getKey().substring("/content/".length());
+                assertEquals(new String(entry.getValue(), StandardCharsets.UTF_8),
+                        Files.readString(finalDirectory.resolve("mods").resolve(name)));
+            }
+            assertEquals(2, gate.maxActive.get(), "内容下载应使用显式快照并发度");
+            assertEquals(0, gate.twoArrived.getCount());
+            assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到快照并发度");
+            assertTrue(gate.defaultsChanged.get());
+            assertTrue(server.requests().contains(
+                    "/chosen/meta.fabricmc.net/v2/versions/loader/1.21.4/0.20.1/profile/json"));
+            assertTrue(server.requests().contains(
+                    "/chosen/piston-meta.mojang.com/mc/game/version_manifest_v2.json"));
+            assertTrue(server.requests().contains("/chosen/piston-meta.mojang.com/version.json"));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void curseForgeExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency()
+            throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-curseforge-snapshot");
+        Map<String, byte[]> contents = new LinkedHashMap<>();
+        for (int index = 0; index < 6; index++) {
+            contents.put("/content/cf-" + index + ".jar",
+                    ("cf-content-" + index).getBytes(StandardCharsets.UTF_8));
+        }
+        List<String> apiKeys = new CopyOnWriteArrayList<>();
+
+        try (TestServer server = new TestServer()) {
+            serveFabricLoader(server);
+            ContentGate gate = new ContentGate(contents);
+            server.serve("/content/", exchange -> {
+                apiKeys.add(exchange.getRequestHeaders().getFirst("x-api-key"));
+                gate.handle(exchange);
+            });
+            server.start();
+
+            StringBuilder cfFiles = new StringBuilder();
+            StringBuilder cfRefs = new StringBuilder();
+            int index = 0;
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                if (index > 0) {
+                    cfFiles.append(',');
+                    cfRefs.append(',');
+                }
+                long fileId = 201L + index;
+                String name = entry.getKey().substring("/content/".length());
+                cfFiles.append("""
+                        {"id":%d,"modId":101,"displayName":"CF Mod %d","fileName":"%s",
+                         "gameVersions":["1.21.4","Fabric"],"fileLength":%d,
+                         "fileDate":"2026-01-01T00:00:00Z","downloadCount":1,
+                         "downloadUrl":"%s%s","hashes":[{"algo":1,"value":"%s"}]}
+                        """.formatted(fileId, index, name, entry.getValue().length,
+                        server.base(), entry.getKey(), HashVerifier.sha1(entry.getValue())));
+                cfRefs.append("{\"projectID\":101,\"fileID\":%d,\"required\":true}"
+                        .formatted(fileId));
+                index++;
+            }
+            String cfFilesJson = cfFiles.toString();
+            server.serve("/v1/mods/files", exchange -> respond(exchange,
+                    "{\"data\":[" + cfFilesJson + "]}"));
+            server.serve("/v1/mods", exchange -> respond(exchange,
+                    "{\"data\":[{\"id\":101,\"classId\":6}]}"));
+            byte[] modpack = zipEntries(ordered(
+                    "manifest.json", ("""
+                            {
+                              "manifestType": "minecraftModpack",
+                              "name": "Curse Snapshot Pack",
+                              "version": "1.0",
+                              "minecraft": {
+                                "version": "1.21.4",
+                                "modLoaders": [{"id": "fabric-0.20.1", "primary": true}]
+                              },
+                              "files": [%s],
+                              "overrides": "overrides"
+                            }
+                            """.formatted(cfRefs)).getBytes(StandardCharsets.UTF_8),
+                    "overrides/config/example.txt", "configured".getBytes(StandardCharsets.UTF_8)
+            ));
+            server.serve("/curse-pack.zip", modpack);
+
+            CurseForgeClient curseForge = new CurseForgeClient(
+                    HttpClient.newHttpClient(), URI.create(server.base() + "/v1/"), "test-key");
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server),
+                    curseForge,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("curse-snapshot-manifest.json"));
+            installer.setDownloadConcurrency(1);
+            installer.setArchiveExtractionLimits(1,
+                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+            gate.setInstaller(installer);
+            DownloadTaskSnapshot snapshot = explicitSnapshot(2, 20, chosenSources(server));
+            ModFile file = new ModFile(
+                    ModSource.CURSEFORGE, "999", "1000", "Curse Snapshot Pack", "1.0",
+                    "curse-pack.zip", List.of(URI.create(server.base() + "/curse-pack.zip")),
+                    HashVerifier.sha1(modpack), null, modpack.length,
+                    List.of("1.21.4"), List.of("fabric"), List.of(), "", 0);
+
+            ModDownloadResult result = installer.install(file, gameDirectory,
+                    "Curse Snapshot Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken());
+
+            Path finalDirectory = gameDirectory.resolve("versions/Curse Snapshot Pack");
+            assertEquals(finalDirectory.toAbsolutePath().normalize(),
+                    result.path().toAbsolutePath().normalize());
+            assertEquals("configured", Files.readString(finalDirectory.resolve("config/example.txt")));
+            for (Map.Entry<String, byte[]> entry : contents.entrySet()) {
+                String name = entry.getKey().substring("/content/".length());
+                assertEquals(new String(entry.getValue(), StandardCharsets.UTF_8),
+                        Files.readString(finalDirectory.resolve("mods").resolve(name)));
+            }
+            assertEquals(2, gate.maxActive.get(), "内容下载应使用显式快照并发度");
+            assertEquals(0, gate.twoArrived.getCount());
+            assertFalse(gate.gateTimedOut.get(), "内容下载并发未达到快照并发度");
+            assertTrue(gate.defaultsChanged.get());
+            assertFalse(apiKeys.isEmpty());
+            assertTrue(apiKeys.stream().allMatch("test-key"::equals),
+                    "CurseForge 内容下载应保留认证头");
+            assertTrue(server.requests().contains(
+                    "/chosen/meta.fabricmc.net/v2/versions/loader/1.21.4/0.20.1/profile/json"));
+            assertTrue(server.requests().contains(
+                    "/chosen/piston-meta.mojang.com/mc/game/version_manifest_v2.json"));
+            assertTrue(server.requests().contains("/chosen/piston-meta.mojang.com/version.json"));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/wrong/")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void modrinthArchiveGuardAccumulatesManifestAndOverrides() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-modrinth-accumulate");
+        byte[] modpack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Accumulate","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},"files":[]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/a.txt", "a".getBytes(StandardCharsets.UTF_8),
+                "overrides/b.txt", "b".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            server.start();
+            server.serve("/accumulate.mrpack", modpack);
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("modrinth-accumulate-manifest.json"));
+            ModFile file = modFileAt(server.base(), "accumulate.mrpack", modpack);
+            DownloadTaskSnapshot snapshot = explicitSnapshot(1, 2, chosenSources(server));
+
+            BackendException error = assertThrows(BackendException.class, () -> installer.install(
+                    file, gameDirectory, "Accumulate", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertEquals("modpack.error.invalidArchive", error.error().code());
+            assertTrue(hasMessage(error, "压缩包条目数量超过限制: 2"),
+                    () -> "unexpected cause: " + error.getCause());
+            assertFalse(Files.exists(gameDirectory.resolve("versions/Accumulate")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void curseForgeArchiveGuardAccumulatesManifestAndOverrides() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-curseforge-accumulate");
+        byte[] modpack = zipEntries(ordered(
+                "manifest.json", ("""
+                        {"manifestType":"minecraftModpack","name":"Curse Accumulate",
+                         "version":"1.0","minecraft":{"version":"1.21.4"},
+                         "files":[],"overrides":"overrides"}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/a.txt", "a".getBytes(StandardCharsets.UTF_8),
+                "overrides/b.txt", "b".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            server.start();
+            server.serve("/accumulate.zip", modpack);
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("curse-accumulate-manifest.json"));
+            ModFile file = new ModFile(
+                    ModSource.CURSEFORGE, "999", "1000", "Curse Accumulate", "1.0",
+                    "accumulate.zip", List.of(URI.create(server.base() + "/accumulate.zip")),
+                    HashVerifier.sha1(modpack), null, modpack.length,
+                    List.of("1.21.4"), List.of(), List.of(), "", 0);
+            DownloadTaskSnapshot snapshot = explicitSnapshot(1, 2, chosenSources(server));
+
+            BackendException error = assertThrows(BackendException.class, () -> installer.install(
+                    file, gameDirectory, "Curse Accumulate", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertEquals("modpack.error.invalidArchive", error.error().code());
+            assertTrue(hasMessage(error, "压缩包条目数量超过限制: 2"),
+                    () -> "unexpected cause: " + error.getCause());
+            assertFalse(Files.exists(gameDirectory.resolve("versions/Curse Accumulate")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+        }
+    }
+
+    @Test
+    void concurrentModpackInstallsUseIndependentArchiveGuards() throws Exception {
+        Path firstGame = temporaryDirectory.resolve("game-concurrent-a");
+        Path secondGame = temporaryDirectory.resolve("game-concurrent-b");
+        byte[] firstPack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Concurrent A","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},"files":[]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/a.txt", "a".getBytes(StandardCharsets.UTF_8),
+                "overrides/b.txt", "b".getBytes(StandardCharsets.UTF_8)
+        ));
+        byte[] secondPack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Concurrent B","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},"files":[]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/c.txt", "c".getBytes(StandardCharsets.UTF_8),
+                "overrides/d.txt", "d".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            server.start();
+            server.serve("/first.mrpack", firstPack);
+            server.serve("/second.mrpack", secondPack);
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("concurrent-manifest.json"));
+            DownloadTaskSnapshot snapshot = explicitSnapshot(1, 3, chosenSources(server));
+            ModFile firstFile = modFileAt(server.base(), "first.mrpack", firstPack);
+            ModFile secondFile = modFileAt(server.base(), "second.mrpack", secondPack);
+            ExecutorService executor = Executors.newFixedThreadPool(2);
+            CountDownLatch start = new CountDownLatch(1);
+            try {
+                Future<ModDownloadResult> first = executor.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return installer.install(firstFile, firstGame, "Concurrent A", snapshot,
+                            DownloadListener.NONE, new DownloadCancellationToken());
+                });
+                Future<ModDownloadResult> second = executor.submit(() -> {
+                    start.await(5, TimeUnit.SECONDS);
+                    return installer.install(secondFile, secondGame, "Concurrent B", snapshot,
+                            DownloadListener.NONE, new DownloadCancellationToken());
+                });
+                start.countDown();
+
+                assertEquals(firstGame.resolve("versions/Concurrent A").toAbsolutePath().normalize(),
+                        first.get(20, TimeUnit.SECONDS).path().toAbsolutePath().normalize());
+                assertEquals(secondGame.resolve("versions/Concurrent B").toAbsolutePath().normalize(),
+                        second.get(20, TimeUnit.SECONDS).path().toAbsolutePath().normalize());
+                assertTrue(Files.isRegularFile(firstGame.resolve(
+                        "versions/Concurrent A/a.txt")));
+                assertTrue(Files.isRegularFile(secondGame.resolve(
+                        "versions/Concurrent B/c.txt")));
+            } finally {
+                start.countDown();
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    void failedModpackContentKeepsExistingInstanceIntact() throws Exception {
+        Path gameDirectory = temporaryDirectory.resolve("game-content-failure");
+        byte[] goodPack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Existing Pack","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},"files":[]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/config/keep.txt", "old".getBytes(StandardCharsets.UTF_8)
+        ));
+        byte[] brokenPack = zipEntries(ordered(
+                "modrinth.index.json", ("""
+                        {"name":"Broken Pack","versionId":"1",
+                         "dependencies":{"minecraft":"1.21.4"},
+                         "files":[{"path":"../evil.jar",
+                           "downloads":["http://127.0.0.1/evil.jar"],
+                           "hashes":{"sha1":"abc"},"fileSize":1,
+                           "env":{"client":"required"}}]}
+                        """).getBytes(StandardCharsets.UTF_8),
+                "overrides/config/keep.txt", "new".getBytes(StandardCharsets.UTF_8)
+        ));
+
+        try (TestServer server = new TestServer()) {
+            serveVanillaFixture(server);
+            server.start();
+            server.serve("/good.mrpack", goodPack);
+            server.serve("/broken.mrpack", brokenPack);
+            ModpackInstaller installer = snapshotInstaller(
+                    wrongProvider(server), null,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    temporaryDirectory.resolve("content-failure-manifest.json"));
+            DownloadTaskSnapshot snapshot = explicitSnapshot(1, 10, chosenSources(server));
+            ModFile goodFile = modFileAt(server.base(), "good.mrpack", goodPack);
+            ModFile brokenFile = modFileAt(server.base(), "broken.mrpack", brokenPack);
+
+            ModDownloadResult existing = installer.install(goodFile, gameDirectory,
+                    "Existing Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken());
+            Path existingDirectory = existing.path();
+            String existingJson = Files.readString(
+                    existingDirectory.resolve("Existing Pack.json"));
+            String existingKeep = Files.readString(
+                    existingDirectory.resolve("config/keep.txt"));
+
+            BackendException error = assertThrows(BackendException.class, () -> installer.install(
+                    brokenFile, gameDirectory, "Broken Pack", snapshot, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertEquals("modpack.error.invalidFile", error.error().code());
+            assertEquals(existingJson, Files.readString(
+                    existingDirectory.resolve("Existing Pack.json")));
+            assertEquals(existingKeep, Files.readString(
+                    existingDirectory.resolve("config/keep.txt")));
+            assertEquals("old", existingKeep);
+            assertTrue(ModpackLayout.isModpack(existingDirectory));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/Broken Pack")));
+            assertNoModpackStaging(gameDirectory.resolve("versions"));
+            try (var entries = Files.list(gameDirectory)) {
+                assertFalse(entries.anyMatch(path -> path.getFileName().toString()
+                        .startsWith(".caml-modpack-")));
+            }
+        }
+    }
+
     private ModpackInstaller installer() {
         VersionInstaller versionInstaller = new VersionInstaller();
         FileDownloader downloader = new FileDownloader();
@@ -758,6 +1170,327 @@ class ModpackInstallerTest {
         try (var entries = Files.list(versionsDirectory)) {
             assertFalse(entries.anyMatch(path -> path.getFileName().toString()
                     .startsWith(".caml-modpack-stage-")));
+        }
+    }
+
+    private static ModFile modFileAt(String base, String name, byte[] content) {
+        return new ModFile(
+                ModSource.MODRINTH, "project", "version", "Test Pack", "1.0",
+                name, List.of(URI.create(base + "/" + name)),
+                HashVerifier.sha1(content), null, content.length,
+                List.of("1.21.4"), List.of(), List.of(), "", 0);
+    }
+
+    private static ModpackInstaller snapshotInstaller(
+            DownloadSourceProvider defaultProvider,
+            CurseForgeClient curseForge,
+            URI manifestUri,
+            Path cacheFile) {
+        FileDownloader downloader = new FileDownloader();
+        VersionInstaller versionInstaller = new VersionInstaller(
+                new MetadataService(),
+                new VersionManifestService(defaultProvider),
+                new DownloadPlanner(defaultProvider),
+                new AssetDownloadPlanner(defaultProvider),
+                downloader);
+        HttpClient client = HttpClient.newBuilder()
+                .version(HttpClient.Version.HTTP_1_1)
+                .build();
+        FabricService fabricService = new FabricService(client, new Gson(),
+                URI.create("https://meta.fabricmc.net/"),
+                URI.create("https://api.modrinth.com/"),
+                defaultProvider);
+        FabricInstaller fabricInstaller = new FabricInstaller(
+                versionInstaller, fabricService, downloader, manifestUri, cacheFile,
+                defaultProvider);
+        QuiltInstaller quiltInstaller = new QuiltInstaller(
+                versionInstaller, new QuiltService(defaultProvider), downloader,
+                manifestUri, cacheFile, defaultProvider);
+        ExternalLoaderInstaller external = new ExternalLoaderInstaller(
+                versionInstaller, new JavaLocator(), downloader, new MetadataService(),
+                manifestUri, cacheFile, autoApprove(), defaultProvider);
+        if (curseForge == null) {
+            return new ModpackInstaller(versionInstaller, fabricInstaller, quiltInstaller,
+                    external, downloader, manifestUri, cacheFile);
+        }
+        return new ModpackInstaller(versionInstaller, fabricInstaller, quiltInstaller,
+                external, downloader, curseForge, manifestUri, cacheFile);
+    }
+
+    private static DownloadSourceProvider wrongProvider(TestServer server) {
+        return DownloadSourceProvider.ofSources(List.of(
+                rewriteSource("wrong", server.base() + "/wrong")));
+    }
+
+    private static DownloadSourceSnapshot chosenSources(TestServer server) {
+        return DownloadSourceSnapshot.of(DownloadSourceMode.OFFICIAL, "",
+                List.of(rewriteSource("chosen", server.base() + "/chosen")));
+    }
+
+    private static DownloadTaskSnapshot explicitSnapshot(int concurrency, int maxEntries,
+                                                         DownloadSourceSnapshot sources) {
+        DownloadPolicy policy = new DownloadPolicy(concurrency, maxEntries, 512, 2048,
+                DownloadSourceMode.OFFICIAL, "");
+        return DownloadTaskSnapshot.of(policy, sources, 0);
+    }
+
+    private static DownloadSource rewriteSource(String name, String root) {
+        String base = root.endsWith("/") ? root.substring(0, root.length() - 1) : root;
+        return new DownloadSource() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public List<URI> candidates(URI original) {
+                String host = original.getHost() == null ? "" : original.getHost();
+                String path = original.getRawPath() == null ? "" : original.getRawPath();
+                String query = original.getRawQuery() == null
+                        ? ""
+                        : "?" + original.getRawQuery();
+                return List.of(URI.create(base + "/" + host + path + query));
+            }
+        };
+    }
+
+    private static void serveFabricLoader(TestServer server) {
+        byte[] client = "base-client".getBytes(StandardCharsets.UTF_8);
+        byte[] baseLibrary = "base-library".getBytes(StandardCharsets.UTF_8);
+        byte[] fabricLibrary = "fabric-library".getBytes(StandardCharsets.UTF_8);
+        String versionJson = """
+                {
+                  "id": "1.21.4",
+                  "type": "release",
+                  "mainClass": "net.minecraft.client.main.Main",
+                  "downloads": {
+                    "client": {
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://piston-data.mojang.com/test.jar"
+                    }
+                  },
+                  "libraries": [{
+                    "name": "org.example:base-lib:1.0",
+                    "downloads": {"artifact": {
+                      "path": "org/example/base-lib/1.0/base-lib-1.0.jar",
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://libraries.minecraft.net/base-lib.jar"
+                    }}
+                  }]
+                }
+                """.formatted(HashVerifier.sha1(client), client.length,
+                HashVerifier.sha1(baseLibrary), baseLibrary.length);
+        byte[] versionBytes = versionJson.getBytes(StandardCharsets.UTF_8);
+        String manifestJson = """
+                {
+                  "latest": {"release": "1.21.4", "snapshot": "1.21.4"},
+                  "versions": [{
+                    "id": "1.21.4",
+                    "type": "release",
+                    "url": "https://piston-meta.mojang.com/version.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "%s"
+                  }]
+                }
+                """.formatted(HashVerifier.sha1(versionBytes));
+        String profileJson = """
+                {
+                  "id": "fabric-loader-0.20.1-1.21.4",
+                  "inheritsFrom": "1.21.4",
+                  "mainClass": "net.fabricmc.loader.impl.launch.knot.KnotClient",
+                  "libraries": [{
+                    "name": "org.example:fabric-lib:1.0",
+                    "downloads": {"artifact": {
+                      "path": "org/example/fabric-lib/1.0/fabric-lib-1.0.jar",
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://libraries.minecraft.net/fabric-lib.jar"
+                    }}
+                  }]
+                }
+                """.formatted(HashVerifier.sha1(fabricLibrary), fabricLibrary.length);
+        server.serve("/chosen/piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+                manifestJson);
+        server.serve("/chosen/piston-meta.mojang.com/version.json", versionBytes);
+        server.serve("/chosen/piston-data.mojang.com/test.jar", client);
+        server.serve("/chosen/libraries.minecraft.net/base-lib.jar", baseLibrary);
+        server.serve("/chosen/libraries.minecraft.net/fabric-lib.jar", fabricLibrary);
+        server.serve("/chosen/meta.fabricmc.net/v2/versions/loader/1.21.4/0.20.1/profile/json",
+                profileJson);
+        server.recordNotFound("/wrong/");
+    }
+
+    private static void serveVanillaFixture(TestServer server) {
+        byte[] client = "base-client".getBytes(StandardCharsets.UTF_8);
+        String versionJson = """
+                {
+                  "id": "1.21.4",
+                  "type": "release",
+                  "mainClass": "net.minecraft.client.main.Main",
+                  "downloads": {
+                    "client": {
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://piston-data.mojang.com/test.jar"
+                    }
+                  },
+                  "libraries": []
+                }
+                """.formatted(HashVerifier.sha1(client), client.length);
+        byte[] versionBytes = versionJson.getBytes(StandardCharsets.UTF_8);
+        String manifestJson = """
+                {
+                  "latest": {"release": "1.21.4", "snapshot": "1.21.4"},
+                  "versions": [{
+                    "id": "1.21.4",
+                    "type": "release",
+                    "url": "https://piston-meta.mojang.com/version.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "%s"
+                  }]
+                }
+                """.formatted(HashVerifier.sha1(versionBytes));
+        server.serve("/chosen/piston-meta.mojang.com/mc/game/version_manifest_v2.json",
+                manifestJson);
+        server.serve("/chosen/piston-meta.mojang.com/version.json", versionBytes);
+        server.serve("/chosen/piston-data.mojang.com/test.jar", client);
+        server.recordNotFound("/wrong/");
+    }
+
+    private static boolean hasMessage(Throwable throwable, String expected) {
+        for (Throwable current = throwable; current != null; current = current.getCause()) {
+            if (current.getMessage() != null && current.getMessage().contains(expected)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @FunctionalInterface
+    private interface Handler {
+        void handle(HttpExchange exchange) throws IOException;
+    }
+
+    private static final class TestServer implements AutoCloseable {
+        private final HttpServer server;
+        private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "modpack-snapshot-http");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private boolean started;
+
+        private TestServer() throws IOException {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+        }
+
+        private void serve(String path, byte[] body) {
+            serve(path, exchange -> respond(exchange, body));
+        }
+
+        private void serve(String path, String body) {
+            serve(path, body.getBytes(StandardCharsets.UTF_8));
+        }
+
+        private void serve(String path, Handler handler) {
+            server.createContext(path, exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                handler.handle(exchange);
+            });
+        }
+
+        private void recordNotFound(String prefix) {
+            serve(prefix, exchange -> {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+            });
+        }
+
+        private void start() {
+            server.start();
+            started = true;
+        }
+
+        private String base() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private List<String> requests() {
+            return List.copyOf(requests);
+        }
+
+        @Override
+        public void close() {
+            if (started) {
+                server.stop(0);
+            }
+            executor.shutdownNow();
+        }
+    }
+
+    private static final class ContentGate {
+        private final Map<String, byte[]> contents;
+        private final AtomicInteger active = new AtomicInteger();
+        private final AtomicInteger maxActive = new AtomicInteger();
+        private final AtomicInteger arrivals = new AtomicInteger();
+        private final CountDownLatch twoArrived = new CountDownLatch(2);
+        private final AtomicBoolean defaultsChanged = new AtomicBoolean();
+        private final AtomicBoolean gateTimedOut = new AtomicBoolean();
+        private volatile ModpackInstaller installer;
+
+        private ContentGate(Map<String, byte[]> contents) {
+            this.contents = Map.copyOf(contents);
+        }
+
+        private void setInstaller(ModpackInstaller installer) {
+            this.installer = installer;
+        }
+
+        private void handle(HttpExchange exchange) throws IOException {
+            byte[] content = contents.get(exchange.getRequestURI().getPath());
+            if (content == null) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            int current = active.incrementAndGet();
+            maxActive.accumulateAndGet(current, Math::max);
+            try {
+                if (arrivals.incrementAndGet() <= 2) {
+                    twoArrived.countDown();
+                    if (defaultsChanged.compareAndSet(false, true)) {
+                        ModpackInstaller actual = installer;
+                        if (actual != null) {
+                            actual.setDownloadConcurrency(6);
+                            actual.setArchiveExtractionLimits(1,
+                                    ArchiveExtractionGuard.DEFAULT_MAX_ENTRY_BYTES,
+                                    ArchiveExtractionGuard.DEFAULT_MAX_TOTAL_BYTES);
+                        }
+                    }
+                    if (!twoArrived.await(4, TimeUnit.SECONDS)) {
+                        gateTimedOut.set(true);
+                        exchange.sendResponseHeaders(503, -1);
+                        exchange.close();
+                        return;
+                    }
+                }
+                exchange.sendResponseHeaders(200, content.length);
+                try (var output = exchange.getResponseBody()) {
+                    output.write(content);
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+            } finally {
+                active.decrementAndGet();
+            }
         }
     }
 }
