@@ -47,18 +47,23 @@ final class PendingOptiFineMod implements AutoCloseable {
     private final Path temporary;
     private final Path target;
     private final String sha256;
+    private final FileIdentity temporaryIdentity;
+    private final FileIdentityCapture identityCapture;
     private boolean completed;
     private boolean published;
     private boolean closed;
 
-    private PendingOptiFineMod(Path temporary, Path target, String sha256) {
+    private PendingOptiFineMod(Path temporary, Path target, String sha256,
+            FileIdentity temporaryIdentity, FileIdentityCapture identityCapture) {
         this.temporary = temporary;
         this.target = target;
         this.sha256 = sha256;
+        this.temporaryIdentity = temporaryIdentity;
+        this.identityCapture = identityCapture;
     }
 
     private PendingOptiFineMod() {
-        this(null, null, null);
+        this(null, null, null, null, FileIdentity::capture);
     }
 
     static PendingOptiFineMod noop() {
@@ -67,9 +72,15 @@ final class PendingOptiFineMod implements AutoCloseable {
 
     static PendingOptiFineMod prepare(Path source, Path gameDirectory, Path target)
             throws IOException {
+        return prepare(source, gameDirectory, target, FileIdentity::capture);
+    }
+
+    static PendingOptiFineMod prepare(Path source, Path gameDirectory, Path target,
+            FileIdentityCapture identityCapture) throws IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(identityCapture, "identityCapture");
         Path normalizedGameDirectory = gameDirectory.toAbsolutePath().normalize();
         Path normalizedTarget = target.toAbsolutePath().normalize();
         if (!normalizedTarget.startsWith(normalizedGameDirectory)
@@ -93,7 +104,10 @@ final class PendingOptiFineMod implements AutoCloseable {
                 normalizedGameDirectory, TEMP_PREFIX, TEMP_SUFFIX);
         try {
             Files.copy(source, temporary, StandardCopyOption.REPLACE_EXISTING);
-            return new PendingOptiFineMod(temporary, normalizedTarget, sha256(temporary));
+            String digest = sha256(temporary);
+            FileIdentity identity = identityCapture.capture(temporary);
+            return new PendingOptiFineMod(
+                    temporary, normalizedTarget, digest, identity, identityCapture);
         } catch (IOException | RuntimeException e) {
             try {
                 Files.deleteIfExists(temporary);
@@ -192,21 +206,53 @@ final class PendingOptiFineMod implements AutoCloseable {
             }
             throw conflict(target.getFileName().toString());
         }
-        FileIdentity identity;
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
+            LOGGER.warn("OptiFine mod 发布后的目标不是普通文件，保留目标文件: {}", target);
+            markPublishedOwnershipUnknown();
+            throw conflict(target.getFileName().toString());
+        }
+        FileIdentity publishedIdentity;
         try {
-            identity = FileIdentity.capture(target);
+            publishedIdentity = identityCapture.capture(target);
         } catch (IOException e) {
-            try {
-                Files.deleteIfExists(target);
-            } catch (IOException cleanupFailure) {
-                e.addSuppressed(cleanupFailure);
-            }
+            LOGGER.warn("无法确认 OptiFine mod 发布后的文件身份，保留目标文件: {}", target, e);
+            markPublishedOwnershipUnknown();
             throw e;
+        }
+        String publishedSha256;
+        try {
+            publishedSha256 = sha256(target);
+        } catch (IOException e) {
+            LOGGER.warn("无法校验 OptiFine mod 发布后的文件内容，保留目标文件: {}", target, e);
+            markPublishedOwnershipUnknown();
+            throw e;
+        }
+        if (!sha256.equals(publishedSha256)) {
+            LOGGER.warn("OptiFine mod 发布后的文件内容与临时文件不一致，保留目标文件: {}", target);
+            markPublishedOwnershipUnknown();
+            throw conflict(target.getFileName().toString());
+        }
+        if (temporaryIdentity == null
+                || !temporaryIdentity.matchesIdentity(publishedIdentity)) {
+            LOGGER.warn("OptiFine mod 发布后的文件身份无法确认，保留目标文件并放弃删除权: {}", target);
+            markPublishedOwnershipUnknown();
+            return;
         }
         TargetState state = targetState(target);
         state.createdByTask = true;
-        state.createdIdentity = identity;
+        state.createdIdentity = publishedIdentity;
         state.createdSha256 = sha256;
+        state.retained = false;
+        state.active.clear();
+        state.active.add(this);
+        published = true;
+    }
+
+    private void markPublishedOwnershipUnknown() {
+        TargetState state = targetState(target);
+        state.createdByTask = false;
+        state.createdIdentity = null;
+        state.createdSha256 = null;
         state.retained = false;
         state.active.clear();
         state.active.add(this);
@@ -238,10 +284,22 @@ final class PendingOptiFineMod implements AutoCloseable {
                         state.retained = true;
                     }
                     if (state.active.isEmpty()) {
-                        if (participant && !state.retained && state.createdByTask
-                                && matchesCreatedFile(state)) {
-                            Files.deleteIfExists(target);
-                            DurableFiles.forceDirectory(target.getParent());
+                        if (participant && !state.retained && state.createdByTask) {
+                            boolean matched;
+                            try {
+                                matched = matchesCreatedFile(state);
+                            } catch (IOException e) {
+                                LOGGER.warn(
+                                        "无法确认 OptiFine mod 文件身份，保留目标文件: {}", target, e);
+                                matched = false;
+                            }
+                            if (matched) {
+                                Files.deleteIfExists(target);
+                                DurableFiles.forceDirectory(target.getParent());
+                            } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                                LOGGER.warn(
+                                        "OptiFine mod 文件身份或内容无法确认，保留目标文件: {}", target);
+                            }
                         } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                             LOGGER.debug("保留共享 OptiFine mod: {}", target);
                         }
@@ -266,11 +324,15 @@ final class PendingOptiFineMod implements AutoCloseable {
 
     private boolean matchesCreatedFile(TargetState state) throws IOException {
         if (state.createdIdentity == null || state.createdSha256 == null
-                || !Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                || !Files.exists(target, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
-        return state.createdIdentity.matches(target)
-                && state.createdSha256.equals(sha256(target));
+        if (!state.createdIdentity.matches(target)
+                || !state.createdSha256.equals(sha256(target))) {
+            return false;
+        }
+        return state.createdIdentity.matches(target);
     }
 
     private static TargetState targetState(Path target) {
@@ -316,7 +378,12 @@ final class PendingOptiFineMod implements AutoCloseable {
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private record FileIdentity(
+    @FunctionalInterface
+    interface FileIdentityCapture {
+        FileIdentity capture(Path file) throws IOException;
+    }
+
+    record FileIdentity(
             Object fileKey,
             long size,
             FileTime creationTime,
@@ -337,16 +404,19 @@ final class PendingOptiFineMod implements AutoCloseable {
             if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
                 return false;
             }
-            BasicFileAttributes attributes = Files.readAttributes(
-                    file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (fileKey != null || attributes.fileKey() != null) {
-                if (!Objects.equals(fileKey, attributes.fileKey())) {
+            return matchesIdentity(capture(file));
+        }
+
+        boolean matchesIdentity(FileIdentity other) {
+            Objects.requireNonNull(other, "other");
+            if (fileKey != null || other.fileKey() != null) {
+                if (!Objects.equals(fileKey, other.fileKey())) {
                     return false;
                 }
             }
-            return size == attributes.size()
-                    && Objects.equals(creationTime, attributes.creationTime())
-                    && Objects.equals(lastModifiedTime, attributes.lastModifiedTime());
+            return size == other.size()
+                    && Objects.equals(creationTime, other.creationTime())
+                    && Objects.equals(lastModifiedTime, other.lastModifiedTime());
         }
     }
 
