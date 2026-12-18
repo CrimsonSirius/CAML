@@ -49,6 +49,7 @@ final class PendingOptiFineMod implements AutoCloseable {
     private final String sha256;
     private final FileIdentity temporaryIdentity;
     private final FileIdentityCapture identityCapture;
+    private TargetState joinedState;
     private boolean completed;
     private boolean published;
     private boolean closed;
@@ -136,16 +137,14 @@ final class PendingOptiFineMod implements AutoCloseable {
 
     void markCommitted() {
         completed = true;
-        if (target == null || !published) {
+        TargetState state = joinedState;
+        if (state == null) {
             return;
         }
         ReentrantLock lock = lockFor(target.getParent());
         lock.lock();
         try {
-            TargetState state = TARGET_STATES.get(target);
-            if (state != null) {
-                state.retained = true;
-            }
+            state.retained = true;
         } finally {
             lock.unlock();
         }
@@ -175,16 +174,7 @@ final class PendingOptiFineMod implements AutoCloseable {
                     || !sha256.equals(sha256(target))) {
                 throw conflict(target.getFileName().toString());
             }
-            TargetState state = targetState(target);
-            if (state.createdByTask
-                    && (state.createdIdentity == null
-                    || !state.createdIdentity.matches(target))) {
-                state.createdByTask = false;
-                state.createdIdentity = null;
-                state.createdSha256 = null;
-            }
-            state.active.add(this);
-            published = true;
+            joinExistingTarget();
             return;
         }
         try {
@@ -192,16 +182,7 @@ final class PendingOptiFineMod implements AutoCloseable {
         } catch (FileAlreadyExistsException exists) {
             if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                     && sha256.equals(sha256(target))) {
-                TargetState state = targetState(target);
-                if (state.createdByTask
-                        && (state.createdIdentity == null
-                        || !state.createdIdentity.matches(target))) {
-                    state.createdByTask = false;
-                    state.createdIdentity = null;
-                    state.createdSha256 = null;
-                }
-                state.active.add(this);
-                published = true;
+                joinExistingTarget();
                 return;
             }
             throw conflict(target.getFileName().toString());
@@ -238,24 +219,44 @@ final class PendingOptiFineMod implements AutoCloseable {
             markPublishedOwnershipUnknown();
             return;
         }
-        TargetState state = targetState(target);
+        TargetState state = new TargetState();
         state.createdByTask = true;
         state.createdIdentity = publishedIdentity;
         state.createdSha256 = sha256;
-        state.retained = false;
-        state.active.clear();
         state.active.add(this);
+        TARGET_STATES.put(target, state);
+        joinedState = state;
+        published = true;
+    }
+
+    private void joinExistingTarget() throws IOException {
+        TargetState state = TARGET_STATES.get(target);
+        if (state != null && state.createdByTask) {
+            boolean identityMatches = false;
+            try {
+                identityMatches = state.createdIdentity != null
+                        && state.createdIdentity.matches(target);
+            } catch (IOException e) {
+                LOGGER.warn("无法确认共享 OptiFine mod 的文件身份，保留目标文件: {}", target, e);
+            }
+            if (!identityMatches) {
+                state = null;
+            }
+        }
+        if (state == null) {
+            state = new TargetState();
+            TARGET_STATES.put(target, state);
+        }
+        state.active.add(this);
+        joinedState = state;
         published = true;
     }
 
     private void markPublishedOwnershipUnknown() {
-        TargetState state = targetState(target);
-        state.createdByTask = false;
-        state.createdIdentity = null;
-        state.createdSha256 = null;
-        state.retained = false;
-        state.active.clear();
+        TargetState state = new TargetState();
         state.active.add(this);
+        TARGET_STATES.put(target, state);
+        joinedState = state;
         published = true;
     }
 
@@ -274,17 +275,18 @@ final class PendingOptiFineMod implements AutoCloseable {
             }
         }
         if (target != null && published) {
-            ReentrantLock lock = lockFor(target.getParent());
-            lock.lock();
-            try {
-                TargetState state = TARGET_STATES.get(target);
-                if (state != null) {
+            TargetState state = joinedState;
+            if (state != null) {
+                ReentrantLock lock = lockFor(target.getParent());
+                lock.lock();
+                try {
                     boolean participant = state.active.remove(this);
                     if (completed) {
                         state.retained = true;
                     }
                     if (state.active.isEmpty()) {
-                        if (participant && !state.retained && state.createdByTask) {
+                        boolean current = TARGET_STATES.get(target) == state;
+                        if (participant && current && !state.retained && state.createdByTask) {
                             boolean matched;
                             try {
                                 matched = matchesCreatedFile(state);
@@ -300,20 +302,20 @@ final class PendingOptiFineMod implements AutoCloseable {
                                 LOGGER.warn(
                                         "OptiFine mod 文件身份或内容无法确认，保留目标文件: {}", target);
                             }
-                        } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                        } else if (current && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                             LOGGER.debug("保留共享 OptiFine mod: {}", target);
                         }
                         TARGET_STATES.remove(target, state);
                     }
+                } catch (IOException e) {
+                    if (cleanupFailure == null) {
+                        cleanupFailure = e;
+                    } else {
+                        cleanupFailure.addSuppressed(e);
+                    }
+                } finally {
+                    lock.unlock();
                 }
-            } catch (IOException e) {
-                if (cleanupFailure == null) {
-                    cleanupFailure = e;
-                } else {
-                    cleanupFailure.addSuppressed(e);
-                }
-            } finally {
-                lock.unlock();
             }
         }
         if (cleanupFailure != null) {
@@ -333,11 +335,6 @@ final class PendingOptiFineMod implements AutoCloseable {
             return false;
         }
         return state.createdIdentity.matches(target);
-    }
-
-    private static TargetState targetState(Path target) {
-        Path normalized = target.toAbsolutePath().normalize();
-        return TARGET_STATES.computeIfAbsent(normalized, ignored -> new TargetState());
     }
 
     private static ReentrantLock lockFor(Path modsDirectory) {

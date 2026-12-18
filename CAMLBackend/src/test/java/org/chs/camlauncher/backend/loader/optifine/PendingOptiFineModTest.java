@@ -392,6 +392,57 @@ class PendingOptiFineModTest {
     }
 
     @Test
+    void oldTaskCommitDoesNotProtectNewFileAtSamePath(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path sourceA = generatedJar(root.resolve("creator-a"), "version A");
+        PendingOptiFineMod oldTask = PendingOptiFineMod.prepare(sourceA, game, target);
+        oldTask.publishIfNeeded();
+        Path moved = game.resolve("moved-version-a.jar");
+        Files.move(target, moved);
+
+        Path sourceB = generatedJar(root.resolve("creator-b"), "version B");
+        PendingOptiFineMod newTask = PendingOptiFineMod.prepare(sourceB, game, target);
+        newTask.publishIfNeeded();
+        assertEquals("version B", Files.readString(target, StandardCharsets.UTF_8));
+
+        oldTask.markCommitted();
+        oldTask.close();
+        newTask.close();
+
+        assertFalse(Files.exists(target));
+        assertTrue(Files.isRegularFile(moved));
+        assertEquals("version A", Files.readString(moved, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void oldTaskCloseDoesNotRemoveNewFileAtSamePath(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path sourceA = generatedJar(root.resolve("creator-a"), "version A");
+        PendingOptiFineMod oldTask = PendingOptiFineMod.prepare(sourceA, game, target);
+        oldTask.publishIfNeeded();
+        Path moved = game.resolve("moved-version-a.jar");
+        Files.move(target, moved);
+
+        Path sourceB = generatedJar(root.resolve("creator-b"), "version B");
+        PendingOptiFineMod newTask = PendingOptiFineMod.prepare(sourceB, game, target);
+        newTask.publishIfNeeded();
+
+        oldTask.close();
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("version B", Files.readString(target, StandardCharsets.UTF_8));
+
+        newTask.markCommitted();
+        newTask.close();
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("version B", Files.readString(target, StandardCharsets.UTF_8));
+        assertTrue(Files.isRegularFile(moved));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
     void closeBeforePublishCleansTemporaryFile(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("game"));
         Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
