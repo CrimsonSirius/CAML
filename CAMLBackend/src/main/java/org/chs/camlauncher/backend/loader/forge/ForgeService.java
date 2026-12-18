@@ -71,12 +71,25 @@ public final class ForgeService extends MavenLoaderService<ForgeVersion> {
                                                        DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         String prefix = gameVersion + "-";
-        List<String> metadataVersions = new ArrayList<>(metadataClient.fetchVersions(
+        return metadataVersions(gameVersion, metadataClient.fetchVersions(
                 metadataUri,
                 sources,
                 versions -> versions.stream().anyMatch(version -> isForgeVersion(prefix, version))
         ));
+    }
 
+    @Override
+    protected List<ForgeVersion> fetchMetadataVersions(String gameVersion)
+            throws IOException, InterruptedException {
+        String prefix = gameVersion + "-";
+        return metadataVersions(gameVersion, metadataClient.fetchVersions(
+                metadataUri,
+                versions -> versions.stream().anyMatch(version -> isForgeVersion(prefix, version))
+        ));
+    }
+
+    private List<ForgeVersion> metadataVersions(String gameVersion, List<String> metadataVersions) {
+        String prefix = gameVersion + "-";
         List<ForgeVersion> result = new ArrayList<>();
         for (String fullVersion : metadataVersions) {
             if (!isForgeVersion(prefix, fullVersion)) {

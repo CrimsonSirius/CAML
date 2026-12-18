@@ -83,12 +83,28 @@ public final class NeoForgeService extends MavenLoaderService<NeoForgeVersion> {
             throws IOException, InterruptedException {
         boolean legacy = NeoForgeVersionFactory.isLegacy(gameVersion);
         URI metadata = legacy ? LEGACY_METADATA_URI : metadataUri;
-        List<String> metadataVersions = new ArrayList<>(metadataClient.fetchVersions(
+        return metadataVersions(gameVersion, metadataClient.fetchVersions(
                 metadata,
                 sources,
                 versions -> versions.stream().anyMatch(version ->
                         NeoForgeVersionFactory.matchesMetadataVersion(gameVersion, version))
         ));
+    }
+
+    @Override
+    protected List<NeoForgeVersion> fetchMetadataVersions(String gameVersion)
+            throws IOException, InterruptedException {
+        boolean legacy = NeoForgeVersionFactory.isLegacy(gameVersion);
+        URI metadata = legacy ? LEGACY_METADATA_URI : metadataUri;
+        return metadataVersions(gameVersion, metadataClient.fetchVersions(
+                metadata,
+                versions -> versions.stream().anyMatch(version ->
+                        NeoForgeVersionFactory.matchesMetadataVersion(gameVersion, version))
+        ));
+    }
+
+    private List<NeoForgeVersion> metadataVersions(
+            String gameVersion, List<String> metadataVersions) {
         List<NeoForgeVersion> result = new ArrayList<>();
         for (String version : metadataVersions) {
             if (!NeoForgeVersionFactory.matchesMetadataVersion(gameVersion, version)) {

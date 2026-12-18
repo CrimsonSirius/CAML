@@ -42,6 +42,7 @@ public final class ProfileLoaderInstaller {
     private final String loaderName;
     private final String stagePrefix;
     private final String apiLabel;
+    private final LoaderProfileSource legacyProfileSource;
     private final SnapshotLoaderProfileSource profileSource;
 
     public ProfileLoaderInstaller(
@@ -56,10 +57,10 @@ public final class ProfileLoaderInstaller {
             LoaderProfileSource profileSource
     ) {
         this(versionInstaller, fileDownloader, manifestUri, manifestCacheFile, sourceProvider,
-                loaderName, stagePrefix, apiLabel, adapt(profileSource));
+                loaderName, stagePrefix, apiLabel, profileSource, adapt(profileSource));
     }
 
-    public ProfileLoaderInstaller(
+    public static ProfileLoaderInstaller withSnapshotSource(
             VersionInstaller versionInstaller,
             FileDownloader fileDownloader,
             URI manifestUri,
@@ -70,6 +71,40 @@ public final class ProfileLoaderInstaller {
             String apiLabel,
             SnapshotLoaderProfileSource profileSource
     ) {
+        return new ProfileLoaderInstaller(versionInstaller, fileDownloader, manifestUri,
+                manifestCacheFile, sourceProvider, loaderName, stagePrefix, apiLabel,
+                null, profileSource);
+    }
+
+    public static ProfileLoaderInstaller withSnapshotSource(
+            VersionInstaller versionInstaller,
+            FileDownloader fileDownloader,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadSourceProvider sourceProvider,
+            String loaderName,
+            String stagePrefix,
+            String apiLabel,
+            LoaderProfileSource legacyProfileSource,
+            SnapshotLoaderProfileSource profileSource
+    ) {
+        return new ProfileLoaderInstaller(versionInstaller, fileDownloader, manifestUri,
+                manifestCacheFile, sourceProvider, loaderName, stagePrefix, apiLabel,
+                legacyProfileSource, profileSource);
+    }
+
+    private ProfileLoaderInstaller(
+            VersionInstaller versionInstaller,
+            FileDownloader fileDownloader,
+            URI manifestUri,
+            Path manifestCacheFile,
+            DownloadSourceProvider sourceProvider,
+            String loaderName,
+            String stagePrefix,
+            String apiLabel,
+            LoaderProfileSource legacyProfileSource,
+            SnapshotLoaderProfileSource profileSource
+    ) {
         this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.fileDownloader = Objects.requireNonNull(fileDownloader, "fileDownloader");
         this.manifestUri = Objects.requireNonNull(manifestUri, "manifestUri");
@@ -78,6 +113,7 @@ public final class ProfileLoaderInstaller {
         this.loaderName = Objects.requireNonNull(loaderName, "loaderName");
         this.stagePrefix = Objects.requireNonNull(stagePrefix, "stagePrefix");
         this.apiLabel = Objects.requireNonNull(apiLabel, "apiLabel");
+        this.legacyProfileSource = legacyProfileSource;
         this.profileSource = Objects.requireNonNull(profileSource, "profileSource");
     }
 
@@ -317,8 +353,13 @@ public final class ProfileLoaderInstaller {
             DownloadListener.notifyStage(listener,
                     DownloadStage.of(stagePrefix + ".config.fetch"));
             token.throwIfCancelled();
-            String profileJson = profileSource.fetchLoaderProfile(
-                    gameVersion, loaderVersion, sources);
+            String profileJson;
+            if (!execution.explicit() && legacyProfileSource != null) {
+                profileJson = legacyProfileSource.fetchLoaderProfile(gameVersion, loaderVersion);
+            } else {
+                profileJson = profileSource.fetchLoaderProfile(
+                        gameVersion, loaderVersion, sources);
+            }
             DownloadListener.notifyStage(listener,
                     DownloadStage.of(stagePrefix + ".loader.install"));
             try (VersionDirectoryStage stage = VersionDirectoryStage.create(

@@ -17,6 +17,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
+import org.chs.camlauncher.backend.loader.ProfileLoaderInstaller;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
 import org.chs.camlauncher.backend.launch.LaunchPlanner;
@@ -46,6 +47,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -396,6 +398,24 @@ class FabricInstallerTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void legacyLoaderProfileSourceMethodReferenceRemainsUnambiguous() {
+        FabricService service = new FabricService();
+        ProfileLoaderInstaller installer = new ProfileLoaderInstaller(
+                new VersionInstaller(),
+                new FileDownloader(),
+                URI.create("https://example.invalid/version_manifest_v2.json"),
+                gameDirectory.resolve("cache/version_manifest_v2.json"),
+                DownloadSourceProvider.defaults(),
+                "Fabric",
+                "fabric",
+                "Fabric API",
+                service::fetchLoaderProfile
+        );
+
+        assertNotNull(installer);
     }
 
     private static DownloadSource rewriteSource(

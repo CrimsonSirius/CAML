@@ -5,10 +5,17 @@ import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import com.google.gson.Gson;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.auth.AuthSession;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
+import org.chs.camlauncher.backend.download.source.DownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.LaunchOptions;
 import org.chs.camlauncher.backend.launch.LaunchPlan;
@@ -29,8 +36,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -283,6 +293,137 @@ class QuiltInstallerTest {
         assertTrue(error.getMessage().contains("Quilt"));
     }
 
+    @Test
+    void explicitSnapshotInstallsQuiltProfileAndApiFromChosenSource() throws Exception {
+        Path baseDirectory = Files.createDirectories(
+                gameDirectory.resolve("versions/1.21.4"));
+        Files.writeString(baseDirectory.resolve("1.21.4.json"), """
+                {"id":"1.21.4","mainClass":"net.minecraft.client.main.Main","libraries":[]}
+                """, StandardCharsets.UTF_8);
+        Files.write(baseDirectory.resolve("1.21.4.jar"), new byte[]{1});
+
+        byte[] libraryContent = "quilt-library".getBytes(StandardCharsets.UTF_8);
+        byte[] apiContent = "quilted-fabric-api".getBytes(StandardCharsets.UTF_8);
+        String librarySha1 = sha1(libraryContent);
+        String apiSha1 = sha1(apiContent);
+        String profileJson = """
+                {
+                  "id": "quilt-loader-test-1.21.4",
+                  "inheritsFrom": "1.21.4",
+                  "mainClass": "org.quiltmc.loader.impl.launch.knot.KnotClient",
+                  "libraries": [{
+                    "name": "org.example:quilt-lib:1.0",
+                    "downloads": {"artifact": {
+                      "path": "org/example/quilt-lib/1.0/quilt-lib-1.0.jar",
+                      "sha1": "%s",
+                      "size": %d,
+                      "url": "https://libraries.minecraft.net/quilt-lib.jar"
+                    }}
+                  }]
+                }
+                """.formatted(librarySha1, libraryContent.length);
+
+        AtomicInteger chosenCalls = new AtomicInteger();
+        AtomicInteger wrongCalls = new AtomicInteger();
+        List<String> requests = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext(
+                "/chosen/meta.quiltmc.org/v3/versions/loader/1.21.4/test-loader/profile/json",
+                exchange -> {
+                    requests.add(exchange.getRequestURI().getPath());
+                    respond(exchange, profileJson.getBytes(StandardCharsets.UTF_8));
+                });
+        server.createContext("/chosen/libraries.minecraft.net/quilt-lib.jar", exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            respond(exchange, libraryContent);
+        });
+        server.createContext("/chosen/cdn.example/quilt-api.jar", exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            respond(exchange, apiContent);
+        });
+        server.createContext("/wrong/", exchange -> {
+            requests.add(exchange.getRequestURI().getPath());
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(List.of(
+                    rewriteSource("wrong", base + "/wrong", wrongCalls)));
+            DownloadSourceSnapshot chosenSources = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL,
+                    "",
+                    List.of(rewriteSource("chosen", base + "/chosen", chosenCalls))
+            );
+            DownloadTaskSnapshot snapshot = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults().withConcurrency(4), chosenSources, 0);
+            FileDownloader fileDownloader = new FileDownloader();
+            VersionInstaller versionInstaller = new VersionInstaller(
+                    new MetadataService(),
+                    new VersionManifestService(wrongProvider),
+                    new DownloadPlanner(wrongProvider),
+                    new AssetDownloadPlanner(wrongProvider),
+                    fileDownloader
+            );
+            QuiltService quiltService = new QuiltService(
+                    HttpClient.newBuilder().version(HttpClient.Version.HTTP_1_1).build(),
+                    new Gson(),
+                    URI.create("https://meta.quiltmc.org/"),
+                    URI.create("https://api.modrinth.com/"),
+                    wrongProvider
+            );
+            QuiltInstaller installer = new QuiltInstaller(
+                    versionInstaller,
+                    quiltService,
+                    fileDownloader,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    gameDirectory.resolve("cache/version_manifest_v2.json"),
+                    wrongProvider
+            );
+            QuiltApiVersion api = new QuiltApiVersion(
+                    "0.100.0+1.21.4",
+                    "Quilted Fabric API",
+                    "quilt-api.jar",
+                    URI.create("https://cdn.example/quilt-api.jar"),
+                    apiSha1,
+                    apiContent.length,
+                    "2025-01-01T00:00:00Z"
+            );
+
+            InstalledVersion installed = installer.install(
+                    "1.21.4",
+                    "quilt-snapshot",
+                    "test-loader",
+                    api,
+                    gameDirectory,
+                    snapshot,
+                    DownloadListener.NONE,
+                    new DownloadCancellationToken()
+            );
+
+            assertEquals("quilt-snapshot", installed.id());
+            assertArrayEquals(libraryContent, Files.readAllBytes(
+                    gameDirectory.resolve(
+                            "libraries/org/example/quilt-lib/1.0/quilt-lib-1.0.jar")));
+            assertArrayEquals(apiContent, Files.readAllBytes(
+                    installed.versionDirectory().resolve("mods/quilt-api.jar")));
+            assertArrayEquals(apiContent, Files.readAllBytes(
+                    gameDirectory.resolve("mods/quilt-api.jar")));
+            assertTrue(Files.isRegularFile(installed.versionJson()));
+            assertEquals(0, wrongCalls.get());
+            assertTrue(chosenCalls.get() > 0);
+            assertTrue(requests.stream().allMatch(path -> path.startsWith("/chosen/")));
+            assertTrue(requests.contains(
+                    "/chosen/meta.quiltmc.org/v3/versions/loader/1.21.4/"
+                            + "test-loader/profile/json"));
+            assertTrue(requests.contains("/chosen/libraries.minecraft.net/quilt-lib.jar"));
+            assertTrue(requests.contains("/chosen/cdn.example/quilt-api.jar"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void respond(com.sun.net.httpserver.HttpExchange exchange, byte[] content)
             throws java.io.IOException {
         exchange.sendResponseHeaders(200, content.length);
@@ -294,6 +435,25 @@ class QuiltInstallerTest {
     private static String sha1(byte[] content) throws Exception {
         return HexFormat.of().formatHex(
                 MessageDigest.getInstance("SHA-1").digest(content));
+    }
+
+    private static DownloadSource rewriteSource(
+            String name, String root, AtomicInteger calls) {
+        String base = root.endsWith("/") ? root.substring(0, root.length() - 1) : root;
+        return new DownloadSource() {
+            @Override
+            public String name() {
+                return name;
+            }
+
+            @Override
+            public List<URI> candidates(URI original) {
+                calls.incrementAndGet();
+                String host = original.getHost() == null ? "" : original.getHost();
+                String path = original.getRawPath() == null ? "" : original.getRawPath();
+                return List.of(URI.create(base + "/" + host + path));
+            }
+        };
     }
 }
 

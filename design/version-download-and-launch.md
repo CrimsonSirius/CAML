@@ -95,6 +95,12 @@ OptiFine 文件时，保留原文件并以 `download.setup.optifineModConflict` 
 不再响应普通取消，但共享库已提交而版本目录最终未发布时仍只能保留 additive 共享库，这是现有
 跨资源提交边界。
 
+Fabric/Quilt 安装的可选 API 文件会在版本目录提交后复制到共享根目录 `mods/`，当前不纳入
+`SharedLibraryTransaction` 回滚：即使调用方传入外层事务并最终回滚，共享根目录中已有的同名 API
+文件也可能已被覆盖。正常整合包映射当前使用 `Optional.empty()`，不会携带 API 文件；该问题与
+R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独立文件发布问题统一处理。版本 staging
+目录的清理由外层调用方负责，不能仅凭目录仍存在判定分派器失败。
+
 ## 6. 下载计划
 
 `DownloadPlanner` 计划：

@@ -70,32 +70,43 @@ public abstract class MavenLoaderService<T> {
 
     public List<T> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
-        return fetchVersions(gameVersion, sourceProvider.snapshot());
+        List<T> versions = fetchApiVersionsOrNull(sourceProvider.mirrorApiRoot(), gameVersion);
+        return versions != null ? versions : fetchMetadataVersions(gameVersion);
     }
 
     public List<T> fetchVersions(String gameVersion, DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
         Objects.requireNonNull(sources, "sources");
-        String apiRoot = sources.mirrorApiRoot();
-        if (apiRoot != null) {
-            try {
-                List<T> versions = fetchApiVersions(apiRoot, gameVersion);
-                if (!versions.isEmpty()) {
-                    return versions;
-                }
-                logger.warn("从 {} 获取 {} 版本为空，回退 Maven 元数据", apiRoot, loaderName);
-            } catch (IOException | RuntimeException e) {
-                logger.warn("从 {} 获取 {} 版本失败，回退 Maven 元数据", apiRoot, loaderName, e);
-            }
+        List<T> versions = fetchApiVersionsOrNull(sources.mirrorApiRoot(), gameVersion);
+        return versions != null ? versions : fetchMetadataVersions(gameVersion, sources);
+    }
+
+    private List<T> fetchApiVersionsOrNull(String apiRoot, String gameVersion)
+            throws InterruptedException {
+        if (apiRoot == null) {
+            return null;
         }
-        return fetchMetadataVersions(gameVersion, sources);
+        try {
+            List<T> versions = fetchApiVersions(apiRoot, gameVersion);
+            if (!versions.isEmpty()) {
+                return versions;
+            }
+            logger.warn("从 {} 获取 {} 版本为空，回退 Maven 元数据", apiRoot, loaderName);
+        } catch (IOException | RuntimeException e) {
+            logger.warn("从 {} 获取 {} 版本失败，回退 Maven 元数据", apiRoot, loaderName, e);
+        }
+        return null;
+    }
+
+    protected abstract List<T> fetchMetadataVersions(String gameVersion)
+            throws IOException, InterruptedException;
+
+    protected List<T> fetchMetadataVersions(String gameVersion, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return fetchMetadataVersions(gameVersion);
     }
 
     protected abstract List<T> fetchApiVersions(String apiRoot, String gameVersion)
-            throws IOException, InterruptedException;
-
-    protected abstract List<T> fetchMetadataVersions(String gameVersion,
-                                                    DownloadSourceSnapshot sources)
             throws IOException, InterruptedException;
 
     protected JsonArray fetchApiJson(URI uri) throws IOException, InterruptedException {
