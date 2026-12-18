@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.io.AtomicFiles;
@@ -121,23 +122,47 @@ public final class VersionManifestService {
     }
 
     public VersionManifest fetchManifest(URI uri) throws IOException, InterruptedException {
-        return fetchParsedFromSources(uri, this::parseManifest);
+        return fetchManifest(uri, sourceProvider.snapshot());
     }
 
-    public VersionInfo fetchVersionInfo(VersionManifest.Version version) throws IOException, InterruptedException {
-        return metadata.parseVersionInfo(fetchVersionJson(version));
+    public VersionManifest fetchManifest(URI uri, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return fetchParsedFromSources(uri, sources, this::parseManifest);
+    }
+
+    public VersionInfo fetchVersionInfo(VersionManifest.Version version)
+            throws IOException, InterruptedException {
+        return fetchVersionInfo(version, sourceProvider.snapshot());
+    }
+
+    public VersionInfo fetchVersionInfo(VersionManifest.Version version,
+                                        DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return metadata.parseVersionInfo(fetchVersionJson(version, sources));
     }
 
     public VersionInfo fetchVersionInfo(URI uri) throws IOException, InterruptedException {
-        return fetchParsedFromSources(uri, this::parseVersionInfo);
+        return fetchVersionInfo(uri, sourceProvider.snapshot());
     }
 
-    public String fetchVersionJson(VersionManifest.Version version) throws IOException, InterruptedException {
+    public VersionInfo fetchVersionInfo(URI uri, DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        return fetchParsedFromSources(uri, sources, this::parseVersionInfo);
+    }
+
+    public String fetchVersionJson(VersionManifest.Version version)
+            throws IOException, InterruptedException {
+        return fetchVersionJson(version, sourceProvider.snapshot());
+    }
+
+    public String fetchVersionJson(VersionManifest.Version version,
+                                   DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
         if (version.url() == null || version.url().isBlank()) {
             throw new IOException("Version has no metadata URL: " + version.id());
         }
         // 用原始字节校验 SHA-1，再解码成文本解析；顺序不能反。
-        return fetchParsedFromSourcesBytes(URI.create(version.url()), bytes -> {
+        return fetchParsedFromSourcesBytes(URI.create(version.url()), sources, bytes -> {
             verifyVersionJsonSha1(version, bytes);
             String text = new String(bytes, StandardCharsets.UTF_8);
             parseVersionInfo(text);
@@ -147,8 +172,16 @@ public final class VersionManifestService {
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile)
             throws IOException, InterruptedException {
+        return fetchManifestOrCache(uri, cacheFile, sourceProvider.snapshot());
+    }
+
+    public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile,
+                                                DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        List<URI> candidates = List.copyOf(
+                Objects.requireNonNull(sources, "sources").candidates(uri));
         IOException lastFailure = null;
-        for (URI candidate : sourceProvider.candidates(uri)) {
+        for (URI candidate : candidates) {
             try {
                 String text = fetchText(candidate);
                 VersionManifest manifest = parseManifest(text);
@@ -284,10 +317,13 @@ public final class VersionManifestService {
         throw new BackendException(BackendError.of("network.tooManyRedirects", uri));
     }
 
-    private <T> T fetchParsedFromSources(URI uri, TextParser<T> parser)
+    private <T> T fetchParsedFromSources(URI uri, DownloadSourceSnapshot sources,
+                                         TextParser<T> parser)
             throws IOException, InterruptedException {
+        List<URI> candidates = List.copyOf(
+                Objects.requireNonNull(sources, "sources").candidates(uri));
         IOException lastFailure = null;
-        for (URI candidate : sourceProvider.candidates(uri)) {
+        for (URI candidate : candidates) {
             try {
                 return parser.parse(fetchText(candidate));
             } catch (IOException e) {
@@ -310,10 +346,13 @@ public final class VersionManifestService {
      * <p>与 {@link #fetchParsedFromSources} 的唯一区别是解析器拿到的是字节而不是文本，
      * 供需要校验内容哈希的调用方使用。</p>
      */
-    private <T> T fetchParsedFromSourcesBytes(URI uri, ByteParser<T> parser)
+    private <T> T fetchParsedFromSourcesBytes(URI uri, DownloadSourceSnapshot sources,
+                                              ByteParser<T> parser)
             throws IOException, InterruptedException {
+        List<URI> candidates = List.copyOf(
+                Objects.requireNonNull(sources, "sources").candidates(uri));
         IOException lastFailure = null;
-        for (URI candidate : sourceProvider.candidates(uri)) {
+        for (URI candidate : candidates) {
             try {
                 return parser.parse(fetchBytes(candidate));
             } catch (IOException e) {

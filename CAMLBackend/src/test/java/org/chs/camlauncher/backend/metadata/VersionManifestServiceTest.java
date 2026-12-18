@@ -3,6 +3,9 @@ package org.chs.camlauncher.backend.metadata;
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
@@ -173,6 +176,65 @@ class VersionManifestServiceTest {
             );
 
             assertEquals("1.21.5", manifest.latest().release());
+            assertTrue(Files.isRegularFile(cacheFile));
+        }
+    }
+
+    @Test
+    void explicitSnapshotIgnoresProviderAndServesAllMetadataMethods() throws Exception {
+        String manifestJson = """
+                {
+                  "latest": {"release": "1.21.5", "snapshot": "25w14a"},
+                  "versions": [{
+                    "id": "1.21.5",
+                    "type": "release",
+                    "url": "https://piston-meta.mojang.com/version.json",
+                    "time": "2026-01-01T00:00:00+00:00",
+                    "releaseTime": "2026-01-01T00:00:00+00:00",
+                    "sha1": "SHA1"
+                  }]
+                }
+                """;
+        String versionJson = """
+                {"id":"1.21.5","type":"release","mainClass":"net.minecraft.client.main.Main"}
+                """;
+        byte[] versionBytes = versionJson.getBytes(StandardCharsets.UTF_8);
+
+        try (TestHttpServer server = new TestHttpServer()) {
+            String versionSha1 = HashVerifier.sha1(versionBytes);
+            server.handle("/a/mc/game/version_manifest_v2.json",
+                    manifestJson.replace("SHA1", versionSha1));
+            server.handleBytes("/a/version.json", versionBytes);
+            server.handle("/b/mc/game/version_manifest_v2.json", "<html>bad</html>");
+            server.handleBytes("/b/version.json",
+                    "<html>bad</html>".getBytes(StandardCharsets.UTF_8));
+
+            DownloadSourceProvider provider = DownloadSourceProvider.ofSources(List.of(
+                    new MirrorDownloadSource("http://127.0.0.1:" + server.port() + "/b")));
+            DownloadSourceSnapshot snapshotA = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL,
+                    "",
+                    List.of(new MirrorDownloadSource(
+                            "http://127.0.0.1:" + server.port() + "/a"))
+            );
+            VersionManifestService service = new VersionManifestService(provider);
+
+            VersionManifest manifest = service.fetchManifest(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, snapshotA);
+            VersionManifest.Version version = manifest.versions().getFirst();
+            String raw = service.fetchVersionJson(version, snapshotA);
+            VersionInfo byVersion = service.fetchVersionInfo(version, snapshotA);
+            VersionInfo byUri = service.fetchVersionInfo(
+                    URI.create("https://piston-meta.mojang.com/version.json"), snapshotA);
+            Path cacheFile = tempDirectory.resolve("cache/explicit/version_manifest_v2.json");
+            VersionManifest cached = service.fetchManifestOrCache(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, cacheFile, snapshotA);
+
+            assertEquals("1.21.5", manifest.latest().release());
+            assertEquals("1.21.5", byVersion.id());
+            assertEquals("1.21.5", byUri.id());
+            assertTrue(raw.contains("\"id\":\"1.21.5\""));
+            assertEquals("1.21.5", cached.latest().release());
             assertTrue(Files.isRegularFile(cacheFile));
         }
     }
