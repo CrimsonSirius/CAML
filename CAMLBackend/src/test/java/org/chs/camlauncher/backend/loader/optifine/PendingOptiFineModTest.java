@@ -81,6 +81,84 @@ class PendingOptiFineModTest {
     }
 
     @Test
+    void conflictsWithOfficialPreviewOptiFineFile(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path existing = mods.resolve("preview_OptiFine_1.20.1_HD_U_I6_pre1.jar");
+        Files.writeString(existing, "preview", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "new");
+        Path target = mods.resolve(FILE_NAME);
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            assertFalse(Files.exists(target));
+        }
+
+        assertEquals("preview", Files.readString(existing, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void conflictsWithOfficialReleaseOptiFineFile(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path existing = mods.resolve("OptiFine_1.19.4_HD_U_I3.jar");
+        Files.writeString(existing, "official", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "new");
+        Path target = mods.resolve(FILE_NAME);
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            BackendException error = assertThrows(BackendException.class,
+                    pending::publishIfNeeded);
+            assertEquals("download.setup.optifineModConflict", error.error().code());
+            assertFalse(Files.exists(target));
+        }
+
+        assertEquals("official", Files.readString(existing, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void similarNameThatIsNotOptiFineDoesNotConflict(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path helper = mods.resolve("OptiFineHelper.jar");
+        Files.writeString(helper, "unrelated", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "new");
+        Path target = mods.resolve(FILE_NAME);
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            pending.publishIfNeeded();
+            pending.markCommitted();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("unrelated", Files.readString(helper, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void disabledOptiFineFileDoesNotConflict(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path disabled = mods.resolve("OptiFine_1.19.4_HD_U_I3.jar.disabled");
+        Files.writeString(disabled, "disabled", StandardCharsets.UTF_8);
+        Path source = generatedJar(root, "new");
+        Path target = mods.resolve(FILE_NAME);
+
+        try (PendingOptiFineMod pending = PendingOptiFineMod.prepare(source, game, target)) {
+            pending.publishIfNeeded();
+            pending.markCommitted();
+        }
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("disabled", Files.readString(disabled, StandardCharsets.UTF_8));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
     void concurrentInstancesPublishSerializedValidTarget(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("game"));
         Path mods = Files.createDirectories(game.resolve("mods"));
