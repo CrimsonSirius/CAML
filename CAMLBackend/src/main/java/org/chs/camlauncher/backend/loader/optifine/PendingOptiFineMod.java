@@ -49,22 +49,25 @@ final class PendingOptiFineMod implements AutoCloseable {
     private final String sha256;
     private final FileIdentity temporaryIdentity;
     private final FileIdentityCapture identityCapture;
+    private final FileDeleter fileDeleter;
     private TargetState joinedState;
     private boolean completed;
     private boolean published;
     private boolean closed;
 
     private PendingOptiFineMod(Path temporary, Path target, String sha256,
-            FileIdentity temporaryIdentity, FileIdentityCapture identityCapture) {
+            FileIdentity temporaryIdentity, FileIdentityCapture identityCapture,
+            FileDeleter fileDeleter) {
         this.temporary = temporary;
         this.target = target;
         this.sha256 = sha256;
         this.temporaryIdentity = temporaryIdentity;
         this.identityCapture = identityCapture;
+        this.fileDeleter = fileDeleter;
     }
 
     private PendingOptiFineMod() {
-        this(null, null, null, null, FileIdentity::capture);
+        this(null, null, null, null, FileIdentity::capture, Files::deleteIfExists);
     }
 
     static PendingOptiFineMod noop() {
@@ -73,15 +76,22 @@ final class PendingOptiFineMod implements AutoCloseable {
 
     static PendingOptiFineMod prepare(Path source, Path gameDirectory, Path target)
             throws IOException {
-        return prepare(source, gameDirectory, target, FileIdentity::capture);
+        return prepare(source, gameDirectory, target,
+                FileIdentity::capture, Files::deleteIfExists);
     }
 
     static PendingOptiFineMod prepare(Path source, Path gameDirectory, Path target,
             FileIdentityCapture identityCapture) throws IOException {
+        return prepare(source, gameDirectory, target, identityCapture, Files::deleteIfExists);
+    }
+
+    static PendingOptiFineMod prepare(Path source, Path gameDirectory, Path target,
+            FileIdentityCapture identityCapture, FileDeleter fileDeleter) throws IOException {
         Objects.requireNonNull(source, "source");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(target, "target");
         Objects.requireNonNull(identityCapture, "identityCapture");
+        Objects.requireNonNull(fileDeleter, "fileDeleter");
         Path normalizedGameDirectory = gameDirectory.toAbsolutePath().normalize();
         Path normalizedTarget = target.toAbsolutePath().normalize();
         if (!normalizedTarget.startsWith(normalizedGameDirectory)
@@ -108,7 +118,7 @@ final class PendingOptiFineMod implements AutoCloseable {
             String digest = sha256(temporary);
             FileIdentity identity = identityCapture.capture(temporary);
             return new PendingOptiFineMod(
-                    temporary, normalizedTarget, digest, identity, identityCapture);
+                    temporary, normalizedTarget, digest, identity, identityCapture, fileDeleter);
         } catch (IOException | RuntimeException e) {
             try {
                 Files.deleteIfExists(temporary);
@@ -279,12 +289,14 @@ final class PendingOptiFineMod implements AutoCloseable {
             if (state != null) {
                 ReentrantLock lock = lockFor(target.getParent());
                 lock.lock();
+                boolean removeState = false;
                 try {
                     boolean participant = state.active.remove(this);
                     if (completed) {
                         state.retained = true;
                     }
                     if (state.active.isEmpty()) {
+                        removeState = true;
                         boolean current = TARGET_STATES.get(target) == state;
                         if (participant && current && !state.retained && state.createdByTask) {
                             boolean matched;
@@ -296,7 +308,7 @@ final class PendingOptiFineMod implements AutoCloseable {
                                 matched = false;
                             }
                             if (matched) {
-                                Files.deleteIfExists(target);
+                                fileDeleter.deleteIfExists(target);
                                 DurableFiles.forceDirectory(target.getParent());
                             } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                                 LOGGER.warn(
@@ -305,7 +317,6 @@ final class PendingOptiFineMod implements AutoCloseable {
                         } else if (current && Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
                             LOGGER.debug("保留共享 OptiFine mod: {}", target);
                         }
-                        TARGET_STATES.remove(target, state);
                     }
                 } catch (IOException e) {
                     if (cleanupFailure == null) {
@@ -314,6 +325,9 @@ final class PendingOptiFineMod implements AutoCloseable {
                         cleanupFailure.addSuppressed(e);
                     }
                 } finally {
+                    if (removeState) {
+                        TARGET_STATES.remove(target, state);
+                    }
                     lock.unlock();
                 }
             }
@@ -378,6 +392,11 @@ final class PendingOptiFineMod implements AutoCloseable {
     @FunctionalInterface
     interface FileIdentityCapture {
         FileIdentity capture(Path file) throws IOException;
+    }
+
+    @FunctionalInterface
+    interface FileDeleter {
+        boolean deleteIfExists(Path file) throws IOException;
     }
 
     record FileIdentity(

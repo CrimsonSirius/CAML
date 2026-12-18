@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -593,6 +594,36 @@ class PendingOptiFineModTest {
     }
 
     @Test
+    void failedRollbackRemovesStateSoFutureReuseCannotDeleteFile(@TempDir Path root)
+            throws Exception {
+        Path game = Files.createDirectories(root.resolve("game"));
+        Path target = Files.createDirectories(game.resolve("mods")).resolve(FILE_NAME);
+        Path source = generatedJar(root.resolve("initial"), "version A");
+        PendingOptiFineMod.FileDeleter denied = file -> {
+            throw new AccessDeniedException(file.toString());
+        };
+
+        PendingOptiFineMod initial = PendingOptiFineMod.prepare(
+                source, game, target, PendingOptiFineMod.FileIdentity::capture, denied);
+        initial.publishIfNeeded();
+        initial.close();
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("version A", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTargetState(target));
+
+        Path reuseSource = generatedJar(root.resolve("reuse"), "version A");
+        PendingOptiFineMod reuser = PendingOptiFineMod.prepare(reuseSource, game, target);
+        reuser.publishIfNeeded();
+        reuser.close();
+
+        assertTrue(Files.isRegularFile(target));
+        assertEquals("version A", Files.readString(target, StandardCharsets.UTF_8));
+        assertFalse(hasTargetState(target));
+        assertFalse(hasTempFile(game));
+    }
+
+    @Test
     void rejectsNonRegularTarget(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("game"));
         Path target = Files.createDirectories(game.resolve("mods").resolve(FILE_NAME));
@@ -656,5 +687,12 @@ class PendingOptiFineModTest {
             return paths.anyMatch(path -> path.getFileName().toString()
                     .startsWith(".caml-optifine-mod-"));
         }
+    }
+
+    private static boolean hasTargetState(Path target) throws Exception {
+        Field field = PendingOptiFineMod.class.getDeclaredField("TARGET_STATES");
+        field.setAccessible(true);
+        Map<?, ?> states = (Map<?, ?>) field.get(null);
+        return states.containsKey(target.toAbsolutePath().normalize());
     }
 }
