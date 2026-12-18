@@ -74,7 +74,11 @@ Mod 更新和系统临时目录的强杀/断电清理不属于这套恢复记录
 
 共享 `mods/` 中的 OptiFine mod 采用独立的所有权约定：目标已存在且字节一致时只复用、不取得
 删除权；目标内容不同、同名非普通文件、目录归属不明，或共享 `mods/` 中存在其他版本的
-OptiFine 文件时，保留原文件并以 `download.setup.optifineModConflict` 报告冲突。发布和回滚
+OptiFine 文件时，保留原文件并以 `download.setup.optifineModConflict` 报告冲突。共享 mods
+的冲突识别覆盖官方正式版 `OptiFine_<game>_<type>_<patch>.jar`、预览版
+`preview_OptiFine_...jar` 和安装器生成的 `OptiFine-<game>_<type>_<patch>.jar`；
+`OptiFineHelper.jar` 等相似名称不视为 OptiFine，`.jar.disabled` 禁用文件会被识别但不作为
+活动冲突阻止安装。发布和回滚
 按规范化共享 `mods/` 目录串行化，锁只覆盖最终发布/回滚的短操作。同一进程内按目标维护活跃
 参与者与提交状态：任一参与者成功复用或提交后，其他参与者失败不得删除该目标；只有全部参与者
 均失败、无人提交且文件身份与 SHA-256 仍匹配时，才回滚本次实际创建的目标。外部替换的文件

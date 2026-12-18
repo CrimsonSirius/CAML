@@ -22,7 +22,6 @@ import java.security.NoSuchAlgorithmException;
 import java.util.Collections;
 import java.util.HexFormat;
 import java.util.IdentityHashMap;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
@@ -150,7 +149,7 @@ final class PendingOptiFineMod implements AutoCloseable {
                     if (name.equals(target.getFileName().toString())) {
                         continue;
                     }
-                    if (isOptiFineModName(name)) {
+                    if (OptiFineModFileNames.isActiveOptiFineMod(name)) {
                         throw conflict(name);
                     }
                 }
@@ -282,12 +281,6 @@ final class PendingOptiFineMod implements AutoCloseable {
         Path normalized = Objects.requireNonNull(modsDirectory, "modsDirectory")
                 .toAbsolutePath().normalize();
         return DIRECTORY_LOCKS.computeIfAbsent(normalized, ignored -> new ReentrantLock());
-    }
-
-    private static boolean isOptiFineModName(String name) {
-        String lower = name.toLowerCase(Locale.ROOT);
-        return lower.startsWith("optifine")
-                && (lower.endsWith(".jar") || lower.endsWith(".jar.disabled"));
     }
 
     private static BackendException conflict(String conflictingName) {
