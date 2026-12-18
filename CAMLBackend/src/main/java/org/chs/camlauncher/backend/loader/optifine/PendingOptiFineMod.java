@@ -19,10 +19,13 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collections;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.Stream;
@@ -39,14 +42,14 @@ final class PendingOptiFineMod implements AutoCloseable {
     private static final String TEMP_PREFIX = ".caml-optifine-mod-";
     private static final String TEMP_SUFFIX = ".tmp";
     private static final Map<Path, ReentrantLock> DIRECTORY_LOCKS = new ConcurrentHashMap<>();
+    private static final Map<Path, TargetState> TARGET_STATES = new ConcurrentHashMap<>();
 
     private final Path temporary;
     private final Path target;
     private final String sha256;
-    private boolean createdByThis;
     private boolean completed;
     private boolean published;
-    private FileIdentity createdIdentity;
+    private boolean closed;
 
     private PendingOptiFineMod(Path temporary, Path target, String sha256) {
         this.temporary = temporary;
@@ -119,6 +122,19 @@ final class PendingOptiFineMod implements AutoCloseable {
 
     void markCommitted() {
         completed = true;
+        if (target == null || !published) {
+            return;
+        }
+        ReentrantLock lock = lockFor(target.getParent());
+        lock.lock();
+        try {
+            TargetState state = TARGET_STATES.get(target);
+            if (state != null) {
+                state.retained = true;
+            }
+        } finally {
+            lock.unlock();
+        }
     }
 
     private void publishUnderLock() throws IOException {
@@ -145,8 +161,16 @@ final class PendingOptiFineMod implements AutoCloseable {
                     || !sha256.equals(sha256(target))) {
                 throw conflict(target.getFileName().toString());
             }
+            TargetState state = targetState(target);
+            if (state.createdByTask
+                    && (state.createdIdentity == null
+                    || !state.createdIdentity.matches(target))) {
+                state.createdByTask = false;
+                state.createdIdentity = null;
+                state.createdSha256 = null;
+            }
+            state.active.add(this);
             published = true;
-            createdByThis = false;
             return;
         }
         try {
@@ -154,19 +178,47 @@ final class PendingOptiFineMod implements AutoCloseable {
         } catch (FileAlreadyExistsException exists) {
             if (Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS)
                     && sha256.equals(sha256(target))) {
+                TargetState state = targetState(target);
+                if (state.createdByTask
+                        && (state.createdIdentity == null
+                        || !state.createdIdentity.matches(target))) {
+                    state.createdByTask = false;
+                    state.createdIdentity = null;
+                    state.createdSha256 = null;
+                }
+                state.active.add(this);
                 published = true;
-                createdByThis = false;
                 return;
             }
             throw conflict(target.getFileName().toString());
         }
+        FileIdentity identity;
+        try {
+            identity = FileIdentity.capture(target);
+        } catch (IOException e) {
+            try {
+                Files.deleteIfExists(target);
+            } catch (IOException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
+            }
+            throw e;
+        }
+        TargetState state = targetState(target);
+        state.createdByTask = true;
+        state.createdIdentity = identity;
+        state.createdSha256 = sha256;
+        state.retained = false;
+        state.active.clear();
+        state.active.add(this);
         published = true;
-        createdByThis = true;
-        createdIdentity = FileIdentity.capture(target);
     }
 
     @Override
     public void close() {
+        if (closed) {
+            return;
+        }
+        closed = true;
         IOException cleanupFailure = null;
         if (temporary != null) {
             try {
@@ -175,15 +227,26 @@ final class PendingOptiFineMod implements AutoCloseable {
                 cleanupFailure = e;
             }
         }
-        if (target != null && published && createdByThis && !completed) {
+        if (target != null && published) {
             ReentrantLock lock = lockFor(target.getParent());
             lock.lock();
             try {
-                if (matchesCreatedFile()) {
-                    Files.deleteIfExists(target);
-                    DurableFiles.forceDirectory(target.getParent());
-                } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-                    LOGGER.debug("保留已被外部替换或修改的 OptiFine mod: {}", target);
+                TargetState state = TARGET_STATES.get(target);
+                if (state != null) {
+                    boolean participant = state.active.remove(this);
+                    if (completed) {
+                        state.retained = true;
+                    }
+                    if (state.active.isEmpty()) {
+                        if (participant && !state.retained && state.createdByTask
+                                && matchesCreatedFile(state)) {
+                            Files.deleteIfExists(target);
+                            DurableFiles.forceDirectory(target.getParent());
+                        } else if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+                            LOGGER.debug("保留共享 OptiFine mod: {}", target);
+                        }
+                        TARGET_STATES.remove(target, state);
+                    }
                 }
             } catch (IOException e) {
                 if (cleanupFailure == null) {
@@ -201,11 +264,18 @@ final class PendingOptiFineMod implements AutoCloseable {
         }
     }
 
-    private boolean matchesCreatedFile() throws IOException {
-        if (createdIdentity == null || !Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+    private boolean matchesCreatedFile(TargetState state) throws IOException {
+        if (state.createdIdentity == null || state.createdSha256 == null
+                || !Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
-        return createdIdentity.matches(target) && sha256.equals(sha256(target));
+        return state.createdIdentity.matches(target)
+                && state.createdSha256.equals(sha256(target));
+    }
+
+    private static TargetState targetState(Path target) {
+        Path normalized = target.toAbsolutePath().normalize();
+        return TARGET_STATES.computeIfAbsent(normalized, ignored -> new TargetState());
     }
 
     private static ReentrantLock lockFor(Path modsDirectory) {
@@ -276,5 +346,14 @@ final class PendingOptiFineMod implements AutoCloseable {
                     && Objects.equals(creationTime, attributes.creationTime())
                     && Objects.equals(lastModifiedTime, attributes.lastModifiedTime());
         }
+    }
+
+    private static final class TargetState {
+        private boolean createdByTask;
+        private FileIdentity createdIdentity;
+        private String createdSha256;
+        private boolean retained;
+        private final Set<PendingOptiFineMod> active =
+                Collections.newSetFromMap(new IdentityHashMap<>());
     }
 }
