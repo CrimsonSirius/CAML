@@ -46,6 +46,7 @@ final class DownloadLoaderSelectors {
     private final VBox options;
     private final ViewScope scope = new ViewScope();
     private final GenerationGuard loaderGuard = new GenerationGuard();
+    private long batchSourceRevision;
     private boolean updatingLoaders;
 
     DownloadLoaderSelectors(String gameVersion, DownloadsViewModel controller,
@@ -131,6 +132,10 @@ final class DownloadLoaderSelectors {
     LoaderSpec selectedLoader() {
         return LoaderSelectionMapper.map(forge(), fabricLoader(), fabricApi(), optiFine(),
                 neoForge(), quiltLoader(), quiltApi());
+    }
+
+    long batchSourceRevision() {
+        return batchSourceRevision;
     }
 
     void refresh() {
@@ -264,6 +269,12 @@ final class DownloadLoaderSelectors {
                 return DownloadSetupUi.findByLabel(
                         fabricApiSelector.getItems(), value, FabricApiVersion::versionNumber);
             }
+        });
+        fabricApiSelector.valueProperty().addListener((observable, oldValue, api) -> {
+            if (updatingLoaders) {
+                return;
+            }
+            onSelectionChanged.run();
         });
     }
 
@@ -440,6 +451,12 @@ final class DownloadLoaderSelectors {
                         quiltApiSelector.getItems(), value, QuiltApiVersion::versionNumber);
             }
         });
+        quiltApiSelector.valueProperty().addListener((observable, oldValue, api) -> {
+            if (updatingLoaders) {
+                return;
+            }
+            onSelectionChanged.run();
+        });
     }
 
     private void clearOtherLoaders(CamlComboBox<?> selected) {
@@ -477,6 +494,7 @@ final class DownloadLoaderSelectors {
         }
         long generation = loaderGuard.next();
         DownloadTaskSnapshot snapshot = controller.captureTaskSnapshot();
+        batchSourceRevision = snapshot.sourceRevision();
         loaderTasks.add(controller.fetchFabricLoaderVersions(gameVersion, snapshot,
                 versions -> acceptLoaderResult(generation, () -> showFabricLoaders(versions)),
                 message -> acceptLoaderResult(generation, () -> fabricLoaderSelector.setPromptText(

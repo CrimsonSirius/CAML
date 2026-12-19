@@ -365,6 +365,19 @@ public class DownloadsViewModel {
         versionInstall.startVersionInstallNow(request, onStarted);
     }
 
+    public void checkInstallJava(InstallRequest request,
+                                 Runnable onCompatible,
+                                 Consumer<JavaCompatibilityCheck> onWarning,
+                                 Consumer<String> onCheckError) {
+        versionInstall.checkInstallJava(request, onCompatible, onWarning, onCheckError);
+    }
+
+    public void startVersionInstallNow(InstallRequest request,
+                                       DownloadTaskSnapshot snapshot,
+                                       Consumer<DownloadTask> onStarted) {
+        versionInstall.startVersionInstallNow(request, snapshot, onStarted);
+    }
+
     public DownloadTask startContentInstall(ModContentType type, ModFile file, String instanceId,
                                             Consumer<ModDownloadResult> onSuccess,
                                             Consumer<String> onError) {

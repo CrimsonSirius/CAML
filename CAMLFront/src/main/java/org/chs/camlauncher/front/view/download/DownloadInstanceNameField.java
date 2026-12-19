@@ -32,10 +32,12 @@ final class DownloadInstanceNameField {
     private final String gameVersion;
     private final BooleanSupplier hasLoaderSelected;
     private final Consumer<Boolean> onAvailabilityChanged;
+    private final Runnable onValidationInvalidated;
     private final ViewScope scope = new ViewScope();
     private final VBox input;
     private String lastAutoName;
     private String availableInstanceName = "";
+    private boolean initialized;
     private final GenerationGuard checkGuard = new GenerationGuard();
     private AsyncTaskHandle<?> task;
 
@@ -43,11 +45,25 @@ final class DownloadInstanceNameField {
                               DownloadsViewModel controller, LaunchSettings launchSettings,
                               BooleanSupplier hasLoaderSelected,
                               Consumer<Boolean> onAvailabilityChanged) {
+        this(initialName, gameVersion, controller, launchSettings, hasLoaderSelected,
+                onAvailabilityChanged, () -> {
+                });
+    }
+
+    DownloadInstanceNameField(String initialName, String gameVersion,
+                              DownloadsViewModel controller, LaunchSettings launchSettings,
+                              BooleanSupplier hasLoaderSelected,
+                              Consumer<Boolean> onAvailabilityChanged,
+                              Runnable onValidationInvalidated) {
         this.controller = controller;
         this.launchSettings = launchSettings;
         this.gameVersion = gameVersion;
         this.hasLoaderSelected = hasLoaderSelected;
         this.onAvailabilityChanged = onAvailabilityChanged;
+        this.onValidationInvalidated = onValidationInvalidated == null
+                ? () -> {
+                }
+                : onValidationInvalidated;
         field = new CamlTextField(initialName);
         field.setMaxWidth(Double.MAX_VALUE);
         hint.getStyleClass().addAll("caml-body-small", "field-hint");
@@ -64,6 +80,7 @@ final class DownloadInstanceNameField {
                 scheduleCheck());
         scope.listen(launchSettings.gameDirectoryProperty(), value -> scheduleCheck());
         scheduleCheck();
+        initialized = true;
     }
 
     VBox input() {
@@ -88,6 +105,9 @@ final class DownloadInstanceNameField {
     void scheduleCheck() {
         if (scope.isClosed()) {
             return;
+        }
+        if (initialized) {
+            onValidationInvalidated.run();
         }
         checkGuard.invalidate();
         availableInstanceName = "";

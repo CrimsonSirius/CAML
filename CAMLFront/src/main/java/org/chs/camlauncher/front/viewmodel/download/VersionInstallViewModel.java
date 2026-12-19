@@ -53,15 +53,44 @@ final class VersionInstallViewModel {
                              Consumer<JavaCompatibilityCheck> onJavaWarning,
                              Consumer<String> onCheckError) {
         Objects.requireNonNull(request, "request");
+        DownloadTaskSnapshot initialSnapshot = context.downloads().captureTaskSnapshot();
+        checkInstallJava(request,
+                () -> {
+                    if (sourceChanged(initialSnapshot)) {
+                        if (onCheckError != null) {
+                            onCheckError.accept(UiText.tr("download.setup.selectionExpired"));
+                        }
+                        return;
+                    }
+                    startVersionInstallNow(request, onStarted);
+                },
+                check -> {
+                    if (sourceChanged(initialSnapshot)) {
+                        if (onCheckError != null) {
+                            onCheckError.accept(UiText.tr("download.setup.selectionExpired"));
+                        }
+                        return;
+                    }
+                    if (onJavaWarning != null) {
+                        onJavaWarning.accept(check);
+                    }
+                },
+                onCheckError);
+    }
+
+    void checkInstallJava(InstallRequest request,
+                          Runnable onCompatible,
+                          Consumer<JavaCompatibilityCheck> onWarning,
+                          Consumer<String> onCheckError) {
+        Objects.requireNonNull(request, "request");
+        cancelJavaCompatibilityCheck();
         InstallJavaAdvice advice = request.loader().javaAdvice();
         if (advice == InstallJavaAdvice.NONE) {
-            startVersionInstallNow(request, onStarted);
+            if (onCompatible != null) {
+                onCompatible.run();
+            }
             return;
         }
-        if (javaCheckTask != null && !javaCheckTask.isDone()) {
-            return;
-        }
-        DownloadTaskSnapshot initialSnapshot = context.downloads().captureTaskSnapshot();
         long generation = javaCheckGuard.next();
         javaCheckTask = context.runCheck(UiText.tr("settings.game.java.checking"),
                 () -> context.launch().inspectJavaForLoaderInstall(
@@ -71,17 +100,12 @@ final class VersionInstallViewModel {
                         return;
                     }
                     javaCheckTask = null;
-                    if (context.downloads().captureTaskSnapshot().sourceRevision()
-                            != initialSnapshot.sourceRevision()) {
-                        if (onCheckError != null) {
-                            onCheckError.accept(UiText.tr("download.setup.selectionExpired"));
-                        }
-                        return;
-                    }
                     if (check.compatible()) {
-                        startVersionInstallNow(request, onStarted);
-                    } else if (onJavaWarning != null) {
-                        onJavaWarning.accept(check);
+                        if (onCompatible != null) {
+                            onCompatible.run();
+                        }
+                    } else if (onWarning != null) {
+                        onWarning.accept(check);
                     }
                 },
                 message -> {
@@ -97,12 +121,20 @@ final class VersionInstallViewModel {
 
     void startVersionInstallNow(InstallRequest request,
                                 Consumer<DownloadTask> onStarted) {
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
+        startVersionInstallNow(request, snapshot, onStarted);
+    }
+
+    void startVersionInstallNow(InstallRequest request,
+                                DownloadTaskSnapshot snapshot,
+                                Consumer<DownloadTask> onStarted) {
+        Objects.requireNonNull(request, "request");
+        Objects.requireNonNull(snapshot, "snapshot");
         String id = request.instanceId().value();
         LaunchSettings settings = launchSettings.get();
         VersionIsolationMode isolationMode = settings == null || settings.fullVersionIsolation()
                 ? VersionIsolationMode.FULL
                 : VersionIsolationMode.NONE;
-        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
         DownloadTaskRunner.Start<InstalledVersion> starter = (telemetry, token, success, failure) ->
                 context.runDownload(InstallPresentation.operation(request),
                         () -> context.downloads().installInstance(
@@ -116,6 +148,11 @@ final class VersionInstallViewModel {
                     context.sendLog(InstallPresentation.success(request));
                     applySelectedVersion(launchSettings.get(), installed);
                 }, null, onStarted);
+    }
+
+    private boolean sourceChanged(DownloadTaskSnapshot initialSnapshot) {
+        return context.downloads().captureTaskSnapshot().sourceRevision()
+                != initialSnapshot.sourceRevision();
     }
 
     void cancelJavaCompatibilityCheck() {

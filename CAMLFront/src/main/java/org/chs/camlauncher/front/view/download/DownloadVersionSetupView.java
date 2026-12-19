@@ -6,6 +6,7 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import org.apache.logging.log4j.LogManager;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.error.BackendRuntimeException;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
@@ -20,6 +21,7 @@ import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 
 import java.nio.file.Path;
+import java.util.Objects;
 import java.util.function.Consumer;
 
 /**
@@ -32,17 +34,32 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private final DownloadLoaderSelectors loaderSelectors;
     private final VersionManifest.Version version;
     private final LaunchSettings launchSettings;
-    private final Consumer<InstallRequest> onStartDownload;
+    private final Consumer<PendingInstallConfirmation> onStartInstall;
+    private final Consumer<PendingInstallConfirmation> onConfirmationInvalidated;
     private long selectionEpoch;
-    private InstallRequest pendingRequest;
-    private long pendingRequestEpoch;
+    private PendingInstallConfirmation pendingConfirmation;
+    private boolean disposed;
 
     public DownloadVersionSetupView(VersionManifest.Version version, DownloadsViewModel controller,
                                     LaunchSettings launchSettings,
                                     Consumer<InstallRequest> onStartDownload) {
+        this(version, controller, launchSettings,
+                confirmation -> onStartDownload.accept(confirmation.request()),
+                confirmation -> {
+                });
+    }
+
+    DownloadVersionSetupView(VersionManifest.Version version, DownloadsViewModel controller,
+                             LaunchSettings launchSettings,
+                             Consumer<PendingInstallConfirmation> onStartInstall,
+                             Consumer<PendingInstallConfirmation> onConfirmationInvalidated) {
         this.version = version;
         this.launchSettings = launchSettings;
-        this.onStartDownload = onStartDownload;
+        this.onStartInstall = Objects.requireNonNull(onStartInstall, "onStartInstall");
+        this.onConfirmationInvalidated = onConfirmationInvalidated == null
+                ? confirmation -> {
+                }
+                : onConfirmationInvalidated;
         getStyleClass().add("app-download-setup-page");
         setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
         setFocusTraversable(true);
@@ -69,7 +86,8 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
         instanceName = new DownloadInstanceNameField(version.id(), version.id(), controller,
                 launchSettings,
                 loaderSelectors::hasLoaderSelected,
-                available -> downloadButton.setDisable(!available));
+                available -> downloadButton.setDisable(!available),
+                this::invalidateSelection);
 
         Label nameLabel = new Label(UiText.tr("download.setup.instanceName"));
         nameLabel.getStyleClass().add("app-download-option-title");
@@ -92,27 +110,98 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     }
 
     public void refreshLoaderVersions() {
-        selectionEpoch++;
+        if (disposed) {
+            return;
+        }
+        invalidateSelection();
         loaderSelectors.refresh();
     }
 
-    boolean confirmPendingRequest(InstallRequest request) {
-        if (request != pendingRequest
-                || selectionEpoch != pendingRequestEpoch
-                || !instanceName.text().trim().equals(request.instanceId().value())) {
-            showStatus(UiText.tr("download.setup.selectionExpired"), true);
+    DownloadLoaderSelectors loaderSelectors() {
+        return loaderSelectors;
+    }
+
+    DownloadInstanceNameField instanceNameField() {
+        return instanceName;
+    }
+
+    String statusText() {
+        return statusLabel.getText();
+    }
+
+    boolean isConfirmationCurrent(PendingInstallConfirmation confirmation) {
+        return confirmation != null
+                && !disposed
+                && pendingConfirmation == confirmation
+                && confirmation.isActive();
+    }
+
+    boolean validateConfirmation(PendingInstallConfirmation confirmation,
+                                 DownloadTaskSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        if (!isConfirmationCurrent(confirmation)
+                || selectionEpoch != confirmation.selectionEpoch()
+                || confirmation.sourceRevision() != snapshot.sourceRevision()) {
             return false;
         }
-        return true;
+        InstallRequest request = confirmation.request();
+        Path gameDirectory = launchSettings.gameDirectory();
+        if (gameDirectory == null) {
+            return false;
+        }
+        String instanceId = instanceName.text().trim();
+        return instanceId.equals(request.instanceId().value())
+                && instanceName.availableName().equals(request.instanceId().value())
+                && gameDirectory.toAbsolutePath().normalize().equals(
+                        request.gameDirectory().toAbsolutePath().normalize())
+                && loaderSelectors.selectedLoader().equals(request.loader());
+    }
+
+    void cancelConfirmation(PendingInstallConfirmation confirmation) {
+        if (confirmation == null || !confirmation.isActive()) {
+            return;
+        }
+        if (pendingConfirmation == confirmation) {
+            pendingConfirmation = null;
+        }
+        if (confirmation.cancel()) {
+            onConfirmationInvalidated.accept(confirmation);
+        }
+    }
+
+    void finishConfirmation(PendingInstallConfirmation confirmation) {
+        if (pendingConfirmation == confirmation) {
+            pendingConfirmation = null;
+        }
+    }
+
+    void showSelectionExpired() {
+        if (!disposed) {
+            showStatus(UiText.tr("download.setup.selectionExpired"), true);
+        }
+    }
+
+    void showInstallError(String message) {
+        if (!disposed) {
+            showStatus(message, true);
+        }
     }
 
     @Override
     public void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        invalidateSelection();
         instanceName.dispose();
         loaderSelectors.dispose();
     }
 
     private void startDownload() {
+        if (disposed) {
+            return;
+        }
         Path gameDirectory = launchSettings.gameDirectory();
         String instanceId = instanceName.text().trim();
         if (!instanceId.equals(instanceName.availableName())) {
@@ -133,9 +222,19 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             showStatus(ErrorText.translate(e), true);
             return;
         }
-        pendingRequest = request;
-        pendingRequestEpoch = selectionEpoch;
-        onStartDownload.accept(request);
+        PendingInstallConfirmation existing = pendingConfirmation;
+        if (existing != null && existing.isActive()) {
+            if (existing.request().equals(request)
+                    && existing.selectionEpoch() == selectionEpoch
+                    && existing.sourceRevision() == loaderSelectors.batchSourceRevision()) {
+                return;
+            }
+            invalidatePendingConfirmation();
+        }
+        PendingInstallConfirmation confirmation = new PendingInstallConfirmation(
+                request, selectionEpoch, loaderSelectors.batchSourceRevision());
+        pendingConfirmation = confirmation;
+        onStartInstall.accept(confirmation);
     }
 
     private void onLoaderAutoName(String name) {
@@ -145,9 +244,25 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     }
 
     private void onLoaderSelectionChanged() {
-        selectionEpoch++;
+        if (disposed) {
+            return;
+        }
+        invalidateSelection();
         if (instanceName != null) {
             instanceName.scheduleCheck();
+        }
+    }
+
+    private void invalidateSelection() {
+        selectionEpoch++;
+        invalidatePendingConfirmation();
+    }
+
+    private void invalidatePendingConfirmation() {
+        PendingInstallConfirmation current = pendingConfirmation;
+        pendingConfirmation = null;
+        if (current != null && current.cancel()) {
+            onConfirmationInvalidated.accept(current);
         }
     }
 

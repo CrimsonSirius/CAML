@@ -211,6 +211,8 @@ class DownloadLoaderSelectorsTest {
                 for (PendingQuery query : controller.queries) {
                     assertSame(snapshotA, query.snapshot);
                 }
+                assertEquals(snapshotA.sourceRevision(),
+                        harness.selectors.batchSourceRevision());
                 List<PendingQuery> firstBatch = List.copyOf(controller.queries);
 
                 PendingCheck initialCheck = requireCheck(controller);
@@ -244,6 +246,8 @@ class DownloadLoaderSelectorsTest {
                 for (PendingQuery query : secondBatch) {
                     assertSame(snapshotB, query.snapshot);
                 }
+                assertEquals(snapshotB.sourceRevision(),
+                        harness.selectors.batchSourceRevision());
                 for (PendingQuery query : firstBatch) {
                     assertTrue(query.handle.isCancelled());
                 }
@@ -288,6 +292,52 @@ class DownloadLoaderSelectorsTest {
                     return null;
                 });
                 assertEquals(3, controller.captureCalls);
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void apiSelectionChangesNotifySelectionChange() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-api"), tempDirectory.resolve("game-api")))) {
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                ControlledDownloadsViewModel controller =
+                        new ControlledDownloadsViewModel(services);
+                controller.currentSnapshot = snapshot(1);
+                controller.deferChecks = true;
+                Harness harness = createHarness(controller, tempDirectory.resolve("game-api"));
+                List<PendingQuery> batch = List.copyOf(controller.queries);
+
+                onFxThread(() -> {
+                    completeAll(controller, batch);
+                    CamlComboBox<FabricLoaderVersion> fabric =
+                            combo(harness.root, "download-loader-fabric");
+                    CamlComboBox<FabricApiVersion> fabricApi =
+                            combo(harness.root, "download-loader-fabric-api");
+                    fabric.setValue(controller.fabricVersion);
+                    int afterFabric = harness.selectionChanges.get();
+                    fabricApi.setValue(controller.fabricApiVersion);
+                    assertTrue(harness.selectionChanges.get() > afterFabric);
+
+                    CamlComboBox<QuiltLoaderVersion> quilt =
+                            combo(harness.root, "download-loader-quilt");
+                    CamlComboBox<QuiltApiVersion> quiltApi =
+                            combo(harness.root, "download-loader-quilt-api");
+                    quilt.setValue(controller.quiltVersion);
+                    int afterQuilt = harness.selectionChanges.get();
+                    quiltApi.setValue(controller.quiltApiVersion);
+                    assertTrue(harness.selectionChanges.get() > afterQuilt);
+                    return null;
+                });
+
+                onFxThread(() -> {
+                    harness.selectors.dispose();
+                    harness.nameField.dispose();
+                    return null;
+                });
             } finally {
                 services.shutdown();
             }
