@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader;
 
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -15,6 +16,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class LoaderVersionCacheTest {
@@ -186,5 +188,106 @@ class LoaderVersionCacheTest {
         assertEquals(List.of("stale"), first);
         assertEquals(List.of("fresh"), second);
         assertEquals(2, calls.get(), "失效后的旧代次请求不得写入或命中缓存");
+    }
+
+    @Test
+    void sameKeyLateLoaderResponseCannotOverwriteNewerResult() throws Exception {
+        LoaderVersionCache cache = new LoaderVersionCache(Duration.ofMinutes(5), CLOCK);
+        CountDownLatch slowStarted = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        AtomicInteger calls = new AtomicInteger();
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<List<String>> slow = executor.submit(() -> cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        calls.incrementAndGet();
+                        slowStarted.countDown();
+                        releaseSlow.await(5, TimeUnit.SECONDS);
+                        return List.of("47.1.0");
+                    }));
+            assertTrue(slowStarted.await(5, TimeUnit.SECONDS), "旧请求未进入 supplier");
+
+            assertEquals(List.of("47.2.0"), cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        calls.incrementAndGet();
+                        return List.of("47.2.0");
+                    }));
+            releaseSlow.countDown();
+            assertEquals(List.of("47.1.0"), slow.get(5, TimeUnit.SECONDS));
+
+            assertEquals(List.of("47.2.0"), cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        calls.incrementAndGet();
+                        return List.of("unexpected");
+                    }));
+            assertEquals(2, calls.get());
+        } finally {
+            releaseSlow.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void requestOrderingIsScopedToCacheKey() throws Exception {
+        LoaderVersionCache cache = new LoaderVersionCache(Duration.ofMinutes(5), CLOCK);
+        CountDownLatch slowStarted = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<List<String>> slow = executor.submit(() -> cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        slowStarted.countDown();
+                        releaseSlow.await(5, TimeUnit.SECONDS);
+                        return List.of("forge-1.21.1");
+                    }));
+            assertTrue(slowStarted.await(5, TimeUnit.SECONDS), "旧请求未进入 supplier");
+
+            assertEquals(List.of("neoforge-1.21.1"), cache.get(
+                    LoaderVersionCache.Kind.NEOFORGE, "1.21.1", 0L,
+                    () -> List.of("neoforge-1.21.1")));
+            assertEquals(List.of("forge-1.20.1"), cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.20.1", 0L,
+                    () -> List.of("forge-1.20.1")));
+
+            releaseSlow.countDown();
+            assertEquals(List.of("forge-1.21.1"), slow.get(5, TimeUnit.SECONDS));
+            assertEquals(List.of("forge-1.21.1"), cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L,
+                    () -> List.of("unexpected")));
+        } finally {
+            releaseSlow.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    void failedNewerRequestDoesNotBlockEarlierSuccessfulResult() throws Exception {
+        LoaderVersionCache cache = new LoaderVersionCache(Duration.ofMinutes(5), CLOCK);
+        CountDownLatch slowStarted = new CountDownLatch(1);
+        CountDownLatch releaseSlow = new CountDownLatch(1);
+        ExecutorService executor = Executors.newSingleThreadExecutor();
+        try {
+            Future<List<String>> slow = executor.submit(() -> cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        slowStarted.countDown();
+                        releaseSlow.await(5, TimeUnit.SECONDS);
+                        return List.of("47.1.0");
+                    }));
+            assertTrue(slowStarted.await(5, TimeUnit.SECONDS), "旧请求未进入 supplier");
+
+            assertThrows(IOException.class, () -> cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+                        throw new IOException("newer request failed");
+                    }));
+            releaseSlow.countDown();
+            assertEquals(List.of("47.1.0"), slow.get(5, TimeUnit.SECONDS));
+
+            assertEquals(List.of("47.1.0"), cache.get(
+                    LoaderVersionCache.Kind.FORGE, "1.21.1", 0L,
+                    () -> List.of("unexpected")));
+        } finally {
+            releaseSlow.countDown();
+            executor.shutdownNow();
+        }
     }
 }

@@ -25,6 +25,7 @@ dependencies {
     implementation(libs.twelvemonkeys.imageio.webp)
 
     testImplementation(libs.junit.jupiter)
+    testImplementation(libs.log4j.core)
     testRuntimeOnly(libs.junit.platform.launcher)
 }
 

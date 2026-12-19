@@ -19,6 +19,7 @@ public final class LoaderVersionCache {
     private final ConcurrentHashMap<Key, Entry<?>> entries = new ConcurrentHashMap<>();
     private final Object writeLock = new Object();
     private volatile long activeRevision;
+    private long nextSequence;
     public LoaderVersionCache() {
         this(DEFAULT_TTL, Clock.systemUTC());
     }
@@ -53,6 +54,7 @@ public final class LoaderVersionCache {
         Key key = new Key(Objects.requireNonNull(kind, "kind"),
                 Objects.requireNonNull(gameVersion, "gameVersion"), sourceRevision);
         boolean cacheable;
+        long requestSequence = 0L;
         synchronized (writeLock) {
             if (activeRevision != sourceRevision || !sourceCurrent.getAsBoolean()) {
                 cacheable = false;
@@ -63,6 +65,7 @@ public final class LoaderVersionCache {
                     return (List<T>) cached.versions();
                 }
                 cacheable = true;
+                requestSequence = ++nextSequence;
             }
         }
 
@@ -71,7 +74,11 @@ public final class LoaderVersionCache {
         if (cacheable) {
             synchronized (writeLock) {
                 if (activeRevision == sourceRevision && sourceCurrent.getAsBoolean()) {
-                    entries.put(key, new Entry<>(versions, clock.instant().plus(ttl)));
+                    Entry<?> cached = entries.get(key);
+                    if (cached == null || requestSequence > cached.successfulSequence()) {
+                        entries.put(key, new Entry<>(
+                                versions, clock.instant().plus(ttl), requestSequence));
+                    }
                 }
             }
         }
@@ -103,6 +110,6 @@ public final class LoaderVersionCache {
     private record Key(Kind kind, String gameVersion, long sourceRevision) {
     }
 
-    private record Entry<T>(List<T> versions, Instant expiresAt) {
+    private record Entry<T>(List<T> versions, Instant expiresAt, long successfulSequence) {
     }
 }
