@@ -28,6 +28,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VersionInstallAdviceTest {
@@ -138,6 +139,87 @@ class VersionInstallAdviceTest {
 
             assertTrue(warnings.isEmpty());
             assertEquals(List.of(UiText.tr("download.setup.selectionExpired")), errors);
+            assertEquals(0, env.services.downloads);
+        }
+    }
+
+    @Test
+    void checkInstallJavaSkipsAdviceWithoutSubmitting(@TempDir Path root) throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            InstallRequest request = new InstallRequest(
+                    "1.12.2", InstanceId.of("vanilla"), root.resolve("game"),
+                    new LoaderSpec.Vanilla());
+            List<String> errors = new ArrayList<>();
+            boolean[] compatible = {false};
+
+            env.viewModel.checkInstallJava(request, () -> compatible[0] = true,
+                    check -> {
+                    }, errors::add);
+
+            assertTrue(compatible[0]);
+            assertTrue(errors.isEmpty());
+            assertEquals(0, env.services.checks.size());
+            assertEquals(0, env.services.downloads);
+        }
+    }
+
+    @Test
+    void checkInstallJavaReportsWarningWithoutSubmitting(@TempDir Path root) throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            List<JavaCompatibilityCheck> warnings = new ArrayList<>();
+            boolean[] compatible = {false};
+
+            env.viewModel.checkInstallJava(optiFineRequest(root), () -> compatible[0] = true,
+                    warnings::add, message -> {
+                    });
+
+            assertEquals(1, env.services.checks.size());
+            assertFalse(compatible[0]);
+            assertTrue(warnings.isEmpty());
+            env.services.checks.get(0).completeFromSupplier();
+            assertEquals(1, warnings.size());
+            assertFalse(compatible[0]);
+            assertEquals(0, env.services.downloads);
+        }
+    }
+
+    @Test
+    void checkInstallJavaForwardsCheckFailure(@TempDir Path root) throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            List<String> errors = new ArrayList<>();
+
+            env.viewModel.checkInstallJava(optiFineRequest(root), () -> {
+            }, check -> {
+            }, errors::add);
+
+            env.services.checks.get(0).fail("java check failed");
+            assertEquals(List.of("java check failed"), errors);
+            assertEquals(0, env.services.downloads);
+        }
+    }
+
+    @Test
+    void checkInstallJavaInvalidatesPreviousCheckBeforeNoAdvice(@TempDir Path root)
+            throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            List<JavaCompatibilityCheck> oldWarnings = new ArrayList<>();
+            boolean[] newCompatible = {false};
+
+            env.viewModel.checkInstallJava(optiFineRequest(root), () -> {
+            }, oldWarnings::add, message -> {
+            });
+            InstallRequest vanilla = new InstallRequest(
+                    "1.12.2", InstanceId.of("vanilla"), root.resolve("game"),
+                    new LoaderSpec.Vanilla());
+            env.viewModel.checkInstallJava(vanilla, () -> newCompatible[0] = true,
+                    check -> {
+                    }, message -> {
+                    });
+
+            assertTrue(newCompatible[0]);
+            assertEquals(1, env.services.checks.size());
+            env.services.checks.get(0).completeFromSupplier();
+            assertTrue(oldWarnings.isEmpty());
             assertEquals(0, env.services.downloads);
         }
     }
@@ -268,6 +350,10 @@ class VersionInstallAdviceTest {
             } catch (Exception e) {
                 throw new RuntimeException(e);
             }
+        }
+
+        private void fail(String message) {
+            onError.accept(message);
         }
     }
 }

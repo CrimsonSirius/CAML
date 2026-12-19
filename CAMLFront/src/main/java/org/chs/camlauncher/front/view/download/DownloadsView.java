@@ -6,6 +6,9 @@ import javafx.scene.Scene;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
@@ -35,6 +38,8 @@ import java.util.stream.Collectors;
  * 下载页：左侧版本类别导航和右侧版本列表/下载设置页。
  */
 public final class DownloadsView extends HBox implements SidebarPage, PageLifecycle, BackNavigable {
+    private static final Logger LOGGER = LogManager.getLogger(DownloadsView.class);
+
     private final DownloadsViewModel viewModel;
     private final LaunchSettings launchSettings;
     private final OverlayService overlays;
@@ -55,6 +60,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     private ModSearchView mapsView;
     private final BackNavigationSupport backNavigation = new BackNavigationSupport();
     private boolean disposed;
+    private PendingInstallConfirmation checkingConfirmation;
+    private PendingInstallConfirmation warningConfirmation;
 
     public DownloadsView(DownloadsViewModel viewModel, LaunchSettings launchSettings,
                          OverlayService overlays) {
@@ -146,7 +153,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                 version,
                 viewModel,
                 launchSettings,
-                this::startDownload
+                this::beginInstallConfirmation,
+                this::invalidateInstallConfirmation
         ));
     }
 
@@ -271,48 +279,201 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                 new ContentDetailViewModel(viewModel, ModContentType.WORLD, project)));
     }
 
-    private void startDownload(InstallRequest request) {
-        DownloadVersionSetupView setupPage = contentNavigator.current()
+    private void beginInstallConfirmation(PendingInstallConfirmation confirmation) {
+        if (disposed) {
+            cancelInstallConfirmation(null, confirmation);
+            return;
+        }
+        DownloadVersionSetupView page = contentNavigator.current()
                 instanceof DownloadVersionSetupView current ? current : null;
-        Runnable continueInstall = () -> {
-            if (setupPage != null && !setupPage.confirmPendingRequest(request)) {
-                return;
-            }
-            viewModel.startVersionInstallNow(request,
-                    task -> showDownloadProgress(request, task));
-        };
-        viewModel.startVersionInstall(request,
-                task -> showDownloadProgress(request, task),
-                scope.live(check -> showInstallJavaWarning(check,
-                        continueInstall)),
-                scope.live(message -> showInstallJavaFailure(message,
-                        continueInstall)));
+        if (page == null) {
+            cancelInstallConfirmation(null, confirmation);
+            return;
+        }
+        if (contentNavigator.current() != page
+                || !page.isConfirmationCurrent(confirmation)) {
+            cancelInstallConfirmation(page, confirmation);
+            return;
+        }
+        DownloadTaskSnapshot snapshot = viewModel.captureTaskSnapshot();
+        if (!page.validateConfirmation(confirmation, snapshot)) {
+            rejectConfirmation(page, confirmation, snapshot);
+            return;
+        }
+        checkingConfirmation = confirmation;
+        viewModel.checkInstallJava(confirmation.request(),
+                scope.live(() -> onInstallCheckCompatible(page, confirmation)),
+                scope.live(check -> onInstallCheckWarning(page, confirmation, check)),
+                scope.live(message -> onInstallCheckFailure(page, confirmation, message)));
     }
 
-    private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {
+    private void onInstallCheckCompatible(DownloadVersionSetupView page,
+                                          PendingInstallConfirmation confirmation) {
+        clearCheckingConfirmation(confirmation);
+        submitConfirmedInstall(page, confirmation);
+    }
+
+    private void onInstallCheckWarning(DownloadVersionSetupView page,
+                                       PendingInstallConfirmation confirmation,
+                                       JavaCompatibilityCheck check) {
+        clearCheckingConfirmation(confirmation);
+        showInstallWarning(page, confirmation, check);
+    }
+
+    private void onInstallCheckFailure(DownloadVersionSetupView page,
+                                       PendingInstallConfirmation confirmation,
+                                       String message) {
+        clearCheckingConfirmation(confirmation);
+        showInstallCheckFailure(page, confirmation, message);
+    }
+
+    private void clearCheckingConfirmation(PendingInstallConfirmation confirmation) {
+        if (checkingConfirmation == confirmation) {
+            checkingConfirmation = null;
+        }
+    }
+
+    private void invalidateInstallConfirmation(PendingInstallConfirmation confirmation) {
+        if (confirmation == null) {
+            return;
+        }
+        boolean dismissWarning = warningConfirmation == confirmation;
+        boolean cancelCheck = checkingConfirmation == confirmation;
+        if (dismissWarning) {
+            warningConfirmation = null;
+        }
+        if (cancelCheck) {
+            checkingConfirmation = null;
+            viewModel.cancelJavaCompatibilityCheck();
+        }
+        if (dismissWarning) {
+            overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
+        }
+    }
+
+    private void rejectConfirmation(DownloadVersionSetupView page,
+                                    PendingInstallConfirmation confirmation,
+                                    DownloadTaskSnapshot snapshot) {
+        boolean sourceMismatch = confirmation.sourceRevision() != snapshot.sourceRevision();
+        cancelInstallConfirmation(page, confirmation);
+        if (sourceMismatch && page != null) {
+            page.showSelectionExpired();
+        }
+    }
+
+    private void showInstallWarning(DownloadVersionSetupView page,
+                                    PendingInstallConfirmation confirmation,
+                                    JavaCompatibilityCheck check) {
+        if (!prepareConfirmationPrompt(page, confirmation)) {
+            return;
+        }
         String adviceText = check.advice().stream()
                 .map(advice -> ErrorText.translateCode(advice.code(), advice.args().toArray()))
                 .collect(Collectors.joining("\n"));
-        showInstallJavaPrompt(
+        showInstallPrompt(page, confirmation,
                 UiText.tr("launch.warning.java.message",
                         check.requiredMajorVersion(), check.selectedMajorVersion()),
-                adviceText,
-                forceInstall);
+                adviceText);
     }
 
-    private void showInstallJavaFailure(String message, Runnable forceInstall) {
-        showInstallJavaPrompt(message, "", forceInstall);
+    private void showInstallCheckFailure(DownloadVersionSetupView page,
+                                         PendingInstallConfirmation confirmation,
+                                         String message) {
+        if (!prepareConfirmationPrompt(page, confirmation)) {
+            return;
+        }
+        showInstallPrompt(page, confirmation, message, "");
     }
 
-    private void showInstallJavaPrompt(String messageText, String adviceText,
-                                       Runnable forceInstall) {
+    private boolean prepareConfirmationPrompt(DownloadVersionSetupView page,
+                                              PendingInstallConfirmation confirmation) {
+        if (disposed
+                || contentNavigator.current() != page
+                || !page.isConfirmationCurrent(confirmation)) {
+            cancelInstallConfirmation(page, confirmation);
+            return false;
+        }
+        DownloadTaskSnapshot snapshot = viewModel.captureTaskSnapshot();
+        if (!page.validateConfirmation(confirmation, snapshot)) {
+            rejectConfirmation(page, confirmation, snapshot);
+            return false;
+        }
+        if (!confirmation.awaitConfirmation()) {
+            return false;
+        }
+        warningConfirmation = confirmation;
+        return true;
+    }
+
+    private void showInstallPrompt(DownloadVersionSetupView page,
+                                   PendingInstallConfirmation confirmation,
+                                   String messageText, String adviceText) {
         Node content = JavaWarningContent.create(messageText, adviceText,
                 "launch.warning.java.stop", "launch.warning.java.forceInstall",
-                () -> overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING), () -> {
-            overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
-            forceInstall.run();
-        });
+                () -> cancelInstallConfirmation(page, confirmation),
+                () -> submitConfirmedInstall(page, confirmation));
         overlays.show(OverlayOwner.DOWNLOAD_JAVA_WARNING, content, true);
+    }
+
+    private void submitConfirmedInstall(DownloadVersionSetupView page,
+                                        PendingInstallConfirmation confirmation) {
+        if (disposed) {
+            confirmation.cancel();
+            return;
+        }
+        if (contentNavigator.current() != page) {
+            cancelInstallConfirmation(page, confirmation);
+            return;
+        }
+        if (!page.isConfirmationCurrent(confirmation)) {
+            dismissWarning(confirmation);
+            return;
+        }
+        DownloadTaskSnapshot snapshot = viewModel.captureTaskSnapshot();
+        if (!page.validateConfirmation(confirmation, snapshot)) {
+            rejectConfirmation(page, confirmation, snapshot);
+            return;
+        }
+        if (!confirmation.tryClaimSubmission()) {
+            dismissWarning(confirmation);
+            return;
+        }
+        InstallRequest request = confirmation.request();
+        dismissWarning(confirmation);
+        page.finishConfirmation(confirmation);
+        try {
+            viewModel.startVersionInstallNow(request, snapshot,
+                    task -> showDownloadProgress(request, task));
+        } catch (RuntimeException error) {
+            LOGGER.warn("提交安装任务失败: {}", request.instanceId().value(), error);
+            if (!disposed && contentNavigator.current() == page) {
+                page.showInstallError(ErrorText.translate(error));
+            }
+        }
+    }
+
+    private void cancelInstallConfirmation(DownloadVersionSetupView page,
+                                           PendingInstallConfirmation confirmation) {
+        if (confirmation == null) {
+            return;
+        }
+        dismissWarning(confirmation);
+        if (checkingConfirmation == confirmation) {
+            checkingConfirmation = null;
+            viewModel.cancelJavaCompatibilityCheck();
+        }
+        if (page != null) {
+            page.cancelConfirmation(confirmation);
+        } else {
+            confirmation.cancel();
+        }
+    }
+
+    private void dismissWarning(PendingInstallConfirmation confirmation) {
+        if (warningConfirmation == confirmation) {
+            warningConfirmation = null;
+            overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
+        }
     }
 
     private void showDownloadProgress(InstallRequest request, DownloadTask downloadTask) {
@@ -374,7 +535,12 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
 
     @Override
     public void dispose() {
+        if (disposed) {
+            return;
+        }
         disposed = true;
+        checkingConfirmation = null;
+        warningConfirmation = null;
         overlays.dismiss(OverlayOwner.DOWNLOAD_JAVA_WARNING);
         scope.close();
         viewModel.cancelJavaCompatibilityCheck();
