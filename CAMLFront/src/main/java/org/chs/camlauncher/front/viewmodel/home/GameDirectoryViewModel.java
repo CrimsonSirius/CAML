@@ -34,6 +34,7 @@ final class GameDirectoryViewModel {
     private Consumer<GameDirectoryInfo> onGameDirectoryInspected;
     private LaunchSettings launchSettings;
     private ScanOperation activeScan;
+    private boolean disposed;
 
     GameDirectoryViewModel(FrontendServices context) {
         this.context = Objects.requireNonNull(context, "context");
@@ -68,6 +69,9 @@ final class GameDirectoryViewModel {
     }
 
     void onInstanceInstalled(Path installedGameDirectory, String instanceId) {
+        if (disposed) {
+            return;
+        }
         LaunchSettings settings = launchSettings;
         if (settings == null || instanceId == null || instanceId.isBlank()) {
             return;
@@ -105,6 +109,9 @@ final class GameDirectoryViewModel {
     private AsyncTaskHandle<GameDirectoryInfo> inspectSharedDirectory(
             Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError,
             boolean preserveSelection) {
+        if (disposed) {
+            return AsyncTaskHandle.cancelled();
+        }
         cancelActiveOperation();
         ScanOperation operation = new ScanOperation(
                 scanGuard.next(),
@@ -118,6 +125,15 @@ final class GameDirectoryViewModel {
         activeScan = operation;
         operation.start();
         return operation.handle();
+    }
+
+    void dispose() {
+        if (disposed) {
+            return;
+        }
+        disposed = true;
+        scanGuard.invalidate();
+        cancelActiveOperation();
     }
 
     private void cancelActiveOperation() {
@@ -197,8 +213,14 @@ final class GameDirectoryViewModel {
             if (terminal) {
                 return;
             }
-            AsyncTaskHandle<GameDirectoryInfo> physical = context.inspectGameDirectory(
-                    directory, this::acceptInfo, this::acceptError);
+            AsyncTaskHandle<GameDirectoryInfo> physical;
+            try {
+                physical = context.inspectGameDirectory(
+                        directory, this::acceptInfo, this::acceptError);
+            } catch (RuntimeException | Error e) {
+                abort(e);
+                throw e;
+            }
             activeHandle = physical;
             if (terminal) {
                 physical.cancel();
@@ -227,11 +249,19 @@ final class GameDirectoryViewModel {
                 submitPhysical();
                 return;
             }
-            applyGameDirectoryInfo(info, settings, preserveSelection || selectionChanged);
-            if (callback != null) {
-                callback.accept(info);
+            try {
+                applyGameDirectoryInfo(info, settings, preserveSelection || selectionChanged);
+                if (terminal) {
+                    return;
+                }
+                if (callback != null) {
+                    callback.accept(info);
+                }
+                complete(info);
+            } catch (RuntimeException | Error e) {
+                abort(e);
+                throw e;
             }
-            complete(info);
         }
 
         private void acceptError(String message) {
@@ -243,8 +273,13 @@ final class GameDirectoryViewModel {
                 fail(message);
                 return;
             }
-            if (onError != null) {
-                onError.accept(message);
+            try {
+                if (onError != null) {
+                    onError.accept(message);
+                }
+            } catch (RuntimeException | Error e) {
+                abort(e);
+                throw e;
             }
             fail(message);
         }
@@ -285,6 +320,22 @@ final class GameDirectoryViewModel {
             }
             completion.completeExceptionally(new IOException(
                     message == null ? "Directory scan failed" : message));
+        }
+
+        private void abort(Throwable failure) {
+            if (terminal) {
+                return;
+            }
+            terminal = true;
+            AsyncTaskHandle<GameDirectoryInfo> physical = activeHandle;
+            activeHandle = null;
+            if (activeScan == this) {
+                activeScan = null;
+            }
+            completion.completeExceptionally(failure);
+            if (physical != null) {
+                physical.cancel();
+            }
         }
 
         private boolean cancelInternal() {

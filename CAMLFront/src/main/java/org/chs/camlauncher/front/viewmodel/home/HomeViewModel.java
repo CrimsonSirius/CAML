@@ -315,6 +315,7 @@ public class HomeViewModel {
     }
 
     public void dispose() {
+        gameDirectories.dispose();
         launchSession.dispose();
     }
 
