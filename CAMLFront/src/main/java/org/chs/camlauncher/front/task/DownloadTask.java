@@ -61,12 +61,18 @@ public final class DownloadTask {
     public boolean cancel() {
         BooleanSupplier current = cancelAction;
         boolean cancelled = current != null && current.getAsBoolean();
-        token.cancel();
         if (cancelled) {
-            telemetry.markCancelled();
-            notifyListeners();
+            markCancelled();
+        } else {
+            token.cancel();
         }
         return cancelled;
+    }
+
+    public void markCancelled() {
+        token.cancel();
+        telemetry.markCancelled();
+        notifyListeners();
     }
 
     public void complete() {

@@ -44,7 +44,11 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
                                     LaunchSettings launchSettings,
                                     Consumer<InstallRequest> onStartDownload) {
         this(version, controller, launchSettings,
-                confirmation -> onStartDownload.accept(confirmation.request()),
+                confirmation -> {
+                    if (confirmation.tryClaimSubmission()) {
+                        onStartDownload.accept(confirmation.request());
+                    }
+                },
                 confirmation -> {
                 });
     }

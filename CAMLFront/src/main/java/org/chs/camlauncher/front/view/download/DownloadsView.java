@@ -304,7 +304,8 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
         viewModel.checkInstallJava(confirmation.request(),
                 scope.live(() -> onInstallCheckCompatible(page, confirmation)),
                 scope.live(check -> onInstallCheckWarning(page, confirmation, check)),
-                scope.live(message -> onInstallCheckFailure(page, confirmation, message)));
+                scope.live(message -> onInstallCheckFailure(page, confirmation, message)),
+                scope.live(() -> onInstallCheckNotSubmitted(page, confirmation)));
     }
 
     private void onInstallCheckCompatible(DownloadVersionSetupView page,
@@ -325,6 +326,12 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
                                        String message) {
         clearCheckingConfirmation(confirmation);
         showInstallCheckFailure(page, confirmation, message);
+    }
+
+    private void onInstallCheckNotSubmitted(DownloadVersionSetupView page,
+                                            PendingInstallConfirmation confirmation) {
+        cancelInstallConfirmation(page, confirmation);
+        clearCheckingConfirmation(confirmation);
     }
 
     private void clearCheckingConfirmation(PendingInstallConfirmation confirmation) {

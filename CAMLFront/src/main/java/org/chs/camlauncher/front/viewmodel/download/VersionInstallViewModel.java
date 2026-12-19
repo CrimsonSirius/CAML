@@ -18,6 +18,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
 import java.nio.file.Path;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -82,6 +83,15 @@ final class VersionInstallViewModel {
                           Runnable onCompatible,
                           Consumer<JavaCompatibilityCheck> onWarning,
                           Consumer<String> onCheckError) {
+        checkInstallJava(request, onCompatible, onWarning, onCheckError, () -> {
+        });
+    }
+
+    void checkInstallJava(InstallRequest request,
+                          Runnable onCompatible,
+                          Consumer<JavaCompatibilityCheck> onWarning,
+                          Consumer<String> onCheckError,
+                          Runnable onNotSubmitted) {
         Objects.requireNonNull(request, "request");
         cancelJavaCompatibilityCheck();
         InstallJavaAdvice advice = request.loader().javaAdvice();
@@ -92,13 +102,16 @@ final class VersionInstallViewModel {
             return;
         }
         long generation = javaCheckGuard.next();
-        javaCheckTask = context.runCheck(UiText.tr("settings.game.java.checking"),
+        AtomicBoolean settled = new AtomicBoolean(false);
+        AsyncTaskHandle<JavaCompatibilityCheck> task = context.runCheck(
+                UiText.tr("settings.game.java.checking"),
                 () -> context.launch().inspectJavaForLoaderInstall(
                         request.gameVersion(), advice == InstallJavaAdvice.FORGE),
                 check -> {
                     if (!javaCheckGuard.isCurrent(generation)) {
                         return;
                     }
+                    settled.set(true);
                     javaCheckTask = null;
                     if (check.compatible()) {
                         if (onCompatible != null) {
@@ -112,11 +125,24 @@ final class VersionInstallViewModel {
                     if (!javaCheckGuard.isCurrent(generation)) {
                         return;
                     }
+                    settled.set(true);
                     javaCheckTask = null;
                     if (onCheckError != null) {
                         onCheckError.accept(message);
                     }
                 });
+        if (task == null || task.isCancelled()) {
+            javaCheckTask = null;
+            if (!settled.get()
+                    && javaCheckGuard.isCurrent(generation)
+                    && onNotSubmitted != null) {
+                onNotSubmitted.run();
+            }
+            return;
+        }
+        if (!settled.get() && javaCheckGuard.isCurrent(generation)) {
+            javaCheckTask = task;
+        }
     }
 
     void startVersionInstallNow(InstallRequest request,

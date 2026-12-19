@@ -59,6 +59,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.addStylesheet;
@@ -588,6 +589,59 @@ class DownloadInstallConfirmationTest {
         }
     }
 
+    @Test
+    void r5LegacyFourArgumentConstructorAllowsRepeatedSubmission() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("r5"))) {
+            AtomicInteger callbacks = new AtomicInteger();
+            DownloadVersionSetupView page = onFxThread(() -> {
+                DownloadVersionSetupView created = new DownloadVersionSetupView(
+                        h.viewModel.version, h.viewModel, h.launchSettings,
+                        request -> callbacks.incrementAndGet());
+                StackPane host = new StackPane(created);
+                Scene scene = new Scene(host, 900, 700);
+                host.applyCss();
+                host.layout();
+                return created;
+            });
+            h.awaitNameAvailable(page, "1.20.1");
+
+            onFxThread(() -> {
+                downloadButton(page).fire();
+                downloadButton(page).fire();
+                return null;
+            });
+
+            assertEquals(2, callbacks.get());
+            onFxThread(() -> {
+                page.dispose();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void r7CancelledJavaCheckAllowsRetryWithoutWarning() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("r7"))) {
+            DownloadVersionSetupView page = h.openReadySetupPage();
+            h.selectForge(page);
+            h.services.rejectNextJavaCheck = true;
+
+            h.clickDownload(page);
+            assertEquals(1, h.services.javaCheckAttempts);
+            assertEquals(0, h.services.javaChecks.size());
+            h.assertNoTask();
+            assertFalse(onFxThread(() -> downloadButton(page).isDisabled()));
+
+            h.clickDownload(page);
+            assertEquals(2, h.services.javaCheckAttempts);
+            assertEquals(1, h.services.javaChecks.size());
+            h.completeJavaCheck(0, compatibleCheck());
+
+            h.assertOneTask();
+            assertFalse(h.overlayPresent());
+        }
+    }
+
     private static JavaCompatibilityCheck compatibleCheck() {
         return new JavaCompatibilityCheck(21, 21, Path.of("java"), true, List.of());
     }
@@ -824,6 +878,8 @@ class DownloadInstallConfirmationTest {
         private final List<JavaCheckCall> javaChecks = new CopyOnWriteArrayList<>();
         private final BlockingQueue<String> instanceNameChecks = new LinkedBlockingQueue<>();
         private volatile int downloadCalls;
+        private volatile int javaCheckAttempts;
+        private volatile boolean rejectNextJavaCheck;
 
         private ControlledFrontendServices(CAMLBackend backend) {
             super(backend);
@@ -851,6 +907,11 @@ class DownloadInstallConfirmationTest {
                     }
                 }
                 return new AsyncTaskHandle<>(future, future);
+            }
+            javaCheckAttempts++;
+            if (rejectNextJavaCheck) {
+                rejectNextJavaCheck = false;
+                return AsyncTaskHandle.cancelled();
             }
             CompletableFuture<T> future = new CompletableFuture<>();
             @SuppressWarnings("unchecked")
