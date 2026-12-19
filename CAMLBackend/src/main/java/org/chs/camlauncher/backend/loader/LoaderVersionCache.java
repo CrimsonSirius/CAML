@@ -7,6 +7,7 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BooleanSupplier;
 
 /**
  * 加载器版本列表的内存缓存；下载源变化时整体失效。
@@ -33,26 +34,45 @@ public final class LoaderVersionCache {
     @SuppressWarnings("unchecked")
     public <T> List<T> get(Kind kind, String gameVersion, LoaderSupplier<T> supplier)
             throws IOException, InterruptedException {
-        return get(kind, gameVersion, 0L, supplier);
+        return get(kind, gameVersion, activeRevision, supplier);
     }
 
     @SuppressWarnings("unchecked")
     public <T> List<T> get(Kind kind, String gameVersion, long sourceRevision,
                            LoaderSupplier<T> supplier)
             throws IOException, InterruptedException {
+        return get(kind, gameVersion, sourceRevision, () -> true, supplier);
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> List<T> get(Kind kind, String gameVersion, long sourceRevision,
+                           BooleanSupplier sourceCurrent, LoaderSupplier<T> supplier)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(sourceCurrent, "sourceCurrent");
+        LoaderSupplier<T> actualSupplier = Objects.requireNonNull(supplier, "supplier");
         Key key = new Key(Objects.requireNonNull(kind, "kind"),
                 Objects.requireNonNull(gameVersion, "gameVersion"), sourceRevision);
-        long currentRevision = activeRevision;
-        Instant now = clock.instant();
-        Entry<?> cached = entries.get(key);
-        if (cached != null && now.isBefore(cached.expiresAt())) {
-            return (List<T>) cached.versions();
+        boolean cacheable;
+        synchronized (writeLock) {
+            if (activeRevision != sourceRevision || !sourceCurrent.getAsBoolean()) {
+                cacheable = false;
+            } else {
+                Instant now = clock.instant();
+                Entry<?> cached = entries.get(key);
+                if (cached != null && now.isBefore(cached.expiresAt())) {
+                    return (List<T>) cached.versions();
+                }
+                cacheable = true;
+            }
         }
 
-        List<T> versions = List.copyOf(Objects.requireNonNull(supplier.get(), "versions"));
-        synchronized (writeLock) {
-            if (activeRevision == currentRevision) {
-                entries.put(key, new Entry<>(versions, clock.instant().plus(ttl)));
+        List<T> versions = List.copyOf(
+                Objects.requireNonNull(actualSupplier.get(), "versions"));
+        if (cacheable) {
+            synchronized (writeLock) {
+                if (activeRevision == sourceRevision && sourceCurrent.getAsBoolean()) {
+                    entries.put(key, new Entry<>(versions, clock.instant().plus(ttl)));
+                }
             }
         }
         return versions;

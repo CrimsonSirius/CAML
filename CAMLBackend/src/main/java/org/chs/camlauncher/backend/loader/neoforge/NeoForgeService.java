@@ -3,6 +3,7 @@ package org.chs.camlauncher.backend.loader.neoforge;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.loader.MavenLoaderService;
@@ -72,7 +73,8 @@ public final class NeoForgeService extends MavenLoaderService<NeoForgeVersion> {
         }
         result.sort((left, right) -> VersionOrder.SEMVER.compare(right.version(), left.version()));
         if (result.isEmpty()) {
-            throw new IOException("NeoForge 版本列表为空: " + uri);
+            throw new IOException("NeoForge 版本列表为空: "
+                    + DownloadUriLogFormatter.format(uri));
         }
         return List.copyOf(result);
     }

@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.metadata;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
@@ -210,12 +211,12 @@ public final class VersionManifestService {
             } catch (IOException e) {
                 lastFailure = e;
                 LOGGER.warn("Failed to fetch version manifest from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             } catch (RuntimeException e) {
                 lastFailure = new IOException(
-                        "Invalid version manifest from " + loggableUri(candidate), e);
+                        "Invalid version manifest from " + DownloadUriLogFormatter.format(candidate), e);
                 LOGGER.warn("Invalid version manifest from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             }
         }
         if (Files.isRegularFile(normalizedCache)) {
@@ -250,11 +251,14 @@ public final class VersionManifestService {
 
             if (attempt < sourceAttempts) {
                 LOGGER.warn("请求 {} 失败，重试 {}/{}: {}",
-                        loggableUri(uri), attempt + 1, sourceAttempts, lastFailure.getMessage());
+                        DownloadUriLogFormatter.format(uri), attempt + 1, sourceAttempts,
+                        DownloadUriLogFormatter.format(lastFailure.getMessage()));
             }
         }
         throw lastFailure == null
-                ? new BackendException(BackendError.of("network.requestFailed", uri, uri))
+                ? new BackendException(BackendError.of("network.requestFailed",
+                        DownloadUriLogFormatter.format(uri),
+                        DownloadUriLogFormatter.format(uri)))
                 : lastFailure;
     }
 
@@ -277,11 +281,14 @@ public final class VersionManifestService {
 
             if (attempt < sourceAttempts) {
                 LOGGER.warn("请求 {} 失败，重试 {}/{}: {}",
-                        loggableUri(uri), attempt + 1, sourceAttempts, lastFailure.getMessage());
+                        DownloadUriLogFormatter.format(uri), attempt + 1, sourceAttempts,
+                        DownloadUriLogFormatter.format(lastFailure.getMessage()));
             }
         }
         throw lastFailure == null
-                ? new BackendException(BackendError.of("network.requestFailed", uri, uri))
+                ? new BackendException(BackendError.of("network.requestFailed",
+                        DownloadUriLogFormatter.format(uri),
+                        DownloadUriLogFormatter.format(uri)))
                 : lastFailure;
     }
 
@@ -300,7 +307,8 @@ public final class VersionManifestService {
             long remainingNanos = deadline - System.nanoTime();
             if (remainingNanos <= 0) {
                 throw new BackendException(BackendError.of(
-                        "network.timeout", requestTimeout.toMillis(), uri));
+                        "network.timeout", requestTimeout.toMillis(),
+                        DownloadUriLogFormatter.format(uri)));
             }
 
             HttpRequest request = HttpRequest.newBuilder(current)
@@ -315,13 +323,16 @@ public final class VersionManifestService {
             } catch (TimeoutException e) {
                 future.cancel(true);
                 throw new BackendException(
-                        BackendError.of("network.timeout", requestTimeout.toMillis(), uri), e);
+                        BackendError.of("network.timeout", requestTimeout.toMillis(),
+                                DownloadUriLogFormatter.format(uri)), e);
             } catch (ExecutionException e) {
                 Throwable cause = e.getCause() == null ? e : e.getCause();
                 throw cause instanceof IOException ioException
                         ? ioException
                         : new BackendException(
-                        BackendError.of("network.requestFailed", current, current), cause);
+                        BackendError.of("network.requestFailed",
+                                DownloadUriLogFormatter.format(current),
+                                DownloadUriLogFormatter.format(current)), cause);
             } catch (InterruptedException e) {
                 future.cancel(true);
                 Thread.currentThread().interrupt();
@@ -336,15 +347,18 @@ public final class VersionManifestService {
                 String location = response.headers().firstValue("Location").orElse(null);
                 if (location == null || location.isBlank()) {
                     throw new BackendException(
-                            BackendError.of("network.redirectLocationMissing", current));
+                            BackendError.of("network.redirectLocationMissing",
+                                    DownloadUriLogFormatter.format(current)));
                 }
                 current = current.resolve(location);
                 continue;
             }
             throw new BackendException(
-                    BackendError.of("network.httpError", status, current));
+                    BackendError.of("network.httpError", status,
+                            DownloadUriLogFormatter.format(current)));
         }
-        throw new BackendException(BackendError.of("network.tooManyRedirects", uri));
+        throw new BackendException(BackendError.of("network.tooManyRedirects",
+                DownloadUriLogFormatter.format(uri)));
     }
 
     private <T> T fetchParsedFromSources(URI uri, DownloadSourceSnapshot sources,
@@ -359,16 +373,18 @@ public final class VersionManifestService {
             } catch (IOException e) {
                 lastFailure = e;
                 LOGGER.warn("Failed to fetch metadata from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             } catch (RuntimeException e) {
                 lastFailure = new BackendException(
-                        BackendError.of("network.responseInvalid", candidate), e);
+                        BackendError.of("network.responseInvalid",
+                                DownloadUriLogFormatter.format(candidate)), e);
                 LOGGER.warn("Invalid metadata from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             }
         }
         throw lastFailure == null
-                ? new BackendException(BackendError.of("network.noSource", uri))
+                ? new BackendException(BackendError.of("network.noSource",
+                        DownloadUriLogFormatter.format(uri)))
                 : lastFailure;
     }
 
@@ -390,16 +406,18 @@ public final class VersionManifestService {
             } catch (IOException e) {
                 lastFailure = e;
                 LOGGER.warn("Failed to fetch metadata from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             } catch (RuntimeException e) {
                 lastFailure = new BackendException(
-                        BackendError.of("network.responseInvalid", candidate), e);
+                        BackendError.of("network.responseInvalid",
+                                DownloadUriLogFormatter.format(candidate)), e);
                 LOGGER.warn("Invalid metadata from {}, trying next source",
-                        loggableUri(candidate), e);
+                        DownloadUriLogFormatter.format(candidate), e);
             }
         }
         throw lastFailure == null
-                ? new BackendException(BackendError.of("network.noSource", uri))
+                ? new BackendException(BackendError.of("network.noSource",
+                        DownloadUriLogFormatter.format(uri)))
                 : lastFailure;
     }
 
@@ -419,46 +437,25 @@ public final class VersionManifestService {
         return info;
     }
 
-    private static String loggableUri(URI uri) {
-        if (uri == null) {
-            return "";
-        }
-        String scheme = uri.getScheme();
-        String host = uri.getHost();
-        if (scheme == null || host == null) {
-            String path = uri.getPath();
-            return path == null ? "" : path;
-        }
-        StringBuilder value = new StringBuilder()
-                .append(scheme)
-                .append("://")
-                .append(host);
-        if (uri.getPort() >= 0) {
-            value.append(':').append(uri.getPort());
-        }
-        if (uri.getRawPath() != null) {
-            value.append(uri.getRawPath());
-        }
-        return value.toString();
-    }
-
     private static final class CacheWriteState {
         private final Object lock = new Object();
-        private long latestStarted;
+        private long nextSequence;
+        private long latestSuccessfulSequence;
 
         private long register() {
             synchronized (lock) {
-                return ++latestStarted;
+                return ++nextSequence;
             }
         }
 
         private boolean writeIfCurrent(long sequence, Path target, String text)
                 throws IOException {
             synchronized (lock) {
-                if (sequence < latestStarted) {
+                if (sequence <= latestSuccessfulSequence) {
                     return false;
                 }
                 writeCache(target, text);
+                latestSuccessfulSequence = sequence;
                 return true;
             }
         }

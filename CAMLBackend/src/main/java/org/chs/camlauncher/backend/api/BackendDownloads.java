@@ -76,6 +76,8 @@ public final class BackendDownloads {
     private final DownloadPolicyStore policyStore;
     private final Object policyLock = new Object();
     private volatile CachedVersionManifest cachedVersionManifest;
+    private long manifestRequestSequence;
+    private long latestPublishedManifestSequence;
 
     BackendDownloads(
             Path dataDirectory,
@@ -233,21 +235,28 @@ public final class BackendDownloads {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         CachedVersionManifest cached = cachedVersionManifest;
         if (cached != null
-                && cached.sourceRevision() == actual.sourceRevision()
+                && cached.matches(actual)
+                && isCurrentSource(actual)
                 && Instant.now().isBefore(cached.expiresAt())) {
             return cached.manifest();
         }
 
+        long requestSequence;
+        synchronized (policyLock) {
+            requestSequence = ++manifestRequestSequence;
+        }
         VersionManifest manifest = versionManifestService.fetchManifestOrCache(
                 MANIFEST_URI,
                 dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),
                 actual.sources()
         );
         synchronized (policyLock) {
-            if (policyStore.capture().sourceRevision() == actual.sourceRevision()) {
+            if (isCurrentSource(actual)
+                    && requestSequence > latestPublishedManifestSequence) {
                 cachedVersionManifest = new CachedVersionManifest(
                         manifest, Instant.now().plus(VERSION_MANIFEST_CACHE_TTL),
-                        actual.sourceRevision());
+                        actual.sourceRevision(), actual.sources());
+                latestPublishedManifestSequence = requestSequence;
             }
         }
         return manifest;
@@ -415,8 +424,7 @@ public final class BackendDownloads {
     public List<FabricLoaderVersion> fetchFabricLoaderVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.FABRIC_LOADER, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.FABRIC_LOADER, gameVersion, actual,
                 () -> fabricService.fetchLoaderVersions(gameVersion, actual.sources()));
     }
 
@@ -428,8 +436,7 @@ public final class BackendDownloads {
     public List<FabricApiVersion> fetchFabricApiVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.FABRIC_API, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.FABRIC_API, gameVersion, actual,
                 () -> fabricService.fetchApiVersions(gameVersion, actual.sources()));
     }
 
@@ -459,8 +466,7 @@ public final class BackendDownloads {
     public List<ForgeVersion> fetchForgeVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.FORGE, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.FORGE, gameVersion, actual,
                 () -> forgeService.fetchVersions(gameVersion, actual.sources()));
     }
 
@@ -472,8 +478,7 @@ public final class BackendDownloads {
     public List<NeoForgeVersion> fetchNeoForgeVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.NEOFORGE, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.NEOFORGE, gameVersion, actual,
                 () -> neoForgeService.fetchVersions(gameVersion, actual.sources()));
     }
 
@@ -519,8 +524,7 @@ public final class BackendDownloads {
     public List<OptiFineVersion> fetchOptiFineVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.OPTIFINE, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.OPTIFINE, gameVersion, actual,
                 () -> optiFineService.fetchVersions(gameVersion, actual.sources()));
     }
 
@@ -532,8 +536,7 @@ public final class BackendDownloads {
     public List<QuiltLoaderVersion> fetchQuiltLoaderVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.QUILT_LOADER, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.QUILT_LOADER, gameVersion, actual,
                 () -> quiltService.fetchLoaderVersions(gameVersion, actual.sources()));
     }
 
@@ -545,8 +548,7 @@ public final class BackendDownloads {
     public List<QuiltApiVersion> fetchQuiltApiVersions(String gameVersion,
             DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
         DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
-        return loaderVersionCache.get(LoaderVersionCache.Kind.QUILT_API, gameVersion,
-                actual.sourceRevision(),
+        return getLoaderVersions(LoaderVersionCache.Kind.QUILT_API, gameVersion, actual,
                 () -> quiltService.fetchApiVersions(gameVersion, actual.sources()));
     }
 
@@ -590,6 +592,19 @@ public final class BackendDownloads {
         return policyStore.capture().policy();
     }
 
+    private <T> List<T> getLoaderVersions(LoaderVersionCache.Kind kind, String gameVersion,
+            DownloadTaskSnapshot snapshot, LoaderVersionCache.LoaderSupplier<T> supplier)
+            throws IOException, InterruptedException {
+        return loaderVersionCache.get(kind, gameVersion, snapshot.sourceRevision(),
+                () -> isCurrentSource(snapshot), supplier);
+    }
+
+    private boolean isCurrentSource(DownloadTaskSnapshot snapshot) {
+        DownloadTaskSnapshot current = policyStore.capture();
+        return current.sourceRevision() == snapshot.sourceRevision()
+                && current.sources() == snapshot.sources();
+    }
+
     private void publishIfChanged(DownloadPolicy previous, DownloadPolicy candidate) {
         if (!candidate.equals(previous)) {
             policyStore.publish(candidate);
@@ -597,7 +612,11 @@ public final class BackendDownloads {
     }
 
     private record CachedVersionManifest(VersionManifest manifest, Instant expiresAt,
-                                         long sourceRevision) {
+                                         long sourceRevision, DownloadSourceSnapshot sources) {
+        private boolean matches(DownloadTaskSnapshot snapshot) {
+            return sourceRevision == snapshot.sourceRevision()
+                    && sources == snapshot.sources();
+        }
     }
 
 }

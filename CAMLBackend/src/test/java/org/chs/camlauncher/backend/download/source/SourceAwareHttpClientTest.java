@@ -274,6 +274,42 @@ class SourceAwareHttpClientTest {
         }
     }
 
+    @Test
+    void errorArgumentsHideQueryParametersWhileRequestsKeepThem() throws Exception {
+        try (LocalServer server = new LocalServer()) {
+            List<String> queries = new CopyOnWriteArrayList<>();
+            Handler fail = exchange -> {
+                queries.add(exchange.getRequestURI().getRawQuery());
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+            };
+            server.on("/log", fail);
+            server.on("/original", fail);
+            URI original = server.uri("/original?token=ORIGINAL_MARKER");
+            DownloadSource source = candidatesSource("token",
+                    server.uri("/log?token=CUSTOM_MARKER"));
+            SourceAwareHttpClient client = new SourceAwareHttpClient(
+                    HttpClient.newHttpClient(),
+                    DownloadSourceProvider.ofSources(List.of(source)));
+
+            BackendException error = assertThrows(BackendException.class,
+                    () -> client.getText(original, Duration.ofSeconds(5), "text/plain"));
+
+            assertEquals("network.requestFailed", error.error().code());
+            assertTrue(error.error().args().stream()
+                    .noneMatch(value -> value.contains("MARKER")));
+            assertTrue(error.error().args().contains(
+                    "http://127.0.0.1:" + original.getPort() + "/original"));
+            assertTrue(queries.contains("token=CUSTOM_MARKER"));
+            assertTrue(queries.contains("token=ORIGINAL_MARKER"));
+            Throwable cause = error.getCause();
+            if (cause instanceof BackendException nested) {
+                assertTrue(nested.error().args().stream()
+                        .noneMatch(value -> value.contains("MARKER")));
+            }
+        }
+    }
+
     private static Optional<List<String>> parseStrings(String text) {
         JsonArray array = JsonParser.parseString(text).getAsJsonArray();
         List<String> values = new ArrayList<>();

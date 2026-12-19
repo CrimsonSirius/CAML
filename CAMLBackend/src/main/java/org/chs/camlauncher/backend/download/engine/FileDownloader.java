@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.engine;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.RetryPolicy;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
@@ -134,7 +135,7 @@ public final class FileDownloader {
                 "download.error.failed",
                 item.label(),
                 attempted,
-                lastUri == null ? "" : lastUri
+                lastUri == null ? "" : DownloadUriLogFormatter.format(lastUri)
         ), lastFailure);
     }
 }

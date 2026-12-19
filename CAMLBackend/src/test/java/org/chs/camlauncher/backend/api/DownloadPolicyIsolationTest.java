@@ -232,6 +232,61 @@ class DownloadPolicyIsolationTest {
         }
     }
 
+    @Test
+    void externalSnapshotWithSameRevisionUsesItsOwnSourceForLoaderCache() throws Exception {
+        byte[] loaderA = """
+                [{"loader":{"version":"0.16.0","stable":true}}]
+                """.getBytes(StandardCharsets.UTF_8);
+        byte[] loaderB = """
+                [{"loader":{"version":"0.17.0","stable":true}}]
+                """.getBytes(StandardCharsets.UTF_8);
+        String loaderPath = "/fabric-meta/v2/versions/loader/1.21.4";
+        try (TestServer server = new TestServer()) {
+            server.serve("/a" + loaderPath, loaderA);
+            server.serve("/b" + loaderPath, loaderB);
+            server.start();
+
+            try (CAMLBackend first = new CAMLBackend(new BackendConfig(
+                    tempDirectory.resolve("data-loader-cross-a"),
+                    tempDirectory.resolve("game-loader-cross-a")));
+                 CAMLBackend second = new CAMLBackend(new BackendConfig(
+                         tempDirectory.resolve("data-loader-cross-b"),
+                         tempDirectory.resolve("game-loader-cross-b")))) {
+                first.start();
+                second.start();
+                BackendDownloads downloadsA = first.downloads();
+                BackendDownloads downloadsB = second.downloads();
+                downloadsA.setDownloadSource(DownloadSourceMode.CUSTOM, server.base() + "/a");
+                downloadsB.setDownloadSource(DownloadSourceMode.CUSTOM, server.base() + "/b");
+                DownloadTaskSnapshot snapshotA = downloadsA.captureTaskSnapshot();
+                DownloadTaskSnapshot snapshotB = downloadsB.captureTaskSnapshot();
+                assertEquals(snapshotA.sourceRevision(), snapshotB.sourceRevision());
+
+                assertEquals("0.16.0", downloadsA.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotA).getFirst().version());
+                assertEquals("0.17.0", downloadsA.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotB).getFirst().version());
+                assertEquals("0.16.0", downloadsA.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotA).getFirst().version());
+
+                assertEquals("0.17.0", downloadsB.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotB).getFirst().version());
+                assertEquals("0.16.0", downloadsB.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotA).getFirst().version());
+                assertEquals("0.17.0", downloadsB.fetchFabricLoaderVersions(
+                        "1.21.4", snapshotB).getFirst().version());
+
+                List<String> requests = server.requests();
+                long aRequests = requests.stream()
+                        .filter(path -> path.equals("/a" + loaderPath)).count();
+                long bRequests = requests.stream()
+                        .filter(path -> path.equals("/b" + loaderPath)).count();
+                assertEquals(2, aRequests, "当前 A 缓存应复用，外部快照各自查询一次");
+                assertEquals(2, bRequests, "当前 B 缓存应复用，外部快照各自查询一次");
+            }
+        }
+    }
+
     private void assertWorldLimitDirection(int initialEntries, int updatedEntries,
                                            boolean firstTaskSucceeds) throws Exception {
         byte[] archive = worldZip();

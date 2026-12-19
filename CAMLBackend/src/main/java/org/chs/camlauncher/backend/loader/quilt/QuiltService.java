@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.loader.quilt;
 
 import com.google.gson.Gson;
 import com.google.gson.annotations.SerializedName;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
@@ -149,7 +150,9 @@ public final class QuiltService {
                 "v3/versions/loader/" + game + "/" + loader + "/profile/json");
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
                         LoaderMetaSupport::parseLoaderProfile)
-                .orElseThrow(() -> new IOException("Quilt Meta 没有返回有效的 Loader profile: " + uri));
+                .orElseThrow(() -> new IOException(
+                        "Quilt Meta 没有返回有效的 Loader profile: "
+                                + DownloadUriLogFormatter.format(uri)));
     }
 
     public String fetchLoaderProfile(String gameVersion, String loaderVersion,
@@ -161,7 +164,9 @@ public final class QuiltService {
                 "v3/versions/loader/" + game + "/" + loader + "/profile/json");
         return httpClient.getParsedText(uri, Duration.ofSeconds(30), "application/json",
                         sources, LoaderMetaSupport::parseLoaderProfile)
-                .orElseThrow(() -> new IOException("Quilt Meta 没有返回有效的 Loader profile: " + uri));
+                .orElseThrow(() -> new IOException(
+                        "Quilt Meta 没有返回有效的 Loader profile: "
+                                + DownloadUriLogFormatter.format(uri)));
     }
 
     public List<QuiltApiVersion> fetchApiVersions(String gameVersion)

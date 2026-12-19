@@ -1,5 +1,6 @@
 package org.chs.camlauncher.backend.loader;
 
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
@@ -68,7 +69,8 @@ public final class MavenMetadataClient {
             }
             return List.copyOf(versions);
         } catch (Exception e) {
-            throw new IOException("无法解析 Maven 元数据: " + uri, e);
+            throw new IOException("无法解析 Maven 元数据: "
+                    + DownloadUriLogFormatter.format(uri), e);
         }
     }
 

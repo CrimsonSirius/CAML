@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.engine;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
 
@@ -40,7 +41,8 @@ final class DownloadAttempt {
             if (probe.ranged()) {
                 if (probe.totalSize() <= 0
                         || (expectedSize > 0 && expectedSize != probe.totalSize())) {
-                    throw new IOException("服务器返回的文件大小与元数据不一致: " + uri);
+                    throw new IOException("服务器返回的文件大小与元数据不一致: "
+                            + DownloadUriLogFormatter.format(uri));
                 }
                 if (probe.totalSize() >= SegmentResumeState.MIN_SEGMENT_SIZE) {
                     try {
@@ -95,7 +97,8 @@ final class DownloadAttempt {
                 return new RangeProbe(false, response.headers()
                         .firstValueAsLong("Content-Length").orElse(-1), null, null);
             }
-            throw new IOException("HTTP " + status + " for " + uri);
+            throw new IOException("HTTP " + status + " for "
+                    + DownloadUriLogFormatter.format(uri));
         }
     }
 

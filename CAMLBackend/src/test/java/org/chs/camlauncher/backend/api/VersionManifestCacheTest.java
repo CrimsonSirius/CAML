@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.ManifestCachePaths;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
@@ -22,6 +23,7 @@ import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -302,6 +304,185 @@ class VersionManifestCacheTest {
             }
         } finally {
             releaseA.countDown();
+            callers.shutdownNow();
+            server.stop(0);
+            serverExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    void externalSnapshotWithSameRevisionUsesItsOwnSourceAndDoesNotReplaceCurrentCache()
+            throws Exception {
+        byte[] bodyA = manifest("source-a").getBytes(StandardCharsets.UTF_8);
+        byte[] bodyB = manifest("source-b").getBytes(StandardCharsets.UTF_8);
+        AtomicInteger aRequests = new AtomicInteger();
+        AtomicInteger bRequests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/a/mc/game/version_manifest_v2.json", exchange -> {
+            aRequests.incrementAndGet();
+            respond(exchange, bodyA);
+        });
+        server.createContext("/b/mc/game/version_manifest_v2.json", exchange -> {
+            bRequests.incrementAndGet();
+            respond(exchange, bodyB);
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            try (CAMLBackend first = new CAMLBackend(new BackendConfig(
+                    tempDirectory.resolve("data-cross-a"), tempDirectory.resolve("game-cross-a")));
+                 CAMLBackend second = new CAMLBackend(new BackendConfig(
+                         tempDirectory.resolve("data-cross-b"),
+                         tempDirectory.resolve("game-cross-b")))) {
+                first.start();
+                second.start();
+                BackendDownloads downloadsA = first.downloads();
+                BackendDownloads downloadsB = second.downloads();
+                downloadsA.setDownloadSource(DownloadSourceMode.CUSTOM, base + "/a");
+                downloadsB.setDownloadSource(DownloadSourceMode.CUSTOM, base + "/b");
+                DownloadTaskSnapshot snapshotA = downloadsA.captureTaskSnapshot();
+                DownloadTaskSnapshot snapshotB = downloadsB.captureTaskSnapshot();
+                assertEquals(snapshotA.sourceRevision(), snapshotB.sourceRevision());
+
+                assertEquals("source-a", downloadsA.fetchVersionManifest(snapshotA)
+                        .latest().release());
+                assertEquals(1, aRequests.get());
+                assertEquals("source-b", downloadsA.fetchVersionManifest(snapshotB)
+                        .latest().release());
+                assertEquals(1, bRequests.get());
+                assertEquals("source-a", downloadsA.fetchVersionManifest(snapshotA)
+                        .latest().release());
+                assertEquals(1, aRequests.get(), "外部快照不得替换当前后端的清单缓存");
+
+                assertEquals("source-b", downloadsB.fetchVersionManifest(snapshotB)
+                        .latest().release());
+                assertEquals(2, bRequests.get());
+                assertEquals("source-a", downloadsB.fetchVersionManifest(snapshotA)
+                        .latest().release());
+                assertEquals(2, aRequests.get());
+                assertEquals("source-b", downloadsB.fetchVersionManifest(snapshotB)
+                        .latest().release());
+                assertEquals(2, bRequests.get(), "外部快照不得替换当前后端的清单缓存");
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void sameSourceLateManifestCannotOverwriteNewerMemoryCache() throws Exception {
+        byte[] bodyOld = manifest("old").getBytes(StandardCharsets.UTF_8);
+        byte[] bodyNew = manifest("new").getBytes(StandardCharsets.UTF_8);
+        CountDownLatch firstArrived = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        AtomicInteger requests = new AtomicInteger();
+        ExecutorService serverExecutor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/a/mc/game/version_manifest_v2.json", exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                firstArrived.countDown();
+                try {
+                    releaseFirst.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                respond(exchange, bodyOld);
+            } else {
+                respond(exchange, bodyNew);
+            }
+        });
+        server.start();
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            Path dataDirectory = tempDirectory.resolve("data-same-source-memory");
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                    dataDirectory, tempDirectory.resolve("game-same-source-memory")))) {
+                backend.start();
+                BackendDownloads downloads = backend.downloads();
+                downloads.setDownloadSource(DownloadSourceMode.CUSTOM, base + "/a");
+                DownloadTaskSnapshot snapshot = downloads.captureTaskSnapshot();
+
+                Future<VersionManifest> slow = callers.submit(() ->
+                        downloads.fetchVersionManifest(snapshot));
+                assertTrue(firstArrived.await(5, TimeUnit.SECONDS), "旧请求未到达服务端");
+                Future<VersionManifest> newer = callers.submit(() ->
+                        downloads.fetchVersionManifest(snapshot));
+
+                assertEquals("new", newer.get(10, TimeUnit.SECONDS).latest().release());
+                releaseFirst.countDown();
+                assertEquals("old", slow.get(10, TimeUnit.SECONDS).latest().release());
+
+                assertEquals("new", downloads.fetchVersionManifest(snapshot)
+                        .latest().release());
+                assertEquals(2, requests.get(), "内存缓存命中不应重新请求版本清单");
+                Path diskCache = ManifestCachePaths.forSource(
+                        dataDirectory.resolve("cache/version_manifest_v2.json"),
+                        snapshot.sources());
+                assertTrue(Files.readString(diskCache).contains("new"));
+                assertFalse(Files.readString(diskCache).contains("old"));
+            }
+        } finally {
+            releaseFirst.countDown();
+            callers.shutdownNow();
+            server.stop(0);
+            serverExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    void failedNewerManifestDoesNotBlockEarlierSuccessFromWritingDiskCache() throws Exception {
+        byte[] body = manifest("slow-valid").getBytes(StandardCharsets.UTF_8);
+        CountDownLatch firstArrived = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        AtomicInteger requests = new AtomicInteger();
+        ExecutorService serverExecutor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/version_manifest_v2.json", exchange -> {
+            if (requests.incrementAndGet() == 1) {
+                firstArrived.countDown();
+                try {
+                    releaseFirst.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                respond(exchange, body);
+            } else {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+            }
+        });
+        server.start();
+        ExecutorService callers = Executors.newFixedThreadPool(2);
+        try {
+            VersionManifestService service = new VersionManifestService();
+            URI uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort()
+                    + "/version_manifest_v2.json");
+            Path cacheFile = tempDirectory.resolve("cache/direct/version_manifest_v2.json");
+            DownloadSourceSnapshot official = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.OFFICIAL, "");
+
+            Future<VersionManifest> earlier = callers.submit(() ->
+                    service.fetchManifestOrCache(uri, cacheFile, official));
+            assertTrue(firstArrived.await(5, TimeUnit.SECONDS), "较早请求未到达服务端");
+            Future<VersionManifest> failed = callers.submit(() ->
+                    service.fetchManifestOrCache(uri, cacheFile, official));
+
+            ExecutionException failure = assertThrows(ExecutionException.class,
+                    () -> failed.get(10, TimeUnit.SECONDS));
+            assertTrue(failure.getCause() instanceof BackendException);
+            assertEquals("network.httpError",
+                    ((BackendException) failure.getCause()).error().code());
+
+            releaseFirst.countDown();
+            assertEquals("slow-valid", earlier.get(10, TimeUnit.SECONDS).latest().release());
+            Path diskCache = ManifestCachePaths.forSource(cacheFile, official);
+            assertTrue(Files.isRegularFile(diskCache));
+            assertTrue(Files.readString(diskCache).contains("slow-valid"));
+        } finally {
+            releaseFirst.countDown();
             callers.shutdownNow();
             server.stop(0);
             serverExecutor.shutdownNow();

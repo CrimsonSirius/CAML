@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.engine;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.ExecutorShutdown;
 import org.chs.camlauncher.backend.download.ProgressSink;
@@ -197,10 +198,11 @@ final class SegmentedDownload {
             try (InputStream body = response.body()) {
                 if (response.statusCode() == 200) {
                     throw new DownloadAttempt.RangeUnsupportedException(
-                            "服务器忽略 Range: " + uri);
+                            "服务器忽略 Range: " + DownloadUriLogFormatter.format(uri));
                 }
                 if (response.statusCode() != 206) {
-                    throw new IOException("HTTP " + response.statusCode() + " for " + uri);
+                    throw new IOException("HTTP " + response.statusCode() + " for "
+                            + DownloadUriLogFormatter.format(uri));
                 }
                 verifySegmentValidators(response, meta);
 
@@ -222,7 +224,8 @@ final class SegmentedDownload {
                         int want = (int) Math.min(buffer.length, end - position + 1);
                         int read = input.read(buffer, 0, want);
                         if (read < 0) {
-                            throw new IOException("分片响应提前结束: " + uri);
+                            throw new IOException("分片响应提前结束: "
+                                    + DownloadUriLogFormatter.format(uri));
                         }
                         int written = 0;
                         while (written < read) {
