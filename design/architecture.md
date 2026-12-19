@@ -315,6 +315,9 @@ View 负责 JavaFX 控件、布局、焦点和 `PageLifecycle`；页面交互调
 主页启动校验、会话投影、Java 警告和 Xrandr 提示在 `HomeViewModel`；实例位置与二级路由在
 `InstancesViewModel`；下载/安装编排、内容分页和任务选择在 `DownloadsViewModel` 及相关内容
 ViewModel；设置持久化、Java 选择和账号登录状态分别在 `SettingsViewModel`、`AccountViewModel`。
+`GameDirectoryViewModel` 为共享状态扫描记录请求代次、规范化目录、绑定设置与选择快照，迟到的
+旧结果或失败不会覆盖当前目录、手动选择或安装后选择；旧列表缺少新实例时保留选择并触发一次
+最新扫描。
 
 `GameSessionManager` 仍是后端多会话权威；前端只消费其投影。`LaunchSettings` 只保留一个实例，
 不再通过 `copy()` 让安装回调捕获旧副本。`PageLifecycle` 提供 `onShow`/`onHide`/`dispose`；
@@ -324,7 +327,7 @@ ViewModel；设置持久化、Java 选择和账号登录状态分别在 `Setting
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `viewmodel/` 根包保留 `MainViewModel`、`LaunchSettings`、`AppPage` 和
 `InstallerApprovalRequest`，其余按 `home`、`download`、`content`、`settings`、`account`、
-`instance`、`tasks` 分包；`model/FrontendServices` 提供下载、设置、检查、元数据、图标、
+`instance`、`tasks` 分包；`model/FrontendServices` 提供下载、目录扫描、设置、检查、元数据、图标、
 Java、启动线程池，并在 `Platform.runLater` 回 UI。
 
 `FrontendCrash` 安装为 JVM 默认未捕获异常处理器：按"异常类 + 消息"去重、每次会话最多弹
@@ -343,6 +346,8 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
 - `FrontendServices.downloadExecutor` 是单线程池，原版/loader/Modpack 安装、内容下载和实例
   Mod 更新都经由它串行执行；后端实例锁和共享库读写租约并不表示这些前端入口可以并行。
   `launchExecutor` 则使用 cached pool，启动准备可以并行。
+- 目录扫描使用独立单线程 `directoryScanExecutor`（`TaskLane.DIRECTORY_SCAN`），不占用下载
+  队列；下载/安装/内容更新仍保持单线程串行语义，扫描结果仍经 `Platform.runLater` 回到 UI。
 - 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
   中断，不响应中断的操作可能继续执行。
 - 已知例外/缺口：启动成功设置写入使用设置线程；
