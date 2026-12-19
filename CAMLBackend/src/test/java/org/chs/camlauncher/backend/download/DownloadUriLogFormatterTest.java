@@ -25,6 +25,16 @@ class DownloadUriLogFormatterTest {
                 DownloadUriLogFormatter.format(
                         URI.create("http://[::1]:8080/path?token=TEST_MARKER"))
         );
+        assertEquals(
+                "//127.0.0.1/bad link",
+                DownloadUriLogFormatter.format(
+                        "//user:USER_MARKER@127.0.0.1/bad link?token=REDIRECT_MARKER")
+        );
+        assertEquals(
+                "//127.0.0.1:8080/path",
+                DownloadUriLogFormatter.format(
+                        URI.create("//user:secret@127.0.0.1:8080/path?token=TEST_MARKER"))
+        );
     }
 
     @Test
