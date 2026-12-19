@@ -225,6 +225,24 @@ class VersionInstallAdviceTest {
     }
 
     @Test
+    void checkInstallJavaReportsNotSubmittedWhenHandleCancelled(@TempDir Path root)
+            throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            env.services.rejectNextCheck = true;
+            boolean[] notSubmitted = {false};
+
+            env.viewModel.checkInstallJava(optiFineRequest(root), () -> {
+            }, check -> {
+            }, message -> {
+            }, () -> notSubmitted[0] = true);
+
+            assertTrue(notSubmitted[0]);
+            assertEquals(0, env.services.checks.size());
+            assertEquals(0, env.services.downloads);
+        }
+    }
+
+    @Test
     void staleCallbackDoesNotStartDownload(@TempDir Path root) throws Exception {
         try (TestEnvironment env = new TestEnvironment(root)) {
             InstallRequest request = optiFineRequest(root);
@@ -297,6 +315,7 @@ class VersionInstallAdviceTest {
     private static final class ControlledFrontendServices extends FrontendServices {
         private final List<CheckCall> checks = new ArrayList<>();
         private int downloads;
+        private boolean rejectNextCheck;
 
         private ControlledFrontendServices(CAMLBackend backend) {
             super(backend);
@@ -306,6 +325,10 @@ class VersionInstallAdviceTest {
         @SuppressWarnings("unchecked")
         public <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
                 Consumer<T> onSuccess, Consumer<String> onError) {
+            if (rejectNextCheck) {
+                rejectNextCheck = false;
+                return AsyncTaskHandle.cancelled();
+            }
             CompletableFuture<T> completion = new CompletableFuture<>();
             AsyncTaskHandle<T> handle = new AsyncTaskHandle<>(completion, completion);
             checks.add(new CheckCall(

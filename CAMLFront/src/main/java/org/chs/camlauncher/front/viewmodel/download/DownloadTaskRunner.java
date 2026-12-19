@@ -4,6 +4,7 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.ErrorText;
 
 import java.util.Objects;
 import java.util.function.Consumer;
@@ -42,20 +43,30 @@ final class DownloadTaskRunner {
                 spec.titleKey(), spec.titleArgs(), spec.subject(), telemetry, token);
         tasks.register(task);
 
-        AsyncTaskHandle<?> running = start.start(telemetry, token,
-                result -> {
-                    task.complete();
-                    if (onSuccess != null) {
-                        onSuccess.accept(result);
-                    }
-                },
-                message -> {
-                    task.fail(message);
-                    if (onError != null) {
-                        onError.accept(message);
-                    }
-                });
+        AsyncTaskHandle<?> running;
+        try {
+            running = Objects.requireNonNull(start.start(telemetry, token,
+                    result -> {
+                        task.complete();
+                        if (onSuccess != null) {
+                            onSuccess.accept(result);
+                        }
+                    },
+                    message -> {
+                        task.fail(message);
+                        if (onError != null) {
+                            onError.accept(message);
+                        }
+                    }), "running");
+        } catch (RuntimeException | Error error) {
+            task.fail(ErrorText.translate(error));
+            throw error;
+        }
         task.attach(running::cancel);
+        if (running.isCancelled() && task.isRunning()) {
+            task.markCancelled();
+            return task;
+        }
         if (onStarted != null) {
             onStarted.accept(task);
         }

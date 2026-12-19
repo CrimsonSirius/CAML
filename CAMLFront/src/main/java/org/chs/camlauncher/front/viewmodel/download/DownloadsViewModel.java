@@ -369,7 +369,17 @@ public class DownloadsViewModel {
                                  Runnable onCompatible,
                                  Consumer<JavaCompatibilityCheck> onWarning,
                                  Consumer<String> onCheckError) {
-        versionInstall.checkInstallJava(request, onCompatible, onWarning, onCheckError);
+        checkInstallJava(request, onCompatible, onWarning, onCheckError, () -> {
+        });
+    }
+
+    public void checkInstallJava(InstallRequest request,
+                                 Runnable onCompatible,
+                                 Consumer<JavaCompatibilityCheck> onWarning,
+                                 Consumer<String> onCheckError,
+                                 Runnable onNotSubmitted) {
+        versionInstall.checkInstallJava(request, onCompatible, onWarning, onCheckError,
+                onNotSubmitted);
     }
 
     public void startVersionInstallNow(InstallRequest request,
