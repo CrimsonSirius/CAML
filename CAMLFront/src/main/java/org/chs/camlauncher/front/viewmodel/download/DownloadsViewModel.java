@@ -35,6 +35,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 /**
@@ -49,12 +50,15 @@ public class DownloadsViewModel {
     private final VersionInstallViewModel versionInstall;
     private final ContentDownloadViewModel contentDownload;
     private volatile LaunchSettings launchSettings;
+    private volatile BiConsumer<Path, String> onInstanceInstalled;
 
     public DownloadsViewModel(FrontendServices context) {
         this.context = Objects.requireNonNull(context, "context");
         this.versionCatalog = new VersionCatalogViewModel(context);
-        this.versionInstall = new VersionInstallViewModel(context, taskList, () -> launchSettings);
-        this.contentDownload = new ContentDownloadViewModel(context, taskList, () -> launchSettings);
+        this.versionInstall = new VersionInstallViewModel(context, taskList, () -> launchSettings,
+                this::notifyInstanceInstalled);
+        this.contentDownload = new ContentDownloadViewModel(context, taskList, () -> launchSettings,
+                this::notifyInstanceInstalled);
     }
 
     public ObservableList<DownloadTask> downloadTasks() {
@@ -75,6 +79,10 @@ public class DownloadsViewModel {
 
     public void bindLaunchSettings(LaunchSettings launchSettings) {
         this.launchSettings = launchSettings;
+    }
+
+    public void setOnInstanceInstalled(BiConsumer<Path, String> listener) {
+        this.onInstanceInstalled = listener;
     }
 
     public DownloadTaskSnapshot captureTaskSnapshot() {
@@ -200,7 +208,12 @@ public class DownloadsViewModel {
             Consumer<ModDownloadResult> onSuccess,
             Consumer<String> onError) {
         return contentDownload.installModpack(file, gameDirectory, instanceName,
-                listener, token, onSuccess, onError);
+                listener, token, result -> {
+                    notifyInstanceInstalled(gameDirectory, instanceName);
+                    if (onSuccess != null) {
+                        onSuccess.accept(result);
+                    }
+                }, onError);
     }
 
     public AsyncTaskHandle<InstanceNameCheck> checkInstanceName(Path gameDirectory, String instanceId,
@@ -396,5 +409,12 @@ public class DownloadsViewModel {
 
     public void cancelJavaCompatibilityCheck() {
         versionInstall.cancelJavaCompatibilityCheck();
+    }
+
+    private void notifyInstanceInstalled(Path gameDirectory, String instanceId) {
+        BiConsumer<Path, String> listener = onInstanceInstalled;
+        if (listener != null) {
+            listener.accept(gameDirectory, instanceId);
+        }
     }
 }

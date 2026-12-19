@@ -216,6 +216,10 @@ public class HomeViewModel {
         return gameDirectories.inspectHomeDirectory(directory, callback, onError);
     }
 
+    public void onInstanceInstalled(Path gameDirectory, String instanceId) {
+        gameDirectories.onInstanceInstalled(gameDirectory, instanceId);
+    }
+
     public AsyncTaskHandle<GameLocation> addGameLocation(
             Path gameDirectory, String displayName,
             Consumer<GameLocation> onSaved, Consumer<String> onError) {

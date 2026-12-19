@@ -19,6 +19,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -30,14 +31,24 @@ final class VersionInstallViewModel {
 
     private final FrontendServices context;
     private final Supplier<LaunchSettings> launchSettings;
+    private final BiConsumer<Path, String> onInstanceInstalled;
     private final DownloadTaskRunner runner;
     private final GenerationGuard javaCheckGuard = new GenerationGuard();
     private AsyncTaskHandle<JavaCompatibilityCheck> javaCheckTask;
 
     VersionInstallViewModel(FrontendServices context, DownloadTaskList tasks,
                             Supplier<LaunchSettings> launchSettings) {
+        this(context, tasks, launchSettings, (gameDirectory, instanceId) -> {
+        });
+    }
+
+    VersionInstallViewModel(FrontendServices context, DownloadTaskList tasks,
+                            Supplier<LaunchSettings> launchSettings,
+                            BiConsumer<Path, String> onInstanceInstalled) {
         this.context = context;
         this.launchSettings = launchSettings;
+        this.onInstanceInstalled = Objects.requireNonNull(
+                onInstanceInstalled, "onInstanceInstalled");
         this.runner = new DownloadTaskRunner(tasks);
     }
 
@@ -173,6 +184,7 @@ final class VersionInstallViewModel {
                             request.gameVersion(), installed.gameDirectory());
                     context.sendLog(InstallPresentation.success(request));
                     applySelectedVersion(launchSettings.get(), installed);
+                    onInstanceInstalled.accept(installed.gameDirectory(), installed.id());
                 }, null, onStarted);
     }
 

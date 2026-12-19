@@ -25,6 +25,7 @@ import java.util.function.Consumer;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -182,7 +183,7 @@ class GameDirectoryScanTest {
         Path directory = tempDirectory.resolve("dir-manual-selection");
         try (TestEnv env = openEnv("manual-selection", directory, "first")) {
             AtomicInteger callbacks = new AtomicInteger();
-            env.home.inspectHomeDirectory(directory,
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(directory,
                     info -> callbacks.incrementAndGet(),
                     message -> {
                     });
@@ -198,6 +199,141 @@ class GameDirectoryScanTest {
             assertEquals("manual", onFxThread(env.settings::selectedInstanceId));
             assertEquals(1, callbacks.get());
             assertEquals(1, env.services.scanCount());
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+        }
+    }
+
+    @Test
+    void logicalHandleCancelsAutomaticRescan() throws Exception {
+        Path directory = tempDirectory.resolve("dir-cancel-rescan");
+        try (TestEnv env = openEnv("cancel-rescan", directory, "old")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan firstScan = env.services.scan(0);
+
+            onFxThread(() -> {
+                env.settings.setSelectedInstanceId("new-pack");
+                return null;
+            });
+            onFxThread(() -> {
+                firstScan.succeed(info(directory, true, "old"));
+                return null;
+            });
+            assertEquals(2, env.services.scanCount());
+            assertFalse(handle.isDone());
+            assertFalse(handle.isCancelled());
+
+            ControlledScan refreshedScan = env.services.scan(1);
+            assertTrue(onFxThread(handle::cancel));
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            onFxThread(() -> {
+                refreshedScan.succeed(info(directory, true, "new-pack"));
+                return null;
+            });
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("new-pack", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(2, env.services.scanCount());
+        }
+    }
+
+    @Test
+    void automaticRescanIsLimitedToOnePerLogicalRequest() throws Exception {
+        Path directory = tempDirectory.resolve("dir-refresh-limit");
+        try (TestEnv env = openEnv("refresh-limit", directory, "initial")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan firstScan = env.services.scan(0);
+            onFxThread(() -> {
+                env.settings.setSelectedInstanceId("s1");
+                env.settings.setSelectedInstanceId("s2");
+                env.settings.setSelectedInstanceId("s3");
+                env.settings.setSelectedInstanceId("s4");
+                return null;
+            });
+            onFxThread(() -> {
+                firstScan.succeed(info(directory, true, "old"));
+                return null;
+            });
+            assertEquals(2, env.services.scanCount());
+            assertFalse(handle.isDone());
+
+            ControlledScan refreshedScan = env.services.scan(1);
+            onFxThread(() -> {
+                env.settings.setSelectedInstanceId("s5");
+                env.settings.setSelectedInstanceId("s6");
+                env.settings.setSelectedInstanceId("s7");
+                env.settings.setSelectedInstanceId("s8");
+                return null;
+            });
+            onFxThread(() -> {
+                refreshedScan.succeed(info(directory, true, "old"));
+                return null;
+            });
+            assertEquals(2, env.services.scanCount());
+            assertEquals(1, callbacks.get());
+            assertEquals(0, errors.get());
+            assertEquals("s8", onFxThread(env.settings::selectedInstanceId));
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertEquals(List.of("old"),
+                    env.home.gameDirectoryInfoProperty().get().installedVersions());
+        }
+    }
+
+    @Test
+    void failedScanCompletesLogicalHandleWithoutRefresh() throws Exception {
+        Path directory = tempDirectory.resolve("dir-scan-failure");
+        try (TestEnv env = openEnv("scan-failure", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan scan = env.services.scan(0);
+            onFxThread(() -> {
+                scan.fail("scan failed");
+                return null;
+            });
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertEquals(0, callbacks.get());
+            assertEquals(1, errors.get());
+            assertEquals(1, env.services.scanCount());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void rejectedScanCompletesLogicalHandleAsCancelled() throws Exception {
+        Path directory = tempDirectory.resolve("dir-scan-rejected");
+        try (TestEnv env = openEnv("scan-rejected", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            env.services.rejectNextScan();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
         }
     }
 
@@ -334,6 +470,7 @@ class GameDirectoryScanTest {
 
     private static final class ControlledServices extends FrontendServices {
         private final List<ControlledScan> scans = new CopyOnWriteArrayList<>();
+        private volatile boolean rejectNextScan;
 
         private ControlledServices(CAMLBackend backend) {
             super(backend);
@@ -342,9 +479,17 @@ class GameDirectoryScanTest {
         @Override
         public AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(
                 Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
+            if (rejectNextScan) {
+                rejectNextScan = false;
+                return AsyncTaskHandle.cancelled();
+            }
             ControlledScan scan = new ControlledScan(directory, callback, onError);
             scans.add(scan);
             return scan.handle();
+        }
+
+        private void rejectNextScan() {
+            rejectNextScan = true;
         }
 
         private ControlledScan scan(int index) {

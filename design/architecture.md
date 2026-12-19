@@ -317,7 +317,10 @@ View 负责 JavaFX 控件、布局、焦点和 `PageLifecycle`；页面交互调
 ViewModel；设置持久化、Java 选择和账号登录状态分别在 `SettingsViewModel`、`AccountViewModel`。
 `GameDirectoryViewModel` 为共享状态扫描记录请求代次、规范化目录、绑定设置与选择快照，迟到的
 旧结果或失败不会覆盖当前目录、手动选择或安装后选择；旧列表缺少新实例时保留选择并触发一次
-最新扫描。
+最新扫描。普通版本与整合包安装成功经 `DownloadsViewModel` → `MainViewModel` → `HomeViewModel`
+通知；`GameDirectoryViewModel` 按实际安装目录匹配当前目录后失效旧扫描代次与目录缓存并异步
+重扫，保留已选新实例。一次逻辑扫描最多自动补扫一次，返回给调用方的句柄覆盖整次逻辑操作，可
+取消补扫，并在完成、失败、拒绝或取消后进入明确终态。
 
 `GameSessionManager` 仍是后端多会话权威；前端只消费其投影。`LaunchSettings` 只保留一个实例，
 不再通过 `copy()` 让安装回调捕获旧副本。`PageLifecycle` 提供 `onShow`/`onHide`/`dispose`；
@@ -348,6 +351,8 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   `launchExecutor` 则使用 cached pool，启动准备可以并行。
 - 目录扫描使用独立单线程 `directoryScanExecutor`（`TaskLane.DIRECTORY_SCAN`），不占用下载
   队列；下载/安装/内容更新仍保持单线程串行语义，扫描结果仍经 `Platform.runLater` 回到 UI。
+  `FrontendServices` 追踪目录扫描句柄，正常完成后移除，`shutdown()` 同时取消运行中与排队扫描；
+  取消后的扫描不会产生成功或失败 UI 回调。
 - 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
   中断，不响应中断的操作可能继续执行。
 - 已知例外/缺口：启动成功设置写入使用设置线程；
