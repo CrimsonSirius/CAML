@@ -224,7 +224,7 @@ final class PendingOptiFineMod implements AutoCloseable {
             throw conflict(target.getFileName().toString());
         }
         if (temporaryIdentity == null
-                || !temporaryIdentity.matchesIdentity(publishedIdentity)) {
+                || !temporaryIdentity.matchesAfterMove(publishedIdentity)) {
             LOGGER.warn("OptiFine mod 发布后的文件身份无法确认，保留目标文件并放弃删除权: {}", target);
             markPublishedOwnershipUnknown();
             return;
@@ -424,6 +424,12 @@ final class PendingOptiFineMod implements AutoCloseable {
         }
 
         boolean matchesIdentity(FileIdentity other) {
+            Objects.requireNonNull(other, "other");
+            return Objects.equals(creationTime, other.creationTime())
+                    && matchesAfterMove(other);
+        }
+
+        boolean matchesAfterMove(FileIdentity other) {
             Objects.requireNonNull(other, "other");
             if (fileKey != null || other.fileKey() != null) {
                 return Objects.equals(fileKey, other.fileKey())

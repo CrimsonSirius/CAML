@@ -474,6 +474,8 @@ class VersionManifestServiceTest {
     void invalidRedirectLocationDoesNotLeakQueryParameterIntoLogs() throws Exception {
         try (TestHttpServer server = new TestHttpServer()) {
             server.redirect("/redirect", "/bad link?token=REDIRECT_MARKER");
+            server.redirect("/network-redirect",
+                    "//user:USER_MARKER@127.0.0.1/bad link?token=REDIRECT_MARKER");
             LoggerContext context = LoggerContext.getContext(false);
             Configuration configuration = context.getConfiguration();
             PatternLayout layout = PatternLayout.newBuilder()
@@ -506,17 +508,25 @@ class VersionManifestServiceTest {
                                 server.uri("/redirect"),
                                 tempDirectory.resolve("cache/redirect.json"),
                                 official));
+                IOException networkPathFailure = assertThrows(IOException.class,
+                        () -> service.fetchManifestResult(
+                                server.uri("/network-redirect"),
+                                tempDirectory.resolve("cache/network-redirect.json"),
+                                official));
 
                 assertTrue(failure.getMessage().contains("Invalid version manifest"));
+                assertTrue(networkPathFailure.getMessage().contains("Invalid version manifest"));
                 String logs = captured.toString();
                 assertTrue(logs.contains("Invalid version manifest from http://127.0.0.1:"
                         + server.port() + "/redirect"));
                 assertTrue(logs.contains("Invalid redirect location /bad link"));
+                assertTrue(logs.contains("Invalid redirect location //127.0.0.1/bad link"));
                 assertTrue(logs.contains("IllegalArgumentException"));
                 assertTrue(logs.contains("URISyntaxException"));
                 assertTrue(logs.contains(
                         "at org.chs.camlauncher.backend.metadata.VersionManifestService"));
                 assertFalse(logs.contains("REDIRECT_MARKER"));
+                assertFalse(logs.contains("USER_MARKER"));
             } finally {
                 configuration.removeLogger(loggerName);
                 if (previous != null) {

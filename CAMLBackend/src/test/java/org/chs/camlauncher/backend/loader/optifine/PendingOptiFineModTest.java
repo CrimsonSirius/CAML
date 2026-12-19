@@ -454,10 +454,12 @@ class PendingOptiFineModTest {
         PendingOptiFineMod.FileIdentity tunneled = new PendingOptiFineMod.FileIdentity(
                 null, 10L, tunneledCreation, modified);
 
-        assertTrue(original.matchesIdentity(tunneled));
-        assertFalse(original.matchesIdentity(new PendingOptiFineMod.FileIdentity(
+        assertTrue(original.matchesAfterMove(tunneled));
+        assertFalse(original.matchesIdentity(tunneled));
+        assertTrue(original.matchesIdentity(original));
+        assertFalse(original.matchesAfterMove(new PendingOptiFineMod.FileIdentity(
                 null, 10L, creation, FileTime.fromMillis(3_000L))));
-        assertFalse(original.matchesIdentity(new PendingOptiFineMod.FileIdentity(
+        assertFalse(original.matchesAfterMove(new PendingOptiFineMod.FileIdentity(
                 null, 11L, creation, modified)));
     }
 

@@ -18,14 +18,17 @@ public final class DownloadUriLogFormatter {
         }
         String scheme = uri.getScheme();
         String host = uri.getHost();
-        if (scheme == null || host == null) {
+        if (host == null) {
             String path = uri.getRawPath();
             return path == null ? "" : path;
         }
-        StringBuilder value = new StringBuilder()
-                .append(scheme)
-                .append("://")
-                .append(host);
+        StringBuilder value = new StringBuilder();
+        if (scheme != null) {
+            value.append(scheme).append("://");
+        } else {
+            value.append("//");
+        }
+        value.append(host);
         if (uri.getPort() >= 0) {
             value.append(':').append(uri.getPort());
         }
@@ -61,9 +64,8 @@ public final class DownloadUriLogFormatter {
             end = fragment;
         }
         String cleaned = value.substring(0, end);
-        int scheme = cleaned.indexOf("://");
-        if (scheme >= 0) {
-            int authorityStart = scheme + 3;
+        int authorityStart = authorityStart(cleaned);
+        if (authorityStart >= 0) {
             int pathStart = cleaned.indexOf('/', authorityStart);
             int authorityEnd = pathStart >= 0 ? pathStart : cleaned.length();
             if (authorityEnd > authorityStart) {
@@ -75,5 +77,13 @@ public final class DownloadUriLogFormatter {
             }
         }
         return cleaned;
+    }
+
+    private static int authorityStart(String value) {
+        int scheme = value.indexOf("://");
+        if (scheme >= 0) {
+            return scheme + 3;
+        }
+        return value.startsWith("//") ? 2 : -1;
     }
 }
