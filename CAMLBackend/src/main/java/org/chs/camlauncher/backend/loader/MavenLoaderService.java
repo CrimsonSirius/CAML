@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonParser;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
@@ -91,9 +92,11 @@ public abstract class MavenLoaderService<T> {
             if (!versions.isEmpty()) {
                 return versions;
             }
-            logger.warn("从 {} 获取 {} 版本为空，回退 Maven 元数据", apiRoot, loaderName);
+            logger.warn("从 {} 获取 {} 版本为空，回退 Maven 元数据",
+                    DownloadUriLogFormatter.format(apiRoot), loaderName);
         } catch (IOException | RuntimeException e) {
-            logger.warn("从 {} 获取 {} 版本失败，回退 Maven 元数据", apiRoot, loaderName, e);
+            logger.warn("从 {} 获取 {} 版本失败，回退 Maven 元数据",
+                    DownloadUriLogFormatter.format(apiRoot), loaderName, e);
         }
         return null;
     }
@@ -118,7 +121,8 @@ public abstract class MavenLoaderService<T> {
         HttpResponse<String> response = httpClient.send(
                 request, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
-            throw new IOException("HTTP " + response.statusCode() + " for " + uri);
+            throw new IOException("HTTP " + response.statusCode() + " for "
+                    + DownloadUriLogFormatter.format(uri));
         }
         return JsonParser.parseString(response.body()).getAsJsonArray();
     }

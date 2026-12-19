@@ -5,6 +5,7 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
+import org.chs.camlauncher.backend.error.BackendException;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -64,6 +65,47 @@ class FileDownloaderTest {
 
             assertArrayEquals(content, Files.readAllBytes(destination));
             assertTrue(item.existsAndValid());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void failedDownloadKeepsRequestQueryButSanitizesErrorArguments() throws Exception {
+        AtomicReference<String> rawQuery = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/file", exchange -> {
+            rawQuery.set(exchange.getRequestURI().getRawQuery());
+            exchange.sendResponseHeaders(500, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            DownloadItem item = new DownloadItem(
+                    "file",
+                    List.of(URI.create("http://127.0.0.1:" + port
+                            + "/file?token=TEST_MARKER")),
+                    tempDirectory.resolve("failed.bin"),
+                    null,
+                    -1
+            );
+            FileDownloader downloader = new FileDownloader(HttpClient.newBuilder()
+                    .version(HttpClient.Version.HTTP_1_1)
+                    .build(), 1);
+
+            BackendException error = assertThrows(BackendException.class,
+                    () -> downloader.download(item, DownloadListener.NONE));
+
+            assertEquals("download.error.failed", error.error().code());
+            assertTrue(error.error().args().stream()
+                    .noneMatch(value -> value.contains("TEST_MARKER")));
+            assertTrue(error.error().args().contains(
+                    "http://127.0.0.1:" + port + "/file"));
+            assertEquals("token=TEST_MARKER", rawQuery.get());
+            String causeMessage = error.getCause().getMessage();
+            assertFalse(causeMessage.contains("TEST_MARKER"));
+            assertTrue(causeMessage.contains("/file"));
         } finally {
             server.stop(0);
         }

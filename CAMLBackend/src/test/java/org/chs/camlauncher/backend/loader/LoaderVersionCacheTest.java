@@ -167,4 +167,24 @@ class LoaderVersionCacheTest {
             executor.shutdownNow();
         }
     }
+
+    @Test
+    void staleRevisionStartedAfterInvalidationDoesNotPopulateCache() throws Exception {
+        LoaderVersionCache cache = new LoaderVersionCache(Duration.ofMinutes(5), CLOCK);
+        AtomicInteger calls = new AtomicInteger();
+
+        cache.invalidateAll();
+        List<String> first = cache.get(LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+            calls.incrementAndGet();
+            return List.of("stale");
+        });
+        List<String> second = cache.get(LoaderVersionCache.Kind.FORGE, "1.21.1", 0L, () -> {
+            calls.incrementAndGet();
+            return List.of("fresh");
+        });
+
+        assertEquals(List.of("stale"), first);
+        assertEquals(List.of("fresh"), second);
+        assertEquals(2, calls.get(), "失效后的旧代次请求不得写入或命中缓存");
+    }
 }

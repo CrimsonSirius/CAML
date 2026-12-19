@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -425,6 +426,39 @@ class VersionManifestServiceTest {
                 assertNotEquals("metadata.versionJsonHashMismatch", e.error().code(),
                         "非法 UTF-8 字节不应导致 hash mismatch");
             }
+        }
+    }
+
+    @Test
+    void errorArgumentsHideQueryParametersWhileRequestKeepsThem() throws Exception {
+        AtomicReference<String> rawQuery = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/manifest", exchange -> {
+            rawQuery.set(exchange.getRequestURI().getRawQuery());
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            int port = server.getAddress().getPort();
+            URI uri = URI.create("http://127.0.0.1:" + port
+                    + "/manifest?token=TEST_MARKER");
+            DownloadSourceSnapshot sources = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.OFFICIAL, "");
+            VersionManifestService service = new VersionManifestService();
+
+            BackendException error = assertThrows(BackendException.class,
+                    () -> service.fetchManifestOrCache(uri,
+                            tempDirectory.resolve("cache/query.json"), sources));
+
+            assertEquals("network.httpError", error.error().code());
+            assertFalse(error.error().args().stream()
+                    .anyMatch(value -> value.contains("TEST_MARKER")));
+            assertTrue(error.error().args().contains(
+                    "http://127.0.0.1:" + port + "/manifest"));
+            assertEquals("token=TEST_MARKER", rawQuery.get());
+        } finally {
+            server.stop(0);
         }
     }
 

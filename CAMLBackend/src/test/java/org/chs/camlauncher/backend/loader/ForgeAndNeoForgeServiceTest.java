@@ -13,16 +13,21 @@ import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.junit.jupiter.api.Test;
 
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class ForgeAndNeoForgeServiceTest {
 
@@ -443,6 +448,52 @@ class ForgeAndNeoForgeServiceTest {
             ForgeVersionFactory factory = new ForgeVersionFactory();
             assertEquals(factory.create("1.20.1", "47.4.27"),
                     factory.create("1.20.1", "1.20.1-47.4.27"));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void apiErrorsHideQueryParametersWhileRequestsKeepThem() throws Exception {
+        AtomicReference<String> lastQuery = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/empty", exchange -> {
+            lastQuery.set(exchange.getRequestURI().getRawQuery());
+            respond(exchange, "[]");
+        });
+        server.createContext("/error", exchange -> {
+            lastQuery.set(exchange.getRequestURI().getRawQuery());
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String base = serverRoot(server);
+            URI metadata = URI.create(base + "metadata.xml");
+            MavenLoaderService<ForgeVersion> forge = new ForgeService(
+                    new MavenMetadataClient(), metadata, base + "maven/");
+            MavenLoaderService<NeoForgeVersion> neoForge = new NeoForgeService(
+                    new MavenMetadataClient(), metadata, base + "maven/");
+            String emptyRoot = base + "empty?token=TEST_MARKER";
+
+            IOException forgeError = assertThrows(IOException.class,
+                    () -> forge.fetchApiVersions(emptyRoot, "1.20.1"));
+            assertFalse(forgeError.getMessage().contains("TEST_MARKER"));
+            assertTrue(forgeError.getMessage().contains("/empty"));
+            assertTrue(lastQuery.get().startsWith("token=TEST_MARKER"));
+
+            IOException neoForgeError = assertThrows(IOException.class,
+                    () -> neoForge.fetchApiVersions(emptyRoot, "1.20.1"));
+            assertFalse(neoForgeError.getMessage().contains("TEST_MARKER"));
+            assertTrue(neoForgeError.getMessage().contains("/empty"));
+            assertTrue(lastQuery.get().startsWith("token=TEST_MARKER"));
+
+            IOException httpError = assertThrows(IOException.class,
+                    () -> forge.fetchApiJson(URI.create(
+                            base + "error?token=TEST_MARKER/forge/minecraft/1.20.1")));
+            assertFalse(httpError.getMessage().contains("TEST_MARKER"));
+            assertTrue(httpError.getMessage().contains("/error"));
+            assertTrue(lastQuery.get().startsWith("token=TEST_MARKER"));
         } finally {
             server.stop(0);
         }

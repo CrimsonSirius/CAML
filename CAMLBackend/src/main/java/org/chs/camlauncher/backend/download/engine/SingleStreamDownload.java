@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.engine;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.DownloadValidator;
 import org.chs.camlauncher.backend.download.ProgressSink;
 import org.chs.camlauncher.backend.download.model.DownloadItem;
@@ -52,7 +53,8 @@ final class SingleStreamDownload {
 
             try (InputStream input = new ReadTimeoutInputStream(response.body(), readTimeout)) {
                 if (response.statusCode() < 200 || response.statusCode() >= 300) {
-                    throw new IOException("HTTP " + response.statusCode() + " for " + uri);
+                    throw new IOException("HTTP " + response.statusCode() + " for "
+                            + DownloadUriLogFormatter.format(uri));
                 }
 
                 long expectedSize = item.size();

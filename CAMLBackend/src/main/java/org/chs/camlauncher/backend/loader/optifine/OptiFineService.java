@@ -4,6 +4,7 @@ import com.google.gson.Gson;
 import com.google.gson.annotations.SerializedName;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
@@ -195,7 +196,8 @@ public final class OptiFineService {
             return matcher.find()
                     ? Optional.of(OFFICIAL_BASE.resolve(matcher.group().replace("&amp;", "&")))
                     : Optional.empty();
-        }).orElseThrow(() -> new IOException("无法从 OptiFine 下载页解析安装器地址: " + downloadUri));
+        }).orElseThrow(() -> new IOException("无法从 OptiFine 下载页解析安装器地址: "
+                + DownloadUriLogFormatter.format(downloadUri)));
     }
 
     private List<OptiFineVersion> fetchMirrorVersionsWithFallback(

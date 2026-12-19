@@ -2,6 +2,7 @@ package org.chs.camlauncher.backend.download.source;
 
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.download.DownloadUriLogFormatter;
 import org.chs.camlauncher.backend.download.RetryPolicy;
 import org.chs.camlauncher.backend.version.VersionInfo;
 
@@ -124,8 +125,8 @@ public final class SourceAwareHttpClient {
         }
         throw new BackendException(BackendError.of(
                 "network.requestFailed",
-                original,
-                lastUri == null ? "" : lastUri
+                DownloadUriLogFormatter.format(original),
+                lastUri == null ? "" : DownloadUriLogFormatter.format(lastUri)
         ), lastFailure);
     }
 
@@ -155,7 +156,8 @@ public final class SourceAwareHttpClient {
                     lastWasEmpty = false;
                 } catch (RuntimeException e) {
                     lastFailure = new BackendException(
-                            BackendError.of("network.responseInvalid", candidate), e);
+                            BackendError.of("network.responseInvalid",
+                                    DownloadUriLogFormatter.format(candidate)), e);
                     lastWasEmpty = false;
                 }
             }
@@ -168,8 +170,8 @@ public final class SourceAwareHttpClient {
         }
         throw new BackendException(BackendError.of(
                 "network.requestFailed",
-                original,
-                lastUri == null ? "" : lastUri
+                DownloadUriLogFormatter.format(original),
+                lastUri == null ? "" : DownloadUriLogFormatter.format(lastUri)
         ), lastFailure);
     }
 
@@ -191,7 +193,8 @@ public final class SourceAwareHttpClient {
         } catch (TimeoutException e) {
             future.cancel(true);
             throw new BackendException(
-                    BackendError.of("network.timeout", timeout.toMillis(), uri), e);
+                    BackendError.of("network.timeout", timeout.toMillis(),
+                            DownloadUriLogFormatter.format(uri)), e);
         } catch (ExecutionException e) {
             Throwable cause = e.getCause() == null ? e : e.getCause();
             if (cause instanceof IOException ioException) {
@@ -200,7 +203,9 @@ public final class SourceAwareHttpClient {
             if (cause instanceof RuntimeException runtimeException) {
                 throw runtimeException;
             }
-            throw new BackendException(BackendError.of("network.requestFailed", uri, uri), cause);
+            throw new BackendException(BackendError.of("network.requestFailed",
+                    DownloadUriLogFormatter.format(uri),
+                    DownloadUriLogFormatter.format(uri)), cause);
         } catch (InterruptedException e) {
             future.cancel(true);
             Thread.currentThread().interrupt();
@@ -208,7 +213,8 @@ public final class SourceAwareHttpClient {
         }
         if (response.statusCode() < 200 || response.statusCode() >= 300) {
             throw new BackendException(
-                    BackendError.of("network.httpError", response.statusCode(), uri));
+                    BackendError.of("network.httpError", response.statusCode(),
+                            DownloadUriLogFormatter.format(uri)));
         }
         return response.body();
     }

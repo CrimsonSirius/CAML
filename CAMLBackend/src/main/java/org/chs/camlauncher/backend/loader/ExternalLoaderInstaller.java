@@ -685,9 +685,11 @@ public final class ExternalLoaderInstaller {
             if (sha1.isPresent()) {
                 return sha1.get();
             }
-            LOGGER.warn("{} 的 .sha1 内容无效，需要用户确认后继续", installerUri);
+            LOGGER.warn("{} 的 .sha1 内容无效，需要用户确认后继续",
+                    DownloadUriLogFormatter.format(installerUri));
         } catch (IOException | RuntimeException e) {
-            LOGGER.warn("无法获取 {} 的 .sha1，需要用户确认后继续", installerUri, e);
+            LOGGER.warn("无法获取 {} 的 .sha1，需要用户确认后继续",
+                    DownloadUriLogFormatter.format(installerUri), e);
         }
         return null;
     }
