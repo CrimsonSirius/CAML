@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "揪出被褥版本",
   "download.setup.option.quiltApi": "揪出被褥布料应用编程接口版本",
   "download.setup.option.versionInfo": "译本情报",
+  "download.setup.selectionExpired": "下载源更新了，赶紧重新挑一下加载器。",
   "download.setup.status.idle": "没有揪出装载器时，会向下装载香草比赛。",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

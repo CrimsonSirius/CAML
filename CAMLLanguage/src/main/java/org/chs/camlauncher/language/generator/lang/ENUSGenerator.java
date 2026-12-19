@@ -149,6 +149,7 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "Instance name cannot be empty");
         t.put("download.setup.nameDotSegments", "Instance name cannot be . or ..");
         t.put("download.setup.nameTrailing", "Instance name cannot end with a dot or space");
+        t.put("download.setup.selectionExpired", "The download source has changed; please select the loader again.");
         t.put("download.setup.nameIllegalCharacter", "Instance name contains an illegal character: %s");
         t.put("download.setup.nameExists", "Instance name already exists: %s. Choose another name.");
         t.put("download.setup.noGameDirectory", "Game directory is not set");

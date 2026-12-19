@@ -147,6 +147,7 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "인스턴스 이름은 비워 둘 수 없습니다");
         t.put("download.setup.nameDotSegments", "인스턴스 이름은 . 또는 ..일 수 없습니다");
         t.put("download.setup.nameTrailing", "인스턴스 이름은 점이나 공백으로 끝날 수 없습니다");
+        t.put("download.setup.selectionExpired", "다운로드 소스가 업데이트되었습니다. 로더를 다시 선택하세요.");
         t.put("download.setup.nameIllegalCharacter", "인스턴스 이름에 허용되지 않는 문자가 있습니다: %s");
         t.put("download.setup.nameExists", "인스턴스 이름이 이미 존재합니다: %s. 다른 이름을 선택하세요.");
         t.put("download.setup.noGameDirectory", "게임 디렉터리가 설정되지 않았습니다");

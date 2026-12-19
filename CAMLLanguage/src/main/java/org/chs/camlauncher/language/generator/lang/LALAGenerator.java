@@ -147,6 +147,7 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "Nomen instantiae vacuum esse non potest");
         t.put("download.setup.nameDotSegments", "Nomen instantiae . vel .. esse non potest");
         t.put("download.setup.nameTrailing", "Nomen instantiae puncto vel spatio finiri non potest");
+        t.put("download.setup.selectionExpired", "Fons deponendi renovatus est; loader iterum elige.");
         t.put("download.setup.nameIllegalCharacter", "Nomen instantiae litteram illicitam continet: %s");
         t.put("download.setup.nameExists", "Nomen instantiae iam exstat: %s. Aliud nomen elige.");
         t.put("download.setup.noGameDirectory", "Directorium ludi non positum est");

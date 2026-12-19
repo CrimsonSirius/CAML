@@ -147,6 +147,7 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "Название сборки не может быть пустым");
         t.put("download.setup.nameDotSegments", "Название сборки не может быть . или ..");
         t.put("download.setup.nameTrailing", "Название сборки не может заканчиваться точкой или пробелом");
+        t.put("download.setup.selectionExpired", "Источник загрузки обновлён; выберите загрузчик заново.");
         t.put("download.setup.nameIllegalCharacter", "Название сборки содержит недопустимый символ: %s");
         t.put("download.setup.nameExists", "Сборка с таким названием уже существует: %s. Выберите другое название.");
         t.put("download.setup.noGameDirectory", "Каталог игры не задан");

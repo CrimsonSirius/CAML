@@ -5,6 +5,7 @@ import javafx.beans.property.SimpleObjectProperty;
 import javafx.collections.ObservableList;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
 import org.chs.camlauncher.backend.loader.InstallerApproval;
@@ -74,6 +75,10 @@ public class DownloadsViewModel {
 
     public void bindLaunchSettings(LaunchSettings launchSettings) {
         this.launchSettings = launchSettings;
+    }
+
+    public DownloadTaskSnapshot captureTaskSnapshot() {
+        return context.downloads().captureTaskSnapshot();
     }
 
     public ObjectProperty<DownloadCategory> categoryProperty() {
@@ -210,16 +215,37 @@ public class DownloadsViewModel {
         return versionCatalog.fetchReleaseVersions(onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<VersionManifest.Version>> fetchReleaseVersions(
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<VersionManifest.Version>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchReleaseVersions(snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchSnapshotVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchSnapshotVersions(onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<VersionManifest.Version>> fetchSnapshotVersions(
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<VersionManifest.Version>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchSnapshotVersions(snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<VersionManifest.Version>> fetchOldVersions(
             Consumer<List<VersionManifest.Version>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchOldVersions(onLoaded, onError);
+    }
+
+    public AsyncTaskHandle<List<VersionManifest.Version>> fetchOldVersions(
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<VersionManifest.Version>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchOldVersions(snapshot, onLoaded, onError);
     }
 
     public AsyncTaskHandle<List<FabricLoaderVersion>> fetchFabricLoaderVersions(
@@ -229,11 +255,27 @@ public class DownloadsViewModel {
         return versionCatalog.fetchFabricLoaderVersions(gameVersion, onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<FabricLoaderVersion>> fetchFabricLoaderVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<FabricLoaderVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchFabricLoaderVersions(gameVersion, snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<FabricApiVersion>> fetchFabricApiVersions(
             String gameVersion,
             Consumer<List<FabricApiVersion>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchFabricApiVersions(gameVersion, onLoaded, onError);
+    }
+
+    public AsyncTaskHandle<List<FabricApiVersion>> fetchFabricApiVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<FabricApiVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchFabricApiVersions(gameVersion, snapshot, onLoaded, onError);
     }
 
     public AsyncTaskHandle<List<QuiltLoaderVersion>> fetchQuiltLoaderVersions(
@@ -243,11 +285,27 @@ public class DownloadsViewModel {
         return versionCatalog.fetchQuiltLoaderVersions(gameVersion, onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<QuiltLoaderVersion>> fetchQuiltLoaderVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<QuiltLoaderVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchQuiltLoaderVersions(gameVersion, snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<QuiltApiVersion>> fetchQuiltApiVersions(
             String gameVersion,
             Consumer<List<QuiltApiVersion>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchQuiltApiVersions(gameVersion, onLoaded, onError);
+    }
+
+    public AsyncTaskHandle<List<QuiltApiVersion>> fetchQuiltApiVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<QuiltApiVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchQuiltApiVersions(gameVersion, snapshot, onLoaded, onError);
     }
 
     public AsyncTaskHandle<List<ForgeVersion>> fetchForgeVersions(
@@ -257,6 +315,14 @@ public class DownloadsViewModel {
         return versionCatalog.fetchForgeVersions(gameVersion, onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<ForgeVersion>> fetchForgeVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<ForgeVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchForgeVersions(gameVersion, snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<NeoForgeVersion>> fetchNeoForgeVersions(
             String gameVersion,
             Consumer<List<NeoForgeVersion>> onLoaded,
@@ -264,11 +330,27 @@ public class DownloadsViewModel {
         return versionCatalog.fetchNeoForgeVersions(gameVersion, onLoaded, onError);
     }
 
+    public AsyncTaskHandle<List<NeoForgeVersion>> fetchNeoForgeVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<NeoForgeVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchNeoForgeVersions(gameVersion, snapshot, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<List<OptiFineVersion>> fetchOptiFineVersions(
             String gameVersion,
             Consumer<List<OptiFineVersion>> onLoaded,
             Consumer<String> onError) {
         return versionCatalog.fetchOptiFineVersions(gameVersion, onLoaded, onError);
+    }
+
+    public AsyncTaskHandle<List<OptiFineVersion>> fetchOptiFineVersions(
+            String gameVersion,
+            DownloadTaskSnapshot snapshot,
+            Consumer<List<OptiFineVersion>> onLoaded,
+            Consumer<String> onError) {
+        return versionCatalog.fetchOptiFineVersions(gameVersion, snapshot, onLoaded, onError);
     }
 
     public void startVersionInstall(InstallRequest request,

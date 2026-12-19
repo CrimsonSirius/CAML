@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "Quilt པར་གཞི་འདེམས",
   "download.setup.option.quiltApi": "Quilted Fabric API པར་གཞི་འདེམས",
   "download.setup.option.versionInfo": "པར་གཞིའི་གནས་ཚུལ",
+  "download.setup.selectionExpired": "ཕབ་ལེན་མ་དོན་གསར་བཅོས་བྱས་ཟིན། ལོ་ཌར་ཡང་བསྐྱར་འདེམས་རོགས།",
   "download.setup.status.idle": "འཇུག་ཆས་མ་འདེམས་ན་སྲོལ་རྒྱུན་རྩེད་མོ་ཕབ་ལེན་བྱེད",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

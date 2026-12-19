@@ -310,6 +310,10 @@ public class HomeViewModel {
         launchSession.dismissGameExit(sessionId);
     }
 
+    public void dispose() {
+        launchSession.dispose();
+    }
+
     public enum HomeLaunchPhase {
         IDLE,
         PREPARING,

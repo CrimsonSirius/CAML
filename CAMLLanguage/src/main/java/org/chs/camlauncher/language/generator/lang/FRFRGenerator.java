@@ -147,6 +147,7 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "Le nom de l’instance ne peut pas être vide");
         t.put("download.setup.nameDotSegments", "Le nom de l’instance ne peut pas être . ou ..");
         t.put("download.setup.nameTrailing", "Le nom de l’instance ne peut pas se terminer par un point ou un espace");
+        t.put("download.setup.selectionExpired", "La source de téléchargement a été mise à jour ; sélectionnez à nouveau le chargeur.");
         t.put("download.setup.nameIllegalCharacter", "Le nom de l’instance contient un caractère illégal : %s");
         t.put("download.setup.nameExists", "Ce nom d’instance existe déjà : %s. Choisissez un autre nom.");
         t.put("download.setup.noGameDirectory", "Le répertoire de jeu n’est pas défini");

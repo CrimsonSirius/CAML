@@ -147,6 +147,7 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "བཟོ་བཅོས་ཀྱི་མིང་སྟོང་པ་ཡིན་མི་ཆོག");
         t.put("download.setup.nameDotSegments", "བཟོ་བཅོས་ཀྱི་མིང་ . ཡང་ན་ .. ཡིན་མི་ཆོག");
         t.put("download.setup.nameTrailing", "བཟོ་བཅོས་ཀྱི་མིང་ཐིག་རྟགས་སམ་བར་སྟོང་གིས་མཇུག་སྒྲིལ་མི་ཆོག");
+        t.put("download.setup.selectionExpired", "ཕབ་ལེན་མ་དོན་གསར་བཅོས་བྱས་ཟིན། ལོ་ཌར་ཡང་བསྐྱར་འདེམས་རོགས།");
         t.put("download.setup.nameIllegalCharacter", "བཟོ་བཅོས་ཀྱི་མིང་ནང་ཆོག་མཆན་མེད་པའི་ཡིག་རྟགས་འདུག: %s");
         t.put("download.setup.nameExists", "བཟོ་བཅོས་ཀྱི་མིང་དེ་ཡོད་ཟིན: %s། མིང་གཞན་ཞིག་འདེམས");
         t.put("download.setup.noGameDirectory", "རྩེད་མོའི་སྣེའུ་མ་སྒྲིགས");

@@ -147,6 +147,7 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "インスタンス名を空にできません");
         t.put("download.setup.nameDotSegments", "インスタンス名に . または .. は使用できません");
         t.put("download.setup.nameTrailing", "インスタンス名をピリオドまたは空白で終えることはできません");
+        t.put("download.setup.selectionExpired", "ダウンロードソースが更新されました。ローダーを選択し直してください。");
         t.put("download.setup.nameIllegalCharacter", "インスタンス名に使用できない文字が含まれています: %s");
         t.put("download.setup.nameExists", "インスタンス名は既に存在します: %s。別の名前を選んでください。");
         t.put("download.setup.noGameDirectory", "ゲームディレクトリが設定されていません");
