@@ -357,7 +357,9 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   共享同一个逻辑句柄，每个逻辑请求最多补扫一次；`HomeViewModel.dispose()` 先释放
   `GameDirectoryViewModel`，使代次失效并取消当前逻辑及物理扫描，释放后拒绝新的共享扫描且迟到
   FX 回调不修改状态或实例选择。成功、失败和公共通知回调抛出异常时仍会收口逻辑句柄并保持原异常
-  传播，清理 `activeScan` 时只处理仍属于该操作的活动引用。
+  传播，清理 `activeScan` 时只处理仍属于该操作的活动引用。扫描结果发布期间，在写入
+  `gameDirectoryInfo`、修改实例选择、执行公共通知和成功回调之后会通过 `canPublish()` 重新检查
+  释放状态、活动操作归属、代次与目录有效性，避免 JavaFX 属性监听器同步重入后旧扫描继续发布状态。
 - 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
   中断，不响应中断的操作可能继续执行。
 - 已知例外/缺口：启动成功设置写入使用设置线程；

@@ -144,9 +144,12 @@ final class GameDirectoryViewModel {
         }
     }
 
-    private void applyGameDirectoryInfo(GameDirectoryInfo info, LaunchSettings settings,
-                                        boolean preserveSelection) {
+    private boolean applyGameDirectoryInfo(GameDirectoryInfo info, LaunchSettings settings,
+                                           boolean preserveSelection, ScanOperation operation) {
         gameDirectoryInfo.set(info);
+        if (!operation.canPublish()) {
+            return false;
+        }
         if (settings != null && !preserveSelection) {
             if (!info.directoryExists()) {
                 // 保留当前选择，只让界面显示目录缺失。
@@ -157,14 +160,24 @@ final class GameDirectoryViewModel {
                     info.installedVersions().stream()
                             .min(newestVersionFirst)
                             .ifPresent(settings::setSelectedInstanceId);
+                    if (!operation.canPublish()) {
+                        return false;
+                    }
                 }
             } else {
                 settings.setSelectedInstanceId("");
+                if (!operation.canPublish()) {
+                    return false;
+                }
             }
         }
         if (onGameDirectoryInspected != null) {
+            if (!operation.canPublish()) {
+                return false;
+            }
             onGameDirectoryInspected.accept(info);
         }
+        return operation.canPublish();
     }
 
     private static Path normalize(Path path) {
@@ -250,12 +263,18 @@ final class GameDirectoryViewModel {
                 return;
             }
             try {
-                applyGameDirectoryInfo(info, settings, preserveSelection || selectionChanged);
-                if (terminal) {
+                if (!applyGameDirectoryInfo(
+                        info, settings, preserveSelection || selectionChanged, this)) {
+                    return;
+                }
+                if (!canPublish()) {
                     return;
                 }
                 if (callback != null) {
                     callback.accept(info);
+                }
+                if (!canPublish()) {
+                    return;
                 }
                 complete(info);
             } catch (RuntimeException | Error e) {
@@ -295,6 +314,17 @@ final class GameDirectoryViewModel {
             Path currentDirectory = settings.gameDirectory();
             return currentDirectory != null
                     && directory.equals(normalize(currentDirectory));
+        }
+
+        private boolean canPublish() {
+            if (terminal) {
+                return false;
+            }
+            if (disposed || activeScan != this || !isCurrent()) {
+                cancelInternal();
+                return false;
+            }
+            return true;
         }
 
         private void complete(GameDirectoryInfo info) {

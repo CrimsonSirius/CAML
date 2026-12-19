@@ -23,6 +23,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -556,6 +557,100 @@ class GameDirectoryScanTest {
             assertEquals(0, errors.get());
             assertNull(env.home.gameDirectoryInfoProperty().get());
             assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void propertyListenerDisposeStopsSelectionUpdateAndNotification() throws Exception {
+        Path directory = tempDirectory.resolve("dir-listener-dispose");
+        try (TestEnv env = openEnv("listener-dispose", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AtomicInteger inspected = new AtomicInteger();
+            AtomicBoolean disposeOnce = new AtomicBoolean(true);
+            env.home.setOnGameDirectoryInspected(info -> inspected.incrementAndGet());
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan scan = env.services.scan(0);
+            onFxThread(() -> {
+                env.home.gameDirectoryInfoProperty().addListener(
+                        (observable, oldValue, newValue) -> {
+                            if (newValue != null && disposeOnce.compareAndSet(true, false)) {
+                                env.home.dispose();
+                            }
+                        });
+                scan.succeed(info(directory, true, "new-instance"));
+                return null;
+            });
+
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(0, inspected.get());
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNotNull(env.home.gameDirectoryInfoProperty().get());
+        }
+    }
+
+    @Test
+    void propertyListenerDirectorySwitchDoesNotOverwriteNewSelection() throws Exception {
+        Path directoryA = tempDirectory.resolve("dir-listener-switch-a");
+        Path directoryB = tempDirectory.resolve("dir-listener-switch-b");
+        try (TestEnv env = openEnv("listener-switch", directoryA, "A-selected")) {
+            AtomicInteger oldCallbacks = new AtomicInteger();
+            AtomicInteger newCallbacks = new AtomicInteger();
+            AtomicInteger newErrors = new AtomicInteger();
+            AtomicInteger inspected = new AtomicInteger();
+            AtomicBoolean switchOnce = new AtomicBoolean(true);
+            AtomicReference<AsyncTaskHandle<GameDirectoryInfo>> newHandleRef =
+                    new AtomicReference<>();
+            env.home.setOnGameDirectoryInspected(info -> inspected.incrementAndGet());
+            AsyncTaskHandle<GameDirectoryInfo> oldHandle = env.home.inspectHomeDirectory(
+                    directoryA,
+                    info -> oldCallbacks.incrementAndGet(),
+                    message -> {
+                    });
+            ControlledScan scanA = env.services.scan(0);
+            onFxThread(() -> {
+                env.home.gameDirectoryInfoProperty().addListener(
+                        (observable, oldValue, newValue) -> {
+                            if (newValue != null && switchOnce.compareAndSet(true, false)) {
+                                env.settings.setGameDirectory(directoryB);
+                                env.settings.setSelectedInstanceId("B-selected");
+                                newHandleRef.set(env.home.inspectHomeDirectory(directoryB,
+                                        info -> newCallbacks.incrementAndGet(),
+                                        message -> newErrors.incrementAndGet()));
+                            }
+                        });
+                scanA.succeed(info(directoryA, true, "A-instance"));
+                return null;
+            });
+
+            assertTrue(oldHandle.isDone());
+            assertTrue(oldHandle.isCancelled());
+            assertEquals(2, env.services.scanCount());
+            assertEquals("B-selected", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(0, oldCallbacks.get());
+            assertEquals(0, inspected.get());
+
+            ControlledScan scanB = env.services.scan(1);
+            onFxThread(() -> {
+                scanB.succeed(info(directoryB, true, "B-selected"));
+                return null;
+            });
+            AsyncTaskHandle<GameDirectoryInfo> newHandle = newHandleRef.get();
+            assertTrue(newHandle.isDone());
+            assertFalse(newHandle.isCancelled());
+            assertEquals("B-selected", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(directoryB.toAbsolutePath().normalize(),
+                    env.home.gameDirectoryInfoProperty().get().directory());
+            assertEquals(1, inspected.get());
+            assertEquals(0, oldCallbacks.get());
+            assertEquals(1, newCallbacks.get());
+            assertEquals(0, newErrors.get());
         }
     }
 
