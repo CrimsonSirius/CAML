@@ -426,12 +426,12 @@ final class PendingOptiFineMod implements AutoCloseable {
         boolean matchesIdentity(FileIdentity other) {
             Objects.requireNonNull(other, "other");
             if (fileKey != null || other.fileKey() != null) {
-                if (!Objects.equals(fileKey, other.fileKey())) {
-                    return false;
-                }
+                return Objects.equals(fileKey, other.fileKey())
+                        && size == other.size()
+                        && Objects.equals(creationTime, other.creationTime())
+                        && Objects.equals(lastModifiedTime, other.lastModifiedTime());
             }
             return size == other.size()
-                    && Objects.equals(creationTime, other.creationTime())
                     && Objects.equals(lastModifiedTime, other.lastModifiedTime());
         }
     }

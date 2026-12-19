@@ -11,6 +11,7 @@ import java.nio.file.AccessDeniedException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -441,6 +442,23 @@ class PendingOptiFineModTest {
         assertEquals("version B", Files.readString(target, StandardCharsets.UTF_8));
         assertTrue(Files.isRegularFile(moved));
         assertFalse(hasTempFile(game));
+    }
+
+    @Test
+    void identityWithoutFileKeyIgnoresTunneledCreationTime() {
+        FileTime creation = FileTime.fromMillis(1_000L);
+        FileTime tunneledCreation = FileTime.fromMillis(6_000L);
+        FileTime modified = FileTime.fromMillis(2_000L);
+        PendingOptiFineMod.FileIdentity original = new PendingOptiFineMod.FileIdentity(
+                null, 10L, creation, modified);
+        PendingOptiFineMod.FileIdentity tunneled = new PendingOptiFineMod.FileIdentity(
+                null, 10L, tunneledCreation, modified);
+
+        assertTrue(original.matchesIdentity(tunneled));
+        assertFalse(original.matchesIdentity(new PendingOptiFineMod.FileIdentity(
+                null, 10L, creation, FileTime.fromMillis(3_000L))));
+        assertFalse(original.matchesIdentity(new PendingOptiFineMod.FileIdentity(
+                null, 11L, creation, modified)));
     }
 
     @Test
