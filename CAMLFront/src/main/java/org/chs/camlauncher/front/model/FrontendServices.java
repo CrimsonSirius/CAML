@@ -30,6 +30,11 @@ public class FrontendServices {
         thread.setDaemon(true);
         return thread;
     });
+    private final ExecutorService directoryScanExecutor = Executors.newSingleThreadExecutor(runnable -> {
+        Thread thread = new Thread(runnable, "caml-directory-scan-worker");
+        thread.setDaemon(true);
+        return thread;
+    });
     private final ExecutorService settingsExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "caml-settings-worker");
         thread.setDaemon(true);
@@ -230,6 +235,7 @@ public class FrontendServices {
         Objects.requireNonNull(lane, "lane");
         ExecutorService executor = switch (lane) {
             case DOWNLOAD -> downloadExecutor;
+            case DIRECTORY_SCAN -> directoryScanExecutor;
             case CHECK -> checkExecutor;
             case METADATA -> metadataExecutor;
             case ICON -> iconExecutor;
@@ -343,7 +349,7 @@ public class FrontendServices {
             return AsyncTaskHandle.cancelled();
         }
 
-        return runDownload(UiText.tr("operation.inspectGameDirectory"),
+        return run(TaskLane.DIRECTORY_SCAN, UiText.tr("operation.inspectGameDirectory"),
                 () -> instances().inspectGameDirectory(directory), callback, onError);
     }
 
@@ -381,6 +387,7 @@ public class FrontendServices {
 
     public void shutdown() {
         downloadExecutor.shutdownNow();
+        directoryScanExecutor.shutdownNow();
         checkExecutor.shutdownNow();
         metadataExecutor.shutdownNow();
         iconExecutor.shutdownNow();
@@ -406,6 +413,7 @@ public class FrontendServices {
 
     public enum TaskLane {
         DOWNLOAD(FailureMode.REPORT, false),
+        DIRECTORY_SCAN(FailureMode.REPORT, false),
         CHECK(FailureMode.REPORT, false),
         METADATA(FailureMode.REPORT, false),
         ICON(FailureMode.LOG_WARN, false),

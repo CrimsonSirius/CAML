@@ -49,7 +49,7 @@ final class GameDirectoryViewModel {
     }
 
     AsyncTaskHandle<GameDirectoryInfo> inspectGameDirectory(Path directory) {
-        return context.inspectGameDirectory(directory, this::applyGameDirectoryInfo);
+        return inspectSharedDirectory(directory, null, null);
     }
 
     /**
@@ -57,20 +57,7 @@ final class GameDirectoryViewModel {
      */
     AsyncTaskHandle<GameDirectoryInfo> inspectHomeDirectory(
             Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
-        long generation = scanGuard.next();
-        return context.inspectGameDirectory(directory, info -> {
-            if (!scanGuard.isCurrent(generation)) {
-                return;
-            }
-            applyGameDirectoryInfo(info);
-            if (callback != null) {
-                callback.accept(info);
-            }
-        }, message -> {
-            if (scanGuard.isCurrent(generation) && onError != null) {
-                onError.accept(message);
-            }
-        });
+        return inspectSharedDirectory(directory, callback, onError);
     }
 
     AsyncTaskHandle<GameLocation> addGameLocation(
@@ -91,25 +78,103 @@ final class GameDirectoryViewModel {
         return context.inspectGameDirectory(directory, callback, onError);
     }
 
-    private void applyGameDirectoryInfo(GameDirectoryInfo info) {
+    private AsyncTaskHandle<GameDirectoryInfo> inspectSharedDirectory(
+            Path directory, Consumer<GameDirectoryInfo> callback, Consumer<String> onError) {
+        ScanRequest request = beginScan(directory);
+        return context.inspectGameDirectory(directory, info -> {
+            if (!isCurrentScan(request)) {
+                return;
+            }
+            applyScanResult(request, info, callback, onError);
+        }, message -> {
+            if (isCurrentScan(request) && onError != null) {
+                onError.accept(message);
+            }
+        });
+    }
+
+    private ScanRequest beginScan(Path directory) {
+        LaunchSettings settings = launchSettings;
+        return new ScanRequest(
+                scanGuard.next(),
+                normalize(directory),
+                settings,
+                settings == null ? null : settings.selectedInstanceId()
+        );
+    }
+
+    private boolean isCurrentScan(ScanRequest request) {
+        return scanGuard.isCurrent(request.generation())
+                && request.settings() == launchSettings
+                && matchesCurrentDirectory(request);
+    }
+
+    private boolean matchesCurrentDirectory(ScanRequest request) {
+        if (request.directory() == null) {
+            return false;
+        }
+        LaunchSettings settings = request.settings();
+        if (settings == null) {
+            return launchSettings == null;
+        }
+        Path currentDirectory = settings.gameDirectory();
+        return currentDirectory != null
+                && request.directory().equals(normalize(currentDirectory));
+    }
+
+    private void applyScanResult(ScanRequest request, GameDirectoryInfo info,
+                                 Consumer<GameDirectoryInfo> callback,
+                                 Consumer<String> onError) {
+        if (info == null || request.directory() == null
+                || !request.directory().equals(normalize(info.directory()))) {
+            return;
+        }
+        LaunchSettings settings = request.settings();
+        String selectedNow = settings == null ? null : settings.selectedInstanceId();
+        boolean selectionChanged = !Objects.equals(selectedNow, request.selectedInstanceId());
+        if (selectionChanged && selectedNow != null && !selectedNow.isBlank()
+                && !info.installedVersions().contains(selectedNow)) {
+            inspectSharedDirectory(request.directory(), callback, onError);
+            return;
+        }
+        applyGameDirectoryInfo(info, settings, selectionChanged);
+        if (callback != null) {
+            callback.accept(info);
+        }
+    }
+
+    private void applyGameDirectoryInfo(GameDirectoryInfo info, LaunchSettings settings,
+                                        boolean preserveSelection) {
         gameDirectoryInfo.set(info);
-        if (launchSettings != null) {
+        if (settings != null && !preserveSelection) {
             if (!info.directoryExists()) {
                 // 保留当前选择，只让界面显示目录缺失。
             } else if (info.hasInstalledVersions()) {
-                String currentInstanceId = launchSettings.selectedInstanceId();
+                String currentInstanceId = settings.selectedInstanceId();
                 if (currentInstanceId == null || currentInstanceId.isBlank()
                         || !info.installedVersions().contains(currentInstanceId)) {
                     info.installedVersions().stream()
                             .min(newestVersionFirst)
-                            .ifPresent(launchSettings::setSelectedInstanceId);
+                            .ifPresent(settings::setSelectedInstanceId);
                 }
             } else {
-                launchSettings.setSelectedInstanceId("");
+                settings.setSelectedInstanceId("");
             }
         }
         if (onGameDirectoryInspected != null) {
             onGameDirectoryInspected.accept(info);
         }
+    }
+
+    private static Path normalize(Path path) {
+        return path == null ? null : path.toAbsolutePath().normalize();
+    }
+
+    private record ScanRequest(
+            long generation,
+            Path directory,
+            LaunchSettings settings,
+            String selectedInstanceId
+    ) {
     }
 }
