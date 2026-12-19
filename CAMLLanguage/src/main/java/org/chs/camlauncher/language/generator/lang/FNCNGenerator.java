@@ -145,6 +145,7 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "事例名字不能是空气");
         t.put("download.setup.nameDotSegments", "事例名字不能是 . 或 ..");
         t.put("download.setup.nameTrailing", "事例名字不能以点或空白收尾");
+        t.put("download.setup.selectionExpired", "下载源更新了，赶紧重新挑一下加载器。");
         t.put("download.setup.nameIllegalCharacter", "事例名字夹带违法字眼: %s");
         t.put("download.setup.nameExists", "事例名字已经被抢注：%s，请换一个名字。");
         t.put("download.setup.noGameDirectory", "比赛名录还没被安放");

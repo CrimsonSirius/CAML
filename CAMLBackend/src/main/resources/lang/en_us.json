@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "Select Quilt version",
   "download.setup.option.quiltApi": "Select Quilted Fabric API version",
   "download.setup.option.versionInfo": "Version information",
+  "download.setup.selectionExpired": "The download source has changed; please select the loader again.",
   "download.setup.status.idle": "Downloads the vanilla game when no loader is selected.",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

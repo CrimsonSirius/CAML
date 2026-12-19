@@ -33,6 +33,9 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     private final VersionManifest.Version version;
     private final LaunchSettings launchSettings;
     private final Consumer<InstallRequest> onStartDownload;
+    private long selectionEpoch;
+    private InstallRequest pendingRequest;
+    private long pendingRequestEpoch;
 
     public DownloadVersionSetupView(VersionManifest.Version version, DownloadsViewModel controller,
                                     LaunchSettings launchSettings,
@@ -89,7 +92,18 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     }
 
     public void refreshLoaderVersions() {
+        selectionEpoch++;
         loaderSelectors.refresh();
+    }
+
+    boolean confirmPendingRequest(InstallRequest request) {
+        if (request != pendingRequest
+                || selectionEpoch != pendingRequestEpoch
+                || !instanceName.text().trim().equals(request.instanceId().value())) {
+            showStatus(UiText.tr("download.setup.selectionExpired"), true);
+            return false;
+        }
+        return true;
     }
 
     @Override
@@ -119,6 +133,8 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
             showStatus(ErrorText.translate(e), true);
             return;
         }
+        pendingRequest = request;
+        pendingRequestEpoch = selectionEpoch;
         onStartDownload.accept(request);
     }
 
@@ -129,6 +145,7 @@ public final class DownloadVersionSetupView extends VBox implements PageLifecycl
     }
 
     private void onLoaderSelectionChanged() {
+        selectionEpoch++;
         if (instanceName != null) {
             instanceName.scheduleCheck();
         }

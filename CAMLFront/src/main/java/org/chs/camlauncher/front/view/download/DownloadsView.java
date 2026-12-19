@@ -272,14 +272,21 @@ public final class DownloadsView extends HBox implements SidebarPage, PageLifecy
     }
 
     private void startDownload(InstallRequest request) {
+        DownloadVersionSetupView setupPage = contentNavigator.current()
+                instanceof DownloadVersionSetupView current ? current : null;
+        Runnable continueInstall = () -> {
+            if (setupPage != null && !setupPage.confirmPendingRequest(request)) {
+                return;
+            }
+            viewModel.startVersionInstallNow(request,
+                    task -> showDownloadProgress(request, task));
+        };
         viewModel.startVersionInstall(request,
                 task -> showDownloadProgress(request, task),
                 scope.live(check -> showInstallJavaWarning(check,
-                        () -> viewModel.startVersionInstallNow(request,
-                                task -> showDownloadProgress(request, task)))),
+                        continueInstall)),
                 scope.live(message -> showInstallJavaFailure(message,
-                        () -> viewModel.startVersionInstallNow(request,
-                                task -> showDownloadProgress(request, task)))));
+                        continueInstall)));
     }
 
     private void showInstallJavaWarning(JavaCompatibilityCheck check, Runnable forceInstall) {

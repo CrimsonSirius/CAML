@@ -147,6 +147,7 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "Der Instanzname darf nicht leer sein");
         t.put("download.setup.nameDotSegments", "Der Instanzname darf nicht . oder .. sein");
         t.put("download.setup.nameTrailing", "Der Instanzname darf nicht mit einem Punkt oder Leerzeichen enden");
+        t.put("download.setup.selectionExpired", "Die Downloadquelle wurde aktualisiert; bitte wähle den Loader erneut aus.");
         t.put("download.setup.nameIllegalCharacter", "Der Instanzname enthält ein ungültiges Zeichen: %s");
         t.put("download.setup.nameExists", "Dieser Instanzname existiert bereits: %s. Wähle einen anderen Namen.");
         t.put("download.setup.noGameDirectory", "Das Spielverzeichnis ist nicht festgelegt");

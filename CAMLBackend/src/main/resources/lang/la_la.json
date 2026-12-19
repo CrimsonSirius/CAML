@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "Versionem Quilt eligere",
   "download.setup.option.quiltApi": "Versionem Quilted Fabric API eligere",
   "download.setup.option.versionInfo": "Informationes versionis",
+  "download.setup.selectionExpired": "Fons deponendi renovatus est; loader iterum elige.",
   "download.setup.status.idle": "Ludum vanilla deponit si nullus loader electus est.",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

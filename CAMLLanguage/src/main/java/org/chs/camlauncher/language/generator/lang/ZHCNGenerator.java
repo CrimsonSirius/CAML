@@ -234,6 +234,7 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("download.setup.nameEmpty", "实例名字不能为空");
         t.put("download.setup.nameDotSegments", "实例名字不能是 . 或 ..");
         t.put("download.setup.nameTrailing", "实例名字不能以点或空格结尾");
+        t.put("download.setup.selectionExpired", "下载源已更新，请重新选择加载器。");
         t.put("download.setup.nameIllegalCharacter", "实例名字包含非法字符: %s");
         t.put("download.setup.nameExists", "实例名已存在：%s，请换一个名字。");
         t.put("download.setup.noGameDirectory", "尚未设置游戏位置");

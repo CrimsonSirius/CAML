@@ -5,6 +5,7 @@ import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.launch.GameLaunch;
@@ -48,6 +49,7 @@ final class LaunchSessionViewModel {
             new ConcurrentHashMap<>();
     private final Map<String, JavaCompatibilityCheck> pendingJavaWarnings =
             new ConcurrentHashMap<>();
+    private final Map<String, DownloadTaskSnapshot> sessionSnapshots = new ConcurrentHashMap<>();
     private final Deque<GameExitNotice> pendingGameExits = new ArrayDeque<>();
     private final Object sessionStateLock = new Object();
     private Runnable onSessionsChanged;
@@ -345,9 +347,28 @@ final class LaunchSessionViewModel {
                     value.instance(), UiText.tr("status.starting", instanceId), false));
         }
         session.ifPresent(value -> {
+            bindSessionSnapshot(value.sessionId());
             notifySessionsChanged();
         });
         return session;
+    }
+
+    DownloadTaskSnapshot sessionSnapshot(String sessionId) {
+        return sessionSnapshots.get(sessionId);
+    }
+
+    private DownloadTaskSnapshot bindSessionSnapshot(String sessionId) {
+        DownloadTaskSnapshot bound = sessionSnapshots.get(sessionId);
+        if (bound != null) {
+            return bound;
+        }
+        DownloadTaskSnapshot captured = context.downloads().captureTaskSnapshot();
+        DownloadTaskSnapshot existing = sessionSnapshots.putIfAbsent(sessionId, captured);
+        return existing != null ? existing : captured;
+    }
+
+    void dispose() {
+        sessionSnapshots.clear();
     }
 
     public Optional<GameSessionManager.Session> sessionFor(String instanceId, Path gameDirectory) {
@@ -408,11 +429,12 @@ final class LaunchSessionViewModel {
         DownloadListener downloadListener = new ThrottledDownloadLogger(logPrefix(session));
         ProcessListener processListener = createProcessListener(session);
         VersionIsolationMode isolationMode = isolationMode(fullVersionIsolation);
+        DownloadTaskSnapshot snapshot = bindSessionSnapshot(sessionId);
 
         AsyncTaskHandle<GameLaunch> task = context.runLaunch(
                 UiText.tr("operation.launchGame", instanceId),
                 () -> launch(session, instanceId, gameDirectory, username, accountChoice,
-                        options, isolationMode, allowIncompatibleJava,
+                        options, isolationMode, snapshot, allowIncompatibleJava,
                         downloadListener, processListener),
                 launch -> handleLaunchSuccess(session, launch),
                 message -> failSession(session.sessionId(), message));
@@ -426,6 +448,7 @@ final class LaunchSessionViewModel {
                               String instanceId, Path gameDirectory, String username,
                               String accountChoice, LaunchOptions options,
                               VersionIsolationMode isolationMode,
+                              DownloadTaskSnapshot snapshot,
                               boolean allowIncompatibleJava,
                               DownloadListener downloadListener,
                               ProcessListener processListener)
@@ -433,12 +456,14 @@ final class LaunchSessionViewModel {
         if (accountChoice == null || AccountChoice.OFFLINE.equals(accountChoice)) {
             return context.launch().launchGame(session.sessionId(),
                     instanceId, gameDirectory, username, options,
-                    isolationMode, allowIncompatibleJava, downloadListener, processListener);
+                    isolationMode, allowIncompatibleJava, snapshot,
+                    downloadListener, processListener);
         }
         String accountId = AccountChoice.DEFAULT.equals(accountChoice) ? null : accountChoice;
         return context.launch().launchGameWithAccount(session.sessionId(),
                 instanceId, gameDirectory, accountId,
-                options, isolationMode, allowIncompatibleJava, downloadListener, processListener);
+                options, isolationMode, allowIncompatibleJava, snapshot,
+                downloadListener, processListener);
     }
 
     public AsyncTaskHandle<JavaCompatibilityCheck> checkJavaCompatibility(String sessionId,
@@ -447,9 +472,10 @@ final class LaunchSessionViewModel {
         if (!isSessionActive(sessionId)) {
             return null;
         }
+        DownloadTaskSnapshot snapshot = bindSessionSnapshot(sessionId);
         AsyncTaskHandle<JavaCompatibilityCheck> task = context.runLaunchCheck(
                 UiText.tr("operation.launchGame", instanceId),
-                () -> context.launch().checkJavaCompatibility(instanceId, gameDirectory),
+                () -> context.launch().checkJavaCompatibility(instanceId, gameDirectory, snapshot),
                 onChecked, onError);
         if (task != null) {
             sessionTasks.put(sessionId, task);
@@ -490,6 +516,7 @@ final class LaunchSessionViewModel {
             }
             setSessionStatus(session.instance(), UiText.tr("status.started"), false);
         }
+        sessionSnapshots.remove(session.sessionId());
         sessionTasks.remove(session.sessionId());
         notifySessionsChanged();
     }
@@ -507,6 +534,7 @@ final class LaunchSessionViewModel {
         if (finished.isEmpty()) {
             return;
         }
+        sessionSnapshots.remove(session.sessionId());
         pendingJavaWarnings.remove(session.sessionId());
         sessionTasks.remove(session.sessionId());
         String message = UiText.tr(exitMessageKey(exit), exit.exitCode());
@@ -527,6 +555,7 @@ final class LaunchSessionViewModel {
     }
 
     public void failSession(String sessionId, String message) {
+        sessionSnapshots.remove(sessionId);
         Optional<GameSessionManager.Session> finished;
         synchronized (sessionStateLock) {
             finished = context.launch().failSession(sessionId)
@@ -550,6 +579,7 @@ final class LaunchSessionViewModel {
     }
 
     public void cancelSession(String sessionId) {
+        sessionSnapshots.remove(sessionId);
         Optional<GameSessionManager.Session> finished;
         synchronized (sessionStateLock) {
             finished = context.launch().cancelSession(sessionId);

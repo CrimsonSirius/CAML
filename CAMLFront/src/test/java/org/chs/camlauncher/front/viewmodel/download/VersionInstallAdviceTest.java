@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.viewmodel.download;
 
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
@@ -11,6 +12,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.junit.jupiter.api.Test;
@@ -118,6 +120,25 @@ class VersionInstallAdviceTest {
 
             assertEquals(0, env.services.downloads);
             assertTrue(warnings.isEmpty());
+        }
+    }
+
+    @Test
+    void sourceChangeDuringJavaCheckRequiresReselection(@TempDir Path root) throws Exception {
+        try (TestEnvironment env = new TestEnvironment(root)) {
+            InstallRequest request = optiFineRequest(root);
+            List<JavaCompatibilityCheck> warnings = new ArrayList<>();
+            List<String> errors = new ArrayList<>();
+
+            env.viewModel.startVersionInstall(request, task -> {
+            }, warnings::add, errors::add);
+            env.backend.downloads().setDownloadSource(
+                    DownloadSourceMode.CUSTOM, "http://127.0.0.1:9/changed");
+            env.services.checks.get(0).completeFromSupplier();
+
+            assertTrue(warnings.isEmpty());
+            assertEquals(List.of(UiText.tr("download.setup.selectionExpired")), errors);
+            assertEquals(0, env.services.downloads);
         }
     }
 

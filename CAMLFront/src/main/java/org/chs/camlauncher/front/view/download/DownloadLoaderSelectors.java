@@ -3,6 +3,7 @@ package org.chs.camlauncher.front.view.download;
 import javafx.scene.Node;
 import javafx.scene.layout.VBox;
 import javafx.util.StringConverter;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
@@ -13,6 +14,7 @@ import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.ViewScope;
@@ -43,6 +45,7 @@ final class DownloadLoaderSelectors {
     private final List<AsyncTaskHandle<?>> loaderTasks = new ArrayList<>();
     private final VBox options;
     private final ViewScope scope = new ViewScope();
+    private final GenerationGuard loaderGuard = new GenerationGuard();
     private boolean updatingLoaders;
 
     DownloadLoaderSelectors(String gameVersion, DownloadsViewModel controller,
@@ -134,6 +137,7 @@ final class DownloadLoaderSelectors {
         if (scope.isClosed()) {
             return;
         }
+        loaderGuard.invalidate();
         cancelLoaderTasks();
         suppressLoaderEvents(() -> {
             DownloadSetupUi.resetSelector(fabricLoaderSelector,
@@ -149,10 +153,13 @@ final class DownloadLoaderSelectors {
             DownloadSetupUi.resetSelector(quiltApiSelector, UiText.tr("download.prompt.quiltFirst"));
         });
         refreshDependentStates();
+        onSelectionChanged.run();
+        updateAutoName();
         loadLoaderVersions();
     }
 
     void dispose() {
+        loaderGuard.invalidate();
         cancelLoaderTasks();
         scope.close();
     }
@@ -465,29 +472,47 @@ final class DownloadLoaderSelectors {
     }
 
     private void loadLoaderVersions() {
-        loaderTasks.add(controller.fetchFabricLoaderVersions(gameVersion, this::showFabricLoaders,
-                message -> fabricLoaderSelector.setPromptText(
-                        UiText.tr("download.prompt.error.fabric"))));
-        loaderTasks.add(controller.fetchFabricApiVersions(gameVersion, this::showFabricApiVersions,
-                message -> fabricApiSelector.setPromptText(
-                        UiText.tr("download.prompt.error.fabricApi"))));
-        loaderTasks.add(controller.fetchForgeVersions(gameVersion, this::showForgeVersions,
-                message -> forgeSelector.setPromptText(
-                        UiText.tr("download.prompt.error.forge"))));
-        loaderTasks.add(controller.fetchNeoForgeVersions(gameVersion, this::showNeoForgeVersions,
-                message -> neoForgeSelector.setPromptText(
-                        UiText.tr("download.prompt.error.neoforge"))));
-        loaderTasks.add(controller.fetchOptiFineVersions(gameVersion, this::showOptiFineVersions,
-                message -> {
+        if (scope.isClosed()) {
+            return;
+        }
+        long generation = loaderGuard.next();
+        DownloadTaskSnapshot snapshot = controller.captureTaskSnapshot();
+        loaderTasks.add(controller.fetchFabricLoaderVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showFabricLoaders(versions)),
+                message -> acceptLoaderResult(generation, () -> fabricLoaderSelector.setPromptText(
+                        UiText.tr("download.prompt.error.fabric")))));
+        loaderTasks.add(controller.fetchFabricApiVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showFabricApiVersions(versions)),
+                message -> acceptLoaderResult(generation, () -> fabricApiSelector.setPromptText(
+                        UiText.tr("download.prompt.error.fabricApi")))));
+        loaderTasks.add(controller.fetchForgeVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showForgeVersions(versions)),
+                message -> acceptLoaderResult(generation, () -> forgeSelector.setPromptText(
+                        UiText.tr("download.prompt.error.forge")))));
+        loaderTasks.add(controller.fetchNeoForgeVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showNeoForgeVersions(versions)),
+                message -> acceptLoaderResult(generation, () -> neoForgeSelector.setPromptText(
+                        UiText.tr("download.prompt.error.neoforge")))));
+        loaderTasks.add(controller.fetchOptiFineVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showOptiFineVersions(versions)),
+                message -> acceptLoaderResult(generation, () -> {
                     optiFineSelector.setPromptText(UiText.tr("download.prompt.error.optifine"));
                     optiFineSelector.setDisable(true);
-                }));
-        loaderTasks.add(controller.fetchQuiltLoaderVersions(gameVersion, this::showQuiltLoaders,
-                message -> quiltLoaderSelector.setPromptText(
-                        UiText.tr("download.prompt.error.quilt"))));
-        loaderTasks.add(controller.fetchQuiltApiVersions(gameVersion, this::showQuiltApiVersions,
-                message -> quiltApiSelector.setPromptText(
-                        UiText.tr("download.prompt.error.quiltApi"))));
+                })));
+        loaderTasks.add(controller.fetchQuiltLoaderVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showQuiltLoaders(versions)),
+                message -> acceptLoaderResult(generation, () -> quiltLoaderSelector.setPromptText(
+                        UiText.tr("download.prompt.error.quilt")))));
+        loaderTasks.add(controller.fetchQuiltApiVersions(gameVersion, snapshot,
+                versions -> acceptLoaderResult(generation, () -> showQuiltApiVersions(versions)),
+                message -> acceptLoaderResult(generation, () -> quiltApiSelector.setPromptText(
+                        UiText.tr("download.prompt.error.quiltApi")))));
+    }
+
+    private void acceptLoaderResult(long generation, Runnable action) {
+        if (!scope.isClosed() && loaderGuard.isCurrent(generation)) {
+            action.run();
+        }
     }
 
     private void cancelLoaderTasks() {

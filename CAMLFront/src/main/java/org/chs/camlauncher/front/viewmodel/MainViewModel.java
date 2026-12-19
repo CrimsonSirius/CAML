@@ -156,6 +156,7 @@ public final class MainViewModel {
         if (pending != null) {
             pending.decision().complete(false);
         }
+        homeViewModel.dispose();
         settingsViewModel.shutdown();
         services.shutdown();
     }

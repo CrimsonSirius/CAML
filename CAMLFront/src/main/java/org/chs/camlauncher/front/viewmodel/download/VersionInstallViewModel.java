@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.viewmodel.download;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameCheck;
@@ -60,6 +61,7 @@ final class VersionInstallViewModel {
         if (javaCheckTask != null && !javaCheckTask.isDone()) {
             return;
         }
+        DownloadTaskSnapshot initialSnapshot = context.downloads().captureTaskSnapshot();
         long generation = javaCheckGuard.next();
         javaCheckTask = context.runCheck(UiText.tr("settings.game.java.checking"),
                 () -> context.launch().inspectJavaForLoaderInstall(
@@ -69,6 +71,13 @@ final class VersionInstallViewModel {
                         return;
                     }
                     javaCheckTask = null;
+                    if (context.downloads().captureTaskSnapshot().sourceRevision()
+                            != initialSnapshot.sourceRevision()) {
+                        if (onCheckError != null) {
+                            onCheckError.accept(UiText.tr("download.setup.selectionExpired"));
+                        }
+                        return;
+                    }
                     if (check.compatible()) {
                         startVersionInstallNow(request, onStarted);
                     } else if (onJavaWarning != null) {
@@ -93,10 +102,11 @@ final class VersionInstallViewModel {
         VersionIsolationMode isolationMode = settings == null || settings.fullVersionIsolation()
                 ? VersionIsolationMode.FULL
                 : VersionIsolationMode.NONE;
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
         DownloadTaskRunner.Start<InstalledVersion> starter = (telemetry, token, success, failure) ->
                 context.runDownload(InstallPresentation.operation(request),
                         () -> context.downloads().installInstance(
-                                request, isolationMode, telemetry, token),
+                                request, isolationMode, snapshot, telemetry, token),
                         success, failure);
         runner.start(new DownloadTaskRunner.Spec("download.progress.title", new Object[]{id}, id),
                 starter,

@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "Quilt バージョンを選択",
   "download.setup.option.quiltApi": "Quilted Fabric API バージョンを選択",
   "download.setup.option.versionInfo": "バージョン情報",
+  "download.setup.selectionExpired": "ダウンロードソースが更新されました。ローダーを選択し直してください。",
   "download.setup.status.idle": "ローダーが選択されていない場合はバニラをダウンロードします。",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

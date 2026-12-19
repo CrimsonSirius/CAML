@@ -235,6 +235,7 @@
   "download.setup.option.quilt": "选择 Quilt 版本",
   "download.setup.option.quiltApi": "选择 Quilted Fabric API 版本",
   "download.setup.option.versionInfo": "版本信息",
+  "download.setup.selectionExpired": "下载源已更新，请重新选择加载器。",
   "download.setup.status.idle": "未选择加载器时下载原版游戏。",
   "download.setup.versionInfo": "Minecraft %s · %s",
   "download.setup.versionInfoWithDate": "Minecraft %s · %s · %s",

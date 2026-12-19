@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.viewmodel.download;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
 import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
@@ -108,14 +109,31 @@ final class ContentDownloadViewModel {
             DownloadCancellationToken token,
             Consumer<ModDownloadResult> onSuccess,
             Consumer<String> onError) {
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
+        return downloadMod(file, gameDirectory, instanceId, fullVersionIsolation,
+                snapshot, listener, token, onSuccess, onError);
+    }
+
+    private AsyncTaskHandle<ModDownloadResult> downloadMod(
+            ModFile file,
+            Path gameDirectory,
+            String instanceId,
+            boolean fullVersionIsolation,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            Consumer<ModDownloadResult> onSuccess,
+            Consumer<String> onError) {
+        VersionIsolationMode isolationMode = fullVersionIsolation
+                ? VersionIsolationMode.FULL
+                : VersionIsolationMode.NONE;
         return context.runDownload(UiText.tr("operation.downloadMod", file.name()),
                 () -> context.downloads().downloadMod(
                         file,
                         gameDirectory,
                         instanceId,
-                        fullVersionIsolation
-                                ? VersionIsolationMode.FULL
-                                : VersionIsolationMode.NONE,
+                        isolationMode,
+                        snapshot,
                         listener,
                         token
                 ),
@@ -133,6 +151,25 @@ final class ContentDownloadViewModel {
             DownloadCancellationToken token,
             Consumer<ModDownloadResult> onSuccess,
             Consumer<String> onError) {
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
+        return downloadContent(type, file, gameDirectory, instanceId, fullVersionIsolation,
+                snapshot, listener, token, onSuccess, onError);
+    }
+
+    private AsyncTaskHandle<ModDownloadResult> downloadContent(
+            ModContentType type,
+            ModFile file,
+            Path gameDirectory,
+            String instanceId,
+            boolean fullVersionIsolation,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            Consumer<ModDownloadResult> onSuccess,
+            Consumer<String> onError) {
+        VersionIsolationMode isolationMode = fullVersionIsolation
+                ? VersionIsolationMode.FULL
+                : VersionIsolationMode.NONE;
         return context.runDownload(UiText.tr(contentOperation(type,
                         "operation.downloadMod", "operation.downloadShader",
                         "operation.downloadResourcePack", "operation.downloadMap",
@@ -142,9 +179,8 @@ final class ContentDownloadViewModel {
                         file,
                         gameDirectory,
                         instanceId,
-                        fullVersionIsolation
-                                ? VersionIsolationMode.FULL
-                                : VersionIsolationMode.NONE,
+                        isolationMode,
+                        snapshot,
                         listener,
                         token
                 ),
@@ -160,10 +196,24 @@ final class ContentDownloadViewModel {
             DownloadCancellationToken token,
             Consumer<ModDownloadResult> onSuccess,
             Consumer<String> onError) {
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
+        return installModpack(file, gameDirectory, instanceName, snapshot,
+                listener, token, onSuccess, onError);
+    }
+
+    private AsyncTaskHandle<ModDownloadResult> installModpack(
+            ModFile file,
+            Path gameDirectory,
+            String instanceName,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            Consumer<ModDownloadResult> onSuccess,
+            Consumer<String> onError) {
         return context.runDownload(
                 UiText.tr("operation.installModpack", file.name()),
                 () -> context.downloads().installModpack(
-                        file, gameDirectory, instanceName, listener, token),
+                        file, gameDirectory, instanceName, snapshot, listener, token),
                 onSuccess,
                 onError);
     }
@@ -186,12 +236,15 @@ final class ContentDownloadViewModel {
             case WORLD -> "operation.downloadMap";
         };
         boolean modpack = type == ModContentType.MODPACK;
+        Path gameDirectory = settings.gameDirectory();
+        boolean fullVersionIsolation = settings.fullVersionIsolation();
+        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
         DownloadTaskRunner.Start<ModDownloadResult> starter =
                 (telemetry, token, success, failure) -> modpack
-                        ? installModpack(file, settings.gameDirectory(), instanceId,
+                        ? installModpack(file, gameDirectory, instanceId, snapshot,
                         telemetry, token, success, failure)
-                        : downloadContent(type, file, settings.gameDirectory(), instanceId,
-                        settings.fullVersionIsolation(), telemetry, token, success, failure);
+                        : downloadContent(type, file, gameDirectory, instanceId,
+                        fullVersionIsolation, snapshot, telemetry, token, success, failure);
         return runner.start(new DownloadTaskRunner.Spec(
                         titleKey, new Object[]{file.name()}, file.name()),
                 starter,
