@@ -35,6 +35,8 @@ import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -638,8 +640,10 @@ class ModpackInstallerTest {
         assertFalse(Files.exists(instance.resolve("mods/example.jar")));
     }
 
-    @Test
-    void modrinthExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 5})
+    void modrinthExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency(
+            int updatedConcurrency) throws Exception {
         Path gameDirectory = temporaryDirectory.resolve("game-modrinth-snapshot");
         Map<String, byte[]> contents = new LinkedHashMap<>();
         for (int index = 0; index < 6; index++) {
@@ -690,7 +694,7 @@ class ModpackInstallerTest {
             AtomicBoolean defaultsChanged = new AtomicBoolean();
             server.serve("/pack.mrpack", exchange -> {
                 if (defaultsChanged.compareAndSet(false, true)) {
-                    installer.setDownloadConcurrency(5);
+                    installer.setDownloadConcurrency(updatedConcurrency);
                     installer.setArchiveExtractionLimits(1, 1, 1);
                 }
                 respond(exchange, modpack);
@@ -725,9 +729,10 @@ class ModpackInstallerTest {
         }
     }
 
-    @Test
-    void curseForgeExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency()
-            throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 5})
+    void curseForgeExplicitSnapshotFreezesLoaderSourceArchiveLimitAndConcurrency(
+            int updatedConcurrency) throws Exception {
         Path gameDirectory = temporaryDirectory.resolve("game-curseforge-snapshot");
         Map<String, byte[]> contents = new LinkedHashMap<>();
         for (int index = 0; index < 6; index++) {
@@ -802,7 +807,7 @@ class ModpackInstallerTest {
             AtomicBoolean defaultsChanged = new AtomicBoolean();
             server.serve("/curse-pack.zip", exchange -> {
                 if (defaultsChanged.compareAndSet(false, true)) {
-                    installer.setDownloadConcurrency(5);
+                    installer.setDownloadConcurrency(updatedConcurrency);
                     installer.setArchiveExtractionLimits(1, 1, 1);
                 }
                 respond(exchange, modpack);
@@ -844,8 +849,10 @@ class ModpackInstallerTest {
         }
     }
 
-    @Test
-    void modrinthLegacyEntryFreezesDefaultsBeforeArchiveResponse() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 5})
+    void modrinthLegacyEntryFreezesDefaultsBeforeArchiveResponse(int updatedConcurrency)
+            throws Exception {
         Path gameDirectory = temporaryDirectory.resolve("game-modrinth-legacy");
         Map<String, byte[]> contents = new LinkedHashMap<>();
         for (int index = 0; index < 4; index++) {
@@ -890,7 +897,7 @@ class ModpackInstallerTest {
             AtomicBoolean defaultsChanged = new AtomicBoolean();
             server.serve("/legacy.mrpack", exchange -> {
                 if (defaultsChanged.compareAndSet(false, true)) {
-                    installer.setDownloadConcurrency(5);
+                    installer.setDownloadConcurrency(updatedConcurrency);
                     installer.setArchiveExtractionLimits(1, 1, 1);
                 }
                 respond(exchange, modpack);
@@ -918,8 +925,10 @@ class ModpackInstallerTest {
         }
     }
 
-    @Test
-    void curseForgeLegacyEntryFreezesDefaultsBeforeArchiveResponse() throws Exception {
+    @ParameterizedTest
+    @ValueSource(ints = {1, 5})
+    void curseForgeLegacyEntryFreezesDefaultsBeforeArchiveResponse(int updatedConcurrency)
+            throws Exception {
         Path gameDirectory = temporaryDirectory.resolve("game-curseforge-legacy");
         Map<String, byte[]> contents = new LinkedHashMap<>();
         for (int index = 0; index < 4; index++) {
@@ -985,7 +994,7 @@ class ModpackInstallerTest {
             AtomicBoolean defaultsChanged = new AtomicBoolean();
             server.serve("/curse-legacy.zip", exchange -> {
                 if (defaultsChanged.compareAndSet(false, true)) {
-                    installer.setDownloadConcurrency(5);
+                    installer.setDownloadConcurrency(updatedConcurrency);
                     installer.setArchiveExtractionLimits(1, 1, 1);
                 }
                 respond(exchange, modpack);
@@ -1735,21 +1744,19 @@ class ModpackInstallerTest {
             try {
                 if (arrivals.incrementAndGet() <= 2) {
                     twoArrived.countDown();
-                    if (!twoArrived.await(4, TimeUnit.SECONDS)) {
+                    try {
+                        if (!twoArrived.await(4, TimeUnit.SECONDS)) {
+                            gateTimedOut.set(true);
+                        }
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
                         gateTimedOut.set(true);
-                        exchange.sendResponseHeaders(503, -1);
-                        exchange.close();
-                        return;
                     }
                 }
                 exchange.sendResponseHeaders(200, content.length);
                 try (var output = exchange.getResponseBody()) {
                     output.write(content);
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                exchange.sendResponseHeaders(503, -1);
-                exchange.close();
             } finally {
                 active.decrementAndGet();
             }

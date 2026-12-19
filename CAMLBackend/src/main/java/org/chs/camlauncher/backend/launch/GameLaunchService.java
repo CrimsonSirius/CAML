@@ -3,7 +3,9 @@ package org.chs.camlauncher.backend.launch;
 import org.chs.camlauncher.backend.auth.AuthSession;
 import org.chs.camlauncher.backend.auth.OfflineAccount;
 import org.chs.camlauncher.backend.auth.injector.AuthlibInjector;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
@@ -177,6 +179,24 @@ public final class GameLaunchService {
                 downloadListener, processListener);
     }
 
+    public GameLaunch launch(
+            LaunchContext context,
+            String instanceId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return launch(context, instanceId, gameDirectory, new OfflineAccount(username).login(),
+                Optional.empty(), options, isolationMode, allowIncompatibleJava, snapshot,
+                downloadListener, processListener);
+    }
+
     /**
      * 使用已经解析好的账号启动游戏。
      *
@@ -239,6 +259,41 @@ public final class GameLaunchService {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
+        return launchInternal(context, instanceId, gameDirectory, auth, injector, options,
+                isolationMode, allowIncompatibleJava, null, downloadListener, processListener);
+    }
+
+    public GameLaunch launch(
+            LaunchContext context,
+            String instanceId,
+            Path gameDirectory,
+            AuthSession auth,
+            Optional<AuthlibInjector> injector,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return launchInternal(context, instanceId, gameDirectory, auth, injector, options,
+                isolationMode, allowIncompatibleJava, snapshot, downloadListener, processListener);
+    }
+
+    private GameLaunch launchInternal(
+            LaunchContext context,
+            String instanceId,
+            Path gameDirectory,
+            AuthSession auth,
+            Optional<AuthlibInjector> injector,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(gameDirectory, "gameDirectory");
         Objects.requireNonNull(auth, "auth");
@@ -257,6 +312,7 @@ public final class GameLaunchService {
                             options,
                             isolationMode,
                             allowIncompatibleJava,
+                            snapshot,
                             downloadListener,
                             withSessionTracking(context.sessionId(), processListener)
                     ));
@@ -327,16 +383,26 @@ public final class GameLaunchService {
             LaunchOptions options,
             VersionIsolationMode isolationMode,
             boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
-        InstalledVersion installed = versionInstaller.install(
-                instanceId,
-                gameDirectory,
-                manifestUri,
-                manifestCacheFile,
-                downloadListener
-        );
+        InstalledVersion installed = snapshot == null
+                ? versionInstaller.install(
+                        instanceId,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        downloadListener)
+                : versionInstaller.install(
+                        instanceId,
+                        instanceId,
+                        gameDirectory,
+                        manifestUri,
+                        manifestCacheFile,
+                        snapshot,
+                        downloadListener,
+                        new DownloadCancellationToken());
 
         try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                 gameDirectory.resolve("libraries"))) {

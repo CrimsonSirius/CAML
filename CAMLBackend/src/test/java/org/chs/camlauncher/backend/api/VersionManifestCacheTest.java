@@ -2,18 +2,37 @@ package org.chs.camlauncher.backend.api;
 
 import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.config.BackendConfig;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
+import org.chs.camlauncher.backend.metadata.ManifestCachePaths;
+import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class VersionManifestCacheTest {
     @TempDir
@@ -60,6 +79,259 @@ class VersionManifestCacheTest {
             assertEquals(1, requests.get(), "分类列表应复用同一次 manifest 请求");
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void cachePathsPartitionOfficialMirrorAndCustomSources() throws Exception {
+        Path legacy = tempDirectory.resolve("cache/version_manifest_v2.json");
+        Path cacheRoot = legacy.getParent();
+        Path official = ManifestCachePaths.forSource(legacy,
+                DownloadSourceSnapshot.create(DownloadSourceMode.OFFICIAL, ""));
+        Path mirror = ManifestCachePaths.forSource(legacy,
+                DownloadSourceSnapshot.create(DownloadSourceMode.MIRROR, ""));
+        DownloadSourceSnapshot customA = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/root/");
+        DownloadSourceSnapshot customASame = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/root");
+        DownloadSourceSnapshot customB = DownloadSourceSnapshot.create(
+                DownloadSourceMode.CUSTOM, "https://mirror.example/other?token=secret");
+        Path pathA = ManifestCachePaths.forSource(legacy, customA);
+        Path pathASame = ManifestCachePaths.forSource(legacy, customASame);
+        Path pathB = ManifestCachePaths.forSource(legacy, customB);
+        Path invalidCustom = ManifestCachePaths.forSource(legacy,
+                DownloadSourceSnapshot.create(DownloadSourceMode.CUSTOM, "not a url"));
+
+        assertEquals(cacheRoot.resolve("manifests/official/version_manifest_v2.json"), official);
+        assertEquals(cacheRoot.resolve("manifests/mirror/version_manifest_v2.json"), mirror);
+        assertEquals(pathA, pathASame);
+        assertNotEquals(pathA, pathB);
+        assertEquals(official, invalidCustom);
+        String hash = sha256("https://mirror.example/root");
+        assertEquals(cacheRoot.resolve(
+                "manifests/custom-" + hash + "/version_manifest_v2.json"), pathA);
+        assertFalse(pathB.toString().contains("secret"));
+    }
+
+    @Test
+    void differentCustomSourcesKeepSeparateOfflineCaches() throws Exception {
+        byte[] bodyA = manifest("1.21.5").getBytes(StandardCharsets.UTF_8);
+        byte[] bodyB = manifest("1.21.6").getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/a/mc/game/version_manifest_v2.json",
+                exchange -> respond(exchange, bodyA));
+        server.createContext("/b/mc/game/version_manifest_v2.json",
+                exchange -> respond(exchange, bodyB));
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            Path legacyCache = tempDirectory.resolve("cache/version_manifest_v2.json");
+            DownloadSourceSnapshot snapshotA = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.CUSTOM, base + "/a");
+            DownloadSourceSnapshot snapshotB = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.CUSTOM, base + "/b");
+            VersionManifestService service = new VersionManifestService();
+            service.fetchManifestOrCache(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, legacyCache, snapshotA);
+            service.fetchManifestOrCache(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, legacyCache, snapshotB);
+
+            Path cacheA = ManifestCachePaths.forSource(legacyCache, snapshotA);
+            Path cacheB = ManifestCachePaths.forSource(legacyCache, snapshotB);
+            assertTrue(Files.isRegularFile(cacheA));
+            assertTrue(Files.isRegularFile(cacheB));
+            assertNotEquals(cacheA, cacheB);
+            assertTrue(Files.readString(cacheA).contains("1.21.5"));
+            assertTrue(Files.readString(cacheB).contains("1.21.6"));
+            assertFalse(Files.exists(legacyCache));
+
+            URI unreachable = URI.create(
+                    "http://127.0.0.1:1/mc/game/version_manifest_v2.json");
+            DownloadSourceSnapshot offlineA = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.CUSTOM, base + "/a", List.of());
+            DownloadSourceSnapshot offlineB = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.CUSTOM, base + "/b", List.of());
+            assertEquals("1.21.5", service.fetchManifestOrCache(
+                    unreachable, legacyCache, offlineA).latest().release());
+            assertEquals("1.21.6", service.fetchManifestOrCache(
+                    unreachable, legacyCache, offlineB).latest().release());
+
+            Path legacyDir = tempDirectory.resolve("legacy/cache/version_manifest_v2.json");
+            Files.createDirectories(legacyDir.getParent());
+            String legacyText = manifest("legacy");
+            Files.writeString(legacyDir, legacyText);
+            DownloadSourceSnapshot officialOffline = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL, "", List.of());
+            assertEquals("legacy", service.fetchManifestOrCache(
+                    unreachable, legacyDir, officialOffline).latest().release());
+            assertEquals(legacyText, Files.readString(legacyDir));
+
+            DownloadSourceSnapshot customOffline = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.CUSTOM, "https://custom.example/x", List.of());
+            assertThrows(IOException.class, () -> service.fetchManifestOrCache(
+                    unreachable, legacyDir, customOffline));
+            DownloadSourceSnapshot mirrorOffline = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.MIRROR, "", List.of());
+            assertThrows(IOException.class, () -> service.fetchManifestOrCache(
+                    unreachable, legacyDir, mirrorOffline));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void lateOldSourceResponseCannotOverwriteNewSameSourceCache() throws Exception {
+        byte[] oldA = manifest("old-a").getBytes(StandardCharsets.UTF_8);
+        byte[] newA = manifest("new-a").getBytes(StandardCharsets.UTF_8);
+        byte[] bodyB = manifest("b").getBytes(StandardCharsets.UTF_8);
+        AtomicInteger aCalls = new AtomicInteger();
+        CountDownLatch firstAArrived = new CountDownLatch(1);
+        CountDownLatch releaseFirstA = new CountDownLatch(1);
+        ExecutorService serverExecutor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/a/mc/game/version_manifest_v2.json", exchange -> {
+            if (aCalls.incrementAndGet() == 1) {
+                firstAArrived.countDown();
+                try {
+                    releaseFirstA.await(10, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                respond(exchange, oldA);
+            } else {
+                respond(exchange, newA);
+            }
+        });
+        server.createContext("/b/mc/game/version_manifest_v2.json",
+                exchange -> respond(exchange, bodyB));
+        server.start();
+        ExecutorService callers = Executors.newSingleThreadExecutor();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            Path legacyCache = tempDirectory.resolve("cache/version_manifest_v2.json");
+            DownloadSourceSnapshot snapshotA = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.CUSTOM, base + "/a");
+            DownloadSourceSnapshot snapshotB = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.CUSTOM, base + "/b");
+            VersionManifestService service = new VersionManifestService();
+
+            Future<VersionManifest> oldRequest = callers.submit(() ->
+                    service.fetchManifestOrCache(
+                            VersionManifestService.DEFAULT_MANIFEST_URI,
+                            legacyCache, snapshotA));
+            assertTrue(firstAArrived.await(5, TimeUnit.SECONDS), "旧 A 请求未到达服务端");
+            assertEquals("b", service.fetchManifestOrCache(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, legacyCache, snapshotB)
+                    .latest().release());
+            assertEquals("new-a", service.fetchManifestOrCache(
+                    VersionManifestService.DEFAULT_MANIFEST_URI, legacyCache, snapshotA)
+                    .latest().release());
+
+            releaseFirstA.countDown();
+            assertEquals("old-a", oldRequest.get(10, TimeUnit.SECONDS).latest().release());
+            Path cacheA = ManifestCachePaths.forSource(legacyCache, snapshotA);
+            assertTrue(Files.readString(cacheA).contains("new-a"));
+            assertFalse(Files.readString(cacheA).contains("old-a"));
+            assertTrue(Files.readString(ManifestCachePaths.forSource(legacyCache, snapshotB))
+                    .contains("\"b\""));
+        } finally {
+            releaseFirstA.countDown();
+            callers.shutdownNow();
+            server.stop(0);
+            serverExecutor.shutdownNow();
+        }
+    }
+
+    @Test
+    void backendManifestCacheUsesSourceRevisionAndIgnoresLateOldFetch() throws Exception {
+        byte[] bodyA = manifest("source-a").getBytes(StandardCharsets.UTF_8);
+        byte[] bodyB = manifest("source-b").getBytes(StandardCharsets.UTF_8);
+        CountDownLatch aArrived = new CountDownLatch(1);
+        CountDownLatch releaseA = new CountDownLatch(1);
+        AtomicInteger bRequests = new AtomicInteger();
+        ExecutorService serverExecutor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/a/mc/game/version_manifest_v2.json", exchange -> {
+            aArrived.countDown();
+            try {
+                releaseA.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, bodyA);
+        });
+        server.createContext("/b/mc/game/version_manifest_v2.json", exchange -> {
+            bRequests.incrementAndGet();
+            respond(exchange, bodyB);
+        });
+        server.start();
+        ExecutorService callers = Executors.newSingleThreadExecutor();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                    tempDirectory.resolve("data-revision"), tempDirectory.resolve("game-revision")))) {
+                backend.start();
+                BackendDownloads downloads = backend.downloads();
+                downloads.setDownloadSource(DownloadSourceMode.CUSTOM, base + "/a");
+                DownloadTaskSnapshot snapshotA = downloads.captureTaskSnapshot();
+                Future<VersionManifest> oldFetch = callers.submit(() ->
+                        downloads.fetchVersionManifest(snapshotA));
+                assertTrue(aArrived.await(5, TimeUnit.SECONDS), "来源 A 清单请求未到达");
+
+                downloads.setDownloadSource(DownloadSourceMode.CUSTOM, base + "/b");
+                DownloadTaskSnapshot snapshotB = downloads.captureTaskSnapshot();
+                assertEquals("source-b", downloads.fetchVersionManifest(snapshotB)
+                        .latest().release());
+                assertEquals(1, bRequests.get());
+
+                releaseA.countDown();
+                assertEquals("source-a", oldFetch.get(10, TimeUnit.SECONDS).latest().release());
+                assertEquals("source-b", downloads.fetchVersionManifest(snapshotB)
+                        .latest().release());
+                assertEquals(1, bRequests.get());
+
+                downloads.setDownloadConcurrency(3);
+                downloads.setArchiveExtractionLimits(12, 4, 8);
+                DownloadTaskSnapshot siblingUpdate = downloads.captureTaskSnapshot();
+                assertEquals(snapshotB.sourceRevision(), siblingUpdate.sourceRevision());
+                assertEquals("source-b", downloads.fetchVersionManifest(siblingUpdate)
+                        .latest().release());
+                assertEquals(1, bRequests.get());
+            }
+        } finally {
+            releaseA.countDown();
+            callers.shutdownNow();
+            server.stop(0);
+            serverExecutor.shutdownNow();
+        }
+    }
+
+    private static String manifest(String release) {
+        return """
+                {
+                  "latest": {"release": "%s", "snapshot": "%s"},
+                  "versions": [{
+                    "id": "%s",
+                    "type": "release",
+                    "url": "http://127.0.0.1:1/%s.json",
+                    "releaseTime": "2026-01-01T00:00:00+00:00"
+                  }]
+                }
+                """.formatted(release, release, release, release);
+    }
+
+    private static String sha256(String value) throws Exception {
+        return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                .digest(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static void respond(com.sun.net.httpserver.HttpExchange exchange, byte[] body)
+            throws IOException {
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(body);
         }
     }
 }

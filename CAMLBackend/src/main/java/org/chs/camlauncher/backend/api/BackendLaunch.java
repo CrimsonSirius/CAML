@@ -6,6 +6,8 @@ import org.chs.camlauncher.backend.auth.AccountService;
 import org.chs.camlauncher.backend.auth.AuthError;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadPolicyStore;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
@@ -36,6 +38,7 @@ public final class BackendLaunch {
     private final SettingsService settingsService;
     private final BackendSettings settings;
     private final Path dataDirectory;
+    private final DownloadPolicyStore policyStore;
 
     BackendLaunch(
             GameLaunchService gameLaunchService,
@@ -44,7 +47,8 @@ public final class BackendLaunch {
             LaunchCompatibilityService launchCompatibilityService,
             SettingsService settingsService,
             BackendSettings settings,
-            Path dataDirectory
+            Path dataDirectory,
+            DownloadPolicyStore policyStore
     ) {
         this.gameLaunchService = Objects.requireNonNull(gameLaunchService, "gameLaunchService");
         this.accountService = Objects.requireNonNull(accountService, "accountService");
@@ -54,6 +58,7 @@ public final class BackendLaunch {
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
         this.settings = Objects.requireNonNull(settings, "settings");
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
+        this.policyStore = Objects.requireNonNull(policyStore, "policyStore");
     }
 
     public boolean needsXrandrWarning(String instanceId, Path gameDirectory) {
@@ -188,6 +193,38 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
+        return launchGame(sessionId, instanceId, gameDirectory, username, options,
+                isolationMode, allowIncompatibleJava, captureTaskSnapshot(),
+                downloadListener, processListener);
+    }
+
+    public GameLaunch launchGame(
+            String sessionId,
+            String instanceId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launchGame(sessionId, instanceId, gameDirectory, username, options,
+                isolationMode, false, snapshot, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGame(
+            String sessionId,
+            String instanceId,
+            Path gameDirectory,
+            String username,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
         return gameLaunchService.launch(
                 launchContext(sessionId),
                 instanceId,
@@ -196,6 +233,7 @@ public final class BackendLaunch {
                 options,
                 isolationMode,
                 allowIncompatibleJava,
+                Objects.requireNonNull(snapshot, "snapshot"),
                 downloadListener, processListener);
     }
 
@@ -252,6 +290,39 @@ public final class BackendLaunch {
             DownloadListener downloadListener,
             ProcessListener processListener
     ) throws IOException, InterruptedException {
+        DownloadTaskSnapshot snapshot = captureTaskSnapshot();
+        return launchGameWithAccount(sessionId, instanceId, gameDirectory, accountId, options,
+                isolationMode, allowIncompatibleJava, snapshot, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGameWithAccount(
+            String sessionId,
+            String instanceId,
+            Path gameDirectory,
+            String accountId,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        return launchGameWithAccount(sessionId, instanceId, gameDirectory, accountId, options,
+                isolationMode, false, snapshot, downloadListener, processListener);
+    }
+
+    public GameLaunch launchGameWithAccount(
+            String sessionId,
+            String instanceId,
+            Path gameDirectory,
+            String accountId,
+            LaunchOptions options,
+            VersionIsolationMode isolationMode,
+            boolean allowIncompatibleJava,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener downloadListener,
+            ProcessListener processListener
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
         AccountService.ResolvedAccount resolved = accountId == null
                 ? accountService.resolve(gameDirectory, instanceId)
                 : accountService.resolveById(accountId);
@@ -267,6 +338,7 @@ public final class BackendLaunch {
                 options,
                 isolationMode,
                 allowIncompatibleJava,
+                snapshot,
                 downloadListener,
                 processListener
         );
@@ -274,11 +346,19 @@ public final class BackendLaunch {
 
     public JavaCompatibilityCheck checkJavaCompatibility(String instanceId, Path gameDirectory)
             throws IOException, InterruptedException {
+        return checkJavaCompatibility(instanceId, gameDirectory, captureTaskSnapshot());
+    }
+
+    public JavaCompatibilityCheck checkJavaCompatibility(String instanceId, Path gameDirectory,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
         InstalledVersion installed = versionInstaller.install(
+                instanceId,
                 instanceId,
                 gameDirectory,
                 VersionManifestService.DEFAULT_MANIFEST_URI,
                 dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),
+                snapshot,
                 DownloadListener.NONE,
                 new DownloadCancellationToken()
         );
@@ -311,5 +391,9 @@ public final class BackendLaunch {
                     settings.languageService().activeLocale()
             );
         }
+    }
+
+    private DownloadTaskSnapshot captureTaskSnapshot() {
+        return policyStore.capture();
     }
 }
