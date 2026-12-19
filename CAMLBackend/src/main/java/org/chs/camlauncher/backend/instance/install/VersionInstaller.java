@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.download.model.DownloadItem;
 import org.chs.camlauncher.backend.download.model.DownloadPlan;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.instance.VersionInheritanceResolver;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
@@ -43,21 +44,36 @@ public final class VersionInstaller {
                 new LegacyDefaults(DownloadConcurrency.DEFAULT);
     }
 
-    private record DownloadExecution(DownloadTaskSnapshot explicitSnapshot, int legacyConcurrency) {
+    private record DownloadExecution(
+            DownloadTaskSnapshot explicitSnapshot,
+            DownloadSourceSnapshot manifestSources,
+            DownloadSourceSnapshot plannerSources,
+            DownloadSourceSnapshot assetSources,
+            int concurrency
+    ) {
         private static DownloadExecution explicit(DownloadTaskSnapshot snapshot) {
-            return new DownloadExecution(Objects.requireNonNull(snapshot, "snapshot"), 0);
+            DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
+            DownloadSourceSnapshot sources = actual.sources();
+            return new DownloadExecution(actual, sources, sources, sources, actual.concurrency());
         }
 
-        private static DownloadExecution legacy(int concurrency) {
-            return new DownloadExecution(null, DownloadConcurrency.clamp(concurrency));
+        private static DownloadExecution legacy(
+                DownloadSourceSnapshot manifestSources,
+                DownloadSourceSnapshot plannerSources,
+                DownloadSourceSnapshot assetSources,
+                int concurrency
+        ) {
+            return new DownloadExecution(
+                    null,
+                    Objects.requireNonNull(manifestSources, "manifestSources"),
+                    Objects.requireNonNull(plannerSources, "plannerSources"),
+                    Objects.requireNonNull(assetSources, "assetSources"),
+                    DownloadConcurrency.clamp(concurrency)
+            );
         }
 
-        private DownloadSourceSnapshot sources() {
-            return explicitSnapshot == null ? null : explicitSnapshot.sources();
-        }
-
-        private int concurrency() {
-            return explicitSnapshot == null ? legacyConcurrency : explicitSnapshot.concurrency();
+        private boolean explicit() {
+            return explicitSnapshot != null;
         }
     }
 
@@ -249,10 +265,12 @@ public final class VersionInstaller {
             InstanceNameRules.ensureNewInstance(gameDirectory, normalizedInstanceId);
 
             // 2. 本地没有该版本，才需要访问官方版本清单。
-            DownloadSourceSnapshot sources = execution.sources();
-            VersionManifest manifest = sources == null
-                    ? manifestService.fetchManifestOrCache(manifestUri, manifestCacheFile)
-                    : manifestService.fetchManifestOrCache(manifestUri, manifestCacheFile, sources);
+            DownloadSourceSnapshot manifestSources = execution.manifestSources();
+            VersionManifest manifest = execution.explicit()
+                    ? manifestService.fetchManifestOrCache(
+                            manifestUri, manifestCacheFile, manifestSources)
+                    : manifestService.fetchManifestOrCacheAtPath(
+                            manifestUri, manifestCacheFile, manifestSources);
             VersionManifest.Version remoteVersion = manifest.versions().stream()
                     .filter(version -> versionId.equals(version.id()))
                     .findFirst()
@@ -260,9 +278,8 @@ public final class VersionInstaller {
                             "Unknown version: " + versionId
                                     + " (本地未安装，官方版本清单中也不存在该版本 ID)"));
 
-            String versionJson = sources == null
-                    ? manifestService.fetchVersionJson(remoteVersion)
-                    : manifestService.fetchVersionJson(remoteVersion, sources);
+            String versionJson = manifestService.fetchVersionJson(
+                    remoteVersion, manifestSources);
             return completeNewInstance(normalizedInstanceId, gameDirectory, versionJson,
                     execution, listener, token, libraryTransaction, ownsTransaction);
         });
@@ -456,7 +473,8 @@ public final class VersionInstaller {
         token.throwIfCancelled();
         VersionInfo parsed = metadata.parseVersionInfo(versionJson);
         VersionInfo resolved = resolve(parsed, gameDirectory, versionId);
-        DownloadSourceSnapshot sources = execution.sources();
+        DownloadSourceSnapshot plannerSources = execution.plannerSources();
+        DownloadSourceSnapshot assetSources = execution.assetSources();
 
         Path versionsDirectory = InstancePaths.of(gameDirectory, versionId).versionsDirectory();
         Path versionDirectory = versionDirectoryOverride == null
@@ -476,9 +494,8 @@ public final class VersionInstaller {
 
         token.throwIfCancelled();
         DownloadListener.notifyStage(listener, DownloadStage.of("version.downloadFiles"));
-        DownloadPlan plan = sources == null
-                ? downloadPlanner.plan(resolved, gameDirectory, clientJarId)
-                : downloadPlanner.plan(resolved, gameDirectory, clientJarId, sources);
+        DownloadPlan plan = downloadPlanner.plan(
+                resolved, gameDirectory, clientJarId, plannerSources);
         if (stagedClientJar != null) {
             plan = redirectClientJar(plan, clientJar, stagedClientJar);
         }
@@ -493,9 +510,8 @@ public final class VersionInstaller {
                     resolved.assetIndex().id() + ".json",
                     "asset index");
             AssetIndexFile index = metadata.readAssetIndex(assetIndexFile);
-            DownloadPlan assetPlan = sources == null
-                    ? assetDownloadPlanner.plan(index, assetsDirectory)
-                    : assetDownloadPlanner.plan(index, assetsDirectory, sources);
+            DownloadPlan assetPlan = assetDownloadPlanner.plan(
+                    index, assetsDirectory, assetSources);
             downloadPlan(assetPlan, gameDirectory, execution, listener, token, libraryTransaction);
         }
 
@@ -575,7 +591,18 @@ public final class VersionInstaller {
     }
 
     private DownloadExecution legacyExecution() {
-        return DownloadExecution.legacy(legacyDefaults.concurrency());
+        DownloadSourceProvider manifestProvider = manifestService.sourceProvider();
+        DownloadSourceProvider plannerProvider = downloadPlanner.sourceProvider();
+        DownloadSourceProvider assetProvider = assetDownloadPlanner.sourceProvider();
+        DownloadSourceSnapshot manifestSources = manifestProvider.snapshot();
+        DownloadSourceSnapshot plannerSources = plannerProvider == manifestProvider
+                ? manifestSources
+                : plannerProvider.snapshot();
+        DownloadSourceSnapshot assetSources = assetProvider == manifestProvider
+                ? manifestSources
+                : assetProvider == plannerProvider ? plannerSources : assetProvider.snapshot();
+        return DownloadExecution.legacy(
+                manifestSources, plannerSources, assetSources, legacyDefaults.concurrency());
     }
 
     private static void deleteRecursively(Path root) {

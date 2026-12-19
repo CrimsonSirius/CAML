@@ -140,6 +140,10 @@ public final class VersionManifestService {
         sourceProvider.replaceSources(sources);
     }
 
+    public DownloadSourceProvider sourceProvider() {
+        return sourceProvider;
+    }
+
     public VersionManifest fetchManifest(URI uri) throws IOException, InterruptedException {
         return fetchManifest(uri, sourceProvider.snapshot());
     }
@@ -191,9 +195,19 @@ public final class VersionManifestService {
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile)
             throws IOException, InterruptedException {
+        return fetchManifestOrCacheAtPath(uri, cacheFile, sourceProvider.snapshot());
+    }
+
+    /**
+     * 使用指定来源快照获取清单，但保留旧入口的精确缓存文件路径语义，不按来源分目录。
+     * 仅供兼容旧安装入口使用。
+     */
+    public VersionManifest fetchManifestOrCacheAtPath(URI uri, Path cacheFile,
+                                                       DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(sources, "sources");
         Path legacyCacheFile = cacheFile.toAbsolutePath().normalize();
-        return fetchManifestResult(uri, legacyCacheFile, legacyCacheFile,
-                sourceProvider.snapshot(), false).manifest();
+        return fetchManifestResult(uri, legacyCacheFile, legacyCacheFile, sources, false).manifest();
     }
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile,

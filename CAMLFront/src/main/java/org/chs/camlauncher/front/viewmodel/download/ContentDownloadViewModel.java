@@ -250,7 +250,7 @@ final class ContentDownloadViewModel {
                 starter,
                 result -> {
                     if (modpack) {
-                        applySelectedVersion(instanceId);
+                        applySelectedVersion(gameDirectory, instanceId);
                     }
                     if (onSuccess != null) {
                         onSuccess.accept(result);
@@ -260,9 +260,17 @@ final class ContentDownloadViewModel {
                 null);
     }
 
-    private void applySelectedVersion(String instanceId) {
+    private void applySelectedVersion(Path installedGameDirectory, String instanceId) {
         LaunchSettings settings = launchSettings.get();
-        if (settings != null) {
+        if (settings == null) {
+            return;
+        }
+        Path currentGameDirectory = settings.gameDirectory();
+        if (currentGameDirectory == null) {
+            return;
+        }
+        if (currentGameDirectory.toAbsolutePath().normalize()
+                .equals(installedGameDirectory.toAbsolutePath().normalize())) {
             settings.setSelectedInstanceId(instanceId);
         }
     }

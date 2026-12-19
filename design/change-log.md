@@ -3,6 +3,28 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-20 P0-3.8 审核补强：整合包选择与旧入口来源冻结
+
+基线：`d0d483f`。
+
+- 修复整合包安装成功回调在游戏目录已切换时覆盖当前目录实例选择：仅当前游戏目录规范化后仍等于
+  提交目录时才自动选择新实例；当前目录为空、切换目录、失败或取消均不修改选择。
+- 旧 `VersionInstaller` 直接入口在入口处冻结清单、下载计划与资源计划各自的注入来源快照；相同
+  Provider 复用同一次捕获，保留独立注入能力；旧清单查询沿用调用方指定的精确缓存路径，显式路径
+  不重读 Provider。
+- `ArchitectureBoundaryTest` 增加 `backend.io..` 解压组件覆盖，并共享执行组件包选择列表。
+- 文档修正兼容入口冻结保证与磁盘缓存隔离机制的准确描述。
+
+验证：`./gradlew --configure-on-demand :CAMLBackend:test --tests '*VersionInstallSnapshotTest'
+--tests '*VersionManifestServiceTest' --tests '*VersionManifestCacheTest' --tests '*LoaderSnapshotTest'`
+通过；`./gradlew --configure-on-demand :CAMLFront:test --tests '*QueuedDownloadSnapshotTest'
+--tests '*ArchitectureBoundaryTest'` 通过；`./gradlew test --continue` 通过（CAMLBackend 823、
+CAMLFront 278、CAMLLanguage 4、CAMLUI 1，合计 1106，0 failure / 0 error / 0 skipped）；
+`git diff --check` 通过。
+
+当时未实施：真实游戏客户端与 Windows 平台矩阵复测；旧组件的任务级冻结仅覆盖到入口捕获的
+兼容来源、并发与解压默认值，不改变旧缓存路径。
+
 ## 2026-12-19 P0-3.8 请求级下载策略快照验收
 
 基线：`26be48d`。

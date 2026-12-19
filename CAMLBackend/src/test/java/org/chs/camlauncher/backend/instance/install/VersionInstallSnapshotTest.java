@@ -37,6 +37,7 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -664,6 +665,63 @@ class VersionInstallSnapshotTest {
                 expected.add("/s/assets/" + hash.substring(0, 2) + "/" + hash);
             }
             assertEquals(expected, Set.copyOf(server.requests()));
+        }
+    }
+
+    @Test
+    void legacyEntryFreezesSharedSourceAcrossManifestJsonAndDownloads() throws Exception {
+        Fixture fixture = fixture();
+        CountDownLatch manifestArrived = new CountDownLatch(1);
+        CountDownLatch releaseManifest = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/a" + MANIFEST_PATH, exchange -> {
+                manifestArrived.countDown();
+                try {
+                    if (!releaseManifest.await(5, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release A manifest");
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException("interrupted", e);
+                }
+                respond(exchange, fixture.manifest());
+            });
+            serveVersionAndNonAssetFiles(server, "/a", fixture);
+            server.servePrefix("/a/assets/", exchange -> respondAsset(exchange, fixture));
+            serveFixture(server, "/b", fixture);
+            server.start();
+
+            DownloadSourceProvider provider = DownloadSourceProvider.ofSources(List.of(
+                    new MirrorDownloadSource(server.base() + "/a")));
+            VersionInstaller installer = installer(provider);
+            Path gameDirectory = tempDirectory.resolve("game-legacy-shared-source");
+            Path cacheFile = gameDirectory.resolve("cache/version_manifest_v2.json");
+            ExecutorService caller = Executors.newSingleThreadExecutor();
+            Future<InstalledVersion> future = caller.submit(() -> installer.install(
+                    "1.21.5",
+                    "instance-legacy-shared-source",
+                    gameDirectory,
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    cacheFile,
+                    DownloadListener.NONE
+            ));
+            try {
+                assertTrue(manifestArrived.await(5, TimeUnit.SECONDS),
+                        "旧入口未到达来源 A 的版本清单请求");
+                provider.replaceSources(List.of(
+                        new MirrorDownloadSource(server.base() + "/b")));
+                releaseManifest.countDown();
+                InstalledVersion installed = future.get(15, TimeUnit.SECONDS);
+                assertArrayEquals(fixture.client(), Files.readAllBytes(installed.clientJar()));
+            } finally {
+                releaseManifest.countDown();
+                caller.shutdownNow();
+            }
+
+            assertEquals(expectedPaths("/a", fixture), Set.copyOf(server.requests()));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/b/")));
+            assertTrue(Files.isRegularFile(cacheFile),
+                    "旧入口应继续写入调用方指定的精确清单缓存路径");
         }
     }
 
