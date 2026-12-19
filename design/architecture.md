@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-17。
+> 最后核对：2026-12-19。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -123,9 +123,12 @@ Linux 平台脚本 `caml.packaging.linux.gradle.kts` 仍按旧约定从 `extra` 
 `launch()`、`update()`。facade 构造器包私有，领域服务由组合根装配。
 
 facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持有下载设置、版本清单、内容、
-原版和各 loader 安装入口。下载源、下载并发和解压限制已收敛为单个不可变 `DownloadPolicy`，
-配置持久化成功后在同一临界区原子替换并下发；installer 执行适配器仍保存运行时字段，单次长任务
-尚未显式携带自己的策略快照，运行中切换设置的压力测试仍待补充。
+原版和各 loader 安装入口。每个 `CAMLBackend` 独立持有一个 `DownloadPolicyStore`，保存完整的
+不可变 `DownloadPolicy` 与按来源代次递增的 `DownloadSourceSnapshot`；配置持久化成功后在同一
+临界区原子发布，只影响之后捕获的新任务。Facade 在用户提交或入队时捕获一次
+`DownloadTaskSnapshot`，显式重载将其传递给版本、Loader、整合包、内容与启动链路；显式执行路径
+不得在任务中途再次读取 Store 或 `SettingsService`。旧公共入口只在入口处读取兼容默认值，不保留
+`applyPolicy` 逐组件下发；`ArchitectureBoundaryTest` 固化执行组件与 Store/设置服务的边界。
 
 典型返回：
 
@@ -182,6 +185,15 @@ BackendDownloads
 - 先写 `.part`，校验后移动到目标；不支持 `ATOMIC_MOVE` 时降级为普通移动。
 - `.part.json` 保存分片检查点；可恢复失败保留检查点，取消/终止性失败清理临时文件。
 - 内容下载缺少 SHA-1 和 MD5 时拒绝写入。
+- 请求级策略：`BackendDownloads` 与前端在提交/入队时捕获 `DownloadTaskSnapshot`（完整
+  `DownloadPolicy` + `DownloadSourceSnapshot` + `sourceRevision`）；运行中切换并发、解压限制或
+  来源不会改变已提交任务，新任务才使用新快照。队列和自动重试沿用任务原有候选列表，手动重试
+  会重新捕获。
+- 来源代次：仅来源模式或规范化自定义地址变化时递增 `sourceRevision`；修改并发或解压限制复用
+  同一来源快照与代次。版本清单内存/磁盘缓存与 Loader 版本缓存按来源代次隔离，发布前仍检查
+  来源身份，旧请求晚到不得覆盖新缓存。
+- 不适用范围：纯 Mod 显式 URL 下载、图标、账号、Java 运行时包、更新检查以及使用显式 URL 与
+  哈希的 Mod 更新不读取这份下载策略。
 
 ### 7.2 安装
 
@@ -228,6 +240,8 @@ BackendLaunch
 交错。`GameLaunch` 携带 `sessionId`，后端的 `GameSessionManager` 原子认领并维护多实例会话：
 不同实例可以并行，同一实例的重复启动在直接 API 入口同样被拒绝，旧会话事件不能覆盖新会话状态。
 会话投影包含 STARTING、LAUNCHING、RUNNING 以及 FAILED、CANCELLED、EXITED 终态。
+启动会话在建立时绑定一个 `DownloadTaskSnapshot`，Java 预检、警告后继续与实际启动复用同一
+快照；新会话重新捕获当前策略。
 `GameLaunchService.stopSession` 终止运行中会话的进程并进入 EXITED，`cancelSession` 委托同一入口。
 
 退出后 `GameExitEnricher` 按启动时间读取实际 `gameDataDirectory` 下的游戏日志、

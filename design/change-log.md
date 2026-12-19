@@ -3,6 +3,31 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-19 P0-3.8 请求级下载策略快照验收
+
+基线：`26be48d`。
+
+- 收尾旧配置下发：`applyPolicy` 与 `BackendDownloads` 旧策略/来源字段保持删除；
+  `VersionInstaller` 与 `ExternalLoaderInstaller` 的旧并发默认值收敛为不可变 `LegacyDefaults`，
+  只允许旧入口在入口读取一次，显式快照路径不再访问兼容默认值或 `SettingsService`。
+- 旧 Maven 查询入口在入口处分别冻结 API 与 `MavenMetadataClient` 的来源快照，保留独立注入
+  客户端的兼容语义；API 为空或失败回退 Maven 时不再中途重读 provider。
+- `ArchitectureBoundaryTest` 新增执行组件隔离规则：下载、安装、启动、Loader、元数据、内容与
+  整合包组件不得依赖 `DownloadPolicyStore` 或 `SettingsService`。
+- 补充确定性回归：`ForgeAndNeoForgeServiceTest#legacyFetchVersionsKeepsEntrySourceSnapshotAcrossMavenFallback`
+  与 `BackendDownloadPolicyTest#concurrentBackendsKeepPolicyIsolationWhenOnePersistenceFails`。
+- 文档同步请求级快照的捕获时机、来源代次、缓存与重试语义、启动会话绑定、兼容入口和不适用的
+  路径；`roadmap.md` 将“请求级下载配置快照”标为完成。
+
+验证：`./gradlew :CAMLBackend:compileJava :CAMLFront:compileJava :CAMLBackend:testClasses
+:CAMLFront:testClasses` 通过；任务书列出的前后端定向测试及 `DownloadPolicyIsolationTest` /
+`BackendDownloadPolicyTest` 三轮 `--rerun-tasks` 重复通过；`./gradlew test --continue` 通过
+（CAMLBackend 822、CAMLFront 272、CAMLLanguage 4、CAMLUI 1，合计 1099，0 failure / 0 error /
+0 skipped）；`git diff --check` 通过。
+
+当时未实施：真实游戏客户端与 Windows 平台矩阵复测、跨进程并发与断电故障注入；前端
+`runDownload` 仍以单线程 lane 串行调度，但每个任务使用各自捕获的快照。
+
 ## 2026-12-11 文档补记：发布降级、版本语义、能力清单与更新盲区
 
 仅文档改动，无代码变更。

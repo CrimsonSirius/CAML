@@ -20,6 +20,12 @@ import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -450,6 +456,68 @@ class ForgeAndNeoForgeServiceTest {
                     factory.create("1.20.1", "1.20.1-47.4.27"));
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void legacyFetchVersionsKeepsEntrySourceSnapshotAcrossMavenFallback() throws Exception {
+        String metadataA = """
+                <metadata><versioning><versions>
+                  <version>1.20.1-47.4.0</version>
+                </versions></versioning></metadata>
+                """;
+        String metadataB = """
+                <metadata><versioning><versions>
+                  <version>1.20.1-47.5.0</version>
+                </versions></versioning></metadata>
+                """;
+        CountDownLatch apiArrived = new CountDownLatch(1);
+        CountDownLatch releaseApi = new CountDownLatch(1);
+        AtomicInteger metadataACalls = new AtomicInteger();
+        AtomicInteger metadataBCalls = new AtomicInteger();
+        ExecutorService serverExecutor = Executors.newCachedThreadPool();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.setExecutor(serverExecutor);
+        server.createContext("/a/forge/minecraft/1.20.1", exchange -> {
+            apiArrived.countDown();
+            try {
+                releaseApi.await(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            respond(exchange, "[]");
+        });
+        server.createContext("/a/maven/net/minecraftforge/forge/maven-metadata.xml", exchange -> {
+            metadataACalls.incrementAndGet();
+            respond(exchange, metadataA);
+        });
+        server.createContext("/b/forge/minecraft/1.20.1", exchange -> respond(exchange, "[]"));
+        server.createContext("/b/maven/net/minecraftforge/forge/maven-metadata.xml", exchange -> {
+            metadataBCalls.incrementAndGet();
+            respond(exchange, metadataB);
+        });
+        server.start();
+        ExecutorService caller = Executors.newSingleThreadExecutor();
+        try {
+            String base = serverRoot(server);
+            DownloadSourceProvider provider = new DownloadSourceProvider(
+                    DownloadSourceMode.CUSTOM, base + "a");
+            ForgeService service = new ForgeService(provider);
+            Future<List<ForgeVersion>> future = caller.submit(
+                    () -> service.fetchVersions("1.20.1"));
+            assertTrue(apiArrived.await(5, TimeUnit.SECONDS), "旧入口未查询来源 A API");
+            provider.update(DownloadSourceMode.CUSTOM, base + "b");
+            releaseApi.countDown();
+
+            List<ForgeVersion> versions = future.get(10, TimeUnit.SECONDS);
+            assertEquals("47.4.0", versions.getFirst().version());
+            assertEquals(1, metadataACalls.get());
+            assertEquals(0, metadataBCalls.get());
+        } finally {
+            releaseApi.countDown();
+            caller.shutdownNow();
+            server.stop(0);
+            serverExecutor.shutdownNow();
         }
     }
 

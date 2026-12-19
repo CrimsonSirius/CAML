@@ -11,6 +11,11 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -118,6 +123,54 @@ class BackendDownloadPolicyTest {
             assertEquals(5, second.downloads().captureTaskSnapshot().concurrency());
             assertEquals("http://127.0.0.1:9/second",
                     second.downloads().captureTaskSnapshot().policy().customDownloadApi());
+        }
+    }
+
+    @Test
+    void concurrentBackendsKeepPolicyIsolationWhenOnePersistenceFails() throws Exception {
+        Path failingData = root.resolve("data-concurrent-fail");
+        Path healthyData = root.resolve("data-concurrent-ok");
+        try (CAMLBackend failing = new CAMLBackend(new BackendConfig(
+                failingData, root.resolve("game-concurrent-fail")));
+             CAMLBackend healthy = new CAMLBackend(new BackendConfig(
+                     healthyData, root.resolve("game-concurrent-ok")))) {
+            failing.start();
+            healthy.start();
+            DownloadTaskSnapshot before = failing.downloads().captureTaskSnapshot();
+            Path settingsFile = failingData.resolve("settings.properties");
+            Files.deleteIfExists(settingsFile);
+            Files.createDirectory(settingsFile);
+
+            CountDownLatch start = new CountDownLatch(1);
+            ExecutorService pool = Executors.newFixedThreadPool(2);
+            try {
+                Future<Void> healthyUpdate = pool.submit(() -> {
+                    start.await();
+                    healthy.downloads().setDownloadConcurrency(3);
+                    healthy.downloads().setDownloadSource(
+                            DownloadSourceMode.CUSTOM, "http://127.0.0.1:9/healthy");
+                    return null;
+                });
+                Future<Void> failingUpdate = pool.submit(() -> {
+                    start.await();
+                    assertThrows(IOException.class,
+                            () -> failing.downloads().setDownloadConcurrency(5));
+                    return null;
+                });
+                start.countDown();
+                healthyUpdate.get(10, TimeUnit.SECONDS);
+                failingUpdate.get(10, TimeUnit.SECONDS);
+            } finally {
+                pool.shutdownNow();
+            }
+
+            assertEquals(before.policy(), failing.downloads().captureTaskSnapshot().policy());
+            assertEquals(before.sourceRevision(),
+                    failing.downloads().captureTaskSnapshot().sourceRevision());
+            assertEquals(3, healthy.downloads().captureTaskSnapshot().concurrency());
+            assertEquals("http://127.0.0.1:9/healthy",
+                    healthy.downloads().captureTaskSnapshot().policy().customDownloadApi());
+            assertEquals(1, healthy.downloads().captureTaskSnapshot().sourceRevision());
         }
     }
 
