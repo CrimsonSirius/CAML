@@ -223,6 +223,65 @@ class DirectoryScanSchedulingTest {
         }
     }
 
+    @Test
+    void shutdownCancelsRunningAndQueuedDirectoryScans() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-shutdown-queue"),
+                tempDirectory.resolve("game-shutdown-queue")))) {
+            backend.start();
+            FrontendServices services = new FrontendServices(backend);
+            CountDownLatch scanAEntered = new CountDownLatch(1);
+            CountDownLatch releaseScanA = new CountDownLatch(1);
+            CountDownLatch scanAFinished = new CountDownLatch(1);
+            AtomicBoolean scanBRan = new AtomicBoolean();
+            AtomicBoolean scanBCallback = new AtomicBoolean();
+            try {
+                AsyncTaskHandle<Void> scanA = services.run(
+                        FrontendServices.TaskLane.DIRECTORY_SCAN,
+                        "blocking-scan-a",
+                        () -> {
+                            scanAEntered.countDown();
+                            try {
+                                if (!releaseScanA.await(15, TimeUnit.SECONDS)) {
+                                    throw new IOException("timed out waiting to release scan A");
+                                }
+                                return null;
+                            } finally {
+                                scanAFinished.countDown();
+                            }
+                        },
+                        ignored -> {
+                        },
+                        message -> {
+                        });
+                assertTrue(scanAEntered.await(5, TimeUnit.SECONDS));
+                AsyncTaskHandle<Void> scanB = services.run(
+                        FrontendServices.TaskLane.DIRECTORY_SCAN,
+                        "queued-scan-b",
+                        () -> {
+                            scanBRan.set(true);
+                            return null;
+                        },
+                        ignored -> scanBCallback.set(true),
+                        message -> scanBCallback.set(true));
+
+                services.shutdown();
+
+                assertTrue(scanA.isDone());
+                assertTrue(scanA.isCancelled());
+                assertTrue(scanB.isDone());
+                assertTrue(scanB.isCancelled());
+                assertFalse(scanBRan.get());
+                assertFalse(scanBCallback.get());
+                releaseScanA.countDown();
+                assertTrue(scanAFinished.await(5, TimeUnit.SECONDS));
+            } finally {
+                releaseScanA.countDown();
+                services.shutdown();
+            }
+        }
+    }
+
     private static GameDirectoryInfo inspectDirectory(FrontendServices services, Path directory)
             throws Exception {
         CountDownLatch done = new CountDownLatch(1);

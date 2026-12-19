@@ -18,6 +18,8 @@ import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
 import java.nio.file.Path;
+import java.util.Objects;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
 
@@ -27,12 +29,22 @@ import java.util.function.Supplier;
 final class ContentDownloadViewModel {
     private final FrontendServices context;
     private final Supplier<LaunchSettings> launchSettings;
+    private final BiConsumer<Path, String> onInstanceInstalled;
     private final DownloadTaskRunner runner;
 
     ContentDownloadViewModel(FrontendServices context, DownloadTaskList tasks,
                              Supplier<LaunchSettings> launchSettings) {
+        this(context, tasks, launchSettings, (gameDirectory, instanceId) -> {
+        });
+    }
+
+    ContentDownloadViewModel(FrontendServices context, DownloadTaskList tasks,
+                             Supplier<LaunchSettings> launchSettings,
+                             BiConsumer<Path, String> onInstanceInstalled) {
         this.context = context;
         this.launchSettings = launchSettings;
+        this.onInstanceInstalled = Objects.requireNonNull(
+                onInstanceInstalled, "onInstanceInstalled");
         this.runner = new DownloadTaskRunner(tasks);
     }
 
@@ -251,6 +263,7 @@ final class ContentDownloadViewModel {
                 result -> {
                     if (modpack) {
                         applySelectedVersion(gameDirectory, instanceId);
+                        onInstanceInstalled.accept(gameDirectory, instanceId);
                     }
                     if (onSuccess != null) {
                         onSuccess.accept(result);

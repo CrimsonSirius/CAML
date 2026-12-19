@@ -11,7 +11,9 @@ import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.*;
 import java.util.function.Consumer;
 
@@ -73,6 +75,9 @@ public class FrontendServices {
     });
 
     private volatile Consumer<String> logSink;
+    private final Object directoryScanLock = new Object();
+    private final Set<AsyncTaskHandle<?>> directoryScanTasks = ConcurrentHashMap.newKeySet();
+    private boolean directoryScanShutdown;
 
     public FrontendServices(CAMLBackend backend) {
         this.backend = Objects.requireNonNull(backend, "backend");
@@ -243,14 +248,37 @@ public class FrontendServices {
             case SETTINGS -> settingsExecutor;
             case LAUNCH, LAUNCH_CHECK -> launchExecutor;
         };
+        if (lane == TaskLane.DIRECTORY_SCAN) {
+            return submitDirectoryScan(operation, supplier, onSuccess, onError);
+        }
         return submit(operation, executor, supplier, onSuccess, onError,
                 lane.fatal, lane.failureMode);
+    }
+
+    private <T> AsyncTaskHandle<T> submitDirectoryScan(String operation, IoSupplier<T> supplier,
+                                                       Consumer<T> onSuccess,
+                                                       Consumer<String> onError) {
+        synchronized (directoryScanLock) {
+            if (directoryScanShutdown) {
+                return AsyncTaskHandle.cancelled();
+            }
+            return submit(operation, directoryScanExecutor, supplier, onSuccess, onError,
+                    TaskLane.DIRECTORY_SCAN.fatal, TaskLane.DIRECTORY_SCAN.failureMode, true);
+        }
     }
 
     private <T> AsyncTaskHandle<T> submit(String operation, ExecutorService executor,
                                           IoSupplier<T> supplier, Consumer<T> onSuccess,
                                           Consumer<String> onError, boolean fatal,
                                           FailureMode failureMode) {
+        return submit(operation, executor, supplier, onSuccess, onError, fatal, failureMode,
+                false);
+    }
+
+    private <T> AsyncTaskHandle<T> submit(String operation, ExecutorService executor,
+                                          IoSupplier<T> supplier, Consumer<T> onSuccess,
+                                          Consumer<String> onError, boolean fatal,
+                                          FailureMode failureMode, boolean trackDirectoryScan) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
         Future<?> running;
@@ -261,7 +289,13 @@ public class FrontendServices {
             // 按“已取消”处理，避免把 RejectedExecutionException 抛到 JavaFX 线程上。
             return AsyncTaskHandle.cancelled();
         }
-        return newTask(operation, completion, running, onSuccess, onError, fatal, failureMode);
+        AsyncTaskHandle<T> task = newTask(operation, completion, running, onSuccess, onError,
+                fatal, failureMode);
+        if (trackDirectoryScan) {
+            directoryScanTasks.add(task);
+            completion.whenComplete((value, failure) -> directoryScanTasks.remove(task));
+        }
+        return task;
     }
 
     private <T> AsyncTaskHandle<T> newTask(String operation, CompletableFuture<T> completion,
@@ -387,7 +421,7 @@ public class FrontendServices {
 
     public void shutdown() {
         downloadExecutor.shutdownNow();
-        directoryScanExecutor.shutdownNow();
+        shutdownDirectoryScans();
         checkExecutor.shutdownNow();
         metadataExecutor.shutdownNow();
         iconExecutor.shutdownNow();
@@ -402,6 +436,17 @@ public class FrontendServices {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             settingsExecutor.shutdownNow();
+        }
+    }
+
+    private void shutdownDirectoryScans() {
+        synchronized (directoryScanLock) {
+            directoryScanShutdown = true;
+            for (AsyncTaskHandle<?> task : List.copyOf(directoryScanTasks)) {
+                task.cancel();
+            }
+            directoryScanTasks.clear();
+            directoryScanExecutor.shutdownNow();
         }
     }
 

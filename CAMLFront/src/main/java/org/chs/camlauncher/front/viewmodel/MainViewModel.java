@@ -55,6 +55,7 @@ public final class MainViewModel {
         launchSettings.selectedInstanceIdProperty().addListener(selectedInstanceIdListener);
         homeViewModel.attachLaunchSettings(launchSettings);
         downloadsViewModel.bindLaunchSettings(launchSettings);
+        downloadsViewModel.setOnInstanceInstalled(this::onInstanceInstalled);
         homeViewModel.setOnGameExited(gameExitNotice::set);
         downloadsViewModel.setInstallerApproval(this::requestInstallerApproval);
     }
@@ -120,6 +121,12 @@ public final class MainViewModel {
     private void persistSelectedInstanceId(String instanceId) {
         if (!shutdown) {
             settingsViewModel.saveLastInstanceAsync(instanceId);
+        }
+    }
+
+    private void onInstanceInstalled(Path gameDirectory, String instanceId) {
+        if (!shutdown) {
+            homeViewModel.onInstanceInstalled(gameDirectory, instanceId);
         }
     }
 
