@@ -6,16 +6,16 @@ import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadConcurrency;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadPolicyStore;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.source.DownloadSourceFactory;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
-import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.error.BackendRuntimeException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
-import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
-import org.chs.camlauncher.backend.loader.ExternalLoaderInstaller;
 import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
 import org.chs.camlauncher.backend.loader.LoaderVersionCache;
@@ -50,7 +50,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 版本、加载器、Mod 和整合包下载入口。
@@ -63,23 +62,19 @@ public final class BackendDownloads {
     private final Path dataDirectory;
     private final SettingsService settingsService;
     private final VersionManifestService versionManifestService;
-    private final AtomicLong versionManifestGeneration = new AtomicLong();
     private final LoaderVersionCache loaderVersionCache = new LoaderVersionCache();
     private final ModService modService;
     private final ModpackInstaller modpackInstaller;
     private final ModIconService modIconService;
-    private final VersionInstaller versionInstaller;
     private final FabricService fabricService;
     private final ForgeService forgeService;
     private final NeoForgeService neoForgeService;
     private final QuiltService quiltService;
     private final OptiFineService optiFineService;
     private final LoaderInstallDispatcher dispatcher;
-    private final ExternalLoaderInstaller externalLoaderInstaller;
     private final InstallerApprovalService installerApprovalService;
-    private final DownloadSourceProvider sourceProvider;
+    private final DownloadPolicyStore policyStore;
     private final Object policyLock = new Object();
-    private volatile DownloadPolicy downloadPolicy = DownloadPolicy.defaults();
     private volatile CachedVersionManifest cachedVersionManifest;
 
     BackendDownloads(
@@ -89,16 +84,14 @@ public final class BackendDownloads {
             ModService modService,
             ModpackInstaller modpackInstaller,
             ModIconService modIconService,
-            VersionInstaller versionInstaller,
             FabricService fabricService,
             ForgeService forgeService,
             NeoForgeService neoForgeService,
             QuiltService quiltService,
             OptiFineService optiFineService,
             LoaderInstallDispatcher dispatcher,
-            ExternalLoaderInstaller externalLoaderInstaller,
             InstallerApprovalService installerApprovalService,
-            DownloadSourceProvider sourceProvider
+            DownloadPolicyStore policyStore
     ) {
         this.dataDirectory = Objects.requireNonNull(dataDirectory, "dataDirectory");
         this.settingsService = Objects.requireNonNull(settingsService, "settingsService");
@@ -107,18 +100,15 @@ public final class BackendDownloads {
         this.modService = Objects.requireNonNull(modService, "modService");
         this.modpackInstaller = Objects.requireNonNull(modpackInstaller, "modpackInstaller");
         this.modIconService = Objects.requireNonNull(modIconService, "modIconService");
-        this.versionInstaller = Objects.requireNonNull(versionInstaller, "versionInstaller");
         this.fabricService = Objects.requireNonNull(fabricService, "fabricService");
         this.forgeService = Objects.requireNonNull(forgeService, "forgeService");
         this.neoForgeService = Objects.requireNonNull(neoForgeService, "neoForgeService");
         this.quiltService = Objects.requireNonNull(quiltService, "quiltService");
         this.optiFineService = Objects.requireNonNull(optiFineService, "optiFineService");
         this.dispatcher = Objects.requireNonNull(dispatcher, "dispatcher");
-        this.externalLoaderInstaller = Objects.requireNonNull(
-                externalLoaderInstaller, "externalLoaderInstaller");
         this.installerApprovalService = Objects.requireNonNull(
                 installerApprovalService, "installerApprovalService");
-        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
+        this.policyStore = Objects.requireNonNull(policyStore, "policyStore");
     }
 
     public void setInstallerApproval(InstallerApproval approval) {
@@ -127,7 +117,12 @@ public final class BackendDownloads {
 
     void initialize() {
         synchronized (policyLock) {
-            publishPolicy(loadDownloadPolicy());
+            DownloadTaskSnapshot before = policyStore.capture();
+            policyStore.publish(loadDownloadPolicy());
+            if (policyStore.capture().sourceRevision() != before.sourceRevision()) {
+                cachedVersionManifest = null;
+                loaderVersionCache.invalidateAll();
+            }
         }
     }
 
@@ -161,53 +156,63 @@ public final class BackendDownloads {
     }
 
     public int downloadConcurrency() {
-        return downloadPolicy.concurrency();
+        return currentPolicy().concurrency();
     }
 
     public void setDownloadConcurrency(int value) throws IOException {
         synchronized (policyLock) {
+            DownloadPolicy previous = currentPolicy();
+            DownloadPolicy candidate = previous.withConcurrency(value);
             settingsService.setDownloadConcurrency(value);
-            publishPolicy(downloadPolicy.withConcurrency(value));
+            publishIfChanged(previous, candidate);
         }
     }
 
     public int archiveMaxEntries() {
-        return downloadPolicy.archiveMaxEntries();
+        return currentPolicy().archiveMaxEntries();
     }
 
     public long archiveMaxEntryMiB() {
-        return downloadPolicy.archiveMaxEntryMiB();
+        return currentPolicy().archiveMaxEntryMiB();
     }
 
     public long archiveMaxTotalMiB() {
-        return downloadPolicy.archiveMaxTotalMiB();
+        return currentPolicy().archiveMaxTotalMiB();
     }
 
     public void setArchiveExtractionLimits(int maxEntries, long maxEntryMiB, long maxTotalMiB)
             throws IOException {
         synchronized (policyLock) {
+            DownloadPolicy previous = currentPolicy();
+            DownloadPolicy candidate = previous.withArchiveLimits(
+                    maxEntries, maxEntryMiB, maxTotalMiB);
             settingsService.setArchiveExtractionLimits(maxEntries, maxEntryMiB, maxTotalMiB);
-            publishPolicy(downloadPolicy.withArchiveLimits(maxEntries, maxEntryMiB, maxTotalMiB));
+            publishIfChanged(previous, candidate);
         }
     }
 
     public DownloadSourceMode downloadSourceMode() {
-        return downloadPolicy.sourceMode();
+        return currentPolicy().sourceMode();
     }
 
     public String customDownloadApi() {
-        return downloadPolicy.customDownloadApi();
+        return currentPolicy().customDownloadApi();
     }
 
     public void setDownloadSource(DownloadSourceMode mode, String customApi) throws IOException {
         Objects.requireNonNull(mode, "mode");
         String value = customApi == null ? "" : customApi.trim();
         synchronized (policyLock) {
+            DownloadTaskSnapshot before = policyStore.capture();
+            DownloadPolicy previous = before.policy();
+            DownloadPolicy candidate = previous.withSource(mode, value);
+            DownloadSourceSnapshot.create(mode, candidate.customDownloadApi());
             settingsService.setDownloadSource(mode, value);
-            publishPolicy(downloadPolicy.withSource(mode, value));
-            versionManifestGeneration.incrementAndGet();
-            cachedVersionManifest = null;
-            loaderVersionCache.invalidateAll();
+            publishIfChanged(previous, candidate);
+            if (policyStore.capture().sourceRevision() != before.sourceRevision()) {
+                cachedVersionManifest = null;
+                loaderVersionCache.invalidateAll();
+            }
         }
     }
 
@@ -215,20 +220,35 @@ public final class BackendDownloads {
         return DownloadSourceFactory.isValidCustomApi(customApi);
     }
 
+    public DownloadTaskSnapshot captureTaskSnapshot() {
+        return policyStore.capture();
+    }
+
     public VersionManifest fetchVersionManifest() throws IOException, InterruptedException {
+        return fetchVersionManifest(captureTaskSnapshot());
+    }
+
+    public VersionManifest fetchVersionManifest(DownloadTaskSnapshot snapshot)
+            throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         CachedVersionManifest cached = cachedVersionManifest;
-        if (cached != null && Instant.now().isBefore(cached.expiresAt())) {
+        if (cached != null
+                && cached.sourceRevision() == actual.sourceRevision()
+                && Instant.now().isBefore(cached.expiresAt())) {
             return cached.manifest();
         }
 
-        long generation = versionManifestGeneration.get();
         VersionManifest manifest = versionManifestService.fetchManifestOrCache(
                 MANIFEST_URI,
-                dataDirectory.resolve("cache").resolve("version_manifest_v2.json")
+                dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),
+                actual.sources()
         );
-        if (versionManifestGeneration.get() == generation) {
-            cachedVersionManifest = new CachedVersionManifest(
-                    manifest, Instant.now().plus(VERSION_MANIFEST_CACHE_TTL));
+        synchronized (policyLock) {
+            if (policyStore.capture().sourceRevision() == actual.sourceRevision()) {
+                cachedVersionManifest = new CachedVersionManifest(
+                        manifest, Instant.now().plus(VERSION_MANIFEST_CACHE_TTL),
+                        actual.sourceRevision());
+            }
         }
         return manifest;
     }
@@ -256,8 +276,17 @@ public final class BackendDownloads {
             VersionIsolationMode isolationMode, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
+        return downloadMod(file, gameDirectory, instanceId, isolationMode,
+                captureTaskSnapshot(), listener, token);
+    }
+
+    public ModDownloadResult downloadMod(
+            ModFile file, Path gameDirectory, String instanceId,
+            VersionIsolationMode isolationMode, DownloadTaskSnapshot snapshot,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
         return modService.download(file, ModContentType.MOD, gameDirectory, instanceId,
-                isolationMode, listener, token);
+                isolationMode, Objects.requireNonNull(snapshot, "snapshot"), listener, token);
     }
 
     public ModDownloadResult downloadContent(
@@ -273,14 +302,34 @@ public final class BackendDownloads {
             VersionIsolationMode isolationMode, DownloadListener listener,
             DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        return modService.download(file, type, gameDirectory, instanceId, isolationMode, listener, token);
+        return downloadContent(type, file, gameDirectory, instanceId, isolationMode,
+                captureTaskSnapshot(), listener, token);
+    }
+
+    public ModDownloadResult downloadContent(
+            ModContentType type, ModFile file, Path gameDirectory, String instanceId,
+            VersionIsolationMode isolationMode, DownloadTaskSnapshot snapshot,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        return modService.download(file, type, gameDirectory, instanceId, isolationMode,
+                Objects.requireNonNull(snapshot, "snapshot"), listener, token);
     }
 
     public ModDownloadResult installModpack(
             ModFile file, Path gameDirectory, String instanceName,
             DownloadListener listener, DownloadCancellationToken token)
             throws IOException, InterruptedException {
-        return modpackInstaller.install(file, gameDirectory, instanceName, listener, token);
+        return installModpack(file, gameDirectory, instanceName, captureTaskSnapshot(),
+                listener, token);
+    }
+
+    public ModDownloadResult installModpack(
+            ModFile file, Path gameDirectory, String instanceName,
+            DownloadTaskSnapshot snapshot, DownloadListener listener,
+            DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        return modpackInstaller.install(file, gameDirectory, instanceName,
+                Objects.requireNonNull(snapshot, "snapshot"), listener, token);
     }
 
     public boolean curseForgeConfigured() {
@@ -294,14 +343,24 @@ public final class BackendDownloads {
     public InstalledVersion installInstance(InstallRequest request, DownloadListener listener,
             DownloadCancellationToken token) throws IOException, InterruptedException {
         InstallRequest actual = Objects.requireNonNull(request, "request");
-        return installInstance(actual, resolveInstallIsolationMode(actual), listener, token);
+        DownloadTaskSnapshot snapshot = captureTaskSnapshot();
+        return installInstance(actual, resolveInstallIsolationMode(actual), snapshot,
+                listener, token);
     }
 
     public InstalledVersion installInstance(InstallRequest request,
             VersionIsolationMode isolationMode, DownloadListener listener,
             DownloadCancellationToken token) throws IOException, InterruptedException {
+        return installInstance(request, isolationMode, captureTaskSnapshot(), listener, token);
+    }
+
+    public InstalledVersion installInstance(InstallRequest request,
+            VersionIsolationMode isolationMode, DownloadTaskSnapshot snapshot,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
         return dispatcher.installNew(Objects.requireNonNull(request, "request"),
-                Objects.requireNonNull(isolationMode, "isolationMode"), listener, token);
+                Objects.requireNonNull(isolationMode, "isolationMode"),
+                Objects.requireNonNull(snapshot, "snapshot"), listener, token);
     }
 
     private VersionIsolationMode resolveInstallIsolationMode(InstallRequest request)
@@ -321,7 +380,9 @@ public final class BackendDownloads {
         } catch (BackendRuntimeException e) {
             throw new BackendException(e.error(), e);
         }
-        return installInstance(request, listener, token);
+        DownloadTaskSnapshot snapshot = captureTaskSnapshot();
+        return installInstance(request, resolveInstallIsolationMode(request), snapshot,
+                listener, token);
     }
 
     public InstalledVersion installVersion(
@@ -348,14 +409,28 @@ public final class BackendDownloads {
 
     public List<FabricLoaderVersion> fetchFabricLoaderVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchFabricLoaderVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<FabricLoaderVersion> fetchFabricLoaderVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.FABRIC_LOADER, gameVersion,
-                () -> fabricService.fetchLoaderVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> fabricService.fetchLoaderVersions(gameVersion, actual.sources()));
     }
 
     public List<FabricApiVersion> fetchFabricApiVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchFabricApiVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<FabricApiVersion> fetchFabricApiVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.FABRIC_API, gameVersion,
-                () -> fabricService.fetchApiVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> fabricService.fetchApiVersions(gameVersion, actual.sources()));
     }
 
     public InstalledVersion installFabricVersion(
@@ -378,14 +453,28 @@ public final class BackendDownloads {
 
     public List<ForgeVersion> fetchForgeVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchForgeVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<ForgeVersion> fetchForgeVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.FORGE, gameVersion,
-                () -> forgeService.fetchVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> forgeService.fetchVersions(gameVersion, actual.sources()));
     }
 
     public List<NeoForgeVersion> fetchNeoForgeVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchNeoForgeVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<NeoForgeVersion> fetchNeoForgeVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.NEOFORGE, gameVersion,
-                () -> neoForgeService.fetchVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> neoForgeService.fetchVersions(gameVersion, actual.sources()));
     }
 
     public InstalledVersion installForgeVersion(
@@ -424,20 +513,41 @@ public final class BackendDownloads {
 
     public List<OptiFineVersion> fetchOptiFineVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchOptiFineVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<OptiFineVersion> fetchOptiFineVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.OPTIFINE, gameVersion,
-                () -> optiFineService.fetchVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> optiFineService.fetchVersions(gameVersion, actual.sources()));
     }
 
     public List<QuiltLoaderVersion> fetchQuiltLoaderVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchQuiltLoaderVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<QuiltLoaderVersion> fetchQuiltLoaderVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.QUILT_LOADER, gameVersion,
-                () -> quiltService.fetchLoaderVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> quiltService.fetchLoaderVersions(gameVersion, actual.sources()));
     }
 
     public List<QuiltApiVersion> fetchQuiltApiVersions(String gameVersion)
             throws IOException, InterruptedException {
+        return fetchQuiltApiVersions(gameVersion, captureTaskSnapshot());
+    }
+
+    public List<QuiltApiVersion> fetchQuiltApiVersions(String gameVersion,
+            DownloadTaskSnapshot snapshot) throws IOException, InterruptedException {
+        DownloadTaskSnapshot actual = Objects.requireNonNull(snapshot, "snapshot");
         return loaderVersionCache.get(LoaderVersionCache.Kind.QUILT_API, gameVersion,
-                () -> quiltService.fetchApiVersions(gameVersion));
+                actual.sourceRevision(),
+                () -> quiltService.fetchApiVersions(gameVersion, actual.sources()));
     }
 
     public InstalledVersion installQuiltVersion(
@@ -476,23 +586,18 @@ public final class BackendDownloads {
                 listener, token);
     }
 
-    private void publishPolicy(DownloadPolicy policy) {
-        downloadPolicy = policy;
-        applyPolicy(policy);
+    private DownloadPolicy currentPolicy() {
+        return policyStore.capture().policy();
     }
 
-    private void applyPolicy(DownloadPolicy policy) {
-        versionInstaller.setDownloadConcurrency(policy.concurrency());
-        externalLoaderInstaller.setDownloadConcurrency(policy.concurrency());
-        modpackInstaller.setDownloadConcurrency(policy.concurrency());
-        modService.setArchiveExtractionLimits(policy.archiveMaxEntries(),
-                policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
-        modpackInstaller.setArchiveExtractionLimits(policy.archiveMaxEntries(),
-                policy.archiveMaxEntryBytes(), policy.archiveMaxTotalBytes());
-        sourceProvider.update(policy.sourceMode(), policy.customDownloadApi());
+    private void publishIfChanged(DownloadPolicy previous, DownloadPolicy candidate) {
+        if (!candidate.equals(previous)) {
+            policyStore.publish(candidate);
+        }
     }
 
-    private record CachedVersionManifest(VersionManifest manifest, Instant expiresAt) {
+    private record CachedVersionManifest(VersionManifest manifest, Instant expiresAt,
+                                         long sourceRevision) {
     }
 
 }

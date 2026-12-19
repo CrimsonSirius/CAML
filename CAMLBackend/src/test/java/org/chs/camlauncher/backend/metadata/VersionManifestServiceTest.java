@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -235,7 +236,8 @@ class VersionManifestServiceTest {
             assertEquals("1.21.5", byUri.id());
             assertTrue(raw.contains("\"id\":\"1.21.5\""));
             assertEquals("1.21.5", cached.latest().release());
-            assertTrue(Files.isRegularFile(cacheFile));
+            assertTrue(Files.isRegularFile(ManifestCachePaths.forSource(cacheFile, snapshotA)));
+            assertFalse(Files.exists(cacheFile));
         }
     }
 

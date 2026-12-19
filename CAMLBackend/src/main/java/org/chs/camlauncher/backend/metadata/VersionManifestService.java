@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.DownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
@@ -24,6 +25,7 @@ import java.time.Duration;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -37,6 +39,8 @@ public final class VersionManifestService {
     private static final Duration DEFAULT_REQUEST_TIMEOUT = Duration.ofSeconds(10);
     private static final int DEFAULT_SOURCE_ATTEMPTS = 1;
     private static final int MAX_REDIRECTS = 10;
+    private static final ConcurrentHashMap<Path, CacheWriteState> CACHE_WRITE_STATES =
+            new ConcurrentHashMap<>();
 
     private final HttpClient httpClient;
     private final MetadataService metadata;
@@ -172,12 +176,28 @@ public final class VersionManifestService {
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile)
             throws IOException, InterruptedException {
-        return fetchManifestOrCache(uri, cacheFile, sourceProvider.snapshot());
+        Path legacyCacheFile = cacheFile.toAbsolutePath().normalize();
+        return fetchManifestOrCache(uri, legacyCacheFile, legacyCacheFile,
+                sourceProvider.snapshot(), false);
     }
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile,
                                                 DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
+        DownloadSourceSnapshot actual = Objects.requireNonNull(sources, "sources");
+        Path legacyCacheFile = cacheFile.toAbsolutePath().normalize();
+        return fetchManifestOrCache(uri, legacyCacheFile,
+                ManifestCachePaths.forSource(legacyCacheFile, actual), actual, true);
+    }
+
+    private VersionManifest fetchManifestOrCache(URI uri, Path legacyCacheFile,
+                                                Path cacheFile, DownloadSourceSnapshot sources,
+                                                boolean sourceAware)
+            throws IOException, InterruptedException {
+        Path normalizedCache = cacheFile.toAbsolutePath().normalize();
+        CacheWriteState state = CACHE_WRITE_STATES.computeIfAbsent(
+                normalizedCache, ignored -> new CacheWriteState());
+        long requestSequence = state.register();
         List<URI> candidates = List.copyOf(
                 Objects.requireNonNull(sources, "sources").candidates(uri));
         IOException lastFailure = null;
@@ -185,19 +205,29 @@ public final class VersionManifestService {
             try {
                 String text = fetchText(candidate);
                 VersionManifest manifest = parseManifest(text);
-                writeCache(cacheFile, text);
+                state.writeIfCurrent(requestSequence, normalizedCache, text);
                 return manifest;
             } catch (IOException e) {
                 lastFailure = e;
-                LOGGER.warn("Failed to fetch version manifest from {}, trying next source", candidate, e);
+                LOGGER.warn("Failed to fetch version manifest from {}, trying next source",
+                        loggableUri(candidate), e);
             } catch (RuntimeException e) {
-                lastFailure = new IOException("Invalid version manifest from " + candidate, e);
-                LOGGER.warn("Invalid version manifest from {}, trying next source", candidate, e);
+                lastFailure = new IOException(
+                        "Invalid version manifest from " + loggableUri(candidate), e);
+                LOGGER.warn("Invalid version manifest from {}, trying next source",
+                        loggableUri(candidate), e);
             }
         }
-        if (Files.isRegularFile(cacheFile)) {
-            LOGGER.warn("Failed to fetch version manifest, using cache: {}", cacheFile, lastFailure);
-            return metadata.readVersionManifest(cacheFile);
+        if (Files.isRegularFile(normalizedCache)) {
+            LOGGER.warn("Failed to fetch version manifest, using cache: {}",
+                    normalizedCache, lastFailure);
+            return metadata.readVersionManifest(normalizedCache);
+        }
+        if (sourceAware && sources.mode() == DownloadSourceMode.OFFICIAL
+                && legacyCacheFile != null && Files.isRegularFile(legacyCacheFile)) {
+            LOGGER.warn("Failed to fetch version manifest, using legacy official-compatible cache: {}",
+                    legacyCacheFile, lastFailure);
+            return metadata.readVersionManifest(legacyCacheFile);
         }
         throw lastFailure == null
                 ? new IOException("No download source available for version manifest")
@@ -220,7 +250,7 @@ public final class VersionManifestService {
 
             if (attempt < sourceAttempts) {
                 LOGGER.warn("请求 {} 失败，重试 {}/{}: {}",
-                        uri, attempt + 1, sourceAttempts, lastFailure.getMessage());
+                        loggableUri(uri), attempt + 1, sourceAttempts, lastFailure.getMessage());
             }
         }
         throw lastFailure == null
@@ -247,7 +277,7 @@ public final class VersionManifestService {
 
             if (attempt < sourceAttempts) {
                 LOGGER.warn("请求 {} 失败，重试 {}/{}: {}",
-                        uri, attempt + 1, sourceAttempts, lastFailure.getMessage());
+                        loggableUri(uri), attempt + 1, sourceAttempts, lastFailure.getMessage());
             }
         }
         throw lastFailure == null
@@ -328,11 +358,13 @@ public final class VersionManifestService {
                 return parser.parse(fetchText(candidate));
             } catch (IOException e) {
                 lastFailure = e;
-                LOGGER.warn("Failed to fetch metadata from {}, trying next source", candidate, e);
+                LOGGER.warn("Failed to fetch metadata from {}, trying next source",
+                        loggableUri(candidate), e);
             } catch (RuntimeException e) {
                 lastFailure = new BackendException(
                         BackendError.of("network.responseInvalid", candidate), e);
-                LOGGER.warn("Invalid metadata from {}, trying next source", candidate, e);
+                LOGGER.warn("Invalid metadata from {}, trying next source",
+                        loggableUri(candidate), e);
             }
         }
         throw lastFailure == null
@@ -357,11 +389,13 @@ public final class VersionManifestService {
                 return parser.parse(fetchBytes(candidate));
             } catch (IOException e) {
                 lastFailure = e;
-                LOGGER.warn("Failed to fetch metadata from {}, trying next source", candidate, e);
+                LOGGER.warn("Failed to fetch metadata from {}, trying next source",
+                        loggableUri(candidate), e);
             } catch (RuntimeException e) {
                 lastFailure = new BackendException(
                         BackendError.of("network.responseInvalid", candidate), e);
-                LOGGER.warn("Invalid metadata from {}, trying next source", candidate, e);
+                LOGGER.warn("Invalid metadata from {}, trying next source",
+                        loggableUri(candidate), e);
             }
         }
         throw lastFailure == null
@@ -383,6 +417,51 @@ public final class VersionManifestService {
             throw new BackendException(BackendError.of("metadata.versionJsonEmpty"));
         }
         return info;
+    }
+
+    private static String loggableUri(URI uri) {
+        if (uri == null) {
+            return "";
+        }
+        String scheme = uri.getScheme();
+        String host = uri.getHost();
+        if (scheme == null || host == null) {
+            String path = uri.getPath();
+            return path == null ? "" : path;
+        }
+        StringBuilder value = new StringBuilder()
+                .append(scheme)
+                .append("://")
+                .append(host);
+        if (uri.getPort() >= 0) {
+            value.append(':').append(uri.getPort());
+        }
+        if (uri.getRawPath() != null) {
+            value.append(uri.getRawPath());
+        }
+        return value.toString();
+    }
+
+    private static final class CacheWriteState {
+        private final Object lock = new Object();
+        private long latestStarted;
+
+        private long register() {
+            synchronized (lock) {
+                return ++latestStarted;
+            }
+        }
+
+        private boolean writeIfCurrent(long sequence, Path target, String text)
+                throws IOException {
+            synchronized (lock) {
+                if (sequence < latestStarted) {
+                    return false;
+                }
+                writeCache(target, text);
+                return true;
+            }
+        }
     }
 
     @FunctionalInterface

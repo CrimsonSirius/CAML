@@ -4,11 +4,19 @@ import org.chs.camlauncher.backend.instance.install.VersionInstaller;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.chs.camlauncher.backend.api.CAMLBackend;
+import org.chs.camlauncher.backend.config.BackendConfig;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
+import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
+import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
+import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.launch.classpath.ClasspathBuilder;
 import org.chs.camlauncher.backend.launch.prepare.NativeExtractor;
@@ -20,6 +28,7 @@ import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.runtime.locator.JavaLocator;
+import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -34,7 +43,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarEntry;
@@ -259,6 +271,93 @@ class GameLaunchServiceTest {
         }
     }
 
+    @Test
+    void launchUsesExplicitSnapshotForVersionCompletion() throws Exception {
+        Path clientJar = rootDirectory.resolve("snapshot-client.jar");
+        createClientJar(clientJar);
+        try (SnapshotServer server = new SnapshotServer(clientJar)) {
+            String base = server.base();
+            DownloadSourceSnapshot sourcesA = DownloadSourceSnapshot.of(
+                    DownloadSourceMode.OFFICIAL, "",
+                    List.of(new MirrorDownloadSource(base + "/a")));
+            DownloadTaskSnapshot snapshot = DownloadTaskSnapshot.of(
+                    DownloadPolicy.defaults(), sourcesA, 0);
+            DownloadSourceProvider wrongProvider = DownloadSourceProvider.ofSources(
+                    List.of(new MirrorDownloadSource(base + "/b")));
+            JavaLocator javaLocator = new JavaLocator();
+            javaLocator.setManualPaths(List.of(currentJavaExecutable()));
+            GameLaunchService service = new GameLaunchService(
+                    VersionManifestService.DEFAULT_MANIFEST_URI,
+                    rootDirectory.resolve("cache/version_manifest_v2.json"),
+                    new VersionInstaller(
+                            new MetadataService(),
+                            new VersionManifestService(wrongProvider),
+                            new DownloadPlanner(wrongProvider),
+                            new AssetDownloadPlanner(wrongProvider),
+                            new FileDownloader()),
+                    javaLocator,
+                    new LaunchPlanner(),
+                    new ClasspathBuilder(),
+                    new NativeExtractor(),
+                    new VirtualAssetInstaller(),
+                    new ProcessLauncher());
+            LaunchContext context = new LaunchContext(
+                    "snapshot-session", JavaSelectionMode.AUTO, null, false, "zh_cn");
+
+            GameLaunch launch = service.launch(
+                    context, "snapshot-version", rootDirectory.resolve("game-snapshot"),
+                    "Steve", LaunchOptions.defaults(), VersionIsolationMode.FULL, false,
+                    snapshot, DownloadListener.NONE, ProcessListener.NONE);
+            try {
+                assertTrue(launch.process().waitFor(15, TimeUnit.SECONDS));
+                assertEquals(5, launch.process().exitValue());
+            } finally {
+                launch.process().close();
+            }
+            assertTrue(server.requests().contains("/a/mc/game/version_manifest_v2.json"));
+            assertTrue(server.requests().contains("/a/version.json"));
+            assertTrue(server.requests().contains("/a/client.jar"));
+            assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/b/")));
+        }
+    }
+
+    @Test
+    void backendLaunchCheckAndLaunchUseSameExplicitSnapshot() throws Exception {
+        Path clientJar = rootDirectory.resolve("backend-snapshot-client.jar");
+        createClientJar(clientJar);
+        try (SnapshotServer server = new SnapshotServer(clientJar)) {
+            String base = server.base();
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                    rootDirectory.resolve("snapshot-data"),
+                    rootDirectory.resolve("snapshot-config-game")))) {
+                backend.start();
+                backend.java().addManualJavaPath(currentJavaExecutable());
+                backend.downloads().setDownloadSource(DownloadSourceMode.CUSTOM, base + "/a");
+                DownloadTaskSnapshot snapshot = backend.downloads().captureTaskSnapshot();
+                backend.downloads().setDownloadSource(DownloadSourceMode.CUSTOM, base + "/b");
+
+                JavaCompatibilityCheck check = backend.launch().checkJavaCompatibility(
+                        "snapshot-version", rootDirectory.resolve("game-check"), snapshot);
+                assertTrue(check.compatible());
+                assertTrue(server.requests().contains("/a/version.json"));
+                assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/b/")));
+
+                GameLaunch launch = backend.launch().launchGame(
+                        "backend-snapshot-session", "snapshot-version",
+                        rootDirectory.resolve("game-launch"), "Steve",
+                        LaunchOptions.defaults(), VersionIsolationMode.FULL, false, snapshot,
+                        DownloadListener.NONE, ProcessListener.NONE);
+                try {
+                    assertTrue(launch.process().waitFor(15, TimeUnit.SECONDS));
+                    assertEquals(5, launch.process().exitValue());
+                } finally {
+                    launch.process().close();
+                }
+                assertTrue(server.requests().stream().noneMatch(path -> path.startsWith("/b/")));
+            }
+        }
+    }
+
     private HttpServer startFakeServer(Path clientJar) throws IOException {
         String clientSha1 = HashVerifier.sha1(clientJar);
         long clientSize = Files.size(clientJar);
@@ -324,6 +423,85 @@ class GameLaunchServiceTest {
         exchange.sendResponseHeaders(200, content.length);
         try (OutputStream output = exchange.getResponseBody()) {
             output.write(content);
+        }
+    }
+
+    private static final class SnapshotServer implements AutoCloseable {
+        private final HttpServer server;
+        private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "game-launch-snapshot-http");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private boolean started;
+
+        private SnapshotServer(Path clientJar) throws IOException {
+            byte[] clientBytes = Files.readAllBytes(clientJar);
+            int javaMajor = Runtime.version().feature();
+            String versionJson = """
+                    {
+                      "id": "snapshot-version",
+                      "type": "release",
+                      "javaVersion": {"component": "jdk", "majorVersion": %d},
+                      "mainClass": "org.chs.camlauncher.backend.launch.FakeGameMain",
+                      "downloads": {
+                        "client": {
+                          "sha1": "%s",
+                          "size": %d,
+                          "url": "https://piston-data.mojang.com/client.jar"
+                        }
+                      }
+                    }
+                    """.formatted(javaMajor, HashVerifier.sha1(clientBytes), clientBytes.length);
+            byte[] versionBytes = versionJson.getBytes(StandardCharsets.UTF_8);
+            byte[] manifestBytes = ("""
+                    {
+                      "latest": {"release": "snapshot-version", "snapshot": "snapshot-version"},
+                      "versions": [{
+                        "id": "snapshot-version",
+                        "type": "release",
+                        "sha1": "%s",
+                        "url": "https://piston-meta.mojang.com/version.json"
+                      }]
+                    }
+                    """.formatted(HashVerifier.sha1(versionBytes)))
+                    .getBytes(StandardCharsets.UTF_8);
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+            serve("/a/mc/game/version_manifest_v2.json", manifestBytes);
+            serve("/a/version.json", versionBytes);
+            serve("/a/client.jar", clientBytes);
+            server.createContext("/b/", exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+            });
+            server.start();
+            started = true;
+        }
+
+        private void serve(String path, byte[] body) {
+            server.createContext(path, exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                respond(exchange, body);
+            });
+        }
+
+        private String base() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private List<String> requests() {
+            return List.copyOf(requests);
+        }
+
+        @Override
+        public void close() {
+            if (started) {
+                server.stop(0);
+            }
+            executor.shutdownNow();
         }
     }
 }

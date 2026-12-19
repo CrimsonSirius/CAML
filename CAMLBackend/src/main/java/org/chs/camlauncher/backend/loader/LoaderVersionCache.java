@@ -7,7 +7,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * 加载器版本列表的内存缓存；下载源变化时整体失效。
@@ -17,7 +16,8 @@ public final class LoaderVersionCache {
     private final Duration ttl;
     private final Clock clock;
     private final ConcurrentHashMap<Key, Entry<?>> entries = new ConcurrentHashMap<>();
-    private final AtomicLong generation = new AtomicLong();
+    private final Object writeLock = new Object();
+    private volatile long activeRevision;
     public LoaderVersionCache() {
         this(DEFAULT_TTL, Clock.systemUTC());
     }
@@ -33,9 +33,16 @@ public final class LoaderVersionCache {
     @SuppressWarnings("unchecked")
     public <T> List<T> get(Kind kind, String gameVersion, LoaderSupplier<T> supplier)
             throws IOException, InterruptedException {
+        return get(kind, gameVersion, 0L, supplier);
+    }
+
+    @SuppressWarnings("unchecked")
+    public <T> List<T> get(Kind kind, String gameVersion, long sourceRevision,
+                           LoaderSupplier<T> supplier)
+            throws IOException, InterruptedException {
         Key key = new Key(Objects.requireNonNull(kind, "kind"),
-                Objects.requireNonNull(gameVersion, "gameVersion"));
-        long currentGeneration = generation.get();
+                Objects.requireNonNull(gameVersion, "gameVersion"), sourceRevision);
+        long currentRevision = activeRevision;
         Instant now = clock.instant();
         Entry<?> cached = entries.get(key);
         if (cached != null && now.isBefore(cached.expiresAt())) {
@@ -43,15 +50,19 @@ public final class LoaderVersionCache {
         }
 
         List<T> versions = List.copyOf(Objects.requireNonNull(supplier.get(), "versions"));
-        if (generation.get() == currentGeneration) {
-            entries.put(key, new Entry<>(versions, clock.instant().plus(ttl)));
+        synchronized (writeLock) {
+            if (activeRevision == currentRevision) {
+                entries.put(key, new Entry<>(versions, clock.instant().plus(ttl)));
+            }
         }
         return versions;
     }
 
     public void invalidateAll() {
-        generation.incrementAndGet();
-        entries.clear();
+        synchronized (writeLock) {
+            activeRevision++;
+            entries.clear();
+        }
     }
 
     public enum Kind {
@@ -69,7 +80,7 @@ public final class LoaderVersionCache {
         List<T> get() throws IOException, InterruptedException;
     }
 
-    private record Key(Kind kind, String gameVersion) {
+    private record Key(Kind kind, String gameVersion, long sourceRevision) {
     }
 
     private record Entry<T>(List<T> versions, Instant expiresAt) {

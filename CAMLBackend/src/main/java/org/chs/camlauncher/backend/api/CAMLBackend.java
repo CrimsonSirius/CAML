@@ -10,6 +10,8 @@ import org.chs.camlauncher.backend.auth.yggdrasil.AuthServerService;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.config.BackendPaths;
 import org.chs.camlauncher.backend.config.SingleInstanceLock;
+import org.chs.camlauncher.backend.download.DownloadPolicy;
+import org.chs.camlauncher.backend.download.DownloadPolicyStore;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
@@ -81,6 +83,7 @@ public final class CAMLBackend implements AutoCloseable {
         this.config = Objects.requireNonNull(config, "config");
 
         Core core = createCore(config);
+        DownloadPolicyStore policyStore = new DownloadPolicyStore(DownloadPolicy.defaults());
         DownloadSourceProvider sourceProvider = DownloadSourceProvider.defaults();
         DownloadCore downloadCore = createDownloadCore(config, core, sourceProvider);
         InstallerApprovalService installerApprovalService = new InstallerApprovalService();
@@ -106,16 +109,15 @@ public final class CAMLBackend implements AutoCloseable {
                 config.dataDirectory(), core.settingsService(),
                 downloadCore.versionManifestService(), downloadCore.modService(),
                 loaders.modpackInstaller(), downloadCore.modIconService(),
-                downloadCore.versionInstaller(), loaders.fabricService(),
-                loaders.forgeService(), loaders.neoForgeService(), loaders.quiltService(),
-                loaders.optiFineService(), loaders.dispatcher(), loaders.externalLoaderInstaller(),
-                installerApprovalService, sourceProvider);
+                loaders.fabricService(), loaders.forgeService(), loaders.neoForgeService(),
+                loaders.quiltService(), loaders.optiFineService(), loaders.dispatcher(),
+                installerApprovalService, policyStore);
         instances = new BackendInstances(
                 core.settingsService(), core.metadata(), downloadCore.modService());
         launch = new BackendLaunch(
                 launchStack.gameLaunchService(), accountStack.accountService(),
                 downloadCore.versionInstaller(), launchStack.launchCompatibilityService(),
-                core.settingsService(), settings, config.dataDirectory());
+                core.settingsService(), settings, config.dataDirectory(), policyStore);
         update = new BackendUpdate(new UpdateService(
                 config.dataDirectory().resolve("cache").resolve("update.json")));
     }
