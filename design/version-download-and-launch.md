@@ -23,10 +23,17 @@
 - 每个 `CAMLBackend` 持有一个 `DownloadPolicyStore`；完整策略由不可变 `DownloadPolicy` 表示，
   与来源快照一起发布为 `DownloadTaskSnapshot`。只有来源模式或规范化自定义地址变化时才推进
   `sourceRevision`，修改并发度或解压限制复用原来源快照和代次。
-- 捕获时机：前端在用户提交/入队任务时捕获一次快照并传给显式重载；后端旧公共入口在入口处
-  一次性捕获兼容默认值（来源快照、并发度与解压限制）并在本次任务内复用。底层组件独立注入
-  来源 Provider 时分别捕获，相同 Provider 复用同一次捕获；显式路径不得在客户端、资源、
-  Loader、整合包内容等后续阶段再次读取 `DownloadPolicyStore` 或 `SettingsService`。
+- 捕获时机（正式 Facade）：`BackendDownloads`、`BackendLaunch` 的正式任务入口在任务提交时
+  捕获完整 `DownloadTaskSnapshot`；显式快照链路中的嵌套安装、下载、查询和启动准备继续复用同一
+  任务快照，不得在客户端、资源、Loader、整合包内容等后续阶段再次读取 `DownloadPolicyStore`
+  或 `SettingsService`。
+- 捕获时机（`VersionInstaller` 兼容入口）：旧入口在入口处冻结清单、普通下载计划和资源下载计划
+  各自注入的来源快照与默认并发度；共享同一个 Provider 的组件复用同一次捕获，独立注入的
+  Provider 保持各自来源；旧清单缓存继续使用调用方指定的精确文件路径。
+- 捕获时机（其他底层组件兼容入口）：仅保证冻结其自身负责的默认参数，不保证跨组件的完整任务级
+  来源隔离。直接调用旧 `ModpackInstaller.install` 时，归档限制与内容并发度在整合包安装入口冻结，
+  嵌套 Loader 与原版安装的来源可能到进入对应子安装器时才捕获。需要完整任务级策略隔离的调用方
+  必须使用正式 Facade 或显式 `DownloadTaskSnapshot` 重载。
 - 生效时机：设置持久化成功后发布新策略，只影响之后捕获的新任务；正在运行、排队或自动重试的
   任务继续使用原并发度、解压上限和来源顺序。手动重试会创建新任务并捕获当前策略。
 - 启动会话：`LaunchSessionViewModel` 在会话建立时绑定快照，Java 预检、警告后继续与实际启动

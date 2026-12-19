@@ -127,10 +127,13 @@ facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持
 不可变 `DownloadPolicy` 与按来源代次递增的 `DownloadSourceSnapshot`；配置持久化成功后在同一
 临界区原子发布，只影响之后捕获的新任务。Facade 在用户提交或入队时捕获一次
 `DownloadTaskSnapshot`，显式重载将其传递给版本、Loader、整合包、内容与启动链路；显式执行路径
-不得在任务中途再次读取 Store 或 `SettingsService`。旧公共入口只在入口处读取兼容默认值，不保留
+不得在任务中途再次读取 Store 或 `SettingsService`。兼容入口按层次区分：`VersionInstaller` 旧
+入口在入口处冻结清单、普通下载计划与资源下载计划各自注入的来源及默认并发度，共享 Provider
+复用同一次捕获，独立 Provider 保持各自来源，旧清单缓存沿用调用方指定的精确路径；其他底层
+组件旧入口只冻结自身负责的默认参数，不保证跨组件任务级来源隔离（例如直接调用旧
+`ModpackInstaller.install` 时，嵌套 Loader 与原版安装的来源可能在进入子安装器时才捕获）。需要
+完整任务级策略隔离的调用方必须使用正式 Facade 或显式 `DownloadTaskSnapshot` 重载。不保留
 `applyPolicy` 逐组件下发；`ArchitectureBoundaryTest` 固化执行组件与 Store/设置服务的边界。
-底层 `VersionInstaller` 旧入口同样在入口处冻结清单、下载计划与资源计划各自的注入来源，共享
-Provider 复用同一次捕获，并保持旧清单缓存路径语义。
 
 典型返回：
 
