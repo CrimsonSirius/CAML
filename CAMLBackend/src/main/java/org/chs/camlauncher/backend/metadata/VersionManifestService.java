@@ -91,6 +91,20 @@ public final class VersionManifestService {
                 || status == 307 || status == 308;
     }
 
+    private static URI resolveRedirect(URI current, String location) {
+        try {
+            return current.resolve(location);
+        } catch (IllegalArgumentException e) {
+            Throwable diagnostic = e.getCause() == null ? e : e.getCause();
+            throw new IllegalArgumentException(
+                    "Invalid redirect location "
+                            + DownloadUriLogFormatter.format(location)
+                            + " from "
+                            + DownloadUriLogFormatter.format(current)
+                            + " (" + diagnostic.getClass().getSimpleName() + ")");
+        }
+    }
+
     /**
      * 直接对响应字节校验 SHA-1；绝不先解码再重编码。
      */
@@ -178,22 +192,29 @@ public final class VersionManifestService {
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile)
             throws IOException, InterruptedException {
         Path legacyCacheFile = cacheFile.toAbsolutePath().normalize();
-        return fetchManifestOrCache(uri, legacyCacheFile, legacyCacheFile,
-                sourceProvider.snapshot(), false);
+        return fetchManifestResult(uri, legacyCacheFile, legacyCacheFile,
+                sourceProvider.snapshot(), false).manifest();
     }
 
     public VersionManifest fetchManifestOrCache(URI uri, Path cacheFile,
                                                 DownloadSourceSnapshot sources)
             throws IOException, InterruptedException {
+        return fetchManifestResult(uri, cacheFile, sources).manifest();
+    }
+
+    public ManifestFetchResult fetchManifestResult(URI uri, Path cacheFile,
+                                                   DownloadSourceSnapshot sources)
+            throws IOException, InterruptedException {
         DownloadSourceSnapshot actual = Objects.requireNonNull(sources, "sources");
         Path legacyCacheFile = cacheFile.toAbsolutePath().normalize();
-        return fetchManifestOrCache(uri, legacyCacheFile,
+        return fetchManifestResult(uri, legacyCacheFile,
                 ManifestCachePaths.forSource(legacyCacheFile, actual), actual, true);
     }
 
-    private VersionManifest fetchManifestOrCache(URI uri, Path legacyCacheFile,
-                                                Path cacheFile, DownloadSourceSnapshot sources,
-                                                boolean sourceAware)
+    private ManifestFetchResult fetchManifestResult(URI uri, Path legacyCacheFile,
+                                                   Path cacheFile,
+                                                   DownloadSourceSnapshot sources,
+                                                   boolean sourceAware)
             throws IOException, InterruptedException {
         Path normalizedCache = cacheFile.toAbsolutePath().normalize();
         CacheWriteState state = CACHE_WRITE_STATES.computeIfAbsent(
@@ -207,7 +228,7 @@ public final class VersionManifestService {
                 String text = fetchText(candidate);
                 VersionManifest manifest = parseManifest(text);
                 state.writeIfCurrent(requestSequence, normalizedCache, text);
-                return manifest;
+                return new ManifestFetchResult(manifest, ManifestFetchResult.Origin.NETWORK);
             } catch (IOException e) {
                 lastFailure = e;
                 LOGGER.warn("Failed to fetch version manifest from {}, trying next source",
@@ -222,13 +243,17 @@ public final class VersionManifestService {
         if (Files.isRegularFile(normalizedCache)) {
             LOGGER.warn("Failed to fetch version manifest, using cache: {}",
                     normalizedCache, lastFailure);
-            return metadata.readVersionManifest(normalizedCache);
+            return new ManifestFetchResult(
+                    metadata.readVersionManifest(normalizedCache),
+                    ManifestFetchResult.Origin.SOURCE_CACHE);
         }
         if (sourceAware && sources.mode() == DownloadSourceMode.OFFICIAL
                 && legacyCacheFile != null && Files.isRegularFile(legacyCacheFile)) {
             LOGGER.warn("Failed to fetch version manifest, using legacy official-compatible cache: {}",
                     legacyCacheFile, lastFailure);
-            return metadata.readVersionManifest(legacyCacheFile);
+            return new ManifestFetchResult(
+                    metadata.readVersionManifest(legacyCacheFile),
+                    ManifestFetchResult.Origin.LEGACY_CACHE);
         }
         throw lastFailure == null
                 ? new IOException("No download source available for version manifest")
@@ -350,7 +375,7 @@ public final class VersionManifestService {
                             BackendError.of("network.redirectLocationMissing",
                                     DownloadUriLogFormatter.format(current)));
                 }
-                current = current.resolve(location);
+                current = resolveRedirect(current, location);
                 continue;
             }
             throw new BackendException(

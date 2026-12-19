@@ -34,6 +34,7 @@ import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltApiVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltService;
+import org.chs.camlauncher.backend.metadata.ManifestFetchResult;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.chs.camlauncher.backend.mod.model.*;
@@ -245,14 +246,15 @@ public final class BackendDownloads {
         synchronized (policyLock) {
             requestSequence = ++manifestRequestSequence;
         }
-        VersionManifest manifest = versionManifestService.fetchManifestOrCache(
+        ManifestFetchResult result = versionManifestService.fetchManifestResult(
                 MANIFEST_URI,
                 dataDirectory.resolve("cache").resolve("version_manifest_v2.json"),
                 actual.sources()
         );
+        VersionManifest manifest = result.manifest();
         synchronized (policyLock) {
-            if (isCurrentSource(actual)
-                    && requestSequence > latestPublishedManifestSequence) {
+            if (shouldPublishManifest(result, requestSequence,
+                    latestPublishedManifestSequence, isCurrentSource(actual))) {
                 cachedVersionManifest = new CachedVersionManifest(
                         manifest, Instant.now().plus(VERSION_MANIFEST_CACHE_TTL),
                         actual.sourceRevision(), actual.sources());
@@ -603,6 +605,13 @@ public final class BackendDownloads {
         DownloadTaskSnapshot current = policyStore.capture();
         return current.sourceRevision() == snapshot.sourceRevision()
                 && current.sources() == snapshot.sources();
+    }
+
+    static boolean shouldPublishManifest(ManifestFetchResult result, long requestSequence,
+            long latestPublishedSequence, boolean currentSource) {
+        return result.origin() == ManifestFetchResult.Origin.NETWORK
+                && currentSource
+                && requestSequence > latestPublishedSequence;
     }
 
     private void publishIfChanged(DownloadPolicy previous, DownloadPolicy candidate) {

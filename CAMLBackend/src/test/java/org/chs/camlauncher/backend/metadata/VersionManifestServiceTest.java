@@ -1,6 +1,14 @@
 package org.chs.camlauncher.backend.metadata;
 
 import com.sun.net.httpserver.HttpServer;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.LoggerContext;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Configuration;
+import org.apache.logging.log4j.core.config.LoggerConfig;
+import org.apache.logging.log4j.core.config.Property;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.download.source.MirrorDownloadSource;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
@@ -459,6 +467,64 @@ class VersionManifestServiceTest {
             assertEquals("token=TEST_MARKER", rawQuery.get());
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void invalidRedirectLocationDoesNotLeakQueryParameterIntoLogs() throws Exception {
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.redirect("/redirect", "/bad link?token=REDIRECT_MARKER");
+            LoggerContext context = LoggerContext.getContext(false);
+            Configuration configuration = context.getConfiguration();
+            PatternLayout layout = PatternLayout.newBuilder()
+                    .setPattern("%level %logger{36} %msg%n%throwable")
+                    .setConfiguration(configuration)
+                    .build();
+            String appenderName = "redirect-log-capture";
+            StringBuilder captured = new StringBuilder();
+            AbstractAppender appender = new AbstractAppender(
+                    appenderName, null, layout, false, Property.EMPTY_ARRAY) {
+                @Override
+                public void append(LogEvent event) {
+                    captured.append(layout.toSerializable(event));
+                }
+            };
+            appender.start();
+            String loggerName = VersionManifestService.class.getName();
+            LoggerConfig previous = configuration.getLoggers().get(loggerName);
+            LoggerConfig loggerConfig = new LoggerConfig(loggerName, Level.WARN, false);
+            loggerConfig.addAppender(appender, Level.WARN, null);
+            configuration.addLogger(loggerName, loggerConfig);
+            context.updateLoggers();
+            try {
+                DownloadSourceSnapshot official = DownloadSourceSnapshot.create(
+                        DownloadSourceMode.OFFICIAL, "");
+                VersionManifestService service = new VersionManifestService();
+
+                IOException failure = assertThrows(IOException.class,
+                        () -> service.fetchManifestResult(
+                                server.uri("/redirect"),
+                                tempDirectory.resolve("cache/redirect.json"),
+                                official));
+
+                assertTrue(failure.getMessage().contains("Invalid version manifest"));
+                String logs = captured.toString();
+                assertTrue(logs.contains("Invalid version manifest from http://127.0.0.1:"
+                        + server.port() + "/redirect"));
+                assertTrue(logs.contains("Invalid redirect location /bad link"));
+                assertTrue(logs.contains("IllegalArgumentException"));
+                assertTrue(logs.contains("URISyntaxException"));
+                assertTrue(logs.contains(
+                        "at org.chs.camlauncher.backend.metadata.VersionManifestService"));
+                assertFalse(logs.contains("REDIRECT_MARKER"));
+            } finally {
+                configuration.removeLogger(loggerName);
+                if (previous != null) {
+                    configuration.addLogger(loggerName, previous);
+                }
+                appender.stop();
+                context.updateLoggers();
+            }
         }
     }
 

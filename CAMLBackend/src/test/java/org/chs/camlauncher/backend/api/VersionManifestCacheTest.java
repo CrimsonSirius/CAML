@@ -7,6 +7,7 @@ import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.download.source.DownloadSourceSnapshot;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.metadata.ManifestCachePaths;
+import org.chs.camlauncher.backend.metadata.ManifestFetchResult;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
 import org.junit.jupiter.api.Test;
@@ -179,6 +180,72 @@ class VersionManifestCacheTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void manifestResultDistinguishesNetworkSourceCacheAndLegacyCache() throws Exception {
+        byte[] body = manifest("network").getBytes(StandardCharsets.UTF_8);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/network", exchange -> respond(exchange, body));
+        server.createContext("/fail", exchange -> {
+            exchange.sendResponseHeaders(503, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String base = "http://127.0.0.1:" + server.getAddress().getPort();
+            DownloadSourceSnapshot official = DownloadSourceSnapshot.create(
+                    DownloadSourceMode.OFFICIAL, "");
+            VersionManifestService service = new VersionManifestService();
+
+            ManifestFetchResult network = service.fetchManifestResult(
+                    URI.create(base + "/network"),
+                    tempDirectory.resolve("cache/network/version_manifest_v2.json"),
+                    official);
+            assertEquals(ManifestFetchResult.Origin.NETWORK, network.origin());
+            assertEquals("network", network.manifest().latest().release());
+
+            Path sourceCacheFile = tempDirectory.resolve(
+                    "cache/source/version_manifest_v2.json");
+            Path sourceCache = ManifestCachePaths.forSource(sourceCacheFile, official);
+            Files.createDirectories(sourceCache.getParent());
+            Files.writeString(sourceCache, manifest("source-cache"));
+            ManifestFetchResult sourceFallback = service.fetchManifestResult(
+                    URI.create(base + "/fail"), sourceCacheFile, official);
+            assertEquals(ManifestFetchResult.Origin.SOURCE_CACHE, sourceFallback.origin());
+            assertEquals("source-cache", sourceFallback.manifest().latest().release());
+
+            Path legacyCacheFile = tempDirectory.resolve(
+                    "cache/legacy/version_manifest_v2.json");
+            Files.createDirectories(legacyCacheFile.getParent());
+            Files.writeString(legacyCacheFile, manifest("legacy-cache"));
+            ManifestFetchResult legacyFallback = service.fetchManifestResult(
+                    URI.create(base + "/fail"), legacyCacheFile, official);
+            assertEquals(ManifestFetchResult.Origin.LEGACY_CACHE, legacyFallback.origin());
+            assertEquals("legacy-cache", legacyFallback.manifest().latest().release());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void offlineFallbackDoesNotAdvanceNetworkManifestSequence() {
+        VersionManifest cached = new VersionManifest(
+                new VersionManifest.Latest("cached", "cached"), List.of());
+        VersionManifest valid = new VersionManifest(
+                new VersionManifest.Latest("valid", "valid"), List.of());
+        ManifestFetchResult fallback = new ManifestFetchResult(
+                cached, ManifestFetchResult.Origin.SOURCE_CACHE);
+        ManifestFetchResult legacyFallback = new ManifestFetchResult(
+                cached, ManifestFetchResult.Origin.LEGACY_CACHE);
+        ManifestFetchResult network = new ManifestFetchResult(
+                valid, ManifestFetchResult.Origin.NETWORK);
+
+        assertFalse(BackendDownloads.shouldPublishManifest(fallback, 2, 0, true));
+        assertFalse(BackendDownloads.shouldPublishManifest(legacyFallback, 2, 0, true));
+        assertTrue(BackendDownloads.shouldPublishManifest(network, 1, 0, true));
+        assertFalse(BackendDownloads.shouldPublishManifest(network, 2, 2, true));
+        assertFalse(BackendDownloads.shouldPublishManifest(network, 3, 0, false));
     }
 
     @Test
