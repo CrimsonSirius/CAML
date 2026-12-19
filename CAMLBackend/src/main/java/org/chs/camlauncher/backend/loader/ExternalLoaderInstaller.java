@@ -58,7 +58,12 @@ public final class ExternalLoaderInstaller {
     private final Duration installerLibraryRetryDelay;
     private final DownloadSourceProvider sourceProvider;
     private final SourceAwareHttpClient shaClient;
-    private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
+    private volatile LegacyDefaults legacyDefaults = LegacyDefaults.DEFAULTS;
+
+    private record LegacyDefaults(int concurrency) {
+        private static final LegacyDefaults DEFAULTS =
+                new LegacyDefaults(DownloadConcurrency.DEFAULT);
+    }
 
     public ExternalLoaderInstaller(
             VersionInstaller versionInstaller,
@@ -151,11 +156,12 @@ public final class ExternalLoaderInstaller {
     }
 
     public void setDownloadConcurrency(int downloadConcurrency) {
-        this.downloadConcurrency = DownloadConcurrency.clamp(downloadConcurrency);
+        this.legacyDefaults = new LegacyDefaults(
+                DownloadConcurrency.clamp(downloadConcurrency));
     }
 
     private InstallExecution legacyExecution() {
-        return InstallExecution.legacy(sourceProvider.snapshot(), downloadConcurrency);
+        return InstallExecution.legacy(sourceProvider.snapshot(), legacyDefaults.concurrency());
     }
 
     private record InstallExecution(DownloadTaskSnapshot explicitSnapshot,

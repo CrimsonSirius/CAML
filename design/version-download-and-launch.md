@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-17。
+> 最后核对：2026-12-19。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -18,12 +18,32 @@
 - 自定义根地址只校验 scheme/host；非法地址回退官方优先链路。
 - 自定义源比较会去除空白并忽略合法地址末尾的一个斜杠，避免等价地址触发无意义的来源版本递增；配置值仍保留用户输入。
 
+### 2.1 请求级策略快照
+
+- 每个 `CAMLBackend` 持有一个 `DownloadPolicyStore`；完整策略由不可变 `DownloadPolicy` 表示，
+  与来源快照一起发布为 `DownloadTaskSnapshot`。只有来源模式或规范化自定义地址变化时才推进
+  `sourceRevision`，修改并发度或解压限制复用原来源快照和代次。
+- 捕获时机：前端在用户提交/入队任务时捕获一次快照并传给显式重载；后端旧公共入口只在入口处
+  捕获一次兼容默认值后立即委托显式路径。显式路径不得在客户端、资源、Loader、整合包内容等
+  后续阶段再次读取 `DownloadPolicyStore` 或 `SettingsService`。
+- 生效时机：设置持久化成功后发布新策略，只影响之后捕获的新任务；正在运行、排队或自动重试的
+  任务继续使用原并发度、解压上限和来源顺序。手动重试会创建新任务并捕获当前策略。
+- 启动会话：`LaunchSessionViewModel` 在会话建立时绑定快照，Java 预检、警告后继续与实际启动
+  使用同一快照；新会话使用新快照。
+- 不适用范围：纯 Mod 显式 URL 下载、图标、账号、Java 运行时包、更新检查以及使用显式 URL 与
+  哈希的 Mod 更新不使用这份下载策略，不因设置变化重读来源。
+
 ## 3. 版本清单与版本 JSON
 
 - `VersionManifestService` 支持内存缓存、磁盘缓存、候选源回退和重定向。
 - 版本 JSON 按原始响应字节校验 SHA-1；清单条目缺少 SHA-1 时失败关闭。
 - 版本 JSON 下载后先校验再解析，禁止先解码再重编码。
 - 磁盘缓存写入使用同目录临时文件 + 移动。
+- 磁盘清单缓存按来源快照分目录（官方、镜像、自定义源的摘要路径），旧单文件缓存仅作默认官方
+  模式的离线兼容读取；写入使用请求序号，后发且失败的请求不会阻塞较早成功的请求落盘。
+- 版本清单内存缓存同时核对 `sourceRevision` 与来源对象身份；同一来源的旧请求晚到不得覆盖
+  更新的内存或磁盘清单。Loader 版本缓存按 `(kind, gameVersion, sourceRevision)` 分键，并为
+  同键写入保存成功序号；不同 Loader 类型或游戏版本互不阻塞。
 
 ## 4. `inheritsFrom` 与元数据合并
 
@@ -159,16 +179,17 @@ DownloadExecutor
 
 ## 11. 启动前准备
 
-1. `VersionInstaller` 确保实例文件完整。
-2. 解析 Java。
-3. 解析 FULL/NONE 游戏数据目录；整合包强制 FULL。
-4. 自动游戏语言写入 `options.txt`。
-5. NeoForge 2.6.2 Vulkan 修复。
-6. `VirtualAssetInstaller` 准备旧版虚拟资源。
-7. `NativeExtractor` 解压 natives，并在启动前清理陈旧文件。
-8. `ClasspathBuilder` 生成 classpath。
-9. 参数构建与占位符替换。
-10. `ProcessLauncher` 启动进程。
+1. 启动会话绑定 `DownloadTaskSnapshot`，Java 预检与警告继续沿用同一快照。
+2. `VersionInstaller` 确保实例文件完整。
+3. 解析 Java。
+4. 解析 FULL/NONE 游戏数据目录；整合包强制 FULL。
+5. 自动游戏语言写入 `options.txt`。
+6. NeoForge 2.6.2 Vulkan 修复。
+7. `VirtualAssetInstaller` 准备旧版虚拟资源。
+8. `NativeExtractor` 解压 natives，并在启动前清理陈旧文件。
+9. `ClasspathBuilder` 生成 classpath。
+10. 参数构建与占位符替换。
+11. `ProcessLauncher` 启动进程。
 
 ## 12. classpath
 
@@ -239,6 +260,6 @@ JVM：
 
 已覆盖：规则、继承、参数、classpath、SHA-1/MD5、Range/续传、取消、staging、安装锁顺序、
 共享库短事务/读租约/恢复、跨资源发布失败与启动恢复、Forge/NeoForge 重试、退出分类、崩溃规则、
-假客户端端到端。
-缺口：installer 缺失哈希、symlink、真实断电故障注入、下载配置切换并发、
-Linux 五加载器之外矩阵、前端停止/回滚。
+假客户端端到端、请求级下载策略快照（来源切换、配置发布、归档/并发冻结、缓存顺序、前端排队与
+启动会话绑定）。
+缺口：installer 缺失哈希、symlink、真实断电故障注入、Linux 五加载器之外矩阵、前端停止/回滚。

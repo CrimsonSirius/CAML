@@ -36,7 +36,12 @@ public final class VersionInstaller {
     private final AssetDownloadPlanner assetDownloadPlanner;
     private final FileDownloader fileDownloader;
     private final VersionInheritanceResolver inheritanceResolver;
-    private volatile int downloadConcurrency = DownloadConcurrency.DEFAULT;
+    private volatile LegacyDefaults legacyDefaults = LegacyDefaults.DEFAULTS;
+
+    private record LegacyDefaults(int concurrency) {
+        private static final LegacyDefaults DEFAULTS =
+                new LegacyDefaults(DownloadConcurrency.DEFAULT);
+    }
 
     private record DownloadExecution(DownloadTaskSnapshot explicitSnapshot, int legacyConcurrency) {
         private static DownloadExecution explicit(DownloadTaskSnapshot snapshot) {
@@ -190,7 +195,7 @@ public final class VersionInstaller {
             DownloadCancellationToken token
     ) throws IOException, InterruptedException {
         return install(versionId, instanceId, gameDirectory, manifestUri, manifestCacheFile,
-                DownloadExecution.legacy(downloadConcurrency), listener, token);
+                legacyExecution(), listener, token);
     }
 
     public InstalledVersion install(
@@ -298,7 +303,7 @@ public final class VersionInstaller {
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
         return installProfile(instanceId, gameDirectory, versionJson,
-                DownloadExecution.legacy(downloadConcurrency), listener, token, libraryTransaction);
+                legacyExecution(), listener, token, libraryTransaction);
     }
 
     public InstalledVersion installProfile(
@@ -358,7 +363,7 @@ public final class VersionInstaller {
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
         return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
-                DownloadExecution.legacy(downloadConcurrency), listener, token, libraryTransaction);
+                legacyExecution(), listener, token, libraryTransaction);
     }
 
     public InstalledVersion installProfileInto(
@@ -569,6 +574,10 @@ public final class VersionInstaller {
         }
     }
 
+    private DownloadExecution legacyExecution() {
+        return DownloadExecution.legacy(legacyDefaults.concurrency());
+    }
+
     private static void deleteRecursively(Path root) {
         if (root == null || !Files.exists(root)) {
             return;
@@ -583,7 +592,8 @@ public final class VersionInstaller {
     }
 
     public void setDownloadConcurrency(int downloadConcurrency) {
-        this.downloadConcurrency = DownloadConcurrency.clamp(downloadConcurrency);
+        this.legacyDefaults = new LegacyDefaults(
+                DownloadConcurrency.clamp(downloadConcurrency));
     }
 
     /**

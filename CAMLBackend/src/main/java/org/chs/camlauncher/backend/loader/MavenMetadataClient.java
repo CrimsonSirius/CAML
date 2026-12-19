@@ -26,6 +26,7 @@ import java.util.function.Predicate;
  */
 public final class MavenMetadataClient {
     private final SourceAwareHttpClient httpClient;
+    private final DownloadSourceProvider sourceProvider;
 
     public MavenMetadataClient() {
         this(defaultClient(), DownloadSourceProvider.defaults());
@@ -40,9 +41,18 @@ public final class MavenMetadataClient {
     }
 
     public MavenMetadataClient(HttpClient httpClient, DownloadSourceProvider sourceProvider) {
+        this.sourceProvider = Objects.requireNonNull(sourceProvider, "sourceProvider");
         this.httpClient = new SourceAwareHttpClient(
                 Objects.requireNonNull(httpClient, "httpClient"),
-                Objects.requireNonNull(sourceProvider, "sourceProvider"));
+                this.sourceProvider);
+    }
+
+    DownloadSourceSnapshot snapshot() {
+        return sourceProvider.snapshot();
+    }
+
+    DownloadSourceProvider provider() {
+        return sourceProvider;
     }
 
     private static List<String> parseVersions(URI uri, byte[] body) throws IOException {

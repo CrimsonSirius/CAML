@@ -71,8 +71,12 @@ public abstract class MavenLoaderService<T> {
 
     public List<T> fetchVersions(String gameVersion)
             throws IOException, InterruptedException {
-        List<T> versions = fetchApiVersionsOrNull(sourceProvider.mirrorApiRoot(), gameVersion);
-        return versions != null ? versions : fetchMetadataVersions(gameVersion);
+        DownloadSourceSnapshot apiSources = sourceProvider.snapshot();
+        DownloadSourceSnapshot metadataSources = metadataClient.provider() == sourceProvider
+                ? apiSources
+                : metadataClient.snapshot();
+        List<T> versions = fetchApiVersionsOrNull(apiSources.mirrorApiRoot(), gameVersion);
+        return versions != null ? versions : fetchMetadataVersions(gameVersion, metadataSources);
     }
 
     public List<T> fetchVersions(String gameVersion, DownloadSourceSnapshot sources)
