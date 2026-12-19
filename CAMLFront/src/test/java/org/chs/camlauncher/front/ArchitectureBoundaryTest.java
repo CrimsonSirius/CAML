@@ -107,28 +107,24 @@ class ArchitectureBoundaryTest {
 
     @Test
     void downloadExecutionComponentsDoNotDependOnPolicyStoreOrSettingsService() {
+        String[] executionPackages = {
+                "org.chs.camlauncher.backend.download..",
+                "org.chs.camlauncher.backend.instance.install..",
+                "org.chs.camlauncher.backend.io..",
+                "org.chs.camlauncher.backend.launch..",
+                "org.chs.camlauncher.backend.loader..",
+                "org.chs.camlauncher.backend.metadata..",
+                "org.chs.camlauncher.backend.mod..",
+                "org.chs.camlauncher.backend.modpack.."
+        };
         ArchRule noStore = noClasses()
-                .that().resideInAnyPackage(
-                        "org.chs.camlauncher.backend.download..",
-                        "org.chs.camlauncher.backend.instance.install..",
-                        "org.chs.camlauncher.backend.launch..",
-                        "org.chs.camlauncher.backend.loader..",
-                        "org.chs.camlauncher.backend.metadata..",
-                        "org.chs.camlauncher.backend.mod..",
-                        "org.chs.camlauncher.backend.modpack..")
+                .that().resideInAnyPackage(executionPackages)
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "org.chs.camlauncher.backend.download.DownloadPolicyStore")
                 .because("DownloadTaskSnapshot 必须在入口捕获后显式传递，执行组件不得在任务中途读取 Store");
 
         ArchRule noSettings = noClasses()
-                .that().resideInAnyPackage(
-                        "org.chs.camlauncher.backend.download..",
-                        "org.chs.camlauncher.backend.instance.install..",
-                        "org.chs.camlauncher.backend.launch..",
-                        "org.chs.camlauncher.backend.loader..",
-                        "org.chs.camlauncher.backend.metadata..",
-                        "org.chs.camlauncher.backend.mod..",
-                        "org.chs.camlauncher.backend.modpack..")
+                .that().resideInAnyPackage(executionPackages)
                 .should().dependOnClassesThat().haveFullyQualifiedName(
                         "org.chs.camlauncher.backend.settings.SettingsService")
                 .because("设置只允许 Facade 读写，下载执行组件必须使用调用方传入的快照");

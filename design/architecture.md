@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-19。
+> 最后核对：2026-12-20。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -129,6 +129,8 @@ facade 目前按调用面聚合，不是窄端口：`BackendDownloads` 同时持
 `DownloadTaskSnapshot`，显式重载将其传递给版本、Loader、整合包、内容与启动链路；显式执行路径
 不得在任务中途再次读取 Store 或 `SettingsService`。旧公共入口只在入口处读取兼容默认值，不保留
 `applyPolicy` 逐组件下发；`ArchitectureBoundaryTest` 固化执行组件与 Store/设置服务的边界。
+底层 `VersionInstaller` 旧入口同样在入口处冻结清单、下载计划与资源计划各自的注入来源，共享
+Provider 复用同一次捕获，并保持旧清单缓存路径语义。
 
 典型返回：
 
@@ -190,8 +192,10 @@ BackendDownloads
   来源不会改变已提交任务，新任务才使用新快照。队列和自动重试沿用任务原有候选列表，手动重试
   会重新捕获。
 - 来源代次：仅来源模式或规范化自定义地址变化时递增 `sourceRevision`；修改并发或解压限制复用
-  同一来源快照与代次。版本清单内存/磁盘缓存与 Loader 版本缓存按来源代次隔离，发布前仍检查
-  来源身份，旧请求晚到不得覆盖新缓存。
+  同一来源快照与代次。清单内存缓存按 `sourceRevision`、来源对象身份与请求发布序号隔离；
+  Loader 内存缓存按 `(kind, gameVersion, sourceRevision)` 与成功请求序号隔离；清单磁盘缓存
+  按来源模式与规范化地址的 SHA-256 摘要分目录，并由磁盘写入序号保护，不使用进程内
+  `sourceRevision` 作为目录名。旧请求晚到不得覆盖新缓存。
 - 不适用范围：纯 Mod 显式 URL 下载、图标、账号、Java 运行时包、更新检查以及使用显式 URL 与
   哈希的 Mod 更新不读取这份下载策略。
 

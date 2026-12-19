@@ -29,6 +29,7 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
@@ -43,8 +44,10 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class QueuedDownloadSnapshotTest {
@@ -249,6 +252,205 @@ class QueuedDownloadSnapshotTest {
         }
     }
 
+    @Test
+    void modpackSuccessSelectsNewInstanceWhenCurrentDirectoryStillMatches() throws Exception {
+        Fixture fixture = fixture();
+        byte[] pack = modpackZip();
+        Path gameDirectory = tempDirectory.resolve("game-select-same");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectory, "selected-in-a",
+                     "select-same", "/pack.zip", pack)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/pack.zip", pack), "new-pack",
+                    completed, error);
+
+            assertTrue(completed.await(30, TimeUnit.SECONDS),
+                    () -> "整合包安装超时: " + task.snapshot());
+            assertNull(error.get());
+            assertEquals("new-pack", onFxThread(env.settings::selectedInstanceId));
+            assertTrue(Files.isDirectory(gameDirectory.resolve("versions/new-pack")));
+        }
+    }
+
+    @Test
+    void modpackSuccessPreservesSelectionAfterDirectorySwitch() throws Exception {
+        Fixture fixture = fixture();
+        byte[] pack = modpackZip();
+        Path gameDirectoryA = tempDirectory.resolve("game-select-switch-a");
+        Path gameDirectoryB = tempDirectory.resolve("game-select-switch-b");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectoryA, "selected-in-a",
+                     "select-switch", "/pack.zip", pack);
+             LaneBlocker blocker = LaneBlocker.block(env.services)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/pack.zip", pack), "old-pack",
+                    completed, error);
+            onFxThread(() -> {
+                env.settings.setGameDirectory(gameDirectoryB);
+                env.settings.setSelectedInstanceId("selected-in-b");
+                return null;
+            });
+            blocker.release();
+
+            assertTrue(completed.await(30, TimeUnit.SECONDS),
+                    () -> "整合包安装超时: " + task.snapshot());
+            assertNull(error.get());
+            assertEquals(gameDirectoryB, onFxThread(env.settings::gameDirectory));
+            assertEquals("selected-in-b", onFxThread(env.settings::selectedInstanceId));
+            assertTrue(Files.isDirectory(gameDirectoryA.resolve("versions/old-pack")));
+            assertFalse(Files.exists(gameDirectoryB.resolve("versions/old-pack")));
+        }
+    }
+
+    @Test
+    void modpackSuccessDoesNotModifySelectionWhenCurrentDirectoryIsNull() throws Exception {
+        Fixture fixture = fixture();
+        byte[] pack = modpackZip();
+        Path gameDirectory = tempDirectory.resolve("game-select-null");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectory, "selected-in-a",
+                     "select-null", "/pack.zip", pack);
+             LaneBlocker blocker = LaneBlocker.block(env.services)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/pack.zip", pack), "null-pack",
+                    completed, error);
+            onFxThread(() -> {
+                env.settings.setGameDirectory(null);
+                env.settings.setSelectedInstanceId("selected-before-null");
+                return null;
+            });
+            blocker.release();
+
+            assertTrue(completed.await(30, TimeUnit.SECONDS),
+                    () -> "整合包安装超时: " + task.snapshot());
+            assertNull(error.get());
+            assertNull(onFxThread(env.settings::gameDirectory));
+            assertEquals("selected-before-null",
+                    onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void modpackSuccessSelectsNewInstanceForNormalizedEquivalentDirectory() throws Exception {
+        Fixture fixture = fixture();
+        byte[] pack = modpackZip();
+        Path gameDirectory = tempDirectory.resolve("game-select-normalized");
+        Path equivalentDirectory = gameDirectory.resolve("nested").resolve("..");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectory, "selected-in-a",
+                     "select-normalized", "/pack.zip", pack);
+             LaneBlocker blocker = LaneBlocker.block(env.services)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/pack.zip", pack), "normalized-pack",
+                    completed, error);
+            onFxThread(() -> {
+                env.settings.setGameDirectory(equivalentDirectory);
+                env.settings.setSelectedInstanceId("selected-before-normalize");
+                return null;
+            });
+            blocker.release();
+
+            assertTrue(completed.await(30, TimeUnit.SECONDS),
+                    () -> "整合包安装超时: " + task.snapshot());
+            assertNull(error.get());
+            assertEquals(equivalentDirectory, onFxThread(env.settings::gameDirectory));
+            assertEquals("normalized-pack", onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void modpackFailureDoesNotModifySelection() throws Exception {
+        Fixture fixture = fixture();
+        byte[] brokenPack = "not-a-modpack".getBytes(StandardCharsets.UTF_8);
+        Path gameDirectory = tempDirectory.resolve("game-select-failure");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectory, "selected-in-a",
+                     "select-failure", "/bad.zip", brokenPack)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/bad.zip", brokenPack), "broken-pack",
+                    completed, error);
+
+            assertTrue(completed.await(30, TimeUnit.SECONDS),
+                    () -> "整合包安装超时: " + task.snapshot());
+            assertNotNull(error.get());
+            assertTrue(task.snapshot().failed());
+            assertEquals("selected-in-a", onFxThread(env.settings::selectedInstanceId));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/broken-pack")));
+        }
+    }
+
+    @Test
+    void modpackCancellationDoesNotModifySelection() throws Exception {
+        Fixture fixture = fixture();
+        byte[] pack = modpackZip();
+        Path gameDirectory = tempDirectory.resolve("game-select-cancel");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv(server, fixture, gameDirectory, "selected-in-a",
+                     "select-cancel", "/pack.zip", pack);
+             LaneBlocker blocker = LaneBlocker.block(env.services)) {
+            AtomicReference<String> error = new AtomicReference<>();
+            CountDownLatch completed = new CountDownLatch(1);
+            DownloadTask task = startModpack(env.viewModel,
+                    modpackFile(server.base() + "/pack.zip", pack), "cancelled-pack",
+                    completed, error);
+            assertTrue(onFxThread(task::cancel));
+            blocker.release();
+
+            assertTrue(task.snapshot().cancelled());
+            assertNull(error.get());
+            assertEquals(1, completed.getCount());
+            assertEquals("selected-in-a", onFxThread(env.settings::selectedInstanceId));
+            assertFalse(Files.exists(gameDirectory.resolve("versions/cancelled-pack")));
+        }
+    }
+
+    private TestEnv openEnv(TestServer server, Fixture fixture, Path gameDirectory,
+                            String selectedInstanceId, String dataName,
+                            String downloadPath, byte[] downloadContent) throws Exception {
+        serveFixture(server, "/a", fixture);
+        server.serve(downloadPath, downloadContent);
+        server.start();
+        CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-" + dataName), gameDirectory));
+        backend.start();
+        backend.downloads().setDownloadSource(
+                DownloadSourceMode.CUSTOM, server.base() + "/a");
+        FrontendServices services = new FrontendServices(backend);
+        DownloadsViewModel viewModel = new DownloadsViewModel(services);
+        LaunchSettings settings = new LaunchSettings(
+                2048, gameDirectory, true, selectedInstanceId,
+                JavaSelectionMode.AUTO, null, false, "");
+        viewModel.bindLaunchSettings(settings);
+        return new TestEnv(backend, services, viewModel, settings);
+    }
+
+    private static DownloadTask startModpack(DownloadsViewModel viewModel, ModFile file,
+                                             String instanceId, CountDownLatch completed,
+                                             AtomicReference<String> error) throws Exception {
+        AtomicReference<DownloadTask> task = new AtomicReference<>();
+        onFxThread(() -> {
+            task.set(viewModel.startContentInstall(ModContentType.MODPACK, file, instanceId,
+                    result -> completed.countDown(),
+                    message -> {
+                        error.set(message);
+                        completed.countDown();
+                    }));
+            return null;
+        });
+        assertNotNull(task.get());
+        return task.get();
+    }
+
     private InstallRequest vanillaRequest(String instanceId) {
         return new InstallRequest("1.21.5", InstanceId.of(instanceId),
                 tempDirectory.resolve("game"), new LoaderSpec.Vanilla());
@@ -392,6 +594,60 @@ class QueuedDownloadSnapshotTest {
             byte[] versionJson,
             byte[] manifest
     ) {
+    }
+
+    private static final class TestEnv implements AutoCloseable {
+        private final CAMLBackend backend;
+        private final FrontendServices services;
+        private final DownloadsViewModel viewModel;
+        private final LaunchSettings settings;
+
+        private TestEnv(CAMLBackend backend, FrontendServices services,
+                        DownloadsViewModel viewModel, LaunchSettings settings) {
+            this.backend = backend;
+            this.services = services;
+            this.viewModel = viewModel;
+            this.settings = settings;
+        }
+
+        @Override
+        public void close() {
+            services.shutdown();
+            backend.close();
+        }
+    }
+
+    private static final class LaneBlocker implements AutoCloseable {
+        private final CountDownLatch releaseLatch = new CountDownLatch(1);
+        private final CountDownLatch finishedLatch = new CountDownLatch(1);
+
+        private static LaneBlocker block(FrontendServices services) throws Exception {
+            LaneBlocker blocker = new LaneBlocker();
+            CountDownLatch entered = new CountDownLatch(1);
+            services.runDownload("blocked-download", () -> {
+                entered.countDown();
+                try {
+                    if (!blocker.releaseLatch.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release blocker");
+                    }
+                    return null;
+                } finally {
+                    blocker.finishedLatch.countDown();
+                }
+            }, null, null);
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            return blocker;
+        }
+
+        private void release() throws InterruptedException {
+            releaseLatch.countDown();
+            assertTrue(finishedLatch.await(5, TimeUnit.SECONDS));
+        }
+
+        @Override
+        public void close() {
+            releaseLatch.countDown();
+        }
     }
 
     private static final class TestServer implements AutoCloseable {

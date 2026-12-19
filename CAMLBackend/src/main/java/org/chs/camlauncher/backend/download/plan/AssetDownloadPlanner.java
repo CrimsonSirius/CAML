@@ -44,6 +44,10 @@ public final class AssetDownloadPlanner {
         sourceProvider.replaceSources(sources);
     }
 
+    public DownloadSourceProvider sourceProvider() {
+        return sourceProvider;
+    }
+
     public DownloadPlan plan(AssetIndexFile index, Path assetsDirectory) {
         return plan(index, assetsDirectory, sourceProvider.snapshot());
     }

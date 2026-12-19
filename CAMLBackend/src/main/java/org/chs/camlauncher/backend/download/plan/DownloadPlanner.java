@@ -65,6 +65,10 @@ public final class DownloadPlanner {
         sourceProvider.replaceSources(sources);
     }
 
+    public DownloadSourceProvider sourceProvider() {
+        return sourceProvider;
+    }
+
     public DownloadPlan plan(VersionInfo version, Path gameDirectory) {
         return plan(version, gameDirectory, version.clientJarId());
     }
