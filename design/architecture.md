@@ -353,6 +353,11 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   队列；下载/安装/内容更新仍保持单线程串行语义，扫描结果仍经 `Platform.runLater` 回到 UI。
   `FrontendServices` 追踪目录扫描句柄，正常完成后移除，`shutdown()` 同时取消运行中与排队扫描；
   取消后的扫描不会产生成功或失败 UI 回调。
+- 目录扫描由 `GameDirectoryViewModel.ScanOperation` 统一管理逻辑生命周期：首次扫描与自动补扫
+  共享同一个逻辑句柄，每个逻辑请求最多补扫一次；`HomeViewModel.dispose()` 先释放
+  `GameDirectoryViewModel`，使代次失效并取消当前逻辑及物理扫描，释放后拒绝新的共享扫描且迟到
+  FX 回调不修改状态或实例选择。成功、失败和公共通知回调抛出异常时仍会收口逻辑句柄并保持原异常
+  传播，清理 `activeScan` 时只处理仍属于该操作的活动引用。
 - 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
   中断，不响应中断的操作可能继续执行。
 - 已知例外/缺口：启动成功设置写入使用设置线程；

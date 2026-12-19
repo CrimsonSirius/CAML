@@ -1,5 +1,6 @@
 package org.chs.camlauncher.front.viewmodel.home;
 
+import javafx.application.Platform;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
@@ -19,13 +20,18 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -429,6 +435,284 @@ class GameDirectoryScanTest {
         }
     }
 
+    @Test
+    void queuedSuccessCallbackAfterDisposeDoesNotUpdateState() throws Exception {
+        Path directory = tempDirectory.resolve("dir-dispose-queued-callback");
+        try (TestEnv env = openEnv("dispose-queued", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AtomicInteger inspected = new AtomicInteger();
+            env.home.setOnGameDirectoryInspected(info -> inspected.incrementAndGet());
+            AtomicReference<AsyncTaskHandle<GameDirectoryInfo>> handleRef = new AtomicReference<>();
+            onFxThread(() -> {
+                handleRef.set(env.home.inspectHomeDirectory(directory,
+                        info -> callbacks.incrementAndGet(),
+                        message -> errors.incrementAndGet()));
+                ControlledScan scan = env.services.scan(0);
+                scan.queueSuccess(info(directory, true, "late-instance"));
+                env.home.dispose();
+                return null;
+            });
+            onFxThread(() -> null);
+
+            AsyncTaskHandle<GameDirectoryInfo> handle = handleRef.get();
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertEquals(0, inspected.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void disposeCancelsAutomaticRescanAndIgnoresLateResult() throws Exception {
+        Path directory = tempDirectory.resolve("dir-dispose-rescan");
+        try (TestEnv env = openEnv("dispose-rescan", directory, "old")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan firstScan = env.services.scan(0);
+            onFxThread(() -> {
+                env.settings.setSelectedInstanceId("new-pack");
+                return null;
+            });
+            onFxThread(() -> {
+                firstScan.succeed(info(directory, true, "old"));
+                return null;
+            });
+            assertEquals(2, env.services.scanCount());
+            ControlledScan refreshedScan = env.services.scan(1);
+            assertFalse(handle.isDone());
+
+            onFxThread(() -> {
+                env.home.dispose();
+                return null;
+            });
+
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertTrue(refreshedScan.handle().isDone());
+            assertTrue(refreshedScan.handle().isCancelled());
+
+            AsyncTaskHandle<GameDirectoryInfo> rejected = onFxThread(
+                    () -> env.home.inspectHomeDirectory(directory,
+                            info -> callbacks.incrementAndGet(),
+                            message -> errors.incrementAndGet()));
+            assertTrue(rejected.isDone());
+            assertTrue(rejected.isCancelled());
+            assertEquals(2, env.services.scanCount());
+
+            onFxThread(() -> {
+                refreshedScan.succeed(info(directory, true, "new-pack"));
+                return null;
+            });
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("new-pack", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(2, env.services.scanCount());
+        }
+    }
+
+    @Test
+    void disposeIsIdempotentAndBlocksNewSharedScans() throws Exception {
+        Path directory = tempDirectory.resolve("dir-dispose-once");
+        try (TestEnv env = openEnv("dispose-once", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan scan = env.services.scan(0);
+
+            onFxThread(() -> {
+                env.home.dispose();
+                env.home.dispose();
+                return null;
+            });
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertTrue(scan.handle().isCancelled());
+
+            AsyncTaskHandle<GameDirectoryInfo> afterDispose = onFxThread(
+                    () -> env.home.inspectHomeDirectory(directory,
+                            info -> callbacks.incrementAndGet(),
+                            message -> errors.incrementAndGet()));
+            assertTrue(afterDispose.isDone());
+            assertTrue(afterDispose.isCancelled());
+
+            onFxThread(() -> {
+                env.home.onInstanceInstalled(directory, "new-instance");
+                return null;
+            });
+            assertEquals(1, env.services.scanCount());
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+            assertEquals("selected-a", onFxThread(env.settings::selectedInstanceId));
+        }
+    }
+
+    @Test
+    void successCallbackExceptionTerminatesLogicalOperation() throws Exception {
+        Path directory = tempDirectory.resolve("dir-callback-exception");
+        try (TestEnv env = openEnv("callback-exception", directory, "selected-a")) {
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> {
+                        throw new IllegalArgumentException("callback boom");
+                    },
+                    message -> errors.incrementAndGet());
+            ControlledScan scan = env.services.scan(0);
+            Throwable failure = onFxThreadCapture(
+                    () -> scan.succeed(info(directory, true, "instance")));
+            assertInstanceOf(IllegalArgumentException.class, failure);
+            assertEquals("callback boom", failure.getMessage());
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertEquals(0, errors.get());
+
+            AtomicInteger nextCallbacks = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> next = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> nextCallbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan nextScan = env.services.scan(1);
+            Throwable nextFailure = onFxThreadCapture(
+                    () -> nextScan.succeed(info(directory, true, "instance")));
+            assertNull(nextFailure);
+            assertTrue(next.isDone());
+            assertFalse(next.isCancelled());
+            assertEquals(1, nextCallbacks.get());
+        }
+    }
+
+    @Test
+    void errorCallbackExceptionTerminatesLogicalOperation() throws Exception {
+        Path directory = tempDirectory.resolve("dir-error-callback-exception");
+        try (TestEnv env = openEnv("error-callback-exception", directory, "selected-a")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> {
+                        errors.incrementAndGet();
+                        throw new IllegalStateException("error boom");
+                    });
+            ControlledScan scan = env.services.scan(0);
+            Throwable failure = onFxThreadCapture(() -> scan.fail("scan failed"));
+            assertInstanceOf(IllegalStateException.class, failure);
+            assertEquals("error boom", failure.getMessage());
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertEquals(0, callbacks.get());
+            assertEquals(1, errors.get());
+            assertNull(env.home.gameDirectoryInfoProperty().get());
+
+            AtomicInteger nextCallbacks = new AtomicInteger();
+            AtomicInteger nextErrors = new AtomicInteger();
+            AsyncTaskHandle<GameDirectoryInfo> next = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> nextCallbacks.incrementAndGet(),
+                    message -> nextErrors.incrementAndGet());
+            ControlledScan nextScan = env.services.scan(1);
+            assertNull(onFxThreadCapture(
+                    () -> nextScan.succeed(info(directory, true, "instance"))));
+            assertTrue(next.isDone());
+            assertFalse(next.isCancelled());
+            assertEquals(1, nextCallbacks.get());
+            assertEquals(0, nextErrors.get());
+        }
+    }
+
+    @Test
+    void inspectedNotificationExceptionTerminatesLogicalOperation() throws Exception {
+        Path directory = tempDirectory.resolve("dir-inspected-exception");
+        try (TestEnv env = openEnv("inspected-exception", directory, "selected-a")) {
+            AtomicInteger inspected = new AtomicInteger();
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger errors = new AtomicInteger();
+            env.home.setOnGameDirectoryInspected(info -> {
+                inspected.incrementAndGet();
+                throw new IllegalStateException("inspected boom");
+            });
+            AsyncTaskHandle<GameDirectoryInfo> handle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan scan = env.services.scan(0);
+            Throwable failure = onFxThreadCapture(
+                    () -> scan.succeed(info(directory, true, "instance")));
+            assertInstanceOf(IllegalStateException.class, failure);
+            assertEquals("inspected boom", failure.getMessage());
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertEquals(1, inspected.get());
+            assertEquals(0, callbacks.get());
+            assertEquals(0, errors.get());
+            assertNotNull(env.home.gameDirectoryInfoProperty().get());
+
+            env.home.setOnGameDirectoryInspected(info -> {
+            });
+            AsyncTaskHandle<GameDirectoryInfo> next = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> errors.incrementAndGet());
+            ControlledScan nextScan = env.services.scan(1);
+            assertNull(onFxThreadCapture(
+                    () -> nextScan.succeed(info(directory, true, "instance"))));
+            assertTrue(next.isDone());
+            assertEquals(1, callbacks.get());
+        }
+    }
+
+    @Test
+    void inspectedCallbackTriggeringNewScanIsNotClearedByException() throws Exception {
+        Path directory = tempDirectory.resolve("dir-inspected-new-scan");
+        try (TestEnv env = openEnv("inspected-new-scan", directory, "instance")) {
+            AtomicInteger callbacks = new AtomicInteger();
+            AtomicInteger newCallbacks = new AtomicInteger();
+            env.home.setOnGameDirectoryInspected(info -> {
+                env.home.inspectHomeDirectory(directory,
+                        newInfo -> newCallbacks.incrementAndGet(),
+                        message -> {
+                        });
+                throw new IllegalStateException("inspected boom");
+            });
+            AsyncTaskHandle<GameDirectoryInfo> oldHandle = env.home.inspectHomeDirectory(
+                    directory,
+                    info -> callbacks.incrementAndGet(),
+                    message -> {
+                    });
+            ControlledScan first = env.services.scan(0);
+            Throwable failure = onFxThreadCapture(
+                    () -> first.succeed(info(directory, true, "instance")));
+            assertInstanceOf(IllegalStateException.class, failure);
+            assertTrue(oldHandle.isDone());
+            assertTrue(oldHandle.isCancelled());
+            assertEquals(2, env.services.scanCount());
+
+            env.home.setOnGameDirectoryInspected(info -> {
+            });
+            ControlledScan second = env.services.scan(1);
+            assertNull(onFxThreadCapture(
+                    () -> second.succeed(info(directory, true, "instance", "other"))));
+            assertEquals("instance", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(0, callbacks.get());
+            assertEquals(1, newCallbacks.get());
+            assertEquals(List.of("instance", "other"),
+                    env.home.gameDirectoryInfoProperty().get().installedVersions());
+        }
+    }
+
     private TestEnv openEnv(String name, Path gameDirectory, String selectedInstanceId)
             throws Exception {
         CAMLBackend backend = new CAMLBackend(new BackendConfig(
@@ -445,6 +729,22 @@ class GameDirectoryScanTest {
 
     private static GameDirectoryInfo info(Path directory, boolean exists, String... versions) {
         return new GameDirectoryInfo(directory.toAbsolutePath().normalize(), exists, List.of(versions));
+    }
+
+    private static Throwable onFxThreadCapture(Runnable action) throws Exception {
+        AtomicReference<Throwable> failure = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        Platform.runLater(() -> {
+            try {
+                action.run();
+            } catch (Throwable error) {
+                failure.set(error);
+            } finally {
+                done.countDown();
+            }
+        });
+        assertTrue(done.await(30, TimeUnit.SECONDS), "JavaFX 回调超时");
+        return failure.get();
     }
 
     private static final class TestEnv implements AutoCloseable {
@@ -531,6 +831,16 @@ class GameDirectoryScanTest {
             completion.complete(info);
             if (callback != null) {
                 callback.accept(info);
+            }
+        }
+
+        private void queueSuccess(GameDirectoryInfo info) {
+            if (handle.isCancelled() || completion.isDone()) {
+                return;
+            }
+            completion.complete(info);
+            if (callback != null) {
+                Platform.runLater(() -> callback.accept(info));
             }
         }
 
