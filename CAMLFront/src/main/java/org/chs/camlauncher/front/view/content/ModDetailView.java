@@ -8,8 +8,11 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.mod.model.*;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.MinecraftVersionComparator;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -28,6 +31,8 @@ import java.util.stream.Collectors;
  * 单个 Mod 或光影包的详情、依赖和版本下载页面。
  */
 public final class ModDetailView extends VBox implements PageLifecycle {
+    private static final Logger LOGGER = LogManager.getLogger(ModDetailView.class);
+
     private final ContentDetailViewModel viewModel;
     private final ModContentType type;
     private final ModProjectSummary summary;
@@ -43,6 +48,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     private final VBox groupsBox = new VBox();
     private final ScrollPane scroll = new ScrollPane(groupsBox);
     private final Map<DownloadTask, Runnable> downloadTaskListeners = new LinkedHashMap<>();
+    private final Map<CamlButton, DownloadTask> activeButtonTasks = new HashMap<>();
     private ModDownloadLayout.Plan appliedPlan;
     private final ViewScope scope = new ViewScope();
     private List<ModFile> files = List.of();
@@ -436,23 +442,57 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         setStatus(UiText.tr(modpack
                 ? "modpacks.detail.installing"
                 : "mods.detail.downloading", file.name()), false);
-        DownloadTask task = viewModel.install(file, instance,
-                scope.live(result -> setStatus(UiText.tr(modpack
-                        ? "modpacks.detail.installed"
-                        : "mods.detail.downloaded", result.path()), false)),
-                scope.live(message -> setStatus(text("search.failed", message), true)));
+        DownloadTask task;
+        try {
+            task = viewModel.install(file, instance,
+                    scope.live(result -> setStatus(UiText.tr(modpack
+                            ? "modpacks.detail.installed"
+                            : "mods.detail.downloaded", result.path()), false)),
+                    scope.live(message -> setStatus(text("search.failed", message), true)));
+        } catch (RuntimeException error) {
+            LOGGER.warn("启动内容下载失败: {}", file.fileName(), error);
+            button.setDisable(false);
+            setStatus(ErrorText.translate(error), true);
+            return;
+        }
         if (task == null) {
             button.setDisable(false);
             return;
         }
-        Runnable listener = scope.live(() -> {
-            button.setDisable(false);
-            if (task.snapshot().cancelled()) {
-                setStatus(UiText.tr("download.progress.failedHint"), false);
-            }
-        });
+        activeButtonTasks.put(button, task);
+        Runnable listener = scope.live(() -> refreshDownloadState(task, button));
         task.addListener(listener);
         downloadTaskListeners.put(task, listener);
+        refreshDownloadState(task, button);
+    }
+
+    private void refreshDownloadState(DownloadTask task, CamlButton button) {
+        var snapshot = task.snapshot();
+        boolean terminal = snapshot.finished() || snapshot.failed() || snapshot.cancelled();
+        if (!terminal) {
+            return;
+        }
+        boolean owner = activeButtonTasks.get(button) == task;
+        if (owner) {
+            activeButtonTasks.remove(button, task);
+        }
+        if (!scope.isClosed() && owner) {
+            button.setDisable(false);
+            if (snapshot.failed()
+                    && !statusLabel.getStyleClass().contains("field-hint-error")) {
+                setStatus(text("search.failed", snapshot.failureMessage()), true);
+            } else if (snapshot.cancelled()) {
+                setStatus(UiText.tr("download.progress.failedHint"), false);
+            }
+        }
+        unregisterTaskListener(task);
+    }
+
+    private void unregisterTaskListener(DownloadTask task) {
+        Runnable listener = downloadTaskListeners.remove(task);
+        if (listener != null) {
+            task.removeListener(listener);
+        }
     }
 
     private String text(String suffix, Object... arguments) {
@@ -477,6 +517,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             entry.getKey().removeListener(entry.getValue());
         }
         downloadTaskListeners.clear();
+        activeButtonTasks.clear();
         viewModel.dispose();
     }
 }
