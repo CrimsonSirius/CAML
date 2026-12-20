@@ -6,6 +6,7 @@ import javafx.beans.property.SimpleObjectProperty;
 import javafx.beans.value.ChangeListener;
 import org.chs.camlauncher.backend.api.BackendStatus;
 import org.chs.camlauncher.backend.api.CAMLBackend;
+import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.UnverifiedInstaller;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
@@ -15,12 +16,15 @@ import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
 import org.chs.camlauncher.front.viewmodel.settings.SettingsViewModel;
 
+import java.nio.file.Path;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Objects;
-import java.nio.file.Path;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 
-public final class MainViewModel {
+public final class MainViewModel implements InstallerApproval {
     private final FrontendServices services;
     private final HomeViewModel homeViewModel;
     private final DownloadsViewModel downloadsViewModel;
@@ -34,6 +38,9 @@ public final class MainViewModel {
             new SimpleObjectProperty<>(this, "gameExitNotice");
     private final ObjectProperty<InstallerApprovalRequest> installerApproval =
             new SimpleObjectProperty<>(this, "installerApproval");
+    private final Object installerApprovalLock = new Object();
+    private final Set<InstallerApprovalRequest> trackedApprovals =
+            Collections.newSetFromMap(new IdentityHashMap<>());
     private final ChangeListener<Path> gameDirectoryListener =
             (observable, oldValue, newValue) -> persistGameDirectory(newValue);
     private final ChangeListener<String> selectedInstanceIdListener =
@@ -57,7 +64,7 @@ public final class MainViewModel {
         downloadsViewModel.bindLaunchSettings(launchSettings);
         downloadsViewModel.setOnInstanceInstalled(this::onInstanceInstalled);
         homeViewModel.setOnGameExited(gameExitNotice::set);
-        downloadsViewModel.setInstallerApproval(this::requestInstallerApproval);
+        downloadsViewModel.setInstallerApproval(this);
     }
 
     public HomeViewModel homeViewModel() {
@@ -112,6 +119,16 @@ public final class MainViewModel {
         return installerApproval;
     }
 
+    @Override
+    public CompletableFuture<Boolean> confirm(UnverifiedInstaller installer) {
+        return requestInstallerApproval(installer);
+    }
+
+    @Override
+    public void withdraw(UnverifiedInstaller installer, CompletableFuture<Boolean> decision) {
+        withdrawInstallerApproval(installer, decision);
+    }
+
     private void persistGameDirectory(Path gameDirectory) {
         if (!shutdown && gameDirectory != null) {
             settingsViewModel.saveGameDirectoryAsync(gameDirectory);
@@ -132,18 +149,69 @@ public final class MainViewModel {
 
     private CompletableFuture<Boolean> requestInstallerApproval(UnverifiedInstaller installer) {
         CompletableFuture<Boolean> decision = new CompletableFuture<>();
-        Platform.runLater(() -> {
+        InstallerApprovalRequest request = new InstallerApprovalRequest(installer, decision);
+        synchronized (installerApprovalLock) {
             if (shutdown) {
                 decision.complete(false);
-                return;
+                return decision;
             }
-            InstallerApprovalRequest previous = installerApproval.get();
-            if (previous != null) {
-                previous.decision().complete(false);
-            }
-            installerApproval.set(new InstallerApprovalRequest(installer, decision));
-        });
+            trackedApprovals.add(request);
+        }
+        Platform.runLater(() -> publishInstallerApproval(request));
         return decision;
+    }
+
+    private void publishInstallerApproval(InstallerApprovalRequest request) {
+        boolean tracked;
+        synchronized (installerApprovalLock) {
+            tracked = !shutdown && trackedApprovals.contains(request);
+        }
+        if (!tracked) {
+            request.decision().complete(false);
+            return;
+        }
+        InstallerApprovalRequest previous = installerApproval.get();
+        if (previous != null && previous != request) {
+            synchronized (installerApprovalLock) {
+                trackedApprovals.remove(previous);
+            }
+            previous.decision().complete(false);
+        }
+        installerApproval.set(request);
+        if (shutdown) {
+            installerApproval.set(null);
+        }
+    }
+
+    private void withdrawInstallerApproval(UnverifiedInstaller installer,
+                                           CompletableFuture<Boolean> decision) {
+        InstallerApprovalRequest withdrawn = null;
+        synchronized (installerApprovalLock) {
+            for (InstallerApprovalRequest request : trackedApprovals) {
+                if (request.decision() == decision
+                        && request.installer().equals(installer)) {
+                    withdrawn = request;
+                    trackedApprovals.remove(request);
+                    break;
+                }
+            }
+        }
+        if (withdrawn == null) {
+            return;
+        }
+        withdrawn.decision().complete(false);
+        InstallerApprovalRequest request = withdrawn;
+        if (Platform.isFxApplicationThread()) {
+            clearInstallerApprovalOnFx(request);
+        } else {
+            Platform.runLater(() -> clearInstallerApprovalOnFx(request));
+        }
+    }
+
+    private void clearInstallerApprovalOnFx(InstallerApprovalRequest request) {
+        if (installerApproval.get() == request) {
+            installerApproval.set(null);
+        }
     }
 
     public void completeInstallerApproval(InstallerApprovalRequest request, boolean approved) {
@@ -151,6 +219,9 @@ public final class MainViewModel {
             return;
         }
         installerApproval.set(null);
+        synchronized (installerApprovalLock) {
+            trackedApprovals.remove(request);
+        }
         request.decision().complete(approved);
     }
 
@@ -158,8 +229,16 @@ public final class MainViewModel {
         shutdown = true;
         launchSettings.gameDirectoryProperty().removeListener(gameDirectoryListener);
         launchSettings.selectedInstanceIdProperty().removeListener(selectedInstanceIdListener);
+        List<InstallerApprovalRequest> tracked;
+        synchronized (installerApprovalLock) {
+            tracked = List.copyOf(trackedApprovals);
+            trackedApprovals.clear();
+        }
         InstallerApprovalRequest pending = installerApproval.get();
         installerApproval.set(null);
+        for (InstallerApprovalRequest request : tracked) {
+            request.decision().complete(false);
+        }
         if (pending != null) {
             pending.decision().complete(false);
         }

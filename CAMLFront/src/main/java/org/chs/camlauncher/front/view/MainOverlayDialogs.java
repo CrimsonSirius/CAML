@@ -137,16 +137,12 @@ final class MainOverlayDialogs {
 
         CamlButton stop = CamlButton.outlined(
                 UiText.tr("loader.installer.unverified.stop"));
-        stop.setOnAction(event -> {
-            overlays.dismiss(OverlayOwner.INSTALLER_APPROVAL);
-            viewModel.completeInstallerApproval(request, false);
-        });
+        stop.setOnAction(event ->
+                viewModel.completeInstallerApproval(request, false));
         CamlButton proceed = CamlButton.filled(
                 UiText.tr("loader.installer.unverified.continue"));
-        proceed.setOnAction(event -> {
-            overlays.dismiss(OverlayOwner.INSTALLER_APPROVAL);
-            viewModel.completeInstallerApproval(request, true);
-        });
+        proceed.setOnAction(event ->
+                viewModel.completeInstallerApproval(request, true));
 
         HBox actions = new HBox(stop, proceed);
         actions.setAlignment(Pos.CENTER_RIGHT);

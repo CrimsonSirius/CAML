@@ -24,29 +24,45 @@ public final class InstallerApprovalService {
             throws InterruptedException {
         Objects.requireNonNull(installer, "installer");
         Objects.requireNonNull(token, "token");
+        InstallerApproval provider = approval;
         CompletableFuture<Boolean> decision;
         try {
-            decision = approval.confirm(installer);
+            decision = provider.confirm(installer);
         } catch (RuntimeException e) {
             return false;
         }
         if (decision == null) {
             return false;
         }
-        while (!decision.isDone()) {
-            token.throwIfCancelled();
+        try {
+            while (!decision.isDone()) {
+                token.throwIfCancelled();
+                try {
+                    return Boolean.TRUE.equals(decision.get(100, TimeUnit.MILLISECONDS));
+                } catch (TimeoutException ignored) {
+                    // 继续等待用户操作，同时保留取消检查。
+                } catch (ExecutionException e) {
+                    return false;
+                }
+            }
             try {
-                return Boolean.TRUE.equals(decision.get(100, TimeUnit.MILLISECONDS));
-            } catch (TimeoutException ignored) {
-                // 继续等待用户操作，同时保留取消检查。
-            } catch (ExecutionException e) {
+                return Boolean.TRUE.equals(decision.getNow(false));
+            } catch (RuntimeException e) {
                 return false;
             }
+        } catch (InterruptedException e) {
+            withdraw(provider, installer, decision);
+            throw e;
         }
+    }
+
+    private static void withdraw(InstallerApproval provider,
+                                 UnverifiedInstaller installer,
+                                 CompletableFuture<Boolean> decision) {
         try {
-            return Boolean.TRUE.equals(decision.getNow(false));
-        } catch (RuntimeException e) {
-            return false;
+            provider.withdraw(installer, decision);
+        } catch (RuntimeException ignored) {
+            // 撤回失败不得覆盖取消或中断语义。
         }
     }
 }
