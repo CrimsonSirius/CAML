@@ -19,6 +19,7 @@ public final class DownloadTelemetry implements DownloadListener {
     private static final String FALLBACK_UNKNOWN_ERROR = "Unknown error";
 
     private final DownloadTaskLifecycle lifecycle;
+    private final boolean directTerminalWritesAllowed;
     private final Map<String, Long> itemBytes = new HashMap<>();
     private final Deque<SpeedSample> speedSamples = new ArrayDeque<>();
     private final LinkedHashSet<String> stages = new LinkedHashSet<>();
@@ -41,12 +42,21 @@ public final class DownloadTelemetry implements DownloadListener {
     private boolean currentPlanBytesKnown;
 
     public DownloadTelemetry() {
-        this(new DownloadTaskLifecycle(DownloadTaskState.RUNNING));
+        this(new DownloadTaskLifecycle(DownloadTaskState.RUNNING), true);
     }
 
     DownloadTelemetry(DownloadTaskLifecycle lifecycle) {
+        this(lifecycle, true);
+    }
+
+    DownloadTelemetry(DownloadTaskLifecycle lifecycle, boolean directTerminalWritesAllowed) {
         this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
+        this.directTerminalWritesAllowed = directTerminalWritesAllowed;
         stages.add(currentStage);
+    }
+
+    DownloadTaskLifecycle lifecycle() {
+        return lifecycle;
     }
 
     @Override
@@ -149,15 +159,30 @@ public final class DownloadTelemetry implements DownloadListener {
     }
 
     public void markCompleted() {
-        tryTransitionAndProject(DownloadTaskState.SUCCEEDED, null);
+        tryMarkCompleted();
     }
 
     public void markFailed(String message) {
-        tryTransitionAndProject(DownloadTaskState.FAILED, message);
+        tryMarkFailed(message);
     }
 
     public void markCancelled() {
-        tryTransitionAndProject(DownloadTaskState.CANCELLED, null);
+        tryMarkCancelled();
+    }
+
+    boolean tryMarkCompleted() {
+        ensureDirectTerminalWriteAllowed();
+        return tryTransitionAndProject(DownloadTaskState.SUCCEEDED, null);
+    }
+
+    boolean tryMarkFailed(String message) {
+        ensureDirectTerminalWriteAllowed();
+        return tryTransitionAndProject(DownloadTaskState.FAILED, message);
+    }
+
+    boolean tryMarkCancelled() {
+        ensureDirectTerminalWriteAllowed();
+        return tryTransitionAndProject(DownloadTaskState.CANCELLED, null);
     }
 
     boolean tryTransitionAndProject(DownloadTaskState target, String message) {
@@ -187,22 +212,48 @@ public final class DownloadTelemetry implements DownloadListener {
             if (!lifecycle.tryTransition(target, resolvedFailure)) {
                 return false;
             }
-            switch (target) {
-                case SUCCEEDED -> projectSucceeded(stageLabel);
-                case FAILED -> projectFailed(stageLabel);
-                case CANCELLED -> projectCancelled(stageLabel);
-                case QUEUED, RUNNING, CANCELLING -> {
-                }
-            }
+            projectLocked(target, stageLabel);
             return true;
         }
     }
 
-    private static String failureText(String message) {
+    boolean tryTransitionAndProjectFrom(DownloadTaskState expectedSource,
+                                        DownloadTaskState target,
+                                        String failureMessage,
+                                        String stageLabel) {
+        synchronized (lifecycle) {
+            if (!lifecycle.tryTransitionFrom(expectedSource, target, failureMessage)) {
+                return false;
+            }
+            projectLocked(target, stageLabel);
+            return true;
+        }
+    }
+
+    String completedStageLabel() {
+        return translate("download.stage.completed", FALLBACK_COMPLETED_STAGE);
+    }
+
+    String failedStageLabel() {
+        return translate("download.stage.failed", FALLBACK_FAILED_STAGE);
+    }
+
+    String cancelledStageLabel() {
+        return translate("download.progress.failedHint", FALLBACK_CANCELLED_STAGE);
+    }
+
+    static String failureText(String message) {
         if (message != null && !message.isBlank()) {
             return message;
         }
         return translate("download.stage.unknownError", FALLBACK_UNKNOWN_ERROR);
+    }
+
+    private void ensureDirectTerminalWriteAllowed() {
+        if (!directTerminalWritesAllowed) {
+            throw new UnsupportedOperationException(
+                    "受管下载任务必须通过 DownloadTask.Control 更新终态");
+        }
     }
 
     private static String translate(String key, String fallback) {
@@ -219,6 +270,16 @@ public final class DownloadTelemetry implements DownloadListener {
 
     private boolean acceptsProgressLocked() {
         return lifecycle.readState() == DownloadTaskState.RUNNING;
+    }
+
+    private void projectLocked(DownloadTaskState target, String stageLabel) {
+        switch (target) {
+            case SUCCEEDED -> projectSucceeded(stageLabel);
+            case FAILED -> projectFailed(stageLabel);
+            case CANCELLED -> projectCancelled(stageLabel);
+            case QUEUED, RUNNING, CANCELLING -> {
+            }
+        }
     }
 
     private void projectSucceeded(String stageLabel) {
