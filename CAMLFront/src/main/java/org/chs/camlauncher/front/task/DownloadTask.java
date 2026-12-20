@@ -206,21 +206,21 @@ public final class DownloadTask {
                 listener.run();
             } catch (RuntimeException error) {
                 if (firstError != null) {
-                    firstError.addSuppressed(error);
+                    suppressDistinct(firstError, error);
                 } else if (firstRuntime == null) {
                     firstRuntime = error;
                 } else {
-                    firstRuntime.addSuppressed(error);
+                    suppressDistinct(firstRuntime, error);
                 }
             } catch (Error error) {
                 if (firstError == null) {
                     firstError = error;
                     if (firstRuntime != null) {
-                        firstError.addSuppressed(firstRuntime);
+                        suppressDistinct(firstError, firstRuntime);
                         firstRuntime = null;
                     }
                 } else {
-                    firstError.addSuppressed(error);
+                    suppressDistinct(firstError, error);
                 }
             }
         }
@@ -229,6 +229,12 @@ public final class DownloadTask {
         }
         if (firstRuntime != null) {
             throw firstRuntime;
+        }
+    }
+
+    private static void suppressDistinct(Throwable primary, Throwable secondary) {
+        if (primary != null && secondary != null && primary != secondary) {
+            primary.addSuppressed(secondary);
         }
     }
 
@@ -341,6 +347,21 @@ public final class DownloadTask {
             return changed;
         }
 
+        public boolean trySucceedFallback() {
+            synchronized (lifecycle) {
+                DownloadTaskState actual = lifecycle.readState();
+                if (!isExecutionActive(actual)) {
+                    return false;
+                }
+                boolean changed = telemetry.tryTransitionAndProjectFallback(
+                        actual, DownloadTaskState.SUCCEEDED, null);
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
+                return changed;
+            }
+        }
+
         public boolean tryFail(String message) {
             if (!isFailureWritable(lifecycle.readState())) {
                 return false;
@@ -360,6 +381,21 @@ public final class DownloadTask {
                 }
             }
             return changed;
+        }
+
+        public boolean tryFailFallback(String message) {
+            synchronized (lifecycle) {
+                DownloadTaskState actual = lifecycle.readState();
+                if (!isFailureWritable(actual)) {
+                    return false;
+                }
+                boolean changed = telemetry.tryTransitionAndProjectFallback(
+                        actual, DownloadTaskState.FAILED, message);
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
+                return changed;
+            }
         }
 
         public boolean tryCancelAfterExit() {
@@ -382,6 +418,21 @@ public final class DownloadTask {
             return changed;
         }
 
+        public boolean tryCancelAfterExitFallback() {
+            synchronized (lifecycle) {
+                DownloadTaskState actual = lifecycle.readState();
+                if (!isExecutionActive(actual)) {
+                    return false;
+                }
+                boolean changed = telemetry.tryTransitionAndProjectFallback(
+                        actual, DownloadTaskState.CANCELLED, null);
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
+                return changed;
+            }
+        }
+
         public boolean reject() {
             if (lifecycle.readState() != DownloadTaskState.QUEUED) {
                 return false;
@@ -401,6 +452,35 @@ public final class DownloadTask {
                 }
             }
             return changed;
+        }
+
+        public boolean rejectFallback() {
+            synchronized (lifecycle) {
+                if (lifecycle.readState() != DownloadTaskState.QUEUED) {
+                    return false;
+                }
+                boolean changed = telemetry.tryTransitionAndProjectFallback(
+                        DownloadTaskState.QUEUED, DownloadTaskState.FAILED, null);
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
+                return changed;
+            }
+        }
+
+        public CancelResult cancelQueuedFallback() {
+            synchronized (lifecycle) {
+                if (lifecycle.readState() != DownloadTaskState.QUEUED) {
+                    return CancelResult.IGNORED;
+                }
+                if (!telemetry.tryTransitionAndProjectFallback(
+                        DownloadTaskState.QUEUED, DownloadTaskState.CANCELLED, null)) {
+                    return CancelResult.IGNORED;
+                }
+                token.cancel();
+                clearCancelReferencesLocked();
+                return CancelResult.CANCELLED_BEFORE_START;
+            }
         }
 
         public boolean dispatchTerminalOnce() {

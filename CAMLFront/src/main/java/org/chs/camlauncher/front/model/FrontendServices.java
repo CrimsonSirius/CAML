@@ -80,6 +80,9 @@ public class FrontendServices {
     private final Object managedDownloadLock = new Object();
     private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
     private volatile boolean managedDownloadsShutdown;
+    private final Object downloadChannelLock = new Object();
+    private final Set<LegacyDownloadRun> legacyDownloadRuns = new LinkedHashSet<>();
+    private boolean downloadChannelShutdown;
 
     public FrontendServices(CAMLBackend backend) {
         this(backend, newDownloadExecutor());
@@ -289,6 +292,15 @@ public class FrontendServices {
         }
     }
 
+    boolean tryStartManagedDownload(ManagedDownload<?> download) {
+        synchronized (managedDownloadLock) {
+            if (managedDownloadsShutdown || !activeManagedDownloads.contains(download)) {
+                return false;
+            }
+            return download.tryStartControl();
+        }
+    }
+
     void removeActiveManagedDownload(ManagedDownload<?> download) {
         synchronized (managedDownloadLock) {
             activeManagedDownloads.remove(download);
@@ -400,8 +412,47 @@ public class FrontendServices {
         if (lane == TaskLane.DIRECTORY_SCAN) {
             return submitDirectoryScan(operation, supplier, onSuccess, onError);
         }
+        if (lane == TaskLane.DOWNLOAD) {
+            return submitLegacyDownload(operation, supplier, onSuccess, onError,
+                    lane.fatal, lane.failureMode);
+        }
         return submit(operation, executor, supplier, onSuccess, onError,
                 lane.fatal, lane.failureMode);
+    }
+
+    private <T> AsyncTaskHandle<T> submitLegacyDownload(String operation,
+                                                        IoSupplier<T> supplier,
+                                                        Consumer<T> onSuccess,
+                                                        Consumer<String> onError,
+                                                        boolean fatal,
+                                                        FailureMode failureMode) {
+        Objects.requireNonNull(supplier, "supplier");
+        CompletableFuture<T> completion = new CompletableFuture<>();
+        LegacyDownloadRun run = new LegacyDownloadRun(() -> execute(supplier, completion));
+        synchronized (downloadChannelLock) {
+            if (downloadChannelShutdown) {
+                return AsyncTaskHandle.cancelled();
+            }
+            legacyDownloadRuns.add(run);
+        }
+        Future<?> running;
+        try {
+            running = downloadExecutor.submit(run);
+        } catch (RejectedExecutionException e) {
+            unregisterLegacyDownload(run);
+            return AsyncTaskHandle.cancelled();
+        }
+        run.attachFuture(running);
+        AsyncTaskHandle<T> task = newTask(operation, completion, running, onSuccess, onError,
+                fatal, failureMode);
+        completion.whenComplete((value, failure) -> unregisterLegacyDownload(run));
+        return task;
+    }
+
+    private void unregisterLegacyDownload(LegacyDownloadRun run) {
+        synchronized (downloadChannelLock) {
+            legacyDownloadRuns.remove(run);
+        }
     }
 
     private <T> AsyncTaskHandle<T> submitDirectoryScan(String operation, IoSupplier<T> supplier,
@@ -570,7 +621,7 @@ public class FrontendServices {
 
     public void shutdown() {
         shutdownManagedDownloads();
-        downloadExecutor.shutdownNow();
+        shutdownDownloadChannel();
         shutdownDirectoryScans();
         checkExecutor.shutdownNow();
         metadataExecutor.shutdownNow();
@@ -589,6 +640,19 @@ public class FrontendServices {
         }
     }
 
+    private void shutdownDownloadChannel() {
+        List<LegacyDownloadRun> legacy;
+        synchronized (downloadChannelLock) {
+            downloadChannelShutdown = true;
+            legacy = List.copyOf(legacyDownloadRuns);
+            legacyDownloadRuns.clear();
+        }
+        for (LegacyDownloadRun run : legacy) {
+            run.cancelFromShutdown();
+        }
+        downloadExecutor.shutdown();
+    }
+
     private void shutdownDirectoryScans() {
         synchronized (directoryScanLock) {
             directoryScanShutdown = true;
@@ -604,6 +668,48 @@ public class FrontendServices {
         REPORT,
         LOG_WARN,
         LOG_DEBUG
+    }
+
+    private static final class LegacyDownloadRun implements Runnable {
+        private final Runnable action;
+        private boolean cancelled;
+        private Future<?> future;
+
+        private LegacyDownloadRun(Runnable action) {
+            this.action = Objects.requireNonNull(action, "action");
+        }
+
+        @Override
+        public void run() {
+            synchronized (this) {
+                if (cancelled) {
+                    return;
+                }
+            }
+            action.run();
+        }
+
+        private void attachFuture(Future<?> future) {
+            boolean cancelImmediately;
+            synchronized (this) {
+                this.future = future;
+                cancelImmediately = cancelled;
+            }
+            if (cancelImmediately) {
+                future.cancel(true);
+            }
+        }
+
+        private void cancelFromShutdown() {
+            Future<?> current;
+            synchronized (this) {
+                cancelled = true;
+                current = future;
+            }
+            if (current != null) {
+                current.cancel(true);
+            }
+        }
     }
 
     public enum TaskLane {

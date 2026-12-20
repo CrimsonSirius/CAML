@@ -7,6 +7,7 @@ import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 
+import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.FutureTask;
@@ -48,6 +49,19 @@ final class ManagedDownload<T> {
 
     DownloadTaskState state() {
         return control.state();
+    }
+
+    boolean tryStartControl() {
+        return control.tryStart();
+    }
+
+    private void cancelQueuedFromGate() {
+        DownloadTask.CancelResult result = control.cancelQueuedFallback();
+        if (result != DownloadTask.CancelResult.IGNORED) {
+            handleCancelResult(result);
+        } else {
+            completeAlreadyTerminal();
+        }
     }
 
     void handleCancelResult(DownloadTask.CancelResult result) {
@@ -95,33 +109,50 @@ final class ManagedDownload<T> {
     }
 
     void failBeforeSubmit(Throwable cause) {
-        try {
-            boolean rejected = false;
-            if (control.state() == DownloadTaskState.QUEUED) {
-                rejected = control.reject();
-            }
-            futureTask.cancel(false);
-            if (rejected) {
-                finishTerminal(TerminalKind.TERMINAL_ONLY, null, null);
-            } else if (control.state().isTerminal()) {
-                completeAlreadyTerminal();
-            }
-        } catch (RuntimeException | Error cleanupFailure) {
-            if (cause != null && cleanupFailure != cause) {
-                cause.addSuppressed(cleanupFailure);
-            }
-        }
-    }
-
-    void rejectBeforeStart(RejectedExecutionException cause) {
         boolean rejected = false;
+        Throwable projectionFailure = null;
         try {
             if (control.state() == DownloadTaskState.QUEUED) {
                 rejected = control.reject();
             }
         } catch (RuntimeException | Error failure) {
-            if (failure != cause) {
-                cause.addSuppressed(failure);
+            projectionFailure = failure;
+            suppressDistinct(cause, failure);
+            try {
+                if (control.state() == DownloadTaskState.QUEUED) {
+                    rejected = control.rejectFallback();
+                }
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(cause, fallbackFailure);
+                suppressDistinct(projectionFailure, fallbackFailure);
+            }
+        }
+        futureTask.cancel(false);
+        if (rejected) {
+            finishTerminal(TerminalKind.TERMINAL_ONLY, null, null);
+        } else if (control.state().isTerminal()) {
+            completeAlreadyTerminal();
+        }
+        reportUncaught(projectionFailure);
+    }
+
+    void rejectBeforeStart(RejectedExecutionException cause) {
+        boolean rejected = false;
+        Throwable projectionFailure = null;
+        try {
+            if (control.state() == DownloadTaskState.QUEUED) {
+                rejected = control.reject();
+            }
+        } catch (RuntimeException | Error failure) {
+            projectionFailure = failure;
+            suppressDistinct(cause, failure);
+            try {
+                if (control.state() == DownloadTaskState.QUEUED) {
+                    rejected = control.rejectFallback();
+                }
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(cause, fallbackFailure);
+                suppressDistinct(projectionFailure, fallbackFailure);
             }
         }
         futureTask.cancel(false);
@@ -131,16 +162,22 @@ final class ManagedDownload<T> {
         } else if (control.state().isTerminal()) {
             completeAlreadyTerminal();
         }
+        reportUncaught(projectionFailure);
     }
 
     private Void runWork() {
-        if (!control.tryStart()) {
+        if (!services.tryStartManagedDownload(this)) {
+            if (control.state() == DownloadTaskState.QUEUED) {
+                cancelQueuedFromGate();
+            } else {
+                completeAlreadyTerminal();
+            }
             return null;
         }
         DownloadCancellationToken token = control.executionToken();
         try {
             if (token.isCancelled()) {
-                finishCancelled();
+                finishCancelled(null);
                 return null;
             }
             T value;
@@ -152,7 +189,7 @@ final class ManagedDownload<T> {
                     Thread.currentThread().interrupt();
                 }
                 if (cancelled) {
-                    finishCancelled();
+                    finishCancelled(failure);
                 } else if (failure instanceof Error error) {
                     finishError(error);
                 } else {
@@ -160,9 +197,7 @@ final class ManagedDownload<T> {
                 }
                 return null;
             }
-            if (control.trySucceed()) {
-                finishTerminal(TerminalKind.SUCCEEDED, value, null);
-            }
+            finishSucceeded(value);
             return null;
         } finally {
             if (token.isCancelled()) {
@@ -171,9 +206,48 @@ final class ManagedDownload<T> {
         }
     }
 
-    private void finishCancelled() {
-        if (control.tryCancelAfterExit()) {
-            finishTerminal(TerminalKind.CANCELLED, null, null);
+    private void finishSucceeded(T value) {
+        try {
+            if (control.trySucceed()) {
+                finishTerminal(TerminalKind.SUCCEEDED, value, null);
+            }
+        } catch (RuntimeException | Error projectionFailure) {
+            boolean transitioned = false;
+            try {
+                transitioned = control.trySucceedFallback();
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(projectionFailure, fallbackFailure);
+            }
+            DownloadTaskState state = control.state();
+            if (transitioned || state == DownloadTaskState.SUCCEEDED) {
+                finishTerminal(TerminalKind.SUCCEEDED, value, null);
+            } else if (state.isTerminal()) {
+                completeAlreadyTerminal();
+            }
+            reportUncaught(projectionFailure);
+        }
+    }
+
+    private void finishCancelled(Throwable cancellationFailure) {
+        try {
+            if (control.tryCancelAfterExit()) {
+                finishTerminal(TerminalKind.CANCELLED, null, null);
+            }
+        } catch (RuntimeException | Error projectionFailure) {
+            suppressDistinct(projectionFailure, cancellationFailure);
+            boolean transitioned = false;
+            try {
+                transitioned = control.tryCancelAfterExitFallback();
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(projectionFailure, fallbackFailure);
+            }
+            DownloadTaskState state = control.state();
+            if (transitioned || state == DownloadTaskState.CANCELLED) {
+                finishTerminal(TerminalKind.CANCELLED, null, null);
+            } else if (state.isTerminal()) {
+                completeAlreadyTerminal();
+            }
+            reportUncaught(projectionFailure);
         }
     }
 
@@ -183,9 +257,21 @@ final class ManagedDownload<T> {
         try {
             transitioned = control.tryFail(message);
         } catch (RuntimeException | Error projectionFailure) {
-            if (failure != null && projectionFailure != failure) {
-                failure.addSuppressed(projectionFailure);
+            suppressDistinct(failure, projectionFailure);
+            boolean fallbackTransitioned = false;
+            try {
+                fallbackTransitioned = control.tryFailFallback(message);
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(failure, fallbackFailure);
+                suppressDistinct(projectionFailure, fallbackFailure);
             }
+            if (fallbackTransitioned) {
+                services.reportManagedFailure(operation, failure);
+                finishTerminal(TerminalKind.FAILED, null, message);
+            } else if (control.state().isTerminal()) {
+                completeAlreadyTerminal();
+            }
+            reportUncaught(projectionFailure);
             return;
         }
         if (!transitioned) {
@@ -201,18 +287,20 @@ final class ManagedDownload<T> {
         try {
             transitioned = control.tryFail(message);
         } catch (RuntimeException | Error projectionFailure) {
-            if (projectionFailure != error) {
-                error.addSuppressed(projectionFailure);
+            suppressDistinct(error, projectionFailure);
+            try {
+                transitioned = control.tryFailFallback(message);
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(error, fallbackFailure);
+                suppressDistinct(projectionFailure, fallbackFailure);
             }
         }
         if (transitioned) {
             finishTerminal(TerminalKind.FAILED, null, message);
+        } else if (control.state().isTerminal()) {
+            completeAlreadyTerminal();
         }
-        Thread thread = Thread.currentThread();
-        Thread.UncaughtExceptionHandler handler = thread.getUncaughtExceptionHandler();
-        if (handler != null) {
-            handler.uncaughtException(thread, error);
-        }
+        reportUncaught(error);
     }
 
     private void finishTerminal(TerminalKind kind, T value, String failureMessage) {
@@ -256,8 +344,17 @@ final class ManagedDownload<T> {
         if (failure instanceof CancellationException) {
             return true;
         }
-        return failure instanceof InterruptedException
-                && (token.isCancelled() || control.state() == DownloadTaskState.CANCELLING);
+        boolean cancellationRequested = token.isCancelled()
+                || control.state() == DownloadTaskState.CANCELLING;
+        if (!cancellationRequested) {
+            return false;
+        }
+        if (failure instanceof InterruptedException) {
+            return true;
+        }
+        return failure.getClass() == IOException.class
+                && failure.getCause() instanceof InterruptedException
+                && Thread.currentThread().isInterrupted();
     }
 
     private static boolean containsInterrupted(Throwable failure) {
@@ -285,6 +382,23 @@ final class ManagedDownload<T> {
         }
     }
 
+    private static void reportUncaught(Throwable failure) {
+        if (failure == null) {
+            return;
+        }
+        Thread thread = Thread.currentThread();
+        Thread.UncaughtExceptionHandler handler = thread.getUncaughtExceptionHandler();
+        if (handler != null) {
+            handler.uncaughtException(thread, failure);
+        }
+    }
+
+    private static void suppressDistinct(Throwable primary, Throwable secondary) {
+        if (primary != null && secondary != null && primary != secondary) {
+            primary.addSuppressed(secondary);
+        }
+    }
+
     private static void rethrowCombined(Throwable first, Throwable second) {
         if (first == null) {
             rethrow(second);
@@ -299,14 +413,14 @@ final class ManagedDownload<T> {
             return;
         }
         if (first instanceof Error firstError) {
-            firstError.addSuppressed(second);
+            suppressDistinct(firstError, second);
             throw firstError;
         }
         if (second instanceof Error secondError) {
-            secondError.addSuppressed(first);
+            suppressDistinct(secondError, first);
             throw secondError;
         }
-        first.addSuppressed(second);
+        suppressDistinct(first, second);
         throw (RuntimeException) first;
     }
 

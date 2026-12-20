@@ -645,6 +645,94 @@ class DownloadTaskTest {
         assertFalse(task.isCancellationRequested());
     }
 
+    @Test
+    void sameRuntimeExceptionInstanceDoesNotStopListeners() {
+        DownloadTask task = new DownloadTask(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4",
+                new DownloadTelemetry(), new DownloadCancellationToken());
+        IllegalStateException failure = new IllegalStateException("shared listener failure");
+        Runnable throwingListener = () -> {
+            throw failure;
+        };
+        AtomicInteger remaining = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        task.addListener(throwingListener);
+        task.addListener(throwingListener);
+        task.addListener(() -> {
+            notifications.incrementAndGet();
+            remaining.incrementAndGet();
+        });
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, task::complete);
+
+        assertSame(failure, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertEquals(1, remaining.get());
+        assertEquals(1, notifications.get());
+        assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+        task.complete();
+        assertEquals(1, remaining.get());
+        assertEquals(1, notifications.get());
+    }
+
+    @Test
+    void sameErrorInstanceDoesNotStopListeners() {
+        DownloadTask task = new DownloadTask(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4",
+                new DownloadTelemetry(), new DownloadCancellationToken());
+        AssertionError failure = new AssertionError("shared listener error");
+        Runnable throwingListener = () -> {
+            throw failure;
+        };
+        AtomicInteger remaining = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        task.addListener(throwingListener);
+        task.addListener(throwingListener);
+        task.addListener(() -> {
+            notifications.incrementAndGet();
+            remaining.incrementAndGet();
+        });
+
+        AssertionError thrown = assertThrows(AssertionError.class, task::complete);
+
+        assertSame(failure, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertEquals(1, remaining.get());
+        assertEquals(1, notifications.get());
+        assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+        task.complete();
+        assertEquals(1, remaining.get());
+        assertEquals(1, notifications.get());
+    }
+
+    @Test
+    void differentListenersThrowingSameFailureStillNotifyRemaining() {
+        DownloadTask task = new DownloadTask(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4",
+                new DownloadTelemetry(), new DownloadCancellationToken());
+        IllegalStateException failure = new IllegalStateException("shared listener failure");
+        AtomicInteger remaining = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        task.addListener(() -> {
+            throw failure;
+        });
+        task.addListener(() -> {
+            throw failure;
+        });
+        task.addListener(() -> {
+            notifications.incrementAndGet();
+            remaining.incrementAndGet();
+        });
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, task::complete);
+
+        assertSame(failure, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertEquals(1, remaining.get());
+        assertEquals(1, notifications.get());
+        assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+    }
+
     private static final class ListenerError extends Error {
     }
 }

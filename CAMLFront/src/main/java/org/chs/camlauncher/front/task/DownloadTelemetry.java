@@ -230,6 +230,33 @@ public final class DownloadTelemetry implements DownloadListener {
         }
     }
 
+    boolean tryTransitionAndProjectFallback(DownloadTaskState expectedSource,
+                                           DownloadTaskState target,
+                                           String failureMessage) {
+        if (target == null || !target.isTerminal()) {
+            return false;
+        }
+        String stageLabel = switch (target) {
+            case SUCCEEDED -> FALLBACK_COMPLETED_STAGE;
+            case FAILED -> FALLBACK_FAILED_STAGE;
+            case CANCELLED -> FALLBACK_CANCELLED_STAGE;
+            default -> null;
+        };
+        String resolvedFailure = null;
+        if (target == DownloadTaskState.FAILED) {
+            resolvedFailure = failureMessage == null || failureMessage.isBlank()
+                    ? FALLBACK_UNKNOWN_ERROR
+                    : failureMessage;
+        }
+        synchronized (lifecycle) {
+            if (!lifecycle.tryTransitionFrom(expectedSource, target, resolvedFailure)) {
+                return false;
+            }
+            projectLocked(target, stageLabel);
+            return true;
+        }
+    }
+
     String completedStageLabel() {
         return translate("download.stage.completed", FALLBACK_COMPLETED_STAGE);
     }
