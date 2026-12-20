@@ -13,7 +13,7 @@ public final class DownloadTelemetry implements DownloadListener {
     private static final long SPEED_WINDOW_NANOS = 1_000_000_000L;
     private static final double MIN_SPEED_WINDOW_SECONDS = 0.25;
 
-    private final Object lock = new Object();
+    private final DownloadTaskLifecycle lifecycle;
     private final Map<String, Long> itemBytes = new HashMap<>();
     private final Deque<SpeedSample> speedSamples = new ArrayDeque<>();
     private final LinkedHashSet<String> stages = new LinkedHashSet<>();
@@ -34,22 +34,23 @@ public final class DownloadTelemetry implements DownloadListener {
     private int lastPlanTotalItems;
     private boolean hasPlanSummary;
     private boolean currentPlanBytesKnown;
-    private boolean finished;
-    private boolean failed;
-    private boolean cancelled;
-    private String failureMessage = "";
 
     public DownloadTelemetry() {
+        this(new DownloadTaskLifecycle(DownloadTaskState.RUNNING));
+    }
+
+    DownloadTelemetry(DownloadTaskLifecycle lifecycle) {
+        this.lifecycle = Objects.requireNonNull(lifecycle, "lifecycle");
         stages.add(currentStage);
     }
 
     @Override
     public void onProgress(DownloadProgress progress) {
-        long now = System.nanoTime();
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
+        synchronized (lifecycle) {
+            if (!acceptsProgressLocked()) {
                 return;
             }
+            long now = System.nanoTime();
             currentFile = progress.label();
             currentFileDownloaded = progress.downloaded();
             currentFileTotal = progress.total();
@@ -73,8 +74,8 @@ public final class DownloadTelemetry implements DownloadListener {
 
     @Override
     public void onSummary(DownloadSummary summary) {
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
+        synchronized (lifecycle) {
+            if (!acceptsProgressLocked()) {
                 return;
             }
             if (hasPlanSummary && startsNewPlan(summary)) {
@@ -98,8 +99,8 @@ public final class DownloadTelemetry implements DownloadListener {
 
     @Override
     public void onPlanRetry() {
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
+        synchronized (lifecycle) {
+            if (!acceptsProgressLocked()) {
                 return;
             }
             lastPlanDownloaded = 0;
@@ -116,8 +117,8 @@ public final class DownloadTelemetry implements DownloadListener {
         if (stage == null || stage.isBlank()) {
             return;
         }
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
+        synchronized (lifecycle) {
+            if (!acceptsProgressLocked()) {
                 return;
             }
             if (stages.add(stage)) {
@@ -131,6 +132,11 @@ public final class DownloadTelemetry implements DownloadListener {
         if (stage == null) {
             return;
         }
+        synchronized (lifecycle) {
+            if (!acceptsProgressLocked()) {
+                return;
+            }
+        }
         String label = stage.detail() == null
                 ? UiText.tr("download.stage." + stage.key())
                 : UiText.tr("download.stage." + stage.key(), stage.detail());
@@ -138,74 +144,96 @@ public final class DownloadTelemetry implements DownloadListener {
     }
 
     public void markCompleted() {
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
-                return;
-            }
-            finished = true;
-            failed = false;
-            cancelled = false;
-            currentFile = "";
-            currentFileDownloaded = 0;
-            currentFileTotal = 0;
-            currentStage = UiText.tr("download.stage.completed");
-            stages.add(currentStage);
-            if (totalBytes > 0) {
-                downloadedBytes = totalBytes;
-            }
-            completedItems = totalItems;
-            speedSamples.clear();
-        }
+        tryTransitionAndProject(DownloadTaskState.SUCCEEDED, null);
     }
 
     public void markFailed(String message) {
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
-                return;
-            }
-            failed = true;
-            cancelled = false;
-            failureMessage = message == null ? UiText.tr("download.stage.unknownError") : message;
-            currentFile = "";
-            currentFileDownloaded = 0;
-            currentFileTotal = 0;
-            currentStage = UiText.tr("download.stage.failed");
-            stages.add(currentStage);
-            speedSamples.clear();
-        }
+        tryTransitionAndProject(DownloadTaskState.FAILED, message);
     }
 
     public void markCancelled() {
-        synchronized (lock) {
-            if (finished || failed || cancelled) {
-                return;
+        tryTransitionAndProject(DownloadTaskState.CANCELLED, null);
+    }
+
+    boolean tryTransitionAndProject(DownloadTaskState target, String message) {
+        String resolvedFailure = target == DownloadTaskState.FAILED
+                ? failureText(message)
+                : null;
+        synchronized (lifecycle) {
+            if (!lifecycle.tryTransition(target, resolvedFailure)) {
+                return false;
             }
-            cancelled = true;
-            currentFile = "";
-            currentFileDownloaded = 0;
-            currentFileTotal = 0;
-            currentStage = UiText.tr("download.progress.failedHint");
-            stages.add(currentStage);
-            speedSamples.clear();
+            switch (target) {
+                case SUCCEEDED -> projectSucceeded();
+                case FAILED -> projectFailed();
+                case CANCELLED -> projectCancelled();
+                case QUEUED, RUNNING, CANCELLING -> {
+                }
+            }
+            return true;
         }
     }
 
-    public Snapshot snapshot() {
-        synchronized (lock) {
-            long now = System.nanoTime();
-            long cutoff = now - SPEED_WINDOW_NANOS;
-            while (!speedSamples.isEmpty() && speedSamples.peekFirst().timestamp() < cutoff) {
-                speedSamples.removeFirst();
-            }
+    private static String failureText(String message) {
+        return message == null || message.isBlank()
+                ? UiText.tr("download.stage.unknownError")
+                : message;
+    }
 
+    private boolean acceptsProgressLocked() {
+        return lifecycle.readState() == DownloadTaskState.RUNNING;
+    }
+
+    private void projectSucceeded() {
+        currentFile = "";
+        currentFileDownloaded = 0;
+        currentFileTotal = 0;
+        currentStage = UiText.tr("download.stage.completed");
+        stages.add(currentStage);
+        if (totalBytes > 0) {
+            downloadedBytes = totalBytes;
+        }
+        completedItems = totalItems;
+        speedSamples.clear();
+    }
+
+    private void projectFailed() {
+        currentFile = "";
+        currentFileDownloaded = 0;
+        currentFileTotal = 0;
+        currentStage = UiText.tr("download.stage.failed");
+        stages.add(currentStage);
+        speedSamples.clear();
+    }
+
+    private void projectCancelled() {
+        currentFile = "";
+        currentFileDownloaded = 0;
+        currentFileTotal = 0;
+        currentStage = UiText.tr("download.progress.failedHint");
+        stages.add(currentStage);
+        speedSamples.clear();
+    }
+
+    public Snapshot snapshot() {
+        synchronized (lifecycle) {
+            DownloadTaskState state = lifecycle.readState();
             long bytesPerSecond = 0;
-            if (!finished && !failed && !cancelled && !speedSamples.isEmpty()) {
-                long bytes = speedSamples.stream().mapToLong(SpeedSample::bytes).sum();
-                double seconds = Math.max(
-                        MIN_SPEED_WINDOW_SECONDS,
-                        (now - speedSamples.peekFirst().timestamp()) / 1_000_000_000.0
-                );
-                bytesPerSecond = Math.round(bytes / seconds);
+            if (state == DownloadTaskState.RUNNING) {
+                long now = System.nanoTime();
+                long cutoff = now - SPEED_WINDOW_NANOS;
+                while (!speedSamples.isEmpty()
+                        && speedSamples.peekFirst().timestamp() < cutoff) {
+                    speedSamples.removeFirst();
+                }
+                if (!speedSamples.isEmpty()) {
+                    long bytes = speedSamples.stream().mapToLong(SpeedSample::bytes).sum();
+                    double seconds = Math.max(
+                            MIN_SPEED_WINDOW_SECONDS,
+                            (now - speedSamples.peekFirst().timestamp()) / 1_000_000_000.0
+                    );
+                    bytesPerSecond = Math.round(bytes / seconds);
+                }
             }
 
             return new Snapshot(
@@ -220,10 +248,8 @@ public final class DownloadTelemetry implements DownloadListener {
                     totalItems,
                     bytesPerSecond,
                     currentPlanBytesKnown,
-                    finished,
-                    failed,
-                    cancelled,
-                    failureMessage
+                    state,
+                    lifecycle.failureMessage()
             );
         }
     }
@@ -248,11 +274,78 @@ public final class DownloadTelemetry implements DownloadListener {
             int totalItems,
             long bytesPerSecond,
             boolean currentPlanBytesKnown,
-            boolean finished,
-            boolean failed,
-            boolean cancelled,
+            DownloadTaskState state,
             String failureMessage
     ) {
+        public Snapshot {
+            stages = List.copyOf(stages);
+            Objects.requireNonNull(state, "state");
+        }
+
+        public Snapshot(
+                List<String> stages,
+                String currentStage,
+                String currentFile,
+                long currentFileDownloaded,
+                long currentFileTotal,
+                long downloadedBytes,
+                long totalBytes,
+                int completedItems,
+                int totalItems,
+                long bytesPerSecond,
+                boolean currentPlanBytesKnown,
+                boolean finished,
+                boolean failed,
+                boolean cancelled,
+                String failureMessage
+        ) {
+            this(stages, currentStage, currentFile, currentFileDownloaded, currentFileTotal,
+                    downloadedBytes, totalBytes, completedItems, totalItems, bytesPerSecond,
+                    currentPlanBytesKnown, legacyState(finished, failed, cancelled), failureMessage);
+        }
+
+        public boolean finished() {
+            return state == DownloadTaskState.SUCCEEDED;
+        }
+
+        public boolean failed() {
+            return state == DownloadTaskState.FAILED;
+        }
+
+        public boolean cancelled() {
+            return state == DownloadTaskState.CANCELLED;
+        }
+
+        public boolean isActive() {
+            return state.isActive();
+        }
+
+        public boolean canCancel() {
+            return state.canCancel();
+        }
+
+        public boolean isTerminal() {
+            return state.isTerminal();
+        }
+
+        private static DownloadTaskState legacyState(boolean finished, boolean failed,
+                                                     boolean cancelled) {
+            int terminals = (finished ? 1 : 0) + (failed ? 1 : 0) + (cancelled ? 1 : 0);
+            if (terminals > 1) {
+                throw new IllegalArgumentException(
+                        "Snapshot cannot represent multiple terminal states");
+            }
+            if (finished) {
+                return DownloadTaskState.SUCCEEDED;
+            }
+            if (failed) {
+                return DownloadTaskState.FAILED;
+            }
+            if (cancelled) {
+                return DownloadTaskState.CANCELLED;
+            }
+            return DownloadTaskState.RUNNING;
+        }
     }
 
     private record SpeedSample(long timestamp, long bytes) {
