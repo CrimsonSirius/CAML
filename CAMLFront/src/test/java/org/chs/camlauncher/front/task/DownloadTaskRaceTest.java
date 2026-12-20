@@ -22,6 +22,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DownloadTaskRaceTest {
@@ -91,7 +92,7 @@ class DownloadTaskRaceTest {
                 assertNull(failure.get());
                 assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, result.get());
                 assertEquals(DownloadTaskState.CANCELLING, task.state());
-                assertTrue(task.token().isCancelled());
+                assertTrue(task.isCancellationRequested());
                 assertEquals(0, notifications.get());
 
                 assertFalse(control.dispatchTerminalOnce());
@@ -159,7 +160,7 @@ class DownloadTaskRaceTest {
                 assertEquals(Boolean.FALSE, rejected.get());
                 assertEquals(DownloadTaskState.RUNNING, task.state());
                 assertEquals("", task.snapshot().failureMessage());
-                assertFalse(task.token().isCancelled());
+                assertFalse(task.isCancellationRequested());
                 assertEquals(0, notifications.get());
 
                 assertTrue(control.tryFail("boom"));
@@ -224,20 +225,20 @@ class DownloadTaskRaceTest {
                 assertEquals(Boolean.TRUE, started.get());
                 assertEquals(Boolean.TRUE, succeeded.get());
                 assertEquals(DownloadTaskState.SUCCEEDED, task.state());
-                assertFalse(task.token().isCancelled());
+                assertFalse(task.isCancellationRequested());
 
                 releaseTranslation.countDown();
                 canceller.join(5_000);
                 assertFalse(canceller.isAlive());
                 assertNull(failure.get());
                 assertEquals(DownloadTask.CancelResult.IGNORED, result.get());
-                assertFalse(task.token().isCancelled());
+                assertFalse(task.isCancellationRequested());
                 assertEquals(DownloadTaskState.SUCCEEDED, task.state());
 
                 int translationsAtTerminal = translationCalls.get();
                 assertFalse(task.cancel());
                 assertEquals(DownloadTask.CancelResult.IGNORED, control.requestCancel());
-                assertFalse(task.token().isCancelled());
+                assertFalse(task.isCancellationRequested());
                 assertEquals(translationsAtTerminal, translationCalls.get());
                 assertEquals(0, notifications.get());
 
@@ -252,6 +253,275 @@ class DownloadTaskRaceTest {
                 advancer.join(5_000);
             }
         }
+    }
+
+    @Test
+    void publicCancelTranslationDoesNotBlockSuccessfulWorker() throws Exception {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        AtomicInteger actionCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> actionResult = new AtomicReference<>();
+        control.bindCancelAction(result -> {
+            actionCalls.incrementAndGet();
+            actionResult.set(result);
+        });
+        CountDownLatch translationEntered = new CountDownLatch(1);
+        CountDownLatch releaseTranslation = new CountDownLatch(1);
+        AtomicBoolean paused = new AtomicBoolean();
+        AtomicReference<Boolean> cancelResult = new AtomicReference<>();
+        AtomicReference<Boolean> started = new AtomicReference<>();
+        AtomicReference<Boolean> succeeded = new AtomicReference<>();
+        AtomicReference<Throwable> cancelFailure = new AtomicReference<>();
+        AtomicReference<Throwable> workerFailure = new AtomicReference<>();
+
+        Thread canceller = new Thread(() -> {
+            try {
+                cancelResult.set(task.cancel());
+            } catch (Throwable error) {
+                cancelFailure.set(error);
+            }
+        }, "download-public-cancel");
+        Thread worker = new Thread(() -> {
+            try {
+                started.set(control.tryStart());
+                if (started.get()) {
+                    succeeded.set(control.trySucceed());
+                }
+            } catch (Throwable error) {
+                workerFailure.set(error);
+            }
+        }, "download-cancel-worker");
+
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                pausedProvider(translationEntered, releaseTranslation, paused))) {
+            try {
+                canceller.start();
+                assertTrue(translationEntered.await(5, TimeUnit.SECONDS));
+                worker.start();
+                worker.join(5_000);
+                assertFalse(worker.isAlive(), "worker must not block on cancel translation");
+                assertNull(workerFailure.get());
+                assertEquals(Boolean.TRUE, started.get());
+                assertEquals(Boolean.TRUE, succeeded.get());
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+
+                releaseTranslation.countDown();
+                canceller.join(5_000);
+                assertFalse(canceller.isAlive());
+                assertNull(cancelFailure.get());
+                assertEquals(Boolean.FALSE, cancelResult.get());
+                assertFalse(task.isCancellationRequested());
+                assertEquals(0, actionCalls.get());
+                assertNull(actionResult.get());
+            } finally {
+                releaseTranslation.countDown();
+                canceller.interrupt();
+                worker.interrupt();
+                canceller.join(5_000);
+                worker.join(5_000);
+            }
+        }
+    }
+
+    @Test
+    void publicCancelRacingStartUsesRunningCancellation() throws Exception {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        AtomicInteger actionCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> actionResult = new AtomicReference<>();
+        control.bindCancelAction(result -> {
+            actionCalls.incrementAndGet();
+            actionResult.set(result);
+        });
+        CountDownLatch translationEntered = new CountDownLatch(1);
+        CountDownLatch releaseTranslation = new CountDownLatch(1);
+        AtomicBoolean paused = new AtomicBoolean();
+        AtomicReference<Boolean> cancelResult = new AtomicReference<>();
+        AtomicReference<Boolean> started = new AtomicReference<>();
+        AtomicReference<Throwable> cancelFailure = new AtomicReference<>();
+        AtomicReference<Throwable> startFailure = new AtomicReference<>();
+
+        Thread canceller = new Thread(() -> {
+            try {
+                cancelResult.set(task.cancel());
+            } catch (Throwable error) {
+                cancelFailure.set(error);
+            }
+        }, "download-public-cancel-running");
+        Thread starter = new Thread(() -> {
+            try {
+                started.set(control.tryStart());
+            } catch (Throwable error) {
+                startFailure.set(error);
+            }
+        }, "download-public-cancel-start");
+
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                pausedProvider(translationEntered, releaseTranslation, paused))) {
+            try {
+                canceller.start();
+                assertTrue(translationEntered.await(5, TimeUnit.SECONDS));
+                starter.start();
+                starter.join(5_000);
+                assertFalse(starter.isAlive());
+                assertNull(startFailure.get());
+                assertEquals(Boolean.TRUE, started.get());
+                assertEquals(DownloadTaskState.RUNNING, task.state());
+
+                releaseTranslation.countDown();
+                canceller.join(5_000);
+                assertFalse(canceller.isAlive());
+                assertNull(cancelFailure.get());
+                assertEquals(Boolean.TRUE, cancelResult.get());
+                assertEquals(DownloadTaskState.CANCELLING, task.state());
+                assertTrue(task.isCancellationRequested());
+                assertEquals(1, actionCalls.get());
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, actionResult.get());
+            } finally {
+                releaseTranslation.countDown();
+                canceller.interrupt();
+                starter.interrupt();
+                canceller.join(5_000);
+                starter.join(5_000);
+            }
+        }
+    }
+
+    @Test
+    void publicCancelTranslationDoesNotBlockBinding() throws Exception {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        CountDownLatch translationEntered = new CountDownLatch(1);
+        CountDownLatch releaseTranslation = new CountDownLatch(1);
+        AtomicBoolean paused = new AtomicBoolean();
+        AtomicReference<Boolean> cancelResult = new AtomicReference<>();
+        AtomicInteger actionCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> actionResult = new AtomicReference<>();
+        AtomicReference<Throwable> cancelFailure = new AtomicReference<>();
+        AtomicReference<Throwable> bindFailure = new AtomicReference<>();
+
+        Thread canceller = new Thread(() -> {
+            try {
+                cancelResult.set(task.cancel());
+            } catch (Throwable error) {
+                cancelFailure.set(error);
+            }
+        }, "download-public-cancel-bind");
+        Thread binder = new Thread(() -> {
+            try {
+                control.bindCancelAction(result -> {
+                    actionCalls.incrementAndGet();
+                    actionResult.set(result);
+                });
+            } catch (Throwable error) {
+                bindFailure.set(error);
+            }
+        }, "download-public-cancel-binder");
+
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                pausedProvider(translationEntered, releaseTranslation, paused))) {
+            try {
+                canceller.start();
+                assertTrue(translationEntered.await(5, TimeUnit.SECONDS));
+                binder.start();
+                binder.join(5_000);
+                assertFalse(binder.isAlive(), "binding must not block on cancel translation");
+                assertNull(bindFailure.get());
+                assertEquals(DownloadTaskState.QUEUED, task.state());
+
+                releaseTranslation.countDown();
+                canceller.join(5_000);
+                assertFalse(canceller.isAlive());
+                assertNull(cancelFailure.get());
+                assertEquals(Boolean.TRUE, cancelResult.get());
+                assertEquals(DownloadTaskState.CANCELLED, task.state());
+                assertEquals(1, actionCalls.get());
+                assertEquals(DownloadTask.CancelResult.CANCELLED_BEFORE_START, actionResult.get());
+            } finally {
+                releaseTranslation.countDown();
+                canceller.interrupt();
+                binder.interrupt();
+                canceller.join(5_000);
+                binder.join(5_000);
+            }
+        }
+    }
+
+    @Test
+    void publicCancelTranslationErrorPreservesBinding() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        AtomicInteger actionCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> actionResult = new AtomicReference<>();
+        managed.control().bindCancelAction(result -> {
+            actionCalls.incrementAndGet();
+            actionResult.set(result);
+        });
+
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                new LanguageTextProvider() {
+                    @Override
+                    public String text(String key, Object... args) {
+                        throw new CancelTranslationError();
+                    }
+
+                    @Override
+                    public String activeLocale() {
+                        return "zh_cn";
+                    }
+
+                    @Override
+                    public String requestedLocale() {
+                        return "zh_cn";
+                    }
+
+                    @Override
+                    public String defaultLocale() {
+                        return "en_us";
+                    }
+
+                    @Override
+                    public List<LanguageDescriptor> availableLanguages() {
+                        return List.of();
+                    }
+
+                    @Override
+                    public List<String> availableLocales() {
+                        return List.of("zh_cn");
+                    }
+
+                    @Override
+                    public boolean supportsLocale(String locale) {
+                        return true;
+                    }
+
+                    @Override
+                    public String normalizeLocale(String locale) {
+                        return locale;
+                    }
+
+                    @Override
+                    public String displayName(String locale) {
+                        return locale;
+                    }
+                })) {
+            assertThrows(CancelTranslationError.class, task::cancel);
+        }
+
+        assertEquals(DownloadTaskState.QUEUED, task.state());
+        assertFalse(task.isCancellationRequested());
+        assertEquals(0, actionCalls.get());
+        assertTrue(task.cancel());
+        assertEquals(DownloadTaskState.CANCELLED, task.state());
+        assertEquals(1, actionCalls.get());
+        assertEquals(DownloadTask.CancelResult.CANCELLED_BEFORE_START, actionResult.get());
     }
 
     @Test
@@ -284,7 +554,7 @@ class DownloadTaskRaceTest {
                 assertEquals(DownloadTaskState.CANCELLED, task.state(),
                         "iteration " + iteration);
             }
-            assertTrue(task.token().isCancelled(), "iteration " + iteration);
+            assertTrue(task.isCancellationRequested(), "iteration " + iteration);
             assertTrue(task.isTerminal(), "iteration " + iteration);
             assertEquals(0, notifications.get(), "iteration " + iteration);
             assertTrue(control.dispatchTerminalOnce(), "iteration " + iteration);
@@ -327,11 +597,11 @@ class DownloadTaskRaceTest {
                         "iteration " + iteration);
             }
             if (cancelResult.get() == DownloadTask.CancelResult.SIGNAL_RUNNING) {
-                assertTrue(task.token().isCancelled(), "iteration " + iteration);
+                assertTrue(task.isCancellationRequested(), "iteration " + iteration);
             } else {
                 assertEquals(DownloadTask.CancelResult.IGNORED, cancelResult.get(),
                         "iteration " + iteration);
-                assertFalse(task.token().isCancelled(), "iteration " + iteration);
+                assertFalse(task.isCancellationRequested(), "iteration " + iteration);
             }
             assertTrue(task.isTerminal(), "iteration " + iteration);
             assertEquals(0, notifications.get(), "iteration " + iteration);
@@ -398,6 +668,9 @@ class DownloadTaskRaceTest {
         assertNull(failure.get());
     }
 
+    private static final class CancelTranslationError extends Error {
+    }
+
     private static LanguageTextProvider pausedProvider(CountDownLatch entered,
                                                        CountDownLatch release,
                                                        AtomicBoolean paused) {
@@ -415,7 +688,7 @@ class DownloadTaskRaceTest {
                 if (paused.compareAndSet(false, true)) {
                     entered.countDown();
                     try {
-                        if (!release.await(5, TimeUnit.SECONDS)) {
+                        if (!release.await(30, TimeUnit.SECONDS)) {
                             throw new IllegalStateException(
                                     "timed out waiting to release translation");
                         }
