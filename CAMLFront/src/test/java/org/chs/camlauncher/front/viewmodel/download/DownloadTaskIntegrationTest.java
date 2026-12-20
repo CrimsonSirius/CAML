@@ -767,6 +767,113 @@ class DownloadTaskIntegrationTest {
     }
 
     @Test
+    void approvalCancellationWithInterruptAlreadySetStillWaitsForExit() throws Exception {
+        Path game = tempDirectory.resolve("game-approval-interrupt-set");
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-approval-interrupt-set"), game))) {
+            backend.start();
+            RecordingFrontendServices services = new RecordingFrontendServices(backend);
+            WorkExitGate exitGate = services.interceptWorkExitOnCancellation();
+            try {
+                DownloadsViewModel viewModel = new DownloadsViewModel(services);
+                LaunchSettings settings = new LaunchSettings(
+                        2048, game, true, "selected", JavaSelectionMode.AUTO,
+                        null, false, "");
+                viewModel.bindLaunchSettings(settings);
+                CountDownLatch approvalRequested = new CountDownLatch(1);
+                CountDownLatch approvalInterrupted = new CountDownLatch(1);
+                CountDownLatch allowApprovalReturn = new CountDownLatch(1);
+                AtomicBoolean interruptedBeforeReturn = new AtomicBoolean();
+                AtomicReference<CompletableFuture<Boolean>> decisionRef = new AtomicReference<>();
+                viewModel.setInstallerApproval(installer -> {
+                    CompletableFuture<Boolean> decision = new CompletableFuture<>();
+                    decisionRef.set(decision);
+                    approvalRequested.countDown();
+                    boolean interrupted = false;
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                    while (true) {
+                        try {
+                            long remaining = deadline - System.nanoTime();
+                            if (remaining <= 0) {
+                                throw new AssertionError("approval return timeout");
+                            }
+                            if (allowApprovalReturn.await(remaining, TimeUnit.NANOSECONDS)) {
+                                break;
+                            }
+                        } catch (InterruptedException ignored) {
+                            interrupted = true;
+                            approvalInterrupted.countDown();
+                        }
+                    }
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                        interruptedBeforeReturn.set(Thread.currentThread().isInterrupted());
+                    }
+                    return decision;
+                });
+                AtomicInteger notifications = new AtomicInteger();
+                viewModel.setOnInstanceInstalled((directory, instanceId) ->
+                        notifications.incrementAndGet());
+                AtomicBoolean terminalNotified = new AtomicBoolean();
+                InstallRequest request = optiFineRequest("of-interrupt-set", game);
+                CountDownLatch terminal = new CountDownLatch(1);
+                AtomicReference<DownloadTask> taskRef = new AtomicReference<>();
+                onFxThread(() -> {
+                    viewModel.startVersionInstallNow(request, task -> {
+                        taskRef.set(task);
+                        task.addListener(() -> {
+                            terminalNotified.set(true);
+                            terminal.countDown();
+                        });
+                    });
+                    return null;
+                });
+
+                DownloadTask task = taskRef.get();
+                assertNotNull(task);
+                try {
+                    assertTrue(approvalRequested.await(10, TimeUnit.SECONDS));
+                    assertTrue(task.isActive());
+                    assertTrue(onFxThread(task::cancel));
+                    assertTrue(approvalInterrupted.await(10, TimeUnit.SECONDS));
+                    allowApprovalReturn.countDown();
+                    assertTrue(exitGate.awaitInterrupted());
+                    assertFalse(exitGate.awaitPrematureExit(1, TimeUnit.SECONDS),
+                            "work exited before releaseExit was released");
+                    assertTrue(interruptedBeforeReturn.get());
+                    assertEquals(DownloadTaskState.CANCELLING, task.state());
+                    assertFalse(terminalNotified.get());
+                    assertEquals(1, terminal.getCount());
+                    assertFalse(exitGate.isReleased());
+                    assertFalse(onFxThread(task::cancel));
+                    assertEquals(DownloadTaskState.CANCELLING, task.state());
+                    assertFalse(decisionRef.get().isDone());
+                } finally {
+                    allowApprovalReturn.countDown();
+                    exitGate.release();
+                }
+
+                assertTrue(terminal.await(10, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertEquals(DownloadTaskState.CANCELLED, task.state());
+                assertEquals(0, notifications.get());
+                assertEquals("selected", onFxThread(settings::selectedInstanceId));
+                assertFalse(decisionRef.get().isDone());
+
+                CountDownLatch sentinel = new CountDownLatch(1);
+                services.runDownload("after-interrupt-set-cancel", () -> {
+                    sentinel.countDown();
+                    return null;
+                }, null, null);
+                assertTrue(sentinel.await(10, TimeUnit.SECONDS));
+            } finally {
+                exitGate.release();
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
     void mainViewModelShutdownDeniesPendingInstallerApproval() throws Exception {
         Path game = tempDirectory.resolve("game-shutdown-approval");
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
@@ -1208,17 +1315,36 @@ class DownloadTaskIntegrationTest {
     private static final class WorkExitGate {
         private final CountDownLatch interrupted = new CountDownLatch(1);
         private final CountDownLatch releaseExit = new CountDownLatch(1);
+        private final CountDownLatch prematureExit = new CountDownLatch(1);
 
         private void holdAfterInterrupt(Throwable failure) {
+            boolean restoreInterrupt = Thread.interrupted()
+                    || failure instanceof InterruptedException;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+
             interrupted.countDown();
+
             try {
-                releaseExit.await(10, TimeUnit.SECONDS);
-            } catch (InterruptedException further) {
-                if (further != failure) {
-                    failure.addSuppressed(further);
+                while (true) {
+                    try {
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining <= 0
+                                || !releaseExit.await(remaining, TimeUnit.NANOSECONDS)) {
+                            throw new AssertionError("releaseExit timeout", failure);
+                        }
+                        return;
+                    } catch (InterruptedException further) {
+                        restoreInterrupt = true;
+                        if (further != failure) {
+                            failure.addSuppressed(further);
+                        }
+                    }
                 }
             } finally {
-                if (failure instanceof InterruptedException) {
+                if (releaseExit.getCount() != 0) {
+                    prematureExit.countDown();
+                }
+                if (restoreInterrupt) {
                     Thread.currentThread().interrupt();
                 }
             }
@@ -1226,6 +1352,14 @@ class DownloadTaskIntegrationTest {
 
         private boolean awaitInterrupted() throws InterruptedException {
             return interrupted.await(10, TimeUnit.SECONDS);
+        }
+
+        private boolean awaitPrematureExit(long timeout, TimeUnit unit) throws InterruptedException {
+            return prematureExit.await(timeout, unit);
+        }
+
+        private boolean isReleased() {
+            return releaseExit.getCount() == 0;
         }
 
         private void release() {
@@ -1242,21 +1376,26 @@ class DownloadTaskIntegrationTest {
             backendReturned.countDown();
             boolean interruptedThread = false;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (true) {
-                try {
-                    long remaining = deadline - System.nanoTime();
-                    if (remaining <= 0 || releaseReturn.await(remaining, TimeUnit.NANOSECONDS)) {
-                        break;
+            try {
+                while (true) {
+                    try {
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining <= 0) {
+                            throw new AssertionError("releaseReturn timeout");
+                        }
+                        if (releaseReturn.await(remaining, TimeUnit.NANOSECONDS)) {
+                            return value;
+                        }
+                    } catch (InterruptedException ignored) {
+                        interruptedThread = true;
+                        interrupted.countDown();
                     }
-                } catch (InterruptedException ignored) {
-                    interruptedThread = true;
-                    interrupted.countDown();
+                }
+            } finally {
+                if (interruptedThread) {
+                    Thread.currentThread().interrupt();
                 }
             }
-            if (interruptedThread) {
-                Thread.currentThread().interrupt();
-            }
-            return value;
         }
 
         private boolean awaitBackendReturned() throws InterruptedException {
