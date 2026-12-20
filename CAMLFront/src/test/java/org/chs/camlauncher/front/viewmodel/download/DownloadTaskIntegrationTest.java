@@ -57,12 +57,14 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -75,6 +77,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class DownloadTaskIntegrationTest {
@@ -247,6 +250,70 @@ class DownloadTaskIntegrationTest {
                 assertEquals("confirmed", onFxThread(env.settings::selectedInstanceId));
                 assertEquals(InstallPresentation.operation(request), env.services.lastOperation());
                 assertTrue(Files.isDirectory(game.resolve("versions/confirmed")));
+            }
+        }
+    }
+
+    @Test
+    void committedVersionInstallStillPublishesAfterCancellation() throws Exception {
+        Path game = tempDirectory.resolve("game-committed-cancel");
+        try (TestServer server = new TestServer()) {
+            serveFixture(server, "/a", versionFixture());
+            server.start();
+            try (TestEnv env = openEnv("committed-cancel", game, true, server)) {
+                ReturnGate returnGate = env.services.interceptReturnAfterBackendSuccess();
+                AtomicInteger notifications = new AtomicInteger();
+                AtomicReference<Path> notifiedDirectory = new AtomicReference<>();
+                AtomicReference<String> notifiedInstance = new AtomicReference<>();
+                env.viewModel.setOnInstanceInstalled((directory, instanceId) -> {
+                    notifications.incrementAndGet();
+                    notifiedDirectory.set(directory);
+                    notifiedInstance.set(instanceId);
+                });
+
+                InstallRequest request = new InstallRequest(
+                        "1.21.5", InstanceId.of("committed"), game,
+                        new LoaderSpec.Vanilla());
+                DownloadTaskSnapshot snapshot = env.viewModel.captureTaskSnapshot();
+                AtomicBoolean terminalNotified = new AtomicBoolean();
+                CountDownLatch terminal = new CountDownLatch(1);
+                AtomicReference<DownloadTask> taskRef = new AtomicReference<>();
+                onFxThread(() -> {
+                    env.viewModel.startVersionInstallNow(request, snapshot, task -> {
+                        taskRef.set(task);
+                        task.addListener(() -> {
+                            terminalNotified.set(true);
+                            terminal.countDown();
+                        });
+                    });
+                    return null;
+                });
+
+                DownloadTask task = taskRef.get();
+                assertNotNull(task);
+                try {
+                    assertTrue(returnGate.awaitBackendReturned());
+                    assertTrue(Files.isDirectory(game.resolve("versions/committed")));
+                    assertTrue(onFxThread(task::cancel));
+                    assertTrue(returnGate.awaitInterrupted());
+                    assertEquals(DownloadTaskState.CANCELLING, task.state());
+                    assertFalse(terminalNotified.get());
+                    assertFalse(onFxThread(task::cancel));
+                } finally {
+                    returnGate.release();
+                }
+
+                assertTrue(terminal.await(10, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                assertTrue(Files.isDirectory(game.resolve("versions/committed")));
+                assertEquals(1, notifications.get());
+                assertEquals(game.toAbsolutePath().normalize(), notifiedDirectory.get());
+                assertEquals("committed", notifiedInstance.get());
+                assertEquals("committed", onFxThread(env.settings::selectedInstanceId));
+                assertEquals(InstallPresentation.operation(request), env.services.lastOperation());
+                assertFalse(onFxThread(task::cancel));
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
             }
         }
     }
@@ -550,13 +617,60 @@ class DownloadTaskIntegrationTest {
     }
 
     @Test
+    void modpackInstanceNotificationFailureStillDeliversContentSuccess() throws Exception {
+        IllegalArgumentException instanceFailure =
+                new IllegalArgumentException("instance notification failed");
+
+        Throwable reported = runModpackCallbackCase(
+                "modpack-instance-failure", instanceFailure, null);
+
+        assertSame(instanceFailure, reported);
+    }
+
+    @Test
+    void modpackContentSuccessCallbackFailureKeepsSelectionAndNotification() throws Exception {
+        IllegalArgumentException successFailure =
+                new IllegalArgumentException("content success failed");
+
+        Throwable reported = runModpackCallbackCase(
+                "modpack-content-failure", null, successFailure);
+
+        assertSame(successFailure, reported);
+    }
+
+    @Test
+    void modpackInstanceAndContentFailuresPreserveFirstAndSuppressSecond() throws Exception {
+        IllegalArgumentException first = new IllegalArgumentException("first");
+        IllegalStateException second = new IllegalStateException("second");
+
+        Throwable reported = runModpackCallbackCase(
+                "modpack-two-failures", first, second);
+
+        assertSame(first, reported);
+        assertEquals(1, first.getSuppressed().length);
+        assertSame(second, first.getSuppressed()[0]);
+    }
+
+    @Test
+    void modpackSameExceptionInBothCallbacksDoesNotSelfSuppress() throws Exception {
+        IllegalStateException shared = new IllegalStateException("shared");
+
+        Throwable reported = runModpackCallbackCase(
+                "modpack-shared-failure", shared, shared);
+
+        assertSame(shared, reported);
+        assertEquals(0, shared.getSuppressed().length);
+    }
+
+    @Test
     void cancellingWhileWaitingInstallerApprovalExitsWorkAndRequestsFreshApproval()
             throws Exception {
         Path game = tempDirectory.resolve("game-approval");
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
                 tempDirectory.resolve("data-approval"), game))) {
             backend.start();
-            FrontendServices services = new FrontendServices(backend);
+            RecordingFrontendServices services = new RecordingFrontendServices(backend);
+            WorkExitGate exitGate = services.interceptWorkExitOnCancellation();
             try {
                 DownloadsViewModel viewModel = new DownloadsViewModel(services);
                 LaunchSettings settings = new LaunchSettings(
@@ -581,6 +695,7 @@ class DownloadTaskIntegrationTest {
                 AtomicInteger notifications = new AtomicInteger();
                 viewModel.setOnInstanceInstalled((directory, instanceId) ->
                         notifications.incrementAndGet());
+                AtomicBoolean terminalNotified = new AtomicBoolean();
 
                 InstallRequest firstRequest = optiFineRequest("of-cancel", game);
                 CountDownLatch firstTerminal = new CountDownLatch(1);
@@ -588,7 +703,10 @@ class DownloadTaskIntegrationTest {
                 onFxThread(() -> {
                     viewModel.startVersionInstallNow(firstRequest, task -> {
                         firstTaskRef.set(task);
-                        task.addListener(firstTerminal::countDown);
+                        task.addListener(() -> {
+                            terminalNotified.set(true);
+                            firstTerminal.countDown();
+                        });
                     });
                     return null;
                 });
@@ -597,7 +715,12 @@ class DownloadTaskIntegrationTest {
                 assertNotNull(firstTask);
                 assertTrue(firstTask.isActive());
                 assertTrue(onFxThread(firstTask::cancel));
+                assertTrue(exitGate.awaitInterrupted());
                 assertEquals(DownloadTaskState.CANCELLING, firstTask.state());
+                assertFalse(terminalNotified.get());
+                assertEquals(1, firstTerminal.getCount());
+                assertFalse(onFxThread(firstTask::cancel));
+                exitGate.release();
                 assertTrue(firstTerminal.await(10, TimeUnit.SECONDS));
                 onFxThread(() -> null);
                 assertEquals(DownloadTaskState.CANCELLED, firstTask.state());
@@ -637,6 +760,7 @@ class DownloadTaskIntegrationTest {
                 assertFalse(approvals.get(1).isDone());
                 assertEquals(0, notifications.get());
             } finally {
+                exitGate.release();
                 services.shutdown();
             }
         }
@@ -734,6 +858,58 @@ class DownloadTaskIntegrationTest {
                         + " error=" + messageRef.get());
         onFxThread(() -> null);
         return task;
+    }
+
+    private Throwable runModpackCallbackCase(String name,
+                                             RuntimeException instanceFailure,
+                                             RuntimeException successFailure) throws Exception {
+        byte[] packBytes = modpackZip();
+        Path game = tempDirectory.resolve("game-" + name);
+        try (TestServer server = new TestServer()) {
+            serveFixture(server, "/a", versionFixture());
+            server.serve("/pack.zip", packBytes);
+            server.start();
+            try (UncaughtCapture uncaught = new UncaughtCapture();
+                 TestEnv env = openEnv(name, game, true, server)) {
+                AtomicInteger notifications = new AtomicInteger();
+                AtomicInteger successes = new AtomicInteger();
+                AtomicInteger errors = new AtomicInteger();
+                env.viewModel.setOnInstanceInstalled((directory, instanceId) -> {
+                    notifications.incrementAndGet();
+                    if (instanceFailure != null) {
+                        throw instanceFailure;
+                    }
+                });
+                ModFile pack = modpackFile(server.base() + "/pack.zip", packBytes);
+                AtomicReference<DownloadTask> taskRef = new AtomicReference<>();
+                onFxThread(() -> {
+                    taskRef.set(env.viewModel.startContentInstall(
+                            ModContentType.MODPACK, pack, "callback-instance",
+                            result -> {
+                                successes.incrementAndGet();
+                                if (successFailure != null) {
+                                    throw successFailure;
+                                }
+                            },
+                            message -> errors.incrementAndGet()));
+                    return null;
+                });
+
+                DownloadTask task = taskRef.get();
+                assertNotNull(task);
+                assertTrue(uncaught.await(30, TimeUnit.SECONDS),
+                        () -> "callback failure was not reported: " + task.snapshot());
+                onFxThread(() -> null);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                assertTrue(Files.isDirectory(game.resolve("versions/callback-instance")));
+                assertEquals(1, notifications.get());
+                assertEquals(1, successes.get());
+                assertEquals(0, errors.get());
+                assertEquals("callback-instance",
+                        onFxThread(env.settings::selectedInstanceId));
+                return uncaught.failure();
+            }
+        }
     }
 
     private static InstallRequest optiFineRequest(String instanceId, Path gameDirectory) {
@@ -945,11 +1121,52 @@ class DownloadTaskIntegrationTest {
     ) {
     }
 
+    private static final class UncaughtCapture implements AutoCloseable {
+        private final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        private final CountDownLatch reported = new CountDownLatch(1);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        private UncaughtCapture() {
+            Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+                failure.compareAndSet(null, error);
+                reported.countDown();
+            });
+        }
+
+        private boolean await(long timeout, TimeUnit unit) throws InterruptedException {
+            return reported.await(timeout, unit);
+        }
+
+        private Throwable failure() {
+            return failure.get();
+        }
+
+        @Override
+        public void close() {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
+    }
+
     private static final class RecordingFrontendServices extends FrontendServices {
         private final List<String> operations = new CopyOnWriteArrayList<>();
+        private WorkExitGate workExitGate;
+        private ReturnGate returnGate;
 
         private RecordingFrontendServices(CAMLBackend backend) {
             super(backend);
+        }
+
+        private WorkExitGate interceptWorkExitOnCancellation() {
+            WorkExitGate gate = new WorkExitGate();
+            workExitGate = gate;
+            return gate;
+        }
+
+        private ReturnGate interceptReturnAfterBackendSuccess() {
+            ReturnGate gate = new ReturnGate();
+            returnGate = gate;
+            return gate;
         }
 
         @Override
@@ -958,12 +1175,100 @@ class DownloadTaskIntegrationTest {
                 Consumer<T> onSuccess, Consumer<String> onError,
                 Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
             operations.add(operation);
-            return super.startManagedDownload(managed, operation, supplier, onSuccess, onError,
+            IoSupplier<T> intercepted = supplier;
+            WorkExitGate exitGate = workExitGate;
+            if (exitGate != null) {
+                IoSupplier<T> delegate = intercepted;
+                intercepted = () -> {
+                    try {
+                        return delegate.get();
+                    } catch (InterruptedException failure) {
+                        exitGate.holdAfterInterrupt(failure);
+                        throw failure;
+                    } catch (CancellationException failure) {
+                        exitGate.holdAfterInterrupt(failure);
+                        throw failure;
+                    }
+                };
+            }
+            ReturnGate returnGate = this.returnGate;
+            if (returnGate != null) {
+                IoSupplier<T> delegate = intercepted;
+                intercepted = () -> returnGate.awaitReturn(delegate.get());
+            }
+            return super.startManagedDownload(managed, operation, intercepted, onSuccess, onError,
                     onStarted, register);
         }
 
         private String lastOperation() {
             return operations.getLast();
+        }
+    }
+
+    private static final class WorkExitGate {
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+        private final CountDownLatch releaseExit = new CountDownLatch(1);
+
+        private void holdAfterInterrupt(Throwable failure) {
+            interrupted.countDown();
+            try {
+                releaseExit.await(10, TimeUnit.SECONDS);
+            } catch (InterruptedException further) {
+                if (further != failure) {
+                    failure.addSuppressed(further);
+                }
+            } finally {
+                if (failure instanceof InterruptedException) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+
+        private boolean awaitInterrupted() throws InterruptedException {
+            return interrupted.await(10, TimeUnit.SECONDS);
+        }
+
+        private void release() {
+            releaseExit.countDown();
+        }
+    }
+
+    private static final class ReturnGate {
+        private final CountDownLatch backendReturned = new CountDownLatch(1);
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+        private final CountDownLatch releaseReturn = new CountDownLatch(1);
+
+        private <T> T awaitReturn(T value) {
+            backendReturned.countDown();
+            boolean interruptedThread = false;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (true) {
+                try {
+                    long remaining = deadline - System.nanoTime();
+                    if (remaining <= 0 || releaseReturn.await(remaining, TimeUnit.NANOSECONDS)) {
+                        break;
+                    }
+                } catch (InterruptedException ignored) {
+                    interruptedThread = true;
+                    interrupted.countDown();
+                }
+            }
+            if (interruptedThread) {
+                Thread.currentThread().interrupt();
+            }
+            return value;
+        }
+
+        private boolean awaitBackendReturned() throws InterruptedException {
+            return backendReturned.await(30, TimeUnit.SECONDS);
+        }
+
+        private boolean awaitInterrupted() throws InterruptedException {
+            return interrupted.await(10, TimeUnit.SECONDS);
+        }
+
+        private void release() {
+            releaseReturn.countDown();
         }
     }
 

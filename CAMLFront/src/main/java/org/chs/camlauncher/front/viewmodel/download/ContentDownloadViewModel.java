@@ -279,24 +279,75 @@ final class ContentDownloadViewModel {
                         titleKey, new Object[]{file.name()}, file.name()),
                 UiText.tr(titleKey, file.name()),
                 work,
-                result -> {
-                    if (modpack) {
-                        publishInstalled(gameDirectory, instanceId);
-                    }
-                    if (onSuccess != null) {
-                        onSuccess.accept(result);
-                    }
-                },
+                result -> publishContentSuccess(
+                        modpack, gameDirectory, instanceId, result, onSuccess),
                 onError,
                 null);
     }
 
-    private void publishInstalled(Path gameDirectory, String instanceId) {
-        try {
-            applySelectedVersion(gameDirectory, instanceId);
-        } finally {
-            onInstanceInstalled.accept(gameDirectory, instanceId);
+    private void publishContentSuccess(boolean modpack,
+                                       Path gameDirectory,
+                                       String instanceId,
+                                       ModDownloadResult result,
+                                       Consumer<ModDownloadResult> onSuccess) {
+        Throwable failure = null;
+        if (modpack) {
+            failure = runSuccessStep(failure,
+                    () -> applySelectedVersion(gameDirectory, instanceId));
+            failure = runSuccessStep(failure,
+                    () -> onInstanceInstalled.accept(gameDirectory, instanceId));
         }
+        if (onSuccess != null) {
+            failure = runSuccessStep(failure, () -> onSuccess.accept(result));
+        }
+        rethrowCombined(failure);
+    }
+
+    private static Throwable runSuccessStep(Throwable first, Runnable action) {
+        try {
+            action.run();
+            return first;
+        } catch (RuntimeException | Error next) {
+            return combineFailure(first, next);
+        }
+    }
+
+    private static Throwable combineFailure(Throwable first, Throwable next) {
+        if (first == null || first == next) {
+            return next;
+        }
+        if (first instanceof Error firstError) {
+            suppressDistinct(firstError, next);
+            return firstError;
+        }
+        if (next instanceof Error nextError) {
+            suppressDistinct(nextError, first);
+            return nextError;
+        }
+        suppressDistinct(first, next);
+        return first;
+    }
+
+    private static void suppressDistinct(Throwable primary, Throwable secondary) {
+        if (primary == null || secondary == null || primary == secondary) {
+            return;
+        }
+        for (Throwable suppressed : primary.getSuppressed()) {
+            if (suppressed == secondary) {
+                return;
+            }
+        }
+        primary.addSuppressed(secondary);
+    }
+
+    private static void rethrowCombined(Throwable failure) {
+        if (failure == null) {
+            return;
+        }
+        if (failure instanceof Error error) {
+            throw error;
+        }
+        throw (RuntimeException) failure;
     }
 
     private void applySelectedVersion(Path installedGameDirectory, String instanceId) {
