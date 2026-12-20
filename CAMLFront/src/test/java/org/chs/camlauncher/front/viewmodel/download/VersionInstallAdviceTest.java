@@ -12,6 +12,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
@@ -341,12 +342,17 @@ class VersionInstallAdviceTest {
         }
 
         @Override
-        public <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
-                Consumer<T> onSuccess, Consumer<String> onError) {
+        public <T> DownloadTask startManagedDownload(
+                DownloadTask.Managed managed, String operation, IoSupplier<T> supplier,
+                Consumer<T> onSuccess, Consumer<String> onError,
+                Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
             downloads++;
-            CompletableFuture<T> completion = new CompletableFuture<>();
-            completion.cancel(false);
-            return new AsyncTaskHandle<>(completion, completion);
+            DownloadTask task = managed.task();
+            register.accept(task);
+            if (onStarted != null) {
+                onStarted.accept(task);
+            }
+            return task;
         }
     }
 

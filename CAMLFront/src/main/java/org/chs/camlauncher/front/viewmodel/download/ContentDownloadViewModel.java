@@ -17,6 +17,7 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
+import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Objects;
 import java.util.function.BiConsumer;
@@ -186,16 +187,8 @@ final class ContentDownloadViewModel {
                         "operation.downloadMod", "operation.downloadShader",
                         "operation.downloadResourcePack", "operation.downloadMap",
                         "operation.installModpack"), file.name()),
-                () -> context.downloads().downloadContent(
-                        type,
-                        file,
-                        gameDirectory,
-                        instanceId,
-                        isolationMode,
-                        snapshot,
-                        listener,
-                        token
-                ),
+                () -> downloadContentNow(type, file, gameDirectory, instanceId,
+                        isolationMode, snapshot, listener, token),
                 onSuccess,
                 onError);
     }
@@ -224,10 +217,34 @@ final class ContentDownloadViewModel {
             Consumer<String> onError) {
         return context.runDownload(
                 UiText.tr("operation.installModpack", file.name()),
-                () -> context.downloads().installModpack(
-                        file, gameDirectory, instanceName, snapshot, listener, token),
+                () -> installModpackNow(file, gameDirectory, instanceName, snapshot,
+                        listener, token),
                 onSuccess,
                 onError);
+    }
+
+    private ModDownloadResult downloadContentNow(
+            ModContentType type,
+            ModFile file,
+            Path gameDirectory,
+            String instanceId,
+            VersionIsolationMode isolationMode,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token) throws IOException, InterruptedException {
+        return context.downloads().downloadContent(type, file, gameDirectory, instanceId,
+                isolationMode, snapshot, listener, token);
+    }
+
+    private ModDownloadResult installModpackNow(
+            ModFile file,
+            Path gameDirectory,
+            String instanceName,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token) throws IOException, InterruptedException {
+        return context.downloads().installModpack(
+                file, gameDirectory, instanceName, snapshot, listener, token);
     }
 
     DownloadTask startContentInstall(ModContentType type, ModFile file, String instanceId,
@@ -240,30 +257,31 @@ final class ContentDownloadViewModel {
             }
             return null;
         }
-        String titleKey = switch (type) {
-            case MOD -> "operation.downloadMod";
-            case MODPACK -> "operation.installModpack";
-            case SHADER -> "operation.downloadShader";
-            case RESOURCE_PACK -> "operation.downloadResourcePack";
-            case WORLD -> "operation.downloadMap";
-        };
+        String titleKey = contentOperation(type,
+                "operation.downloadMod", "operation.downloadShader",
+                "operation.downloadResourcePack", "operation.downloadMap",
+                "operation.installModpack");
         boolean modpack = type == ModContentType.MODPACK;
         Path gameDirectory = settings.gameDirectory();
         boolean fullVersionIsolation = settings.fullVersionIsolation();
+        VersionIsolationMode isolationMode = fullVersionIsolation
+                ? VersionIsolationMode.FULL
+                : VersionIsolationMode.NONE;
         DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
-        DownloadTaskRunner.Start<ModDownloadResult> starter =
-                (telemetry, token, success, failure) -> modpack
-                        ? installModpack(file, gameDirectory, instanceId, snapshot,
-                        telemetry, token, success, failure)
-                        : downloadContent(type, file, gameDirectory, instanceId,
-                        fullVersionIsolation, snapshot, telemetry, token, success, failure);
-        return runner.start(new DownloadTaskRunner.Spec(
+        DownloadTaskRunner.Work<ModDownloadResult> work = modpack
+                ? (listener, token) -> installModpackNow(
+                        file, gameDirectory, instanceId, snapshot, listener, token)
+                : (listener, token) -> downloadContentNow(
+                        type, file, gameDirectory, instanceId, isolationMode, snapshot,
+                        listener, token);
+        return runner.startManaged(context,
+                new DownloadTaskRunner.Spec(
                         titleKey, new Object[]{file.name()}, file.name()),
-                starter,
+                UiText.tr(titleKey, file.name()),
+                work,
                 result -> {
                     if (modpack) {
-                        applySelectedVersion(gameDirectory, instanceId);
-                        onInstanceInstalled.accept(gameDirectory, instanceId);
+                        publishInstalled(gameDirectory, instanceId);
                     }
                     if (onSuccess != null) {
                         onSuccess.accept(result);
@@ -271,6 +289,14 @@ final class ContentDownloadViewModel {
                 },
                 onError,
                 null);
+    }
+
+    private void publishInstalled(Path gameDirectory, String instanceId) {
+        try {
+            applySelectedVersion(gameDirectory, instanceId);
+        } finally {
+            onInstanceInstalled.accept(gameDirectory, instanceId);
+        }
     }
 
     private void applySelectedVersion(Path installedGameDirectory, String instanceId) {

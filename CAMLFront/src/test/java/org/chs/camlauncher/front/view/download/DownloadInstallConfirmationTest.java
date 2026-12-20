@@ -575,14 +575,19 @@ class DownloadInstallConfirmationTest {
             h.completeJavaCheck(0, compatibleCheck());
             h.assertOneTask();
             DownloadTask task = h.viewModel.downloadTasks().get(0);
-            assertTrue(task.isRunning());
+            assertTrue(task.isQueued());
+            assertTrue(task.isActive());
+            assertFalse(task.isRunning());
 
             h.viewModel.currentSnapshot = snapshot(2, 4);
+            h.refreshVersions();
             h.refreshVersions();
 
             assertEquals(1, h.viewModel.downloadTasks().size());
             assertSame(task, h.viewModel.downloadTasks().get(0));
-            assertTrue(task.isRunning());
+            assertTrue(task.isQueued());
+            assertTrue(task.isActive());
+            assertFalse(task.isRunning());
             assertEquals(1, h.services.downloadCalls);
             assertEquals(1, h.viewModel.submissions.size());
             assertTrue(h.progressVisible());
@@ -925,11 +930,17 @@ class DownloadInstallConfirmationTest {
         }
 
         @Override
-        public <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
-                Consumer<T> onSuccess, Consumer<String> onError) {
+        public <T> DownloadTask startManagedDownload(
+                DownloadTask.Managed managed, String operation, IoSupplier<T> supplier,
+                Consumer<T> onSuccess, Consumer<String> onError,
+                Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
             downloadCalls++;
-            CompletableFuture<T> future = new CompletableFuture<>();
-            return new AsyncTaskHandle<>(future, future);
+            DownloadTask task = managed.task();
+            register.accept(task);
+            if (onStarted != null) {
+                onStarted.accept(task);
+            }
+            return task;
         }
     }
 

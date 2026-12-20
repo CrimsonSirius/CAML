@@ -160,7 +160,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
             return;
         }
         DownloadTelemetry.Snapshot snapshot = telemetry.snapshot();
-        boolean cancellable = task != null && task.isRunning();
+        boolean cancellable = task != null && task.canCancel();
         cancelButton.setVisible(cancellable);
         cancelButton.setManaged(cancellable);
         speedLabel.setText(formatSpeed(snapshot.bytesPerSecond()));

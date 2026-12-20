@@ -174,6 +174,44 @@ class ModDetailDownloadLifecycleTest {
     }
 
     @Test
+    void cancellingTaskKeepsButtonDisabledUntilTerminal() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("cancelling"), ModContentType.MOD)) {
+            AtomicReference<DownloadTask.Managed> managedRef = new AtomicReference<>();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask.Managed managed = DownloadTask.createManaged(
+                        "download.progress.title", new Object[]{"content"}, "content");
+                assertTrue(managed.control().tryStart());
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        managed.control().requestCancel());
+                managedRef.set(managed);
+                h.downloads.registerDownloadTask(managed.task());
+                return managed.task();
+            };
+
+            h.clickDownload();
+
+            DownloadTask task = managedRef.get().task();
+            assertTrue(task.isCancelling());
+            assertFalse(task.isTerminal());
+            assertTrue(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(downloadingStatus(h.type, h.file().name()), h.statusText());
+            assertEquals(1, downloadTaskListeners(h.view).size());
+            assertEquals(1, taskListenerCount(task));
+
+            onFxThread(() -> {
+                assertTrue(managedRef.get().control().tryCancelAfterExit());
+                assertTrue(managedRef.get().control().dispatchTerminalOnce());
+                return null;
+            });
+
+            assertTrue(task.isTerminal());
+            assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(UiText.tr("download.progress.failedHint"), h.statusText());
+            assertListenersCleaned(h.view, task);
+        }
+    }
+
+    @Test
     void alreadyFailedTaskRestoresButton() throws Exception {
         try (Harness h = new Harness(tempDirectory.resolve("pre-failed"), ModContentType.MOD)) {
             h.downloads.behavior = (type, file, instance, success, error) -> {

@@ -135,6 +135,12 @@ class QueuedDownloadSnapshotTest {
                 });
                 assertNotNull(oldVersionTask.get());
                 assertNotNull(oldPackTask.get());
+                assertTrue(oldVersionTask.get().isQueued());
+                assertTrue(oldVersionTask.get().isActive());
+                assertFalse(oldVersionTask.get().isRunning());
+                assertTrue(oldPackTask.get().isQueued());
+                assertTrue(oldPackTask.get().isActive());
+                assertFalse(oldPackTask.get().isRunning());
 
                 backend.downloads().setDownloadSource(
                         DownloadSourceMode.CUSTOM, server.base() + "/b");
@@ -230,6 +236,9 @@ class QueuedDownloadSnapshotTest {
                             result -> callbacks.add("success"),
                             message -> callbacks.add("error:" + message)));
                     assertNotNull(taskRef.get());
+                    assertTrue(taskRef.get().isQueued());
+                    assertTrue(taskRef.get().isActive());
+                    assertFalse(taskRef.get().isRunning());
                     assertTrue(taskRef.get().cancel());
                     return null;
                 });
@@ -244,6 +253,8 @@ class QueuedDownloadSnapshotTest {
 
                 assertTrue(taskRef.get().snapshot().cancelled());
                 assertFalse(taskRef.get().snapshot().finished());
+                assertFalse(taskRef.get().isActive());
+                assertTrue(taskRef.get().isTerminal());
                 assertTrue(callbacks.isEmpty(), callbacks.toString());
                 assertTrue(server.requests().isEmpty(), server.requests().toString());
             } finally {
