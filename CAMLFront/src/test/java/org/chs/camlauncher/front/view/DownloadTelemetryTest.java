@@ -296,6 +296,96 @@ class DownloadTelemetryTest {
         assertEquals("first failure", telemetry.snapshot().failureMessage());
     }
 
+    @Test
+    void successPreservesUnknownLastPlanBytes() {
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        telemetry.onSummary(new DownloadListener.DownloadSummary(100, 100, 1, 1));
+        telemetry.onSummary(new DownloadListener.DownloadSummary(0, 0, 0, 1));
+        telemetry.onSummary(new DownloadListener.DownloadSummary(50, 0, 1, 1));
+        DownloadTelemetry.Snapshot before = telemetry.snapshot();
+        assertEquals(150, before.downloadedBytes());
+        assertFalse(before.currentPlanBytesKnown());
+
+        telemetry.markCompleted();
+
+        DownloadTelemetry.Snapshot completed = telemetry.snapshot();
+        assertEquals(DownloadTaskState.SUCCEEDED, completed.state());
+        assertEquals(150, completed.downloadedBytes());
+        assertTrue(completed.totalBytes() >= completed.downloadedBytes());
+        assertFalse(completed.currentPlanBytesKnown());
+        assertEquals(2, completed.completedItems());
+    }
+
+    @Test
+    void successPreservesMixedKnownAndUnknownBytes() {
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        telemetry.onSummary(new DownloadListener.DownloadSummary(150, 100, 2, 2));
+        assertTrue(telemetry.snapshot().currentPlanBytesKnown());
+
+        telemetry.markCompleted();
+
+        DownloadTelemetry.Snapshot completed = telemetry.snapshot();
+        assertEquals(DownloadTaskState.SUCCEEDED, completed.state());
+        assertEquals(150, completed.downloadedBytes());
+        assertTrue(completed.totalBytes() >= completed.downloadedBytes());
+        assertTrue(completed.currentPlanBytesKnown());
+    }
+
+    @Test
+    void successStillCompletesKnownTotals() {
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+
+        telemetry.markCompleted();
+
+        DownloadTelemetry.Snapshot completed = telemetry.snapshot();
+        assertEquals(DownloadTaskState.SUCCEEDED, completed.state());
+        assertEquals(100, completed.downloadedBytes());
+        assertEquals(100, completed.totalBytes());
+        assertEquals(3, completed.completedItems());
+        assertEquals(3, completed.totalItems());
+    }
+
+    @Test
+    void failedAndCancelledNeverCompleteStatistics() {
+        DownloadTelemetry failedTelemetry = new DownloadTelemetry();
+        failedTelemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+        failedTelemetry.markFailed("boom");
+        DownloadTelemetry.Snapshot failed = failedTelemetry.snapshot();
+        assertEquals(DownloadTaskState.FAILED, failed.state());
+        assertEquals(40, failed.downloadedBytes());
+        assertEquals(100, failed.totalBytes());
+        assertEquals(1, failed.completedItems());
+        assertEquals(3, failed.totalItems());
+
+        DownloadTelemetry cancelledTelemetry = new DownloadTelemetry();
+        cancelledTelemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+        cancelledTelemetry.markCancelled();
+        DownloadTelemetry.Snapshot cancelled = cancelledTelemetry.snapshot();
+        assertEquals(DownloadTaskState.CANCELLED, cancelled.state());
+        assertEquals(40, cancelled.downloadedBytes());
+        assertEquals(100, cancelled.totalBytes());
+        assertEquals(1, cancelled.completedItems());
+        assertEquals(3, cancelled.totalItems());
+    }
+
+    @Test
+    void unknownOnlyDownloadPreservesActualBytes() {
+        DownloadTelemetry telemetry = new DownloadTelemetry();
+        telemetry.onSummary(new DownloadListener.DownloadSummary(50, 0, 1, 1));
+        DownloadTelemetry.Snapshot before = telemetry.snapshot();
+        assertEquals(50, before.downloadedBytes());
+        assertFalse(before.currentPlanBytesKnown());
+
+        telemetry.markCompleted();
+
+        DownloadTelemetry.Snapshot completed = telemetry.snapshot();
+        assertEquals(DownloadTaskState.SUCCEEDED, completed.state());
+        assertEquals(50, completed.downloadedBytes());
+        assertTrue(completed.totalBytes() >= completed.downloadedBytes());
+        assertFalse(completed.currentPlanBytesKnown());
+    }
+
     private static DownloadTelemetry.Snapshot snapshotWithState(DownloadTaskState state,
                                                                 String failureMessage) {
         return new DownloadTelemetry.Snapshot(

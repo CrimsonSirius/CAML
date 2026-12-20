@@ -12,6 +12,11 @@ import java.util.*;
 public final class DownloadTelemetry implements DownloadListener {
     private static final long SPEED_WINDOW_NANOS = 1_000_000_000L;
     private static final double MIN_SPEED_WINDOW_SECONDS = 0.25;
+    private static final String FALLBACK_COMPLETED_STAGE = "Complete";
+    private static final String FALLBACK_FAILED_STAGE = "Download failed";
+    private static final String FALLBACK_CANCELLED_STAGE =
+            "Download stopped; return to the list and try again.";
+    private static final String FALLBACK_UNKNOWN_ERROR = "Unknown error";
 
     private final DownloadTaskLifecycle lifecycle;
     private final Map<String, Long> itemBytes = new HashMap<>();
@@ -156,17 +161,36 @@ public final class DownloadTelemetry implements DownloadListener {
     }
 
     boolean tryTransitionAndProject(DownloadTaskState target, String message) {
-        String resolvedFailure = target == DownloadTaskState.FAILED
-                ? failureText(message)
-                : null;
+        synchronized (lifecycle) {
+            if (target == null
+                    || !DownloadTaskTransitions.allows(lifecycle.readState(), target)) {
+                return false;
+            }
+        }
+
+        String resolvedFailure = null;
+        String stageLabel = null;
+        switch (target) {
+            case SUCCEEDED -> stageLabel = translate(
+                    "download.stage.completed", FALLBACK_COMPLETED_STAGE);
+            case FAILED -> {
+                resolvedFailure = failureText(message);
+                stageLabel = translate("download.stage.failed", FALLBACK_FAILED_STAGE);
+            }
+            case CANCELLED -> stageLabel = translate(
+                    "download.progress.failedHint", FALLBACK_CANCELLED_STAGE);
+            case QUEUED, RUNNING, CANCELLING -> {
+            }
+        }
+
         synchronized (lifecycle) {
             if (!lifecycle.tryTransition(target, resolvedFailure)) {
                 return false;
             }
             switch (target) {
-                case SUCCEEDED -> projectSucceeded();
-                case FAILED -> projectFailed();
-                case CANCELLED -> projectCancelled();
+                case SUCCEEDED -> projectSucceeded(stageLabel);
+                case FAILED -> projectFailed(stageLabel);
+                case CANCELLED -> projectCancelled(stageLabel);
                 case QUEUED, RUNNING, CANCELLING -> {
                 }
             }
@@ -175,44 +199,58 @@ public final class DownloadTelemetry implements DownloadListener {
     }
 
     private static String failureText(String message) {
-        return message == null || message.isBlank()
-                ? UiText.tr("download.stage.unknownError")
-                : message;
+        if (message != null && !message.isBlank()) {
+            return message;
+        }
+        return translate("download.stage.unknownError", FALLBACK_UNKNOWN_ERROR);
+    }
+
+    private static String translate(String key, String fallback) {
+        try {
+            String translated = UiText.tr(key);
+            if (translated == null || translated.isBlank()) {
+                return fallback;
+            }
+            return translated;
+        } catch (RuntimeException unavailable) {
+            return fallback;
+        }
     }
 
     private boolean acceptsProgressLocked() {
         return lifecycle.readState() == DownloadTaskState.RUNNING;
     }
 
-    private void projectSucceeded() {
-        currentFile = "";
-        currentFileDownloaded = 0;
-        currentFileTotal = 0;
-        currentStage = UiText.tr("download.stage.completed");
+    private void projectSucceeded(String stageLabel) {
+        clearActiveTransfer();
+        currentStage = stageLabel;
         stages.add(currentStage);
-        if (totalBytes > 0) {
-            downloadedBytes = totalBytes;
+        if (currentPlanBytesKnown && totalBytes > 0) {
+            downloadedBytes = Math.max(downloadedBytes, totalBytes);
         }
+        totalBytes = Math.max(totalBytes, downloadedBytes);
         completedItems = totalItems;
         speedSamples.clear();
     }
 
-    private void projectFailed() {
-        currentFile = "";
-        currentFileDownloaded = 0;
-        currentFileTotal = 0;
-        currentStage = UiText.tr("download.stage.failed");
+    private void projectFailed(String stageLabel) {
+        clearActiveTransfer();
+        currentStage = stageLabel;
         stages.add(currentStage);
         speedSamples.clear();
     }
 
-    private void projectCancelled() {
+    private void projectCancelled(String stageLabel) {
+        clearActiveTransfer();
+        currentStage = stageLabel;
+        stages.add(currentStage);
+        speedSamples.clear();
+    }
+
+    private void clearActiveTransfer() {
         currentFile = "";
         currentFileDownloaded = 0;
         currentFileTotal = 0;
-        currentStage = UiText.tr("download.progress.failedHint");
-        stages.add(currentStage);
-        speedSamples.clear();
     }
 
     public Snapshot snapshot() {
