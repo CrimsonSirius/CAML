@@ -40,9 +40,11 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -50,6 +52,11 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class MainViewOverlayTest {
+    private static final UnverifiedInstaller APPROVAL_A = new UnverifiedInstaller(
+            "Forge", URI.create("https://example.invalid/forge-a.jar"));
+    private static final UnverifiedInstaller APPROVAL_B = new UnverifiedInstaller(
+            "NeoForge", URI.create("https://example.invalid/neoforge-b.jar"));
+
     @TempDir
     Path tempDirectory;
 
@@ -279,6 +286,89 @@ class MainViewOverlayTest {
                 }
                 return null;
             });
+        }
+    }
+
+    @Test
+    void withdrawDuringReplacementDoesNotLeaveApprovalOverlay() throws Exception {
+        FxTestSupport.ensureStarted();
+        Path dataDirectory = tempDirectory.resolve("data-reentrant-overlay");
+        Path gameDirectory = tempDirectory.resolve("game-reentrant-overlay");
+        Files.createDirectories(gameDirectory);
+        try (CAMLBackend backend = new CAMLBackend(
+                new BackendConfig(dataDirectory, gameDirectory))) {
+            backend.start();
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
+            MainViewModel viewModel = onFxThread(() -> {
+                LaunchSettings launchSettings = new LaunchSettings(
+                        2048, gameDirectory, true, "1.21.4", null, null, true, "");
+                return new MainViewModel(backend, launchSettings,
+                        List.of(new GameLocation("测试实例", gameDirectory)));
+            });
+            AtomicReference<MainView> viewRef = new AtomicReference<>();
+            try {
+                CompletableFuture<Boolean> decisionA = viewModel.confirm(APPROVAL_A);
+                AtomicInteger bPublications = new AtomicInteger();
+                AtomicReference<CompletableFuture<Boolean>> decisionBRef =
+                        new AtomicReference<>();
+                Button oldProceed = onFxThread(() -> {
+                    MainView view = createMainView(viewModel, gameDirectory);
+                    viewRef.set(view);
+                    new Scene(view, 1280, 800);
+                    InstallerApprovalRequest shown =
+                            viewModel.installerApprovalProperty().get();
+                    assertNotNull(shown);
+                    assertSame(decisionA, shown.decision());
+                    assertTrue(view.lookup(".app-overlay").isVisible());
+                    HBox actions = (HBox) view.lookup(".app-launch-warning-actions");
+                    assertNotNull(actions);
+                    return (Button) actions.getChildren().getLast();
+                });
+
+                onFxThread(() -> {
+                    viewModel.installerApprovalProperty().addListener(
+                            (observable, oldValue, request) -> {
+                                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                                if (request != null && decisionB != null
+                                        && request.decision() == decisionB) {
+                                    bPublications.incrementAndGet();
+                                }
+                            });
+                    CompletableFuture<Boolean> decisionB =
+                            viewModel.confirm(APPROVAL_B);
+                    decisionBRef.set(decisionB);
+                    decisionA.thenRun(() ->
+                            viewModel.withdraw(APPROVAL_B, decisionB));
+                    return null;
+                });
+
+                assertNull(onFxThread(() -> viewModel.installerApprovalProperty().get()));
+                assertFalse(onFxThread(() ->
+                        viewRef.get().lookup(".app-overlay").isVisible()));
+                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                assertTrue(decisionA.isDone());
+                assertFalse(decisionA.getNow(true));
+                assertNotNull(decisionB);
+                assertTrue(decisionB.isDone());
+                assertFalse(decisionB.getNow(true));
+                assertEquals(0, bPublications.get());
+
+                onFxThread(() -> {
+                    oldProceed.fire();
+                    return null;
+                });
+                assertNull(onFxThread(() -> viewModel.installerApprovalProperty().get()));
+                assertFalse(onFxThread(() ->
+                        viewRef.get().lookup(".app-overlay").isVisible()));
+            } finally {
+                onFxThread(() -> {
+                    if (viewRef.get() != null) {
+                        viewRef.get().dispose();
+                    }
+                    return null;
+                });
+                viewModel.shutdown();
+            }
         }
     }
 
