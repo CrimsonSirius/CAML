@@ -83,16 +83,68 @@ final class ManagedDownload<T> {
     }
 
     void cancelFromShutdown() {
-        handleCancelResult(control.requestCancel());
+        cancelForced();
     }
 
     void cancelBeforeStart() {
-        DownloadTask.CancelResult result = control.requestCancel();
-        if (result == DownloadTask.CancelResult.IGNORED) {
-            completeAlreadyTerminal();
-        } else {
-            handleCancelResult(result);
+        cancelForced();
+    }
+
+    private void cancelForced() {
+        DownloadTask.CancelResult result = null;
+        Throwable failure = null;
+        try {
+            result = control.requestCancel();
+        } catch (RuntimeException | Error projectionFailure) {
+            failure = projectionFailure;
+            try {
+                result = recoverCancelAfterProjectionFailure();
+            } catch (RuntimeException | Error fallbackFailure) {
+                suppressDistinct(projectionFailure, fallbackFailure);
+                result = DownloadTask.CancelResult.IGNORED;
+            }
         }
+        try {
+            applyForcedCancelResult(result);
+        } catch (RuntimeException | Error cleanupFailure) {
+            suppressDistinct(failure, cleanupFailure);
+            if (failure == null) {
+                failure = cleanupFailure;
+            }
+        }
+        reportUncaught(failure);
+    }
+
+    private DownloadTask.CancelResult recoverCancelAfterProjectionFailure() {
+        DownloadTaskState state = control.state();
+        if (state == DownloadTaskState.QUEUED) {
+            DownloadTask.CancelResult fallback = control.cancelQueuedFallback();
+            if (fallback != DownloadTask.CancelResult.IGNORED) {
+                return fallback;
+            }
+        }
+        if (control.state() == DownloadTaskState.RUNNING) {
+            return control.requestCancel();
+        }
+        return DownloadTask.CancelResult.IGNORED;
+    }
+
+    private void applyForcedCancelResult(DownloadTask.CancelResult result) {
+        if (result == null || result == DownloadTask.CancelResult.IGNORED) {
+            DownloadTaskState state = control.state();
+            if (state.isTerminal()) {
+                completeAlreadyTerminal();
+                return;
+            }
+            if (state == DownloadTaskState.QUEUED) {
+                DownloadTask.CancelResult fallback = control.cancelQueuedFallback();
+                if (fallback != DownloadTask.CancelResult.IGNORED) {
+                    handleCancelResult(fallback);
+                }
+            }
+            return;
+        }
+        handleCancelResult(result);
     }
 
     void completeAlreadyTerminal() {
@@ -156,13 +208,20 @@ final class ManagedDownload<T> {
             }
         }
         futureTask.cancel(false);
-        if (rejected) {
-            services.reportManagedFailure(operation, cause);
-            finishTerminal(TerminalKind.FAILED, null, safeUnknownText());
-        } else if (control.state().isTerminal()) {
-            completeAlreadyTerminal();
+        Throwable cleanupFailure = null;
+        try {
+            if (rejected) {
+                services.reportManagedFailure(operation, cause);
+                finishTerminal(TerminalKind.FAILED, null, safeUnknownText());
+            } else if (control.state().isTerminal()) {
+                completeAlreadyTerminal();
+            }
+        } catch (RuntimeException | Error failure) {
+            cleanupFailure = failure;
+            suppressDistinct(cause, failure);
         }
         reportUncaught(projectionFailure);
+        reportUncaught(cleanupFailure);
     }
 
     private Void runWork() {
@@ -393,10 +452,16 @@ final class ManagedDownload<T> {
         }
     }
 
-    private static void suppressDistinct(Throwable primary, Throwable secondary) {
-        if (primary != null && secondary != null && primary != secondary) {
-            primary.addSuppressed(secondary);
+    static void suppressDistinct(Throwable primary, Throwable secondary) {
+        if (primary == null || secondary == null || primary == secondary) {
+            return;
         }
+        for (Throwable suppressed : primary.getSuppressed()) {
+            if (suppressed == secondary) {
+                return;
+            }
+        }
+        primary.addSuppressed(secondary);
     }
 
     private static void rethrowCombined(Throwable first, Throwable second) {
