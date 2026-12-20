@@ -1,5 +1,6 @@
 package org.chs.camlauncher.front.model;
 
+import javafx.application.Platform;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.language.contract.LanguageDescriptor;
@@ -224,6 +225,163 @@ class LegacyDownloadChannelTest {
         assertLegacySubmissionFailureCleansUp(new AssertionError("submit error"));
     }
 
+    @Test
+    void legacySuccessQueuedOnFxIsSuppressedAfterShutdown() throws Exception {
+        assertQueuedLegacyCallbackSuppressedAfterShutdown(false);
+    }
+
+    @Test
+    void legacyFailureQueuedOnFxIsSuppressedAfterShutdown() throws Exception {
+        assertQueuedLegacyCallbackSuppressedAfterShutdown(true);
+    }
+
+    @Test
+    void legacySuccessDuringShutdownDoesNotReachFx() throws Exception {
+        assertLegacyCompletionDuringShutdownDoesNotReachFx(false);
+    }
+
+    @Test
+    void legacyFailureDuringShutdownDoesNotReachFx() throws Exception {
+        assertLegacyCompletionDuringShutdownDoesNotReachFx(true);
+    }
+
+    @Test
+    void managedOnlyShutdownDoesNotSuppressLegacyCallbacks() throws Exception {
+        FrontendServices services = openServices();
+        services.shutdownManagedDownloads();
+        CountDownLatch success = new CountDownLatch(1);
+        CountDownLatch error = new CountDownLatch(1);
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+
+        AsyncTaskHandle<String> successHandle = services.runDownload(
+                "legacy-after-managed-shutdown-success",
+                () -> "legacy success",
+                value -> {
+                    successCalls.incrementAndGet();
+                    success.countDown();
+                },
+                message -> { });
+        AsyncTaskHandle<Void> failureHandle = services.runDownload(
+                "legacy-after-managed-shutdown-failure",
+                () -> {
+                    throw new IOException("legacy failure after managed shutdown");
+                },
+                value -> { },
+                message -> {
+                    errorCalls.incrementAndGet();
+                    error.countDown();
+                });
+
+        assertTrue(success.await(5, TimeUnit.SECONDS));
+        assertTrue(error.await(5, TimeUnit.SECONDS));
+        onFxThread(() -> null);
+        assertTrue(successHandle.isDone());
+        assertFalse(successHandle.isCancelled());
+        assertTrue(failureHandle.isDone());
+        assertFalse(failureHandle.isCancelled());
+        assertEquals(1, successCalls.get());
+        assertEquals(1, errorCalls.get());
+    }
+
+    private void assertQueuedLegacyCallbackSuppressedAfterShutdown(boolean fail) throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch fxBlocked = new CountDownLatch(1);
+        CountDownLatch releaseFx = new CountDownLatch(1);
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AsyncTaskHandle<String> handle = null;
+        blockFxThread(fxBlocked, releaseFx);
+        try {
+            assertTrue(fxBlocked.await(5, TimeUnit.SECONDS));
+            handle = services.runDownload("legacy-fx-queued", () -> {
+                if (fail) {
+                    throw new IOException("legacy queued failure");
+                }
+                return "legacy queued success";
+            }, value -> successCalls.incrementAndGet(), message -> errorCalls.incrementAndGet());
+            CountDownLatch workerDrained = new CountDownLatch(1);
+            executor.execute(workerDrained::countDown);
+            assertTrue(workerDrained.await(5, TimeUnit.SECONDS));
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            services.shutdown();
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        } finally {
+            releaseFx.countDown();
+        }
+        onFxThread(() -> null);
+        assertTrue(handle != null);
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+        assertEquals(0, successCalls.get());
+        assertEquals(0, errorCalls.get());
+    }
+
+    private void assertLegacyCompletionDuringShutdownDoesNotReachFx(boolean fail) throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch businessEntered = new CountDownLatch(1);
+        CountDownLatch releaseBusiness = new CountDownLatch(1);
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AsyncTaskHandle<String> handle = services.runDownload("legacy-during-shutdown", () -> {
+            businessEntered.countDown();
+            if (!releaseBusiness.await(30, TimeUnit.SECONDS)) {
+                throw new IOException("legacy business timed out");
+            }
+            if (fail) {
+                throw new IOException("legacy failure during shutdown");
+            }
+            return "legacy success during shutdown";
+        }, value -> successCalls.incrementAndGet(), message -> errorCalls.incrementAndGet());
+        assertTrue(businessEntered.await(5, TimeUnit.SECONDS));
+
+        DownloadTask.Managed managed = managed("r8b-managed-queued");
+        services.submitDownloadTask("r8b-managed-queued", managed.control(), () -> "unexpected",
+                value -> { }, message -> { });
+        assertEquals(DownloadTaskState.QUEUED, managed.task().state());
+
+        CountDownLatch translationEntered = new CountDownLatch(1);
+        CountDownLatch releaseTranslation = new CountDownLatch(1);
+        AtomicReference<Throwable> shutdownFailure = new AtomicReference<>();
+        Thread shutdownThread = new Thread(() -> {
+            try {
+                services.shutdown();
+            } catch (Throwable failure) {
+                shutdownFailure.set(failure);
+            }
+        }, "r8b-legacy-shutdown");
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                pausingProvider("download.progress.failedHint", translationEntered,
+                        releaseTranslation, new AtomicBoolean()))) {
+            try {
+                shutdownThread.start();
+                assertTrue(translationEntered.await(5, TimeUnit.SECONDS));
+                releaseBusiness.countDown();
+                CountDownLatch workerDrained = new CountDownLatch(1);
+                executor.execute(workerDrained::countDown);
+                assertTrue(workerDrained.await(5, TimeUnit.SECONDS));
+                assertTrue(handle.isDone());
+                assertFalse(handle.isCancelled());
+            } finally {
+                releaseBusiness.countDown();
+                releaseTranslation.countDown();
+                shutdownThread.join(5_000);
+            }
+        }
+
+        assertNull(shutdownFailure.get());
+        assertFalse(shutdownThread.isAlive());
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        onFxThread(() -> null);
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+        assertEquals(0, successCalls.get());
+        assertEquals(0, errorCalls.get());
+    }
+
     private void assertQueuedLegacyTasksCannotStartAfterShutdownGate(int queuedCount) throws Exception {
         PausingCancelExecutor executor = new PausingCancelExecutor();
         FrontendServices services = openServices(executor);
@@ -441,6 +599,19 @@ class LegacyDownloadChannelTest {
     private static DownloadTask.Managed managed(String subject) {
         return DownloadTask.createManaged(
                 "download.progress.title", new Object[]{subject}, subject);
+    }
+
+    private static void blockFxThread(CountDownLatch blocked, CountDownLatch release) {
+        Platform.runLater(() -> {
+            blocked.countDown();
+            try {
+                if (!release.await(30, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("timed out waiting to release JavaFX thread");
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+            }
+        });
     }
 
     private static ExecutorService newTestDownloadExecutor() {
