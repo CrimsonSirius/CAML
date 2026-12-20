@@ -205,12 +205,22 @@ public final class DownloadTask {
             try {
                 listener.run();
             } catch (RuntimeException error) {
-                if (firstRuntime == null) {
+                if (firstError != null) {
+                    firstError.addSuppressed(error);
+                } else if (firstRuntime == null) {
                     firstRuntime = error;
+                } else {
+                    firstRuntime.addSuppressed(error);
                 }
             } catch (Error error) {
                 if (firstError == null) {
                     firstError = error;
+                    if (firstRuntime != null) {
+                        firstError.addSuppressed(firstRuntime);
+                        firstRuntime = null;
+                    }
+                } else {
+                    firstError.addSuppressed(error);
                 }
             }
         }
@@ -243,6 +253,10 @@ public final class DownloadTask {
             this.lifecycle = lifecycle;
             this.telemetry = telemetry;
             this.token = token;
+        }
+
+        public DownloadTaskState state() {
+            return lifecycle.readState();
         }
 
         public boolean tryStart() {
