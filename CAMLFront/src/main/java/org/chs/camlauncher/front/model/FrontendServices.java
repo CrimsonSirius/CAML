@@ -83,7 +83,7 @@ public class FrontendServices {
     private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
     private final Set<LegacyDownloadRun> legacyDownloadRuns = new LinkedHashSet<>();
     private volatile boolean managedDownloadsShutdown;
-    private boolean downloadChannelShutdown;
+    private volatile boolean downloadChannelShutdown;
 
     public FrontendServices(CAMLBackend backend) {
         this(backend, newDownloadExecutor());
@@ -442,10 +442,27 @@ public class FrontendServices {
             throw failure;
         }
         run.attachFuture(running);
-        AsyncTaskHandle<T> task = newTask(operation, completion, running, onSuccess, onError,
-                fatal, failureMode);
+        AsyncTaskHandle<T> task = newTask(
+                operation,
+                completion,
+                running,
+                whileDownloadChannelOpen(onSuccess),
+                whileDownloadChannelOpen(onError),
+                fatal,
+                failureMode);
         completion.whenComplete((value, failure) -> unregisterLegacyDownload(run));
         return task;
+    }
+
+    private <T> Consumer<T> whileDownloadChannelOpen(Consumer<T> callback) {
+        if (callback == null) {
+            return null;
+        }
+        return value -> {
+            if (!downloadChannelShutdown) {
+                callback.accept(value);
+            }
+        };
     }
 
     private boolean tryStartLegacyDownload(LegacyDownloadRun run) {
