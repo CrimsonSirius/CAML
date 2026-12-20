@@ -6,11 +6,14 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.api.*;
 import org.chs.camlauncher.backend.instance.layout.GameDirectoryInfo;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -27,11 +30,7 @@ public class FrontendServices {
     private static final Logger LOGGER = LogManager.getLogger(FrontendServices.class);
 
     private final CAMLBackend backend;
-    private final ExecutorService downloadExecutor = Executors.newSingleThreadExecutor(runnable -> {
-        Thread thread = new Thread(runnable, "caml-download-worker");
-        thread.setDaemon(true);
-        return thread;
-    });
+    private final ExecutorService downloadExecutor;
     private final ExecutorService directoryScanExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "caml-directory-scan-worker");
         thread.setDaemon(true);
@@ -78,9 +77,25 @@ public class FrontendServices {
     private final Object directoryScanLock = new Object();
     private final Set<AsyncTaskHandle<?>> directoryScanTasks = ConcurrentHashMap.newKeySet();
     private boolean directoryScanShutdown;
+    private final Object managedDownloadLock = new Object();
+    private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
+    private volatile boolean managedDownloadsShutdown;
 
     public FrontendServices(CAMLBackend backend) {
+        this(backend, newDownloadExecutor());
+    }
+
+    FrontendServices(CAMLBackend backend, ExecutorService downloadExecutor) {
         this.backend = Objects.requireNonNull(backend, "backend");
+        this.downloadExecutor = Objects.requireNonNull(downloadExecutor, "downloadExecutor");
+    }
+
+    private static ExecutorService newDownloadExecutor() {
+        return Executors.newSingleThreadExecutor(runnable -> {
+            Thread thread = new Thread(runnable, "caml-download-worker");
+            thread.setDaemon(true);
+            return thread;
+        });
     }
 
     private static <T> void notifyError(AsyncTaskHandle<T> task, Throwable root,
@@ -170,6 +185,140 @@ public class FrontendServices {
     public <T> AsyncTaskHandle<T> runDownload(String operation, IoSupplier<T> supplier,
                                        Consumer<T> onSuccess, Consumer<String> onError) {
         return run(TaskLane.DOWNLOAD, operation, supplier, onSuccess, onError);
+    }
+
+    public <T> Submission submitDownloadTask(String operation, DownloadTask.Control control,
+                                             IoSupplier<T> supplier,
+                                             Consumer<T> onSuccess,
+                                             Consumer<String> onError) {
+        Objects.requireNonNull(operation, "operation");
+        Objects.requireNonNull(control, "control");
+        Objects.requireNonNull(supplier, "supplier");
+        ManagedDownload<T> download = createManagedDownload(
+                operation, control, supplier, onSuccess, onError);
+        return submitManagedDownload(download);
+    }
+
+    public <T> DownloadTask startManagedDownload(
+            DownloadTask.Managed managed, String operation, IoSupplier<T> supplier,
+            Consumer<T> onSuccess, Consumer<String> onError,
+            Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
+        Objects.requireNonNull(managed, "managed");
+        Objects.requireNonNull(operation, "operation");
+        Objects.requireNonNull(supplier, "supplier");
+        Objects.requireNonNull(register, "register");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        ManagedDownload<T> download = createManagedDownload(
+                operation, control, supplier, onSuccess, onError);
+        try {
+            register.accept(task);
+        } catch (RuntimeException | Error error) {
+            download.failBeforeSubmit(error);
+            throw error;
+        }
+        if (control.state().isTerminal()) {
+            download.completeAlreadyTerminal();
+            return task;
+        }
+        Submission submission = submitManagedDownload(download);
+        if (submission == Submission.ACCEPTED && onStarted != null) {
+            onStarted.accept(task);
+        }
+        return task;
+    }
+
+    private <T> ManagedDownload<T> createManagedDownload(
+            String operation, DownloadTask.Control control, IoSupplier<T> supplier,
+            Consumer<T> onSuccess, Consumer<String> onError) {
+        ManagedDownload<T> download = new ManagedDownload<>(
+                this, operation, control, supplier, onSuccess, onError);
+        control.bindCancelAction(download::handleCancelResult);
+        return download;
+    }
+
+    private <T> Submission submitManagedDownload(ManagedDownload<T> download) {
+        Submission blocked = null;
+        synchronized (managedDownloadLock) {
+            if (managedDownloadsShutdown) {
+                blocked = Submission.ALREADY_CANCELLED;
+            } else if (download.state() != DownloadTaskState.QUEUED) {
+                blocked = download.state().isTerminal()
+                        ? Submission.ALREADY_CANCELLED
+                        : Submission.REJECTED;
+            } else {
+                activeManagedDownloads.add(download);
+            }
+        }
+        if (blocked != null) {
+            if (blocked == Submission.ALREADY_CANCELLED) {
+                download.cancelBeforeStart();
+            }
+            return blocked;
+        }
+        try {
+            downloadExecutor.execute(download.futureTask());
+            return Submission.ACCEPTED;
+        } catch (RejectedExecutionException rejected) {
+            removeActiveManagedDownload(download);
+            if (isManagedDownloadsShutdown()) {
+                download.cancelBeforeStart();
+                return Submission.ALREADY_CANCELLED;
+            }
+            download.rejectBeforeStart(rejected);
+            return Submission.REJECTED;
+        } catch (RuntimeException error) {
+            removeActiveManagedDownload(download);
+            download.failBeforeSubmit(error);
+            throw error;
+        } catch (Error error) {
+            removeActiveManagedDownload(download);
+            download.failBeforeSubmit(error);
+            throw error;
+        }
+    }
+
+    public void shutdownManagedDownloads() {
+        List<ManagedDownload<?>> active;
+        synchronized (managedDownloadLock) {
+            managedDownloadsShutdown = true;
+            active = List.copyOf(activeManagedDownloads);
+        }
+        for (ManagedDownload<?> download : active) {
+            download.cancelFromShutdown();
+        }
+    }
+
+    void removeActiveManagedDownload(ManagedDownload<?> download) {
+        synchronized (managedDownloadLock) {
+            activeManagedDownloads.remove(download);
+        }
+    }
+
+    boolean isManagedDownloadsShutdown() {
+        return managedDownloadsShutdown;
+    }
+
+    public int activeManagedDownloadCount() {
+        synchronized (managedDownloadLock) {
+            return activeManagedDownloads.size();
+        }
+    }
+
+    void reportManagedFailure(String operation, Throwable cause) {
+        if (cause == null) {
+            return;
+        }
+        try {
+            Throwable root = unwrap(cause);
+            String message = ErrorText.translate(root);
+            LOGGER.warn("{}失败", operation, root);
+            sendLog(UiText.tr("log.error.operationFailed", operation, message));
+        } catch (RuntimeException | Error reportingFailure) {
+            if (reportingFailure != cause) {
+                cause.addSuppressed(reportingFailure);
+            }
+        }
     }
 
     public <T> AsyncTaskHandle<T> runCheck(String operation, IoSupplier<T> supplier,
@@ -420,6 +569,7 @@ public class FrontendServices {
     }
 
     public void shutdown() {
+        shutdownManagedDownloads();
         downloadExecutor.shutdownNow();
         shutdownDirectoryScans();
         checkExecutor.shutdownNow();
@@ -474,6 +624,12 @@ public class FrontendServices {
             this.failureMode = failureMode;
             this.fatal = fatal;
         }
+    }
+
+    public enum Submission {
+        ACCEPTED,
+        REJECTED,
+        ALREADY_CANCELLED
     }
 
     @FunctionalInterface

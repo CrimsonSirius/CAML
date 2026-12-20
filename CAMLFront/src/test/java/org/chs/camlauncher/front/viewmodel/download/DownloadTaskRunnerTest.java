@@ -155,4 +155,139 @@ class DownloadTaskRunnerTest {
         assertFalse(task.isRunning());
         assertEquals(0, started.get());
     }
+
+    @Test
+    void terminalListenerFailureDoesNotSuppressSuccessCallback() {
+        DownloadTaskList tasks = new DownloadTaskList();
+        DownloadTaskRunner runner = new DownloadTaskRunner(tasks);
+        RuntimeException listenerFailure = new RuntimeException("listener failed");
+        AtomicInteger successCalls = new AtomicInteger();
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> runner.start(
+                new DownloadTaskRunner.Spec("download.title", null, "id"),
+                (telemetry, token, onSuccess, onError) -> {
+                    DownloadTask task = tasks.tasks().get(0);
+                    task.addListener(() -> {
+                        throw listenerFailure;
+                    });
+                    onSuccess.accept("result");
+                    return AsyncTaskHandle.cancelled();
+                },
+                result -> successCalls.incrementAndGet(),
+                message -> {
+                },
+                null));
+
+        assertSame(listenerFailure, thrown);
+        assertEquals(1, successCalls.get());
+        assertTrue(tasks.tasks().get(0).snapshot().finished());
+    }
+
+    @Test
+    void terminalListenerFailureDoesNotSuppressErrorCallback() {
+        DownloadTaskList tasks = new DownloadTaskList();
+        DownloadTaskRunner runner = new DownloadTaskRunner(tasks);
+        RuntimeException listenerFailure = new RuntimeException("listener failed");
+        AtomicInteger errorCalls = new AtomicInteger();
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> runner.start(
+                new DownloadTaskRunner.Spec("download.title", null, "id"),
+                (telemetry, token, onSuccess, onError) -> {
+                    DownloadTask task = tasks.tasks().get(0);
+                    task.addListener(() -> {
+                        throw listenerFailure;
+                    });
+                    onError.accept("boom");
+                    return AsyncTaskHandle.cancelled();
+                },
+                result -> {
+                },
+                message -> errorCalls.incrementAndGet(),
+                null));
+
+        assertSame(listenerFailure, thrown);
+        assertEquals(1, errorCalls.get());
+        assertTrue(tasks.tasks().get(0).snapshot().failed());
+        assertEquals("boom", tasks.tasks().get(0).snapshot().failureMessage());
+    }
+
+    @Test
+    void businessCallbackFailureDoesNotRewriteSuccessfulState() {
+        DownloadTaskList tasks = new DownloadTaskList();
+        DownloadTaskRunner runner = new DownloadTaskRunner(tasks);
+        RuntimeException callbackFailure = new RuntimeException("callback failed");
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> runner.start(
+                new DownloadTaskRunner.Spec("download.title", null, "id"),
+                (telemetry, token, onSuccess, onError) -> {
+                    onSuccess.accept("result");
+                    return AsyncTaskHandle.cancelled();
+                },
+                result -> {
+                    throw callbackFailure;
+                },
+                message -> {
+                },
+                null));
+
+        assertSame(callbackFailure, thrown);
+        assertTrue(tasks.tasks().get(0).snapshot().finished());
+        assertFalse(tasks.tasks().get(0).snapshot().failed());
+    }
+
+    @Test
+    void listenerAndBusinessFailuresPreserveBothExceptions() {
+        DownloadTaskList tasks = new DownloadTaskList();
+        DownloadTaskRunner runner = new DownloadTaskRunner(tasks);
+        RuntimeException listenerFailure = new RuntimeException("listener failed");
+        IllegalArgumentException callbackFailure =
+                new IllegalArgumentException("callback failed");
+
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> runner.start(
+                new DownloadTaskRunner.Spec("download.title", null, "id"),
+                (telemetry, token, onSuccess, onError) -> {
+                    tasks.tasks().get(0).addListener(() -> {
+                        throw listenerFailure;
+                    });
+                    onSuccess.accept("result");
+                    return AsyncTaskHandle.cancelled();
+                },
+                result -> {
+                    throw callbackFailure;
+                },
+                message -> {
+                },
+                null));
+
+        assertSame(listenerFailure, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertSame(callbackFailure, thrown.getSuppressed()[0]);
+        assertTrue(tasks.tasks().get(0).snapshot().finished());
+    }
+
+    @Test
+    void terminalListenerErrorStillRunsBusinessCallbackAndPropagates() {
+        DownloadTaskList tasks = new DownloadTaskList();
+        DownloadTaskRunner runner = new DownloadTaskRunner(tasks);
+        AssertionError listenerError = new AssertionError("listener failed");
+        AtomicInteger successCalls = new AtomicInteger();
+
+        AssertionError thrown = assertThrows(AssertionError.class, () -> runner.start(
+                new DownloadTaskRunner.Spec("download.title", null, "id"),
+                (telemetry, token, onSuccess, onError) -> {
+                    tasks.tasks().get(0).addListener(() -> {
+                        throw listenerError;
+                    });
+                    onSuccess.accept("result");
+                    return AsyncTaskHandle.cancelled();
+                },
+                result -> successCalls.incrementAndGet(),
+                message -> {
+                },
+                null));
+
+        assertSame(listenerError, thrown);
+        assertEquals(1, successCalls.get());
+        assertTrue(tasks.tasks().get(0).snapshot().finished());
+    }
 }
