@@ -161,12 +161,14 @@ public final class MainViewModel implements InstallerApproval {
         return decision;
     }
 
-    private void publishInstallerApproval(InstallerApprovalRequest request) {
-        boolean tracked;
+    private boolean mayPublish(InstallerApprovalRequest request) {
         synchronized (installerApprovalLock) {
-            tracked = !shutdown && trackedApprovals.contains(request);
+            return !shutdown && trackedApprovals.contains(request);
         }
-        if (!tracked) {
+    }
+
+    private void publishInstallerApproval(InstallerApprovalRequest request) {
+        if (!mayPublish(request)) {
             request.decision().complete(false);
             return;
         }
@@ -177,9 +179,19 @@ public final class MainViewModel implements InstallerApproval {
             }
             previous.decision().complete(false);
         }
+
+        if (!mayPublish(request)) {
+            if (previous != null && previous != request) {
+                clearInstallerApprovalOnFx(previous);
+            }
+            request.decision().complete(false);
+            return;
+        }
+
         installerApproval.set(request);
-        if (shutdown) {
-            installerApproval.set(null);
+
+        if (!mayPublish(request)) {
+            clearInstallerApprovalOnFx(request);
         }
     }
 

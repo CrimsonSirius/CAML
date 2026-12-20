@@ -19,8 +19,12 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -32,6 +36,8 @@ class MainViewModelApprovalTest {
             "Forge", URI.create("https://example.invalid/forge-a.jar"));
     private static final UnverifiedInstaller APPROVAL_B = new UnverifiedInstaller(
             "NeoForge", URI.create("https://example.invalid/neoforge-b.jar"));
+    private static final UnverifiedInstaller APPROVAL_C = new UnverifiedInstaller(
+            "Fabric", URI.create("https://example.invalid/fabric-c.jar"));
 
     @TempDir
     Path tempDirectory;
@@ -212,6 +218,132 @@ class MainViewModelApprovalTest {
                 assertFalse(decision.getNow(true));
             } finally {
                 if (!shutDown) {
+                    main.shutdown();
+                }
+            }
+        }
+    }
+
+    @Test
+    void withdrawalDuringPreviousCompletionDoesNotPublishNewRequest() throws Exception {
+        Path game = tempDirectory.resolve("game-reentrant-withdraw");
+        Files.createDirectories(game);
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-reentrant-withdraw"), game))) {
+            backend.start();
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
+            MainViewModel main = createMain(backend, game);
+            try {
+                CompletableFuture<Boolean> decisionA = main.confirm(APPROVAL_A);
+                InstallerApprovalRequest requestA = onFxThread(
+                        () -> main.installerApprovalProperty().get());
+                assertNotNull(requestA);
+                assertSame(decisionA, requestA.decision());
+
+                AtomicInteger bPublications = new AtomicInteger();
+                AtomicInteger totalPublications = new AtomicInteger();
+                AtomicReference<CompletableFuture<Boolean>> decisionBRef =
+                        new AtomicReference<>();
+                onFxThread(() -> {
+                    main.installerApprovalProperty().addListener(
+                            (observable, oldValue, request) -> {
+                                if (request == null) {
+                                    return;
+                                }
+                                totalPublications.incrementAndGet();
+                                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                                if (decisionB != null && request.decision() == decisionB) {
+                                    bPublications.incrementAndGet();
+                                }
+                            });
+                    CompletableFuture<Boolean> decisionB = main.confirm(APPROVAL_B);
+                    decisionBRef.set(decisionB);
+                    decisionA.thenRun(() -> main.withdraw(APPROVAL_B, decisionB));
+                    return null;
+                });
+
+                assertNull(onFxThread(() -> main.installerApprovalProperty().get()));
+                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                assertTrue(decisionA.isDone());
+                assertFalse(decisionA.getNow(true));
+                assertNotNull(decisionB);
+                assertTrue(decisionB.isDone());
+                assertFalse(decisionB.getNow(true));
+                assertEquals(0, bPublications.get());
+                assertEquals(0, totalPublications.get());
+
+                CompletableFuture<Boolean> decisionC = main.confirm(APPROVAL_C);
+                InstallerApprovalRequest requestC = onFxThread(
+                        () -> main.installerApprovalProperty().get());
+                assertNotNull(requestC);
+                assertSame(decisionC, requestC.decision());
+                assertFalse(decisionC.isDone());
+                onFxThread(() -> {
+                    main.completeInstallerApproval(requestC, true);
+                    return null;
+                });
+                assertTrue(decisionC.isDone());
+                assertTrue(decisionC.getNow(false));
+                assertNull(onFxThread(() -> main.installerApprovalProperty().get()));
+            } finally {
+                main.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void shutdownDuringPreviousCompletionDoesNotPublishNewRequest() throws Exception {
+        Path game = tempDirectory.resolve("game-reentrant-shutdown");
+        Files.createDirectories(game);
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-reentrant-shutdown"), game))) {
+            backend.start();
+            uiText = UiTextTestScope.adopt(backend.settings().languageService());
+            MainViewModel main = createMain(backend, game);
+            AtomicBoolean shutdownCalled = new AtomicBoolean();
+            try {
+                CompletableFuture<Boolean> decisionA = main.confirm(APPROVAL_A);
+                InstallerApprovalRequest requestA = onFxThread(
+                        () -> main.installerApprovalProperty().get());
+                assertNotNull(requestA);
+                assertSame(decisionA, requestA.decision());
+
+                AtomicInteger bPublications = new AtomicInteger();
+                AtomicReference<CompletableFuture<Boolean>> decisionBRef =
+                        new AtomicReference<>();
+                onFxThread(() -> {
+                    main.installerApprovalProperty().addListener(
+                            (observable, oldValue, request) -> {
+                                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                                if (request != null && decisionB != null
+                                        && request.decision() == decisionB) {
+                                    bPublications.incrementAndGet();
+                                }
+                            });
+                    CompletableFuture<Boolean> decisionB = main.confirm(APPROVAL_B);
+                    decisionBRef.set(decisionB);
+                    decisionA.thenRun(() -> {
+                        main.shutdown();
+                        shutdownCalled.set(true);
+                    });
+                    return null;
+                });
+
+                assertNull(onFxThread(() -> main.installerApprovalProperty().get()));
+                CompletableFuture<Boolean> decisionB = decisionBRef.get();
+                assertTrue(decisionA.isDone());
+                assertFalse(decisionA.getNow(true));
+                assertNotNull(decisionB);
+                assertTrue(decisionB.isDone());
+                assertFalse(decisionB.getNow(true));
+                assertEquals(0, bPublications.get());
+
+                CompletableFuture<Boolean> decisionC = main.confirm(APPROVAL_C);
+                assertTrue(decisionC.isDone());
+                assertFalse(decisionC.getNow(true));
+                assertNull(onFxThread(() -> main.installerApprovalProperty().get()));
+            } finally {
+                if (!shutdownCalled.get()) {
                     main.shutdown();
                 }
             }
