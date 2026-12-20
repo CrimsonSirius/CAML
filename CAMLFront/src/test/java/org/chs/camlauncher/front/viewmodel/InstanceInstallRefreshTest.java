@@ -113,9 +113,11 @@ class InstanceInstallRefreshTest {
                 return null;
             });
             AtomicReference<GameDirectoryInfo> installedInfo = new AtomicReference<>();
+            AtomicInteger installedScans = new AtomicInteger();
             CountDownLatch installedScan = new CountDownLatch(1);
             env.main.homeViewModel().setOnGameDirectoryInspected(info -> {
                 if (info.directoryExists() && info.installedVersions().contains("new-pack")) {
+                    installedScans.incrementAndGet();
                     installedInfo.set(info);
                     installedScan.countDown();
                 }
@@ -174,11 +176,13 @@ class InstanceInstallRefreshTest {
                 assertNull(packError.get());
                 assertTrue(installedScan.await(30, TimeUnit.SECONDS),
                         "安装成功后未自动刷新目录");
+                onFxThread(() -> null);
 
                 assertTrue(Files.isDirectory(targetDirectory));
                 assertTrue(Files.isDirectory(targetDirectory.resolve("versions/new-pack")));
                 assertEquals("new-pack", onFxThread(env.settings::selectedInstanceId));
                 assertEquals(1, selectionChanges.get());
+                assertEquals(1, installedScans.get());
                 GameDirectoryInfo latest = env.main.homeViewModel()
                         .gameDirectoryInfoProperty().get();
                 assertNotNull(latest);
@@ -210,9 +214,12 @@ class InstanceInstallRefreshTest {
                     DownloadSourceMode.CUSTOM, server.base() + "/a");
 
             AtomicReference<GameDirectoryInfo> installedInfo = new AtomicReference<>();
+            AtomicInteger installedScans = new AtomicInteger();
+            AtomicInteger selectionChanges = new AtomicInteger();
             CountDownLatch installedScan = new CountDownLatch(1);
             env.main.homeViewModel().setOnGameDirectoryInspected(info -> {
                 if (info.directoryExists() && info.installedVersions().contains("new-vanilla")) {
+                    installedScans.incrementAndGet();
                     installedInfo.set(info);
                     installedScan.countDown();
                 }
@@ -223,13 +230,18 @@ class InstanceInstallRefreshTest {
                     targetDirectory,
                     new LoaderSpec.Vanilla());
             onFxThread(() -> {
+                env.settings.selectedInstanceIdProperty().addListener(
+                        (observable, oldValue, newValue) -> selectionChanges.incrementAndGet());
                 env.main.downloadsViewModel().startVersionInstallNow(request, task -> {
                 });
                 return null;
             });
 
             assertTrue(installedScan.await(30, TimeUnit.SECONDS));
+            onFxThread(() -> null);
             assertEquals("new-vanilla", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(1, selectionChanges.get());
+            assertEquals(1, installedScans.get());
             assertTrue(Files.isDirectory(targetDirectory.resolve("versions/new-vanilla")));
             assertNotNull(installedInfo.get());
             assertTrue(installedInfo.get().installedVersions().contains("new-vanilla"));
@@ -340,10 +352,13 @@ class InstanceInstallRefreshTest {
             env.backend.downloads().setDownloadSource(
                     DownloadSourceMode.CUSTOM, server.base() + "/a");
             AtomicInteger inspected = new AtomicInteger();
+            AtomicInteger selectionChanges = new AtomicInteger();
             env.main.homeViewModel().setOnGameDirectoryInspected(info -> inspected.incrementAndGet());
             CountDownLatch failed = new CountDownLatch(1);
             AtomicReference<String> error = new AtomicReference<>();
             onFxThread(() -> {
+                env.settings.selectedInstanceIdProperty().addListener(
+                        (observable, oldValue, newValue) -> selectionChanges.incrementAndGet());
                 env.main.downloadsViewModel().startContentInstall(
                         ModContentType.MODPACK,
                         modpackFile(server.base() + "/bad.zip", broken),
@@ -358,6 +373,7 @@ class InstanceInstallRefreshTest {
             assertTrue(failed.await(30, TimeUnit.SECONDS));
             assertNotNull(error.get());
             assertEquals("initial", onFxThread(env.settings::selectedInstanceId));
+            assertEquals(0, selectionChanges.get());
             assertEquals(0, inspected.get());
             assertNull(env.main.homeViewModel().gameDirectoryInfoProperty().get());
             assertFalse(Files.exists(targetDirectory.resolve("versions/broken-pack")));
@@ -386,8 +402,11 @@ class InstanceInstallRefreshTest {
             env.backend.downloads().setDownloadSource(
                     DownloadSourceMode.CUSTOM, server.base() + "/a");
             AtomicInteger inspected = new AtomicInteger();
+            AtomicInteger selectionChanges = new AtomicInteger();
             env.main.homeViewModel().setOnGameDirectoryInspected(info -> inspected.incrementAndGet());
             onFxThread(() -> {
+                env.settings.selectedInstanceIdProperty().addListener(
+                        (observable, oldValue, newValue) -> selectionChanges.incrementAndGet());
                 env.main.downloadsViewModel().downloadMod(
                         blockerFile(server.base() + "/blocker.jar", blockerBytes),
                         tempDirectory.resolve("blocker-cancel-game"),
@@ -418,6 +437,7 @@ class InstanceInstallRefreshTest {
                 assertTrue(taskRef.get().snapshot().cancelled());
                 assertFalse(callback.get());
                 assertEquals("initial", onFxThread(env.settings::selectedInstanceId));
+                assertEquals(0, selectionChanges.get());
                 assertEquals(0, inspected.get());
                 assertFalse(Files.exists(targetDirectory));
             } finally {

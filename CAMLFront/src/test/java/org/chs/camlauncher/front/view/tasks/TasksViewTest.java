@@ -2,6 +2,8 @@ package org.chs.camlauncher.front.view.tasks;
 
 import org.chs.camlauncher.front.view.FxTestSupport;
 
+import javafx.animation.Animation;
+import javafx.animation.Timeline;
 import javafx.collections.FXCollections;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
@@ -18,6 +20,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.List;
 
@@ -119,6 +122,39 @@ class TasksViewTest {
         });
     }
 
+    @Test
+    void queuedOnlyTaskKeepsRefreshActiveAndCanBeCancelled() throws Exception {
+        onFxThread(() -> {
+            DownloadTask task = DownloadTask.createManaged(
+                    "operation.installLoader", new Object[]{"Fabric", "queued-test"},
+                    "queued-test").task();
+            TasksView view = new TasksView(FXCollections.observableArrayList(task));
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+
+            Timeline timeline = refreshTimeline(view);
+            assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+
+            Button row = (Button) view.lookup(".app-mod-item");
+            assertNotNull(row);
+            row.fire();
+            layout(view, scene);
+            Button cancel = view.lookupAll(".app-pill-button").stream()
+                    .map(Button.class::cast)
+                    .filter(button -> UiText.tr("common.cancel").equals(button.getText()))
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(cancel.isVisible());
+
+            cancel.fire();
+            assertTrue(task.snapshot().cancelled());
+            assertTrue(task.isTerminal());
+            view.dispose();
+            return null;
+        });
+    }
+
     private static DownloadTask task() {
         DownloadTelemetry telemetry = new DownloadTelemetry();
         DownloadTask task = new DownloadTask(
@@ -141,5 +177,15 @@ class TasksViewTest {
         view.resize(scene.getWidth(), scene.getHeight());
         view.applyCss();
         view.layout();
+    }
+
+    private static Timeline refreshTimeline(TasksView view) {
+        try {
+            Field field = TasksView.class.getDeclaredField("refreshTimeline");
+            field.setAccessible(true);
+            return (Timeline) field.get(view);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 }

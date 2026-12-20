@@ -336,13 +336,13 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
         if (scope.isClosed()) {
             return;
         }
-        boolean anyRunning = false;
+        boolean anyActive = false;
         for (Map.Entry<DownloadTask, TaskRow> entry : taskRows.entrySet()) {
             DownloadTask task = entry.getKey();
             TaskRow row = entry.getValue();
             DownloadTelemetry.Snapshot snapshot = task.snapshot();
             boolean running = task.isRunning();
-            anyRunning |= running;
+            anyActive |= task.isActive();
             row.icon().setText(iconText(snapshot));
             row.title().setText(task.title());
             row.status().setText(statusText(snapshot));
@@ -351,7 +351,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
             row.detail().setText(detailText(snapshot));
             row.progress().setProgress(progress(snapshot, running));
         }
-        if (shown && anyRunning) {
+        if (shown && anyActive) {
             refreshTimeline.playFromStart();
         } else {
             refreshTimeline.stop();

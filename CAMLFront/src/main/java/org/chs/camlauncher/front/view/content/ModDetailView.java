@@ -468,7 +468,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
     private void refreshDownloadState(DownloadTask task, CamlButton button) {
         var snapshot = task.snapshot();
-        boolean terminal = snapshot.finished() || snapshot.failed() || snapshot.cancelled();
+        boolean terminal = task.isTerminal();
         if (!terminal) {
             return;
         }

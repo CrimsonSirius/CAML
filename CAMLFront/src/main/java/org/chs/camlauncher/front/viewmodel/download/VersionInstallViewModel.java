@@ -172,20 +172,33 @@ final class VersionInstallViewModel {
         VersionIsolationMode isolationMode = settings == null || settings.fullVersionIsolation()
                 ? VersionIsolationMode.FULL
                 : VersionIsolationMode.NONE;
-        DownloadTaskRunner.Start<InstalledVersion> starter = (telemetry, token, success, failure) ->
-                context.runDownload(InstallPresentation.operation(request),
-                        () -> context.downloads().installInstance(
-                                request, isolationMode, snapshot, telemetry, token),
-                        success, failure);
-        runner.start(new DownloadTaskRunner.Spec("download.progress.title", new Object[]{id}, id),
-                starter,
-                installed -> {
-                    LOGGER.info("实例安装完成: {} / {} -> {}", installed.id(),
-                            request.gameVersion(), installed.gameDirectory());
-                    context.sendLog(InstallPresentation.success(request));
-                    applySelectedVersion(launchSettings.get(), installed);
-                    onInstanceInstalled.accept(installed.gameDirectory(), installed.id());
-                }, null, onStarted);
+        DownloadTaskRunner.Work<InstalledVersion> work = (telemetry, token) ->
+                context.downloads().installInstance(
+                        request, isolationMode, snapshot, telemetry, token);
+        runner.startManaged(context,
+                new DownloadTaskRunner.Spec("download.progress.title", new Object[]{id}, id),
+                InstallPresentation.operation(request),
+                work,
+                installed -> publishInstalled(request, installed),
+                null,
+                onStarted);
+    }
+
+    private void publishInstalled(InstallRequest request, InstalledVersion installed) {
+        try {
+            LOGGER.info("实例安装完成: {} / {} -> {}", installed.id(),
+                    request.gameVersion(), installed.gameDirectory());
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            context.sendLog(InstallPresentation.success(request));
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            applySelectedVersion(launchSettings.get(), installed);
+        } finally {
+            onInstanceInstalled.accept(installed.gameDirectory(), installed.id());
+        }
     }
 
     private boolean sourceChanged(DownloadTaskSnapshot initialSnapshot) {
