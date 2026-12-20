@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -119,7 +120,7 @@ class DownloadTaskTest {
         assertEquals(DownloadTaskState.QUEUED, task.snapshot().state());
         assertEquals("正在下载 1.21.4", task.title());
         assertNotSame(first.task().telemetry(), second.task().telemetry());
-        assertNotSame(first.task().token(), second.task().token());
+        assertNotSame(first.control().executionToken(), second.control().executionToken());
         assertNotSame(first.control(), second.control());
     }
 
@@ -133,7 +134,7 @@ class DownloadTaskTest {
 
         assertTrue(task.cancel());
         assertEquals(DownloadTaskState.CANCELLED, task.state());
-        assertTrue(task.token().isCancelled());
+        assertTrue(task.isCancellationRequested());
         assertTrue(task.isTerminal());
         assertFalse(task.canCancel());
         assertFalse(managed.control().tryStart());
@@ -165,7 +166,7 @@ class DownloadTaskTest {
                 () -> task.telemetry().markCancelled());
 
         assertEquals(DownloadTaskState.QUEUED, task.state());
-        assertFalse(task.token().isCancelled());
+        assertFalse(task.isCancellationRequested());
         assertEquals(0, notifications.get());
         assertTrue(managed.control().tryStart());
         assertEquals(DownloadTaskState.RUNNING, task.state());
@@ -184,7 +185,7 @@ class DownloadTaskTest {
         assertTrue(task.isCancelling());
         assertTrue(task.isActive());
         assertFalse(task.canCancel());
-        assertTrue(task.token().isCancelled());
+        assertTrue(task.isCancellationRequested());
 
         assertEquals(DownloadTask.CancelResult.IGNORED, managed.control().requestCancel());
         assertFalse(task.cancel());
@@ -206,7 +207,7 @@ class DownloadTaskTest {
 
         assertFalse(task.cancel());
         assertEquals(DownloadTask.CancelResult.IGNORED, managed.control().requestCancel());
-        assertFalse(task.token().isCancelled());
+        assertFalse(task.isCancellationRequested());
         assertEquals(DownloadTaskState.SUCCEEDED, task.state());
         assertEquals(0, notifications.get());
         assertTrue(managed.control().dispatchTerminalOnce());
@@ -227,7 +228,7 @@ class DownloadTaskTest {
 
         assertEquals(DownloadTaskState.FAILED, task.state());
         assertEquals("first failure", task.snapshot().failureMessage());
-        assertFalse(task.token().isCancelled());
+        assertFalse(task.isCancellationRequested());
     }
 
     @Test
@@ -265,7 +266,7 @@ class DownloadTaskTest {
         assertTrue(queued.control().reject());
         assertEquals(DownloadTaskState.FAILED, queued.task().state());
         assertFalse(queued.task().snapshot().failureMessage().isBlank());
-        assertFalse(queued.task().token().isCancelled());
+        assertFalse(queued.task().isCancellationRequested());
         assertFalse(queued.control().tryStart());
 
         DownloadTask.Managed running = DownloadTask.createManaged(
@@ -274,7 +275,7 @@ class DownloadTaskTest {
         assertFalse(running.control().reject());
         assertEquals(DownloadTaskState.RUNNING, running.task().state());
         assertEquals("", running.task().snapshot().failureMessage());
-        assertFalse(running.task().token().isCancelled());
+        assertFalse(running.task().isCancellationRequested());
     }
 
     @Test
@@ -328,7 +329,7 @@ class DownloadTaskTest {
         assertEquals(1, first.get());
         assertEquals(1, second.get());
         assertEquals(DownloadTaskState.SUCCEEDED, task.state());
-        assertFalse(task.token().isCancelled());
+        assertFalse(task.isCancellationRequested());
     }
 
     @Test
@@ -374,11 +375,13 @@ class DownloadTaskTest {
         DownloadTask.Managed managed = DownloadTask.createManaged(
                 "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
         DownloadTask task = managed.task();
+        DownloadTaskLifecycle lifecycle = task.telemetry().lifecycle();
         AtomicInteger calls = new AtomicInteger();
         AtomicReference<DownloadTask.CancelResult> observed = new AtomicReference<>();
         managed.control().bindCancelAction(result -> {
             calls.incrementAndGet();
             observed.set(result);
+            assertFalse(Thread.holdsLock(lifecycle));
             assertEquals(DownloadTaskState.CANCELLING, task.state());
         });
 
@@ -402,27 +405,210 @@ class DownloadTaskTest {
         assertTrue(task.cancel());
         assertEquals(DownloadTask.CancelResult.CANCELLED_BEFORE_START, observed.get());
         assertEquals(DownloadTaskState.CANCELLED, task.state());
-        assertTrue(task.token().isCancelled());
+        assertTrue(task.isCancellationRequested());
         assertFalse(managed.control().tryStart());
     }
 
     @Test
-    void managedAttachedActionCannotBypassCancelling() {
+    void managedAttachCannotReplaceQueuedCancellationAction() {
         DownloadTask.Managed managed = DownloadTask.createManaged(
                 "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
         DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        AtomicInteger executorCalls = new AtomicInteger();
+        AtomicInteger externalCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> executorResult = new AtomicReference<>();
+        control.bindCancelAction(result -> {
+            executorCalls.incrementAndGet();
+            executorResult.set(result);
+        });
+
+        assertThrows(UnsupportedOperationException.class, () -> task.attach(() -> {
+            externalCalls.incrementAndGet();
+            return false;
+        }));
+        assertTrue(task.cancel());
+        assertEquals(DownloadTaskState.CANCELLED, task.state());
+        assertEquals(1, executorCalls.get());
+        assertEquals(0, externalCalls.get());
+        assertEquals(DownloadTask.CancelResult.CANCELLED_BEFORE_START, executorResult.get());
+    }
+
+    @Test
+    void managedAttachCannotReplaceRunningCancellationAction() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+        AtomicInteger executorCalls = new AtomicInteger();
+        AtomicInteger externalCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> executorResult = new AtomicReference<>();
+        control.bindCancelAction(result -> {
+            executorCalls.incrementAndGet();
+            executorResult.set(result);
+        });
+
+        assertTrue(control.tryStart());
+        assertThrows(UnsupportedOperationException.class, () -> task.attach(() -> {
+            externalCalls.incrementAndGet();
+            return false;
+        }));
+        assertTrue(task.cancel());
+        assertEquals(DownloadTaskState.CANCELLING, task.state());
+        assertEquals(1, executorCalls.get());
+        assertEquals(0, externalCalls.get());
+        assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, executorResult.get());
+    }
+
+    @Test
+    void managedControlRejectsDuplicateBinding() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask.Control control = managed.control();
+        AtomicInteger firstCalls = new AtomicInteger();
+        AtomicInteger secondCalls = new AtomicInteger();
+        AtomicReference<DownloadTask.CancelResult> firstResult = new AtomicReference<>();
+        control.bindCancelAction(result -> {
+            firstCalls.incrementAndGet();
+            firstResult.set(result);
+        });
+
+        assertThrows(IllegalStateException.class,
+                () -> control.bindCancelAction(result -> secondCalls.incrementAndGet()));
+
+        assertTrue(control.tryStart());
+        assertTrue(managed.task().cancel());
+        assertEquals(1, firstCalls.get());
+        assertEquals(0, secondCalls.get());
+        assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, firstResult.get());
+    }
+
+    @Test
+    void managedAttachBeforeControlBindingIsRejected() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        AtomicInteger externalCalls = new AtomicInteger();
+
+        assertThrows(UnsupportedOperationException.class, () -> task.attach(() -> {
+            externalCalls.incrementAndGet();
+            return true;
+        }));
+
+        AtomicInteger executorCalls = new AtomicInteger();
+        managed.control().bindCancelAction(result -> executorCalls.incrementAndGet());
+        assertTrue(task.cancel());
+        assertEquals(1, executorCalls.get());
+        assertEquals(0, externalCalls.get());
+        assertEquals(DownloadTaskState.CANCELLED, task.state());
+    }
+
+    @Test
+    void legacyAttachStillWorks() {
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        DownloadTask task = new DownloadTask(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4",
+                new DownloadTelemetry(), token);
         AtomicInteger actionCalls = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        task.addListener(notifications::incrementAndGet);
         task.attach(() -> {
             actionCalls.incrementAndGet();
             return true;
         });
 
-        assertTrue(managed.control().tryStart());
         assertTrue(task.cancel());
         assertEquals(1, actionCalls.get());
-        assertEquals(DownloadTaskState.CANCELLING, task.state());
-        assertFalse(task.snapshot().cancelled());
-        assertFalse(task.isTerminal());
+        assertEquals(1, notifications.get());
+        assertTrue(task.snapshot().cancelled());
+        assertTrue(token.isCancelled());
+        assertSame(token, task.token());
+    }
+
+    @Test
+    void managedTaskCannotExposeMutableCancellationToken() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+
+        assertThrows(UnsupportedOperationException.class, managed.task()::token);
+    }
+
+    @Test
+    void managedQueuedTaskCannotBypassCancellationControl() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+
+        assertThrows(UnsupportedOperationException.class, () -> task.token().cancel());
+        assertFalse(task.isCancellationRequested());
+        assertFalse(managed.control().executionToken().isCancelled());
+        assertTrue(managed.control().tryStart());
+        assertEquals(DownloadTaskState.RUNNING, task.state());
+        assertFalse(task.isCancellationRequested());
+        assertFalse(managed.control().executionToken().isCancelled());
+    }
+
+    @Test
+    void managedSuccessfulTaskCannotHaveTokenMutatedThroughTask() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        assertTrue(managed.control().tryStart());
+        assertTrue(managed.control().trySucceed());
+
+        assertThrows(UnsupportedOperationException.class, () -> task.token().cancel());
+        assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+        assertFalse(task.isCancellationRequested());
+        assertFalse(managed.control().executionToken().isCancelled());
+    }
+
+    @Test
+    void legacyTaskPreservesOriginalTokenIdentity() {
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        DownloadTask task = new DownloadTask(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4",
+                new DownloadTelemetry(), token);
+
+        assertSame(token, task.token());
+        task.token().cancel();
+        assertTrue(token.isCancelled());
+        assertTrue(task.isCancellationRequested());
+    }
+
+    @Test
+    void managedControlProvidesUniqueExecutionToken() {
+        DownloadTask.Managed first = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "first");
+        DownloadTask.Managed second = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.20.6"}, "second");
+
+        assertNotSame(first.control().executionToken(), second.control().executionToken());
+        assertFalse(first.control().executionToken().isCancelled());
+        assertFalse(second.control().executionToken().isCancelled());
+        assertTrue(first.control().tryStart());
+        assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                first.control().requestCancel());
+        assertTrue(first.control().executionToken().isCancelled());
+        assertFalse(second.control().executionToken().isCancelled());
+    }
+
+    @Test
+    void managedCancellationReadOnlyQueryMatchesExecutionToken() {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "download.progress.title", new Object[]{"1.21.4"}, "1.21.4");
+        DownloadTask task = managed.task();
+        DownloadTask.Control control = managed.control();
+
+        assertFalse(task.isCancellationRequested());
+        assertFalse(control.executionToken().isCancelled());
+        assertTrue(control.tryStart());
+        assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, control.requestCancel());
+        assertTrue(task.isCancellationRequested());
+        assertTrue(control.executionToken().isCancelled());
+        assertTrue(control.trySucceed());
+        assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+        assertTrue(task.isCancellationRequested());
+        assertTrue(control.executionToken().isCancelled());
     }
 
     @Test
@@ -435,7 +621,11 @@ class DownloadTaskTest {
         assertEquals(DownloadTaskState.CANCELLING, task.state());
 
         AtomicReference<DownloadTask.CancelResult> observed = new AtomicReference<>();
-        managed.control().bindCancelAction(observed::set);
+        DownloadTaskLifecycle lifecycle = task.telemetry().lifecycle();
+        managed.control().bindCancelAction(result -> {
+            assertFalse(Thread.holdsLock(lifecycle));
+            observed.set(result);
+        });
         assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING, observed.get());
         assertEquals(DownloadTaskState.CANCELLING, task.state());
     }
@@ -452,7 +642,7 @@ class DownloadTaskTest {
         assertTrue(managed.control().trySucceed());
         assertFalse(task.cancel());
         assertEquals(0, actionCalls.get());
-        assertFalse(task.token().isCancelled());
+        assertFalse(task.isCancellationRequested());
     }
 
     private static final class ListenerError extends Error {

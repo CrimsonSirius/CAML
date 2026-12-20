@@ -67,7 +67,15 @@ public final class DownloadTask {
     }
 
     public DownloadCancellationToken token() {
+        if (managed) {
+            throw new UnsupportedOperationException(
+                    "受管任务不暴露可写取消令牌，请使用 Control.executionToken()");
+        }
         return token;
+    }
+
+    public boolean isCancellationRequested() {
+        return token.isCancelled();
     }
 
     public DownloadTaskState state() {
@@ -105,8 +113,8 @@ public final class DownloadTask {
     public void attach(BooleanSupplier cancelAction) {
         Objects.requireNonNull(cancelAction, "cancelAction");
         if (managed) {
-            control.bindCancelAction(result -> cancelAction.getAsBoolean());
-            return;
+            throw new UnsupportedOperationException(
+                    "受管任务只能通过 Control 绑定取消动作");
         }
         synchronized (lifecycle) {
             if (!lifecycle.readState().isTerminal()) {
@@ -225,9 +233,9 @@ public final class DownloadTask {
         private final DownloadTaskLifecycle lifecycle;
         private final DownloadTelemetry telemetry;
         private final DownloadCancellationToken token;
-        private final Object cancelMutex = new Object();
         private Consumer<CancelResult> cancelAction;
-        private boolean cancelActionInvoked;
+        private boolean cancelActionBound;
+        private boolean lateCancelSignalPending;
 
         private Control(DownloadTask task, DownloadTaskLifecycle lifecycle,
                         DownloadTelemetry telemetry, DownloadCancellationToken token) {
@@ -243,42 +251,60 @@ public final class DownloadTask {
         }
 
         public CancelResult requestCancel() {
+            return transitionCancel(false).result();
+        }
+
+        public DownloadCancellationToken executionToken() {
+            return token;
+        }
+
+        private CancelStep transitionCancel(boolean claimAction) {
             DownloadTaskState observed = lifecycle.readState();
             if (observed != DownloadTaskState.QUEUED
                     && observed != DownloadTaskState.RUNNING) {
-                return CancelResult.IGNORED;
+                return CancelStep.IGNORED;
             }
             String cancelledStage = observed == DownloadTaskState.QUEUED
                     ? telemetry.cancelledStageLabel()
                     : null;
 
-            CancelResult result;
             synchronized (lifecycle) {
                 DownloadTaskState actual = lifecycle.readState();
                 if (actual == DownloadTaskState.QUEUED) {
                     if (!telemetry.tryTransitionAndProjectFrom(
                             DownloadTaskState.QUEUED, DownloadTaskState.CANCELLED,
                             null, cancelledStage)) {
-                        return CancelResult.IGNORED;
+                        return CancelStep.IGNORED;
                     }
                     token.cancel();
-                    result = CancelResult.CANCELLED_BEFORE_START;
+                    Consumer<CancelResult> action = null;
+                    if (claimAction) {
+                        action = cancelAction;
+                        cancelAction = null;
+                    }
+                    clearCancelReferencesLocked();
+                    return new CancelStep(CancelResult.CANCELLED_BEFORE_START, action);
                 } else if (actual == DownloadTaskState.RUNNING) {
                     if (!telemetry.tryTransitionAndProjectFrom(
                             DownloadTaskState.RUNNING, DownloadTaskState.CANCELLING,
                             null, null)) {
-                        return CancelResult.IGNORED;
+                        return CancelStep.IGNORED;
                     }
                     token.cancel();
-                    result = CancelResult.SIGNAL_RUNNING;
-                } else {
-                    return CancelResult.IGNORED;
+                    Consumer<CancelResult> action = null;
+                    if (claimAction) {
+                        action = cancelAction;
+                        cancelAction = null;
+                        if (action == null) {
+                            lateCancelSignalPending = true;
+                        } else {
+                            lateCancelSignalPending = false;
+                        }
+                    }
+                    return new CancelStep(CancelResult.SIGNAL_RUNNING, action);
                 }
+                return CancelStep.IGNORED;
             }
-            if (result == CancelResult.CANCELLED_BEFORE_START) {
-                releaseCancelReferences();
-            }
-            return result;
         }
 
         public boolean trySucceed() {
@@ -294,9 +320,9 @@ public final class DownloadTask {
                 }
                 changed = telemetry.tryTransitionAndProjectFrom(
                         actual, DownloadTaskState.SUCCEEDED, null, stageLabel);
-            }
-            if (changed) {
-                releaseCancelReferences();
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
             }
             return changed;
         }
@@ -315,9 +341,9 @@ public final class DownloadTask {
                 }
                 changed = telemetry.tryTransitionAndProjectFrom(
                         actual, DownloadTaskState.FAILED, resolvedFailure, stageLabel);
-            }
-            if (changed) {
-                releaseCancelReferences();
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
             }
             return changed;
         }
@@ -335,9 +361,9 @@ public final class DownloadTask {
                 }
                 changed = telemetry.tryTransitionAndProjectFrom(
                         actual, DownloadTaskState.CANCELLED, null, stageLabel);
-            }
-            if (changed) {
-                releaseCancelReferences();
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
             }
             return changed;
         }
@@ -356,9 +382,9 @@ public final class DownloadTask {
                 changed = telemetry.tryTransitionAndProjectFrom(
                         DownloadTaskState.QUEUED, DownloadTaskState.FAILED,
                         resolvedFailure, stageLabel);
-            }
-            if (changed) {
-                releaseCancelReferences();
+                if (changed) {
+                    clearCancelReferencesLocked();
+                }
             }
             return changed;
         }
@@ -369,52 +395,46 @@ public final class DownloadTask {
 
         public void bindCancelAction(Consumer<CancelResult> action) {
             Objects.requireNonNull(action, "cancelAction");
-            CancelResult pending = null;
-            synchronized (cancelMutex) {
+            CancelResult lateResult = null;
+            synchronized (lifecycle) {
+                if (cancelActionBound) {
+                    throw new IllegalStateException(
+                            "受管任务只能绑定一次取消动作");
+                }
                 DownloadTaskState state = lifecycle.readState();
                 if (state.isTerminal()) {
-                    cancelAction = null;
                     return;
                 }
+                cancelActionBound = true;
                 if (state == DownloadTaskState.CANCELLING) {
                     cancelAction = null;
-                    if (!cancelActionInvoked) {
-                        cancelActionInvoked = true;
-                        pending = CancelResult.SIGNAL_RUNNING;
+                    if (lateCancelSignalPending) {
+                        lateCancelSignalPending = false;
+                        lateResult = CancelResult.SIGNAL_RUNNING;
                     }
                 } else {
                     cancelAction = action;
                 }
             }
-            if (pending != null) {
-                action.accept(pending);
+            if (lateResult != null) {
+                action.accept(lateResult);
             }
         }
 
         boolean cancel() {
-            CancelResult result;
-            Consumer<CancelResult> action;
-            synchronized (cancelMutex) {
-                action = cancelAction;
-                result = requestCancel();
-                if (result == CancelResult.IGNORED) {
-                    return false;
-                }
-                if (action != null) {
-                    cancelAction = null;
-                    cancelActionInvoked = true;
-                }
+            CancelStep step = transitionCancel(true);
+            if (step.result() == CancelResult.IGNORED) {
+                return false;
             }
-            if (action != null) {
-                action.accept(result);
+            if (step.action() != null) {
+                step.action().accept(step.result());
             }
             return true;
         }
 
-        private void releaseCancelReferences() {
-            synchronized (cancelMutex) {
-                cancelAction = null;
-            }
+        private void clearCancelReferencesLocked() {
+            cancelAction = null;
+            lateCancelSignalPending = false;
         }
 
         private static boolean isExecutionActive(DownloadTaskState state) {
@@ -426,6 +446,11 @@ public final class DownloadTask {
             return state == DownloadTaskState.QUEUED
                     || state == DownloadTaskState.RUNNING
                     || state == DownloadTaskState.CANCELLING;
+        }
+
+        private record CancelStep(CancelResult result, Consumer<CancelResult> action) {
+            private static final CancelStep IGNORED =
+                    new CancelStep(CancelResult.IGNORED, null);
         }
     }
 
