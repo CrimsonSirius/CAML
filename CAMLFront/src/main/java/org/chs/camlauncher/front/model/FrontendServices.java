@@ -77,11 +77,12 @@ public class FrontendServices {
     private final Object directoryScanLock = new Object();
     private final Set<AsyncTaskHandle<?>> directoryScanTasks = ConcurrentHashMap.newKeySet();
     private boolean directoryScanShutdown;
-    private final Object managedDownloadLock = new Object();
-    private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
-    private volatile boolean managedDownloadsShutdown;
+    // 下载通道统一登记锁；锁顺序为 downloadChannelLock -> DownloadTask.lifecycle，
+    // 禁止反向嵌套，锁内只做登记与状态裁决，不调用翻译、回调或外部任务。
     private final Object downloadChannelLock = new Object();
+    private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
     private final Set<LegacyDownloadRun> legacyDownloadRuns = new LinkedHashSet<>();
+    private volatile boolean managedDownloadsShutdown;
     private boolean downloadChannelShutdown;
 
     public FrontendServices(CAMLBackend backend) {
@@ -217,7 +218,7 @@ public class FrontendServices {
         try {
             register.accept(task);
         } catch (RuntimeException | Error error) {
-            download.failBeforeSubmit(error);
+            failBeforeSubmitPreserving(download, error);
             throw error;
         }
         if (control.state().isTerminal()) {
@@ -242,7 +243,7 @@ public class FrontendServices {
 
     private <T> Submission submitManagedDownload(ManagedDownload<T> download) {
         Submission blocked = null;
-        synchronized (managedDownloadLock) {
+        synchronized (downloadChannelLock) {
             if (managedDownloadsShutdown) {
                 blocked = Submission.ALREADY_CANCELLED;
             } else if (download.state() != DownloadTaskState.QUEUED) {
@@ -270,30 +271,24 @@ public class FrontendServices {
             }
             download.rejectBeforeStart(rejected);
             return Submission.REJECTED;
-        } catch (RuntimeException error) {
+        } catch (RuntimeException | Error error) {
             removeActiveManagedDownload(download);
-            download.failBeforeSubmit(error);
-            throw error;
-        } catch (Error error) {
-            removeActiveManagedDownload(download);
-            download.failBeforeSubmit(error);
+            failBeforeSubmitPreserving(download, error);
             throw error;
         }
     }
 
     public void shutdownManagedDownloads() {
         List<ManagedDownload<?>> active;
-        synchronized (managedDownloadLock) {
+        synchronized (downloadChannelLock) {
             managedDownloadsShutdown = true;
             active = List.copyOf(activeManagedDownloads);
         }
-        for (ManagedDownload<?> download : active) {
-            download.cancelFromShutdown();
-        }
+        cancelManagedDownloads(active);
     }
 
     boolean tryStartManagedDownload(ManagedDownload<?> download) {
-        synchronized (managedDownloadLock) {
+        synchronized (downloadChannelLock) {
             if (managedDownloadsShutdown || !activeManagedDownloads.contains(download)) {
                 return false;
             }
@@ -302,7 +297,7 @@ public class FrontendServices {
     }
 
     void removeActiveManagedDownload(ManagedDownload<?> download) {
-        synchronized (managedDownloadLock) {
+        synchronized (downloadChannelLock) {
             activeManagedDownloads.remove(download);
         }
     }
@@ -312,7 +307,7 @@ public class FrontendServices {
     }
 
     public int activeManagedDownloadCount() {
-        synchronized (managedDownloadLock) {
+        synchronized (downloadChannelLock) {
             return activeManagedDownloads.size();
         }
     }
@@ -327,9 +322,7 @@ public class FrontendServices {
             LOGGER.warn("{}失败", operation, root);
             sendLog(UiText.tr("log.error.operationFailed", operation, message));
         } catch (RuntimeException | Error reportingFailure) {
-            if (reportingFailure != cause) {
-                cause.addSuppressed(reportingFailure);
-            }
+            ManagedDownload.suppressDistinct(cause, reportingFailure);
         }
     }
 
@@ -428,7 +421,8 @@ public class FrontendServices {
                                                         FailureMode failureMode) {
         Objects.requireNonNull(supplier, "supplier");
         CompletableFuture<T> completion = new CompletableFuture<>();
-        LegacyDownloadRun run = new LegacyDownloadRun(() -> execute(supplier, completion));
+        LegacyDownloadRun run = new LegacyDownloadRun(
+                this, () -> execute(supplier, completion), completion);
         synchronized (downloadChannelLock) {
             if (downloadChannelShutdown) {
                 return AsyncTaskHandle.cancelled();
@@ -440,13 +434,28 @@ public class FrontendServices {
             running = downloadExecutor.submit(run);
         } catch (RejectedExecutionException e) {
             unregisterLegacyDownload(run);
+            run.cancelBeforeStart();
             return AsyncTaskHandle.cancelled();
+        } catch (RuntimeException | Error failure) {
+            unregisterLegacyDownload(run);
+            run.cancelBeforeStart();
+            throw failure;
         }
         run.attachFuture(running);
         AsyncTaskHandle<T> task = newTask(operation, completion, running, onSuccess, onError,
                 fatal, failureMode);
         completion.whenComplete((value, failure) -> unregisterLegacyDownload(run));
         return task;
+    }
+
+    private boolean tryStartLegacyDownload(LegacyDownloadRun run) {
+        synchronized (downloadChannelLock) {
+            if (downloadChannelShutdown || !legacyDownloadRuns.contains(run)) {
+                run.denyStart();
+                return false;
+            }
+            return run.tryStart();
+        }
     }
 
     private void unregisterLegacyDownload(LegacyDownloadRun run) {
@@ -620,7 +629,6 @@ public class FrontendServices {
     }
 
     public void shutdown() {
-        shutdownManagedDownloads();
         shutdownDownloadChannel();
         shutdownDirectoryScans();
         checkExecutor.shutdownNow();
@@ -641,16 +649,56 @@ public class FrontendServices {
     }
 
     private void shutdownDownloadChannel() {
+        List<ManagedDownload<?>> managed;
         List<LegacyDownloadRun> legacy;
         synchronized (downloadChannelLock) {
             downloadChannelShutdown = true;
+            managedDownloadsShutdown = true;
+            managed = List.copyOf(activeManagedDownloads);
             legacy = List.copyOf(legacyDownloadRuns);
             legacyDownloadRuns.clear();
         }
-        for (LegacyDownloadRun run : legacy) {
-            run.cancelFromShutdown();
+        try {
+            cancelManagedDownloads(managed);
+            for (LegacyDownloadRun run : legacy) {
+                try {
+                    run.cancelFromShutdown();
+                } catch (RuntimeException | Error failure) {
+                    reportUncaught(failure);
+                }
+            }
+        } finally {
+            downloadExecutor.shutdown();
         }
-        downloadExecutor.shutdown();
+    }
+
+    private static void cancelManagedDownloads(List<ManagedDownload<?>> downloads) {
+        for (ManagedDownload<?> download : downloads) {
+            try {
+                download.cancelFromShutdown();
+            } catch (RuntimeException | Error failure) {
+                reportUncaught(failure);
+            }
+        }
+    }
+
+    private static void failBeforeSubmitPreserving(ManagedDownload<?> download, Throwable primary) {
+        try {
+            download.failBeforeSubmit(primary);
+        } catch (RuntimeException | Error cleanupFailure) {
+            ManagedDownload.suppressDistinct(primary, cleanupFailure);
+        }
+    }
+
+    private static void reportUncaught(Throwable failure) {
+        if (failure == null) {
+            return;
+        }
+        Thread thread = Thread.currentThread();
+        Thread.UncaughtExceptionHandler handler = thread.getUncaughtExceptionHandler();
+        if (handler != null) {
+            handler.uncaughtException(thread, failure);
+        }
     }
 
     private void shutdownDirectoryScans() {
@@ -671,44 +719,92 @@ public class FrontendServices {
     }
 
     private static final class LegacyDownloadRun implements Runnable {
+        private final FrontendServices services;
         private final Runnable action;
+        private final CompletableFuture<?> completion;
         private boolean cancelled;
+        private boolean startDenied;
+        private boolean started;
+        private boolean futureCancelRequested;
         private Future<?> future;
 
-        private LegacyDownloadRun(Runnable action) {
+        private LegacyDownloadRun(FrontendServices services, Runnable action,
+                                  CompletableFuture<?> completion) {
+            this.services = Objects.requireNonNull(services, "services");
             this.action = Objects.requireNonNull(action, "action");
+            this.completion = Objects.requireNonNull(completion, "completion");
         }
 
         @Override
         public void run() {
-            synchronized (this) {
-                if (cancelled) {
-                    return;
-                }
+            if (!services.tryStartLegacyDownload(this)) {
+                cancelFromGate();
+                return;
             }
             action.run();
         }
 
+        private boolean tryStart() {
+            synchronized (this) {
+                if (cancelled || startDenied || started) {
+                    return false;
+                }
+                started = true;
+                return true;
+            }
+        }
+
+        private void denyStart() {
+            synchronized (this) {
+                if (!started) {
+                    startDenied = true;
+                }
+            }
+        }
+
+        private void cancelFromGate() {
+            synchronized (this) {
+                startDenied = true;
+                cancelled = true;
+            }
+            completion.cancel(false);
+        }
+
         private void attachFuture(Future<?> future) {
-            boolean cancelImmediately;
+            Future<?> cancelImmediately = null;
             synchronized (this) {
                 this.future = future;
-                cancelImmediately = cancelled;
+                if (cancelled && !startDenied && !futureCancelRequested) {
+                    futureCancelRequested = true;
+                    cancelImmediately = future;
+                }
             }
-            if (cancelImmediately) {
-                future.cancel(true);
+            if (cancelImmediately != null) {
+                cancelImmediately.cancel(true);
             }
         }
 
         private void cancelFromShutdown() {
-            Future<?> current;
+            Future<?> toCancel = null;
             synchronized (this) {
                 cancelled = true;
-                current = future;
+                if (!startDenied && future != null && !futureCancelRequested) {
+                    futureCancelRequested = true;
+                    toCancel = future;
+                }
             }
-            if (current != null) {
-                current.cancel(true);
+            completion.cancel(false);
+            if (toCancel != null) {
+                toCancel.cancel(true);
             }
+        }
+
+        private void cancelBeforeStart() {
+            synchronized (this) {
+                startDenied = true;
+                cancelled = true;
+            }
+            completion.cancel(false);
         }
     }
 

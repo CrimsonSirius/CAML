@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.language.contract.LanguageDescriptor;
 import org.chs.camlauncher.backend.language.contract.LanguageTextProvider;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.text.UiTextTestProviderScope;
@@ -1476,6 +1477,389 @@ class ManagedDownloadExecutionTest {
         }
     }
 
+    @Test
+    void shutdownQueuedCancellationProjectionErrorStillCleansUp() throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        services.runDownload("shutdown-projection-blocker", () -> {
+            blockerEntered.countDown();
+            try {
+                releaseBlocker.await(30, TimeUnit.SECONDS);
+                return null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }, null, null);
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        DownloadTask.Managed queued = managed("shutdown-projection-queued");
+        DownloadTask task = queued.task();
+        services.submitDownloadTask("shutdown-projection-queued", queued.control(), () -> "unexpected",
+                value -> { }, message -> { });
+        assertEquals(DownloadTaskState.QUEUED, task.state());
+
+        AssertionError projectionError = new AssertionError("bad cancel translation");
+        try (UncaughtCapture uncaught = new UncaughtCapture();
+             UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                     failingProvider("download.progress.failedHint", projectionError))) {
+            try {
+                services.shutdown();
+                assertTrue(uncaught.await(5, TimeUnit.SECONDS));
+                assertSame(projectionError, uncaught.failure());
+            } finally {
+                releaseBlocker.countDown();
+                executor.shutdownNow();
+            }
+        }
+
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(DownloadTaskState.CANCELLED, task.state());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void submissionAfterShutdownProjectionErrorEndsCancelled() throws Exception {
+        FrontendServices services = openServices();
+        services.shutdown();
+        DownloadTask.Managed managed = managed("after-shutdown-projection-error");
+        DownloadTask task = managed.task();
+        AtomicInteger onStartedCalls = new AtomicInteger();
+        AssertionError projectionError = new AssertionError("bad cancel translation after shutdown");
+
+        try (UncaughtCapture uncaught = new UncaughtCapture();
+             UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                     failingProvider("download.progress.failedHint", projectionError))) {
+            DownloadTask returned = services.startManagedDownload(
+                    managed,
+                    "after-shutdown-projection-error",
+                    () -> "unexpected",
+                    value -> { },
+                    message -> { },
+                    started -> onStartedCalls.incrementAndGet(),
+                    registered -> { });
+            assertSame(task, returned);
+            assertTrue(uncaught.await(5, TimeUnit.SECONDS));
+            assertSame(projectionError, uncaught.failure());
+        }
+
+        assertEquals(DownloadTaskState.CANCELLED, task.state());
+        assertEquals(0, onStartedCalls.get());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void oneCancellationProjectionErrorDoesNotAbortRemainingShutdown() throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        services.runDownload("shutdown-multiple-blocker", () -> {
+            blockerEntered.countDown();
+            try {
+                releaseBlocker.await(30, TimeUnit.SECONDS);
+                return null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }, null, null);
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        DownloadTask.Managed first = managed("shutdown-multiple-first");
+        DownloadTask.Managed second = managed("shutdown-multiple-second");
+        services.submitDownloadTask("shutdown-multiple-first", first.control(), () -> "unexpected",
+                value -> { }, message -> { });
+        services.submitDownloadTask("shutdown-multiple-second", second.control(), () -> "unexpected",
+                value -> { }, message -> { });
+
+        AssertionError projectionError = new AssertionError("bad cancel translation once");
+        AtomicBoolean failedOnce = new AtomicBoolean();
+        try (UncaughtCapture uncaught = new UncaughtCapture();
+             UiTextTestProviderScope ignored = UiTextTestProviderScope.install(uiProvider(key -> {
+                 if ("download.progress.failedHint".equals(key) && failedOnce.compareAndSet(false, true)) {
+                     throw projectionError;
+                 }
+                 return "translated-" + key;
+             }))) {
+            try {
+                services.shutdown();
+                assertTrue(uncaught.await(5, TimeUnit.SECONDS));
+                assertSame(projectionError, uncaught.failure());
+            } finally {
+                releaseBlocker.countDown();
+                executor.shutdownNow();
+            }
+        }
+
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(DownloadTaskState.CANCELLED, first.task().state());
+        assertEquals(DownloadTaskState.CANCELLED, second.task().state());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void shutdownProjectionErrorDoesNotLeaveLegacyChannelOpen() throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        services.runDownload("shutdown-legacy-channel-blocker", () -> {
+            blockerEntered.countDown();
+            try {
+                releaseBlocker.await(30, TimeUnit.SECONDS);
+                return null;
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
+                return null;
+            }
+        }, null, null);
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        DownloadTask.Managed queued = managed("shutdown-legacy-channel-queued");
+        services.submitDownloadTask("shutdown-legacy-channel-queued", queued.control(), () -> "unexpected",
+                value -> { }, message -> { });
+        AssertionError projectionError = new AssertionError("bad cancel translation channel");
+        AtomicInteger lateLegacyRuns = new AtomicInteger();
+        AsyncTaskHandle<Void> lateLegacy;
+        try (UncaughtCapture uncaught = new UncaughtCapture();
+             UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                     failingProvider("download.progress.failedHint", projectionError))) {
+            try {
+                services.shutdown();
+                assertTrue(uncaught.await(5, TimeUnit.SECONDS));
+                assertSame(projectionError, uncaught.failure());
+                lateLegacy = services.runDownload("legacy-after-projection-error", () -> {
+                    lateLegacyRuns.incrementAndGet();
+                    return null;
+                }, null, null);
+            } finally {
+                releaseBlocker.countDown();
+                executor.shutdownNow();
+            }
+        }
+
+        assertTrue(lateLegacy.isDone());
+        assertTrue(lateLegacy.isCancelled());
+        assertTrue(executor.isShutdown());
+        assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+        assertEquals(0, lateLegacyRuns.get());
+        assertEquals(DownloadTaskState.CANCELLED, queued.task().state());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void registrationFailurePreservesPrimaryWhenListenerThrows() throws Exception {
+        FrontendServices services = openServices();
+        DownloadTask.Managed managed = managed("registration-primary-listener");
+        DownloadTask task = managed.task();
+        IllegalArgumentException primary = new IllegalArgumentException("register failure");
+        IllegalStateException secondary = new IllegalStateException("listener failure");
+        AtomicInteger supplierCalls = new AtomicInteger();
+        AtomicInteger onStartedCalls = new AtomicInteger();
+        task.addListener(() -> {
+            throw secondary;
+        });
+
+        Throwable thrown = onFxThread(() -> {
+            try {
+                services.startManagedDownload(
+                        managed,
+                        "registration-primary-listener",
+                        () -> {
+                            supplierCalls.incrementAndGet();
+                            return "unexpected";
+                        },
+                        value -> { },
+                        message -> { },
+                        started -> onStartedCalls.incrementAndGet(),
+                        registered -> {
+                            throw primary;
+                        });
+                return null;
+            } catch (Throwable failure) {
+                return failure;
+            }
+        });
+
+        assertSame(primary, thrown);
+        assertEquals(1, primary.getSuppressed().length);
+        assertSame(secondary, primary.getSuppressed()[0]);
+        assertEquals(DownloadTaskState.FAILED, task.state());
+        assertEquals(0, supplierCalls.get());
+        assertEquals(0, onStartedCalls.get());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void registrationFailureAsyncPreservesPrimary() throws Exception {
+        FrontendServices services = openServices();
+        DownloadTask.Managed managed = managed("registration-primary-listener-async");
+        DownloadTask task = managed.task();
+        IllegalArgumentException primary = new IllegalArgumentException("register failure async");
+        IllegalStateException secondary = new IllegalStateException("listener failure async");
+        AtomicInteger listenerCalls = new AtomicInteger();
+        AtomicInteger supplierCalls = new AtomicInteger();
+        task.addListener(() -> {
+            listenerCalls.incrementAndGet();
+            throw secondary;
+        });
+
+        try (UncaughtCapture uncaught = new UncaughtCapture()) {
+            Throwable thrown = null;
+            try {
+                services.startManagedDownload(
+                        managed,
+                        "registration-primary-listener-async",
+                        () -> {
+                            supplierCalls.incrementAndGet();
+                            return "unexpected";
+                        },
+                        value -> { },
+                        message -> { },
+                        null,
+                        registered -> {
+                            throw primary;
+                        });
+            } catch (Throwable failure) {
+                thrown = failure;
+            }
+            assertSame(primary, thrown);
+            onFxThread(() -> null);
+            assertEquals(1, listenerCalls.get());
+            if (uncaught.failure() != null) {
+                assertSame(secondary, uncaught.failure());
+            }
+        }
+
+        assertEquals(DownloadTaskState.FAILED, task.state());
+        assertEquals(0, supplierCalls.get());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void submissionFailurePreservesPrimaryWhenListenerThrows() throws Exception {
+        assertSubmissionFailurePreservesPrimary(new IllegalStateException("sync submission failure"));
+        assertSubmissionFailurePreservesPrimary(new AssertionError("sync submission error"));
+    }
+
+    @Test
+    void registrationFailureWithProjectionAndListenerFailures() throws Exception {
+        FrontendServices services = openServices();
+        DownloadTask.Managed managed = managed("registration-projection-listener");
+        DownloadTask task = managed.task();
+        IllegalArgumentException primary = new IllegalArgumentException("register failure");
+        AssertionError projectionFailure = new AssertionError("failed projection");
+        IllegalStateException listenerFailure = new IllegalStateException("listener failure");
+        task.addListener(() -> {
+            throw listenerFailure;
+        });
+
+        Throwable thrown;
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
+                failingProvider("download.stage.failed", projectionFailure))) {
+            thrown = onFxThread(() -> {
+                try {
+                    services.startManagedDownload(
+                            managed,
+                            "registration-projection-listener",
+                            () -> "unexpected",
+                            value -> { },
+                            message -> { },
+                            null,
+                            registered -> {
+                                throw primary;
+                            });
+                    return null;
+                } catch (Throwable failure) {
+                    return failure;
+                }
+            });
+        }
+
+        assertSame(primary, thrown);
+        assertEquals(2, primary.getSuppressed().length);
+        assertTrue(Arrays.asList(primary.getSuppressed()).contains(projectionFailure));
+        assertTrue(Arrays.asList(primary.getSuppressed()).contains(listenerFailure));
+        assertEquals(DownloadTaskState.FAILED, task.state());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void sameRegistrationAndListenerThrowableDoesNotSelfSuppress() throws Exception {
+        FrontendServices services = openServices();
+        DownloadTask.Managed managed = managed("same-throwable");
+        DownloadTask task = managed.task();
+        IllegalStateException shared = new IllegalStateException("shared failure");
+        task.addListener(() -> {
+            throw shared;
+        });
+
+        Throwable thrown = onFxThread(() -> {
+            try {
+                services.startManagedDownload(
+                        managed,
+                        "same-throwable",
+                        () -> "unexpected",
+                        value -> { },
+                        message -> { },
+                        null,
+                        registered -> {
+                            throw shared;
+                        });
+                return null;
+            } catch (Throwable failure) {
+                return failure;
+            }
+        });
+
+        assertSame(shared, thrown);
+        assertEquals(0, shared.getSuppressed().length);
+        assertEquals(DownloadTaskState.FAILED, task.state());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
+    private void assertSubmissionFailurePreservesPrimary(Throwable primary) throws Exception {
+        FrontendServices services = openServices(failingDownloadExecutor(primary));
+        DownloadTask.Managed managed = managed("submission-primary-listener");
+        DownloadTask task = managed.task();
+        IllegalStateException secondary = new IllegalStateException("listener failure");
+        AtomicInteger supplierCalls = new AtomicInteger();
+        AtomicInteger onStartedCalls = new AtomicInteger();
+        task.addListener(() -> {
+            throw secondary;
+        });
+
+        Throwable thrown = onFxThread(() -> {
+            try {
+                services.startManagedDownload(
+                        managed,
+                        "submission-primary-listener",
+                        () -> {
+                            supplierCalls.incrementAndGet();
+                            return "unexpected";
+                        },
+                        value -> { },
+                        message -> { },
+                        started -> onStartedCalls.incrementAndGet(),
+                        registered -> { });
+                return null;
+            } catch (Throwable failure) {
+                return failure;
+            }
+        });
+
+        assertSame(primary, thrown);
+        assertEquals(1, primary.getSuppressed().length);
+        assertSame(secondary, primary.getSuppressed()[0]);
+        assertEquals(DownloadTaskState.FAILED, task.state());
+        assertEquals(0, supplierCalls.get());
+        assertEquals(0, onStartedCalls.get());
+        assertEquals(0, services.activeManagedDownloadCount());
+    }
+
     private void assertFailsAfterCancellation(String subject,
                                               Function<InterruptedException, Throwable> failureFactory)
             throws Exception {
@@ -1520,7 +1904,8 @@ class ManagedDownloadExecutionTest {
     }
 
     private void assertQueuedStartRejectedByShutdown(boolean withSecondQueued) throws Exception {
-        FrontendServices services = openServices();
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
         DownloadTask.Managed queued = managed("shutdown-gate-queued");
         DownloadTask.Managed second = withSecondQueued
                 ? managed("shutdown-gate-queued-2")
@@ -1575,13 +1960,16 @@ class ManagedDownloadExecutionTest {
                 assertTrue(translationEntered.await(5, TimeUnit.SECONDS));
                 assertTrue(services.isManagedDownloadsShutdown());
                 releaseBlocker.countDown();
-                CountDownLatch probe = new CountDownLatch(1);
-                services.runDownload("shutdown-gate-probe", () -> {
-                    probe.countDown();
+                CountDownLatch workerDrained = new CountDownLatch(1);
+                executor.execute(workerDrained::countDown);
+                assertTrue(workerDrained.await(5, TimeUnit.SECONDS));
+                AsyncTaskHandle<Void> probe = services.runDownload("shutdown-gate-probe", () -> {
+                    supplierCalls.incrementAndGet();
                     return null;
                 }, null, null);
 
-                assertTrue(probe.await(5, TimeUnit.SECONDS));
+                assertTrue(probe.isDone());
+                assertTrue(probe.isCancelled());
                 assertEquals(0, supplierCalls.get());
                 assertEquals(DownloadTaskState.CANCELLED, queued.task().state());
                 if (second != null) {
@@ -1601,6 +1989,7 @@ class ManagedDownloadExecutionTest {
                 assertEquals(DownloadTaskState.CANCELLED, second.task().state());
             }
             assertEquals(0, services.activeManagedDownloadCount());
+            assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
         }
     }
 
@@ -1800,5 +2189,44 @@ class ManagedDownloadExecutionTest {
             worker.setDaemon(true);
             worker.start();
         }
+    }
+
+    private static ExecutorService failingDownloadExecutor(Throwable failure) {
+        return new AbstractExecutorService() {
+            @Override
+            public void shutdown() {
+            }
+
+            @Override
+            public List<Runnable> shutdownNow() {
+                return List.of();
+            }
+
+            @Override
+            public boolean isShutdown() {
+                return false;
+            }
+
+            @Override
+            public boolean isTerminated() {
+                return false;
+            }
+
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) {
+                return true;
+            }
+
+            @Override
+            public void execute(Runnable command) {
+                if (failure instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                if (failure instanceof Error error) {
+                    throw error;
+                }
+                throw new AssertionError(failure);
+            }
+        };
     }
 }
