@@ -25,7 +25,13 @@ final class DownloadTaskLifecycle {
     }
 
     synchronized boolean tryTransition(DownloadTaskState target, String failureMessage) {
-        if (!DownloadTaskTransitions.allows(state, target)) {
+        return tryTransitionFrom(state, target, failureMessage);
+    }
+
+    synchronized boolean tryTransitionFrom(DownloadTaskState expectedSource,
+                                           DownloadTaskState target,
+                                           String failureMessage) {
+        if (state != expectedSource || !DownloadTaskTransitions.allows(state, target)) {
             return false;
         }
         state = target;
