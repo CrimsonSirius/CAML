@@ -479,6 +479,7 @@ public final class BackendInstances {
             );
             token.throwIfCancelled();
             Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
+            token.throwIfCancelled();
             try {
                 AtomicFiles.replace(downloaded.path(), target);
                 deleteOtherCandidates(candidates, target);
