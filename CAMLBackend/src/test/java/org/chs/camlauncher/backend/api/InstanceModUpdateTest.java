@@ -309,7 +309,12 @@ class InstanceModUpdateTest {
                 ModFile latest = latestFile(server, "new.jar", content);
                 DownloadCancellationToken token = new DownloadCancellationToken();
                 CountDownLatch firstProgress = new CountDownLatch(1);
+                AtomicInteger maxDownloaded = new AtomicInteger();
                 DownloadListener listener = progress -> {
+                    maxDownloaded.accumulateAndGet(
+                            Math.toIntExact(progress.downloaded()),
+                            Math::max
+                    );
                     if (progress.downloaded() > 0) {
                         firstProgress.countDown();
                     }
@@ -329,6 +334,12 @@ class InstanceModUpdateTest {
                         () -> future.get(10, TimeUnit.SECONDS));
 
                 assertInstanceOf(InterruptedException.class, failure.getCause());
+                assertTrue(
+                        maxDownloaded.get() > 0
+                                && maxDownloaded.get() <= firstHalf.length,
+                        "取消后下载层仍然处理了第二段响应，实际字节数："
+                                + maxDownloaded.get()
+                );
                 assertEquals(1, requests.get());
                 assertEquals("old-mod", Files.readString(mods.resolve("old.jar.disabled")));
                 assertFalse(Files.exists(mods.resolve("new.jar")));
