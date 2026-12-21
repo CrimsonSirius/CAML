@@ -403,61 +403,98 @@ public final class BackendInstances {
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
             VersionIsolationMode isolationMode = configuredIsolation();
-            Path modsDirectory = InstanceInspector.dataDirectory(
-                    normalizedGameDirectory, instance, isolationMode).resolve("mods");
-            Path oldEnabled = ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
-            Path oldDisabledCanonical = ContentFileResolver.disabledPath(
-                    modsDirectory, oldBase, "disabled mod file");
-            Path oldDisabledExisting = ContentFileResolver.findDisabled(
-                    modsDirectory, oldBase, false, "disabled mod file");
-            Path oldDisabled = oldDisabledExisting != null
-                    ? oldDisabledExisting
-                    : oldDisabledCanonical;
-            Path newEnabled = ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
-            Path newDisabled = ContentFileResolver.disabledPath(
-                    modsDirectory, newBase, "disabled mod file");
-            Path newDisabledExisting = ContentFileResolver.findDisabled(
-                    modsDirectory, newBase, false, "disabled mod file");
-            List<Path> candidates = List.copyOf(new LinkedHashSet<>(
-                    List.of(oldEnabled, oldDisabled, newEnabled, newDisabled,
-                            newDisabledExisting != null ? newDisabledExisting : newDisabled)));
-            for (Path candidate : candidates) {
-                if (Files.exists(candidate) && !Files.isRegularFile(candidate)) {
-                    throw new IOException("Mod 更新目标不是普通文件: " + candidate);
-                }
+            return updateInstanceModLocked(
+                    normalizedGameDirectory, instance, oldBase, newBase, latestFile,
+                    isolationMode, listener, new DownloadCancellationToken());
+        }
+    }
+
+    public ModDownloadResult updateInstanceMod(
+            Path gameDirectory, String instanceId, String currentFileName,
+            ModFile latestFile, VersionIsolationMode isolationMode,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(isolationMode, "isolationMode");
+        Objects.requireNonNull(token, "token");
+        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
+                .toAbsolutePath()
+                .normalize();
+        String instance = InstanceNameRules.validate(instanceId);
+        Objects.requireNonNull(latestFile, "latestFile");
+        String oldBase = normalizeModFileName(currentFileName);
+        String newBase = normalizeModFileName(latestFile.fileName());
+
+        token.throwIfCancelled();
+        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
+                normalizedGameDirectory, instance)) {
+            return updateInstanceModLocked(
+                    normalizedGameDirectory, instance, oldBase, newBase, latestFile,
+                    isolationMode, listener, token);
+        }
+    }
+
+    private ModDownloadResult updateInstanceModLocked(
+            Path normalizedGameDirectory, String instance, String oldBase, String newBase,
+            ModFile latestFile, VersionIsolationMode isolationMode,
+            DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        token.throwIfCancelled();
+        Path modsDirectory = InstanceInspector.dataDirectory(
+                normalizedGameDirectory, instance, isolationMode).resolve("mods");
+        Path oldEnabled = ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
+        Path oldDisabledCanonical = ContentFileResolver.disabledPath(
+                modsDirectory, oldBase, "disabled mod file");
+        Path oldDisabledExisting = ContentFileResolver.findDisabled(
+                modsDirectory, oldBase, false, "disabled mod file");
+        Path oldDisabled = oldDisabledExisting != null
+                ? oldDisabledExisting
+                : oldDisabledCanonical;
+        Path newEnabled = ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+        Path newDisabled = ContentFileResolver.disabledPath(
+                modsDirectory, newBase, "disabled mod file");
+        Path newDisabledExisting = ContentFileResolver.findDisabled(
+                modsDirectory, newBase, false, "disabled mod file");
+        List<Path> candidates = List.copyOf(new LinkedHashSet<>(
+                List.of(oldEnabled, oldDisabled, newEnabled, newDisabled,
+                        newDisabledExisting != null ? newDisabledExisting : newDisabled)));
+        for (Path candidate : candidates) {
+            if (Files.exists(candidate) && !Files.isRegularFile(candidate)) {
+                throw new IOException("Mod 更新目标不是普通文件: " + candidate);
+            }
+        }
+
+        boolean wasDisabled = settingsService.disabledMods(normalizedGameDirectory, instance)
+                .contains(oldBase) || oldDisabledExisting != null;
+        Path target = wasDisabled ? newDisabled : newEnabled;
+        token.throwIfCancelled();
+        Files.createDirectories(modsDirectory);
+        Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");
+        boolean cleanupStaging = true;
+        try {
+            DownloadedFile downloaded = modService.downloadTo(
+                    latestFile,
+                    staging.resolve("download.jar"),
+                    listener,
+                    token
+            );
+            token.throwIfCancelled();
+            Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
+            try {
+                AtomicFiles.replace(downloaded.path(), target);
+                deleteOtherCandidates(candidates, target);
+                settingsService.replaceModState(
+                        normalizedGameDirectory, instance, oldBase, newBase, wasDisabled);
+            } catch (IOException | RuntimeException e) {
+                cleanupStaging = rollbackCandidates(candidates, backups, e);
+                throw e;
             }
 
-            boolean wasDisabled = settingsService.disabledMods(normalizedGameDirectory, instance)
-                    .contains(oldBase) || oldDisabledExisting != null;
-            Path target = wasDisabled ? newDisabled : newEnabled;
-            Files.createDirectories(modsDirectory);
-            Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");
-            boolean cleanupStaging = true;
-            try {
-                DownloadedFile downloaded = modService.downloadTo(
-                        latestFile,
-                        staging.resolve("download.jar"),
-                        listener,
-                        new DownloadCancellationToken()
-                );
-                Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
-                try {
-                    AtomicFiles.replace(downloaded.path(), target);
-                    deleteOtherCandidates(candidates, target);
-                    settingsService.replaceModState(
-                            normalizedGameDirectory, instance, oldBase, newBase, wasDisabled);
-                } catch (IOException | RuntimeException e) {
-                    cleanupStaging = rollbackCandidates(candidates, backups, e);
-                    throw e;
-                }
-
-                return new DownloadedFile(target, latestFile);
-            } finally {
-                if (cleanupStaging) {
-                    deleteRecursivelyQuietly(staging);
-                } else {
-                    LOGGER.warn("Mod 更新回滚未完成，保留 staging 以便人工恢复: {}", staging);
-                }
+            return new DownloadedFile(target, latestFile);
+        } finally {
+            if (cleanupStaging) {
+                deleteRecursivelyQuietly(staging);
+            } else {
+                LOGGER.warn("Mod 更新回滚未完成，保留 staging 以便人工恢复: {}", staging);
             }
         }
     }
