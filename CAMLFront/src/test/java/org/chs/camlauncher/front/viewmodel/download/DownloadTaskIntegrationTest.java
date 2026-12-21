@@ -441,9 +441,22 @@ class DownloadTaskIntegrationTest {
         byte[] packBytes = modpackZip();
         Path gameA = Files.createDirectories(tempDirectory.resolve("r7-pack-a"));
         Path gameB = Files.createDirectories(tempDirectory.resolve("r7-pack-b"));
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseRequest = new CountDownLatch(1);
         try (TestServer server = new TestServer()) {
             serveFixture(server, "/a", versionFixture());
-            server.serve("/pack.zip", packBytes);
+            server.serve("/pack.zip", exchange -> {
+                requestStarted.countDown();
+                try {
+                    if (!releaseRequest.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release pack download");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+                respond(exchange, packBytes);
+            });
             server.start();
             try (TestEnv env = openEnv("r7-pack", gameA, true, server)) {
                 onFxThread(() -> {
@@ -474,13 +487,19 @@ class DownloadTaskIntegrationTest {
                         return null;
                     });
 
-                    DownloadTask task = clickDownload(fixture);
-                    assertTrue(switched.get());
-                    assertEquals(gameB, onFxThread(env.settings::gameDirectory));
-                    assertEquals("selected-in-b", onFxThread(env.settings::selectedInstanceId));
-                    assertEquals(List.of(new ActiveTargetSnapshot(
-                                    gameA.toAbsolutePath().normalize(), "pack-a", "FULL")),
-                            activeTargets(fixture.view));
+                    DownloadTask task;
+                    try {
+                        task = clickDownload(fixture);
+                        assertTrue(switched.get());
+                        assertEquals(gameB, onFxThread(env.settings::gameDirectory));
+                        assertEquals("selected-in-b", onFxThread(env.settings::selectedInstanceId));
+                        assertEquals(List.of(new ActiveTargetSnapshot(
+                                        gameA.toAbsolutePath().normalize(), "pack-a", "FULL")),
+                                activeTargets(fixture.view));
+                        assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                    } finally {
+                        releaseRequest.countDown();
+                    }
 
                     assertTrue(notified.await(30, TimeUnit.SECONDS));
                     awaitTerminal(task);

@@ -1,6 +1,6 @@
 # CAML 总体架构
 
-> 最后核对：2026-12-20。
+> 最后核对：2026-12-21。
 > 本文只描述当前实现；未来能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 目标与硬边界
@@ -202,6 +202,43 @@ BackendDownloads
 - 不适用范围：纯 Mod 显式 URL 下载、图标、账号、Java 运行时包、更新检查以及使用显式 URL 与
   哈希的 Mod 更新不读取这份下载策略。
 
+#### 前端受管下载任务
+
+- 状态唯一来源：`DownloadTaskLifecycle` 持有 `DownloadTaskState` 和失败信息，`DownloadTaskTransitions`
+  是六态转换表的唯一规则来源；`DownloadTask` 不保存重复的状态布尔字段。终态 `SUCCEEDED`、`FAILED`、
+  `CANCELLED` 不可再写，`DownloadTask.dispatchTerminalOnce()` 保证终态监听只派发一次。
+- 进度与展示：`DownloadTelemetry` 只聚合阶段、当前文件、字节数和文件数，输出不可变 `Snapshot`；
+  `DownloadTaskPresentation` 统一投影进度：`QUEUED=0`、`SUCCEEDED=1`，字节总量可信时按字节计算并在
+  仍有未完成项目时保留 0.99 上限，否则文件数量已知时按完成项比例，`RUNNING`/`CANCELLING` 无法计算时
+  返回不确定进度，`FAILED`/`CANCELLED` 无法计算时返回 0。`TasksView`、`DownloadProgressView` 共用该
+  投影，每帧/每行只读取一次 `DownloadTask.snapshot()`；累计栏仅在字节总量可信时显示分母，否则使用
+  `download.progress.total` 只显示累计已下载量。
+- 提交与 FX 交付：`VersionInstallViewModel`、`ContentDownloadViewModel` 通过 `DownloadTaskRunner.startManaged`
+  调用 `FrontendServices.startManagedDownload`，受管任务和旧 `runDownload` 共用单线程 `downloadExecutor`。
+  工作体进入线程后经 `ManagedDownload` 取得 `Control.tryStart()` 进入 `RUNNING`；终态在 `finishTerminal`
+  中先从活动集合移除，再通过 `Platform.runLater` 在 FX 线程先派发一次终态监听，再调用成功/失败业务
+  回调。`FrontendServices.shutdown()` 先关闭提交入口并取消活动受管/旧任务，再关闭下载执行器；关闭后
+  尚未交付的 FX 回调被抑制，但任务终态保留。
+- 快照职责：`DownloadTaskSnapshot` 是后端下载策略与来源快照，在修改版本/内容/整合包任务入队前捕获；
+  `ContentInstallTarget` 是页面捕获的不可变安装目标（规范化绝对 `gameDirectory`、trim 后非空白
+  `instanceId`、`VersionIsolationMode`），贯穿 `ModDetailView`、`ContentDetailViewModel`、
+  `DownloadsViewModel`、`ContentDownloadViewModel` 的工作体与成功回调。二者互不替代；显式执行路径不得
+  重新读取可变设置来确定目标或策略。
+- 真实触发点：`DownloadsView` → `DownloadsViewModel.startVersionInstall`/`startVersionInstallNow` →
+  `VersionInstallViewModel`；`ModDetailView` → `ContentDetailViewModel.currentInstallTarget`/`installAtTarget`
+  → `DownloadsViewModel.startContentInstallAtTarget` → `ContentDownloadViewModel`；
+  `InstanceContentViewModel.updateInstanceMod` 与 `DownloadsViewModel.downloadMod`/`downloadContent`/
+  `installModpack` 兼容入口仍走 `runDownload`，但共享同一单线程下载队列并返回 `AsyncTaskHandle`，不产生
+  `DownloadTask` 六态记录。目录扫描使用独立 `TaskLane.DIRECTORY_SCAN`。
+- 取消决策：
+
+| 当前状态 | 取消入口 | token/执行动作 | 终态裁决 |
+|---|---|---|---|
+| `QUEUED` | `DownloadTask.cancel()` 或受管 `requestCancel()` | 直接转 `CANCELLED`，`token.cancel()`，已受理时取消排队 `FutureTask`；工作体不进入，成功/失败业务回调不执行 | `CANCELLED`；队列继续处理下一项 |
+| `RUNNING` | `DownloadTask.cancel()` | `RUNNING → CANCELLING`，`token.cancel()` 并请求 `FutureTask.cancel(true)`；只发送一次取消信号 | 工作体退出后按实际结果：正常返回 `SUCCEEDED`，取消类异常 `CANCELLED`，独立错误 `FAILED` |
+| `CANCELLING` | 再次取消 | 返回 `IGNORED`，不重复中断或改写状态 | 继续等待后端 finally/工作退出，不提前终态 |
+| `SUCCEEDED` / `FAILED` / `CANCELLED` | 任意取消 | 不修改 token，不允许再次写入 | 原终态保持不变 |
+
 ### 7.2 安装
 
 - 原版：staging 写版本 JSON/client/libraries/assets → 校验 → 发布。
@@ -327,6 +364,13 @@ ViewModel；设置持久化、Java 选择和账号登录状态分别在 `Setting
 持久 ViewModel 上的监听器通过页面作用域或显式 remove 释放，`AsyncTaskHandle` 的完整页面作用域
 仍属于后续增强。
 
+受管下载在前端由 `DownloadTask`、`DownloadTaskRunner`、`ManagedDownload`、`ContentInstallTarget` 和
+`DownloadTaskPresentation` 统一承担：`ModDetailView` 以文件与不可变安装目标组成的内容操作键关联同一
+文件在不同分组/筛选重建后的全部按钮，在 `QUEUED`、`RUNNING`、`CANCELLING` 期间同步禁用，目标变化后
+重新计算，任务终态仅按自身任务身份移除操作；`dispose()` 只释放页面监听和操作记录，不取消真实任务。
+`TasksView` 与 `DownloadProgressView` 只读取快照并调用 `cancel()`，`onHide`/`dispose` 停止刷新时间线，
+隐藏后恢复或重建页面从同一快照得到一致进度和阶段标记。
+
 `view/` 按 `common`、`home`、`download`、`content`、`instance`、`settings`、`tasks` 分包。
 `viewmodel/` 根包保留 `MainViewModel`、`LaunchSettings`、`AppPage` 和
 `InstallerApprovalRequest`，其余按 `home`、`download`、`content`、`settings`、`account`、
@@ -346,9 +390,10 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
 - 网络、磁盘、认证、安装、进程和更新检查在后台执行器运行。
 - 前端通过 `AsyncTaskHandle` 取消任务；后端阻塞 API 接受下载/取消令牌。
 - UI 更新统一 `Platform.runLater`。
-- `FrontendServices.downloadExecutor` 是单线程池，原版/loader/Modpack 安装、内容下载和实例
-  Mod 更新都经由它串行执行；后端实例锁和共享库读写租约并不表示这些前端入口可以并行。
-  `launchExecutor` 则使用 cached pool，启动准备可以并行。
+- `FrontendServices.downloadExecutor` 是唯一的下载单线程池：受管下载任务、原版/loader/Modpack 安装、
+  内容下载和旧 `runDownload` 的 Mod 更新都经由它串行执行，不存在第二个下载执行池或任务队列；
+  `DownloadTaskRunner` 和 `ManagedDownload` 不创建线程。后端实例锁和共享库读写租约并不表示这些前端
+  入口可以并行。`launchExecutor` 使用 cached pool，启动准备可以并行。
 - 目录扫描使用独立单线程 `directoryScanExecutor`（`TaskLane.DIRECTORY_SCAN`），不占用下载
   队列；下载/安装/内容更新仍保持单线程串行语义，扫描结果仍经 `Platform.runLater` 回到 UI。
   `FrontendServices` 追踪目录扫描句柄，正常完成后移除，`shutdown()` 同时取消运行中与排队扫描；
@@ -360,8 +405,13 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   传播，清理 `activeScan` 时只处理仍属于该操作的活动引用。扫描结果发布期间，在写入
   `gameDirectoryInfo`、修改实例选择、执行公共通知和成功回调之后会通过 `canPublish()` 重新检查
   释放状态、活动操作归属、代次与目录有效性，避免 JavaFX 属性监听器同步重入后旧扫描继续发布状态。
-- 下载任务同时绑定 `DownloadCancellationToken` 和 `AsyncTaskHandle`；其他长任务主要依赖线程
-  中断，不响应中断的操作可能继续执行。
+- 兼容 `runDownload` / `DownloadTaskRunner.start` 入口同时绑定取消令牌与 `AsyncTaskHandle`；受管任务由
+  `ManagedDownload` 绑定 `DownloadCancellationToken` 与 `FutureTask`，工作体退出后才终结。其他长任务
+  主要依赖线程中断，不响应中断的操作可能继续执行。
+- 受管下载的终态回调只在 FX 线程交付：工作线程先提交终态并移出活动集合，再通过 `Platform.runLater`
+  派发监听和业务回调；`FrontendServices.shutdown()` 与 `MainViewModel.shutdown()` 先拒绝新提交、取消
+  排队/运行任务并关闭下载通道，关闭后的迟到 FX 回调不会写 UI。`DownloadTask` 状态机、
+  `DownloadTaskPresentation` 和 `ContentInstallTarget` 由 `ArchitectureBoundaryTest` 固化边界。
 - 已知例外/缺口：启动成功设置写入使用设置线程；
   账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 
@@ -376,7 +426,8 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
 
 ## 11. 测试
 
-- 158 个测试类、729 个测试方法，0 failure/error/skipped。
+- 232 个测试类、1373 项测试，0 failure / 0 error / 0 skipped（CAMLBackend 825、CAMLFront 543、
+  CAMLLanguage 4、CAMLUI 1）。
 - JaCoCo 行覆盖需在 MVVM 重构后重新统计；旧覆盖率不再作为当前基线。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。
 - 覆盖缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。

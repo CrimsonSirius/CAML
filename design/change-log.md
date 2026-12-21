@@ -3,6 +3,33 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-21 P0-4.2 最终验收与 06 收尾修复
+
+基线：`6545be8`。
+
+- R8：`DownloadTaskIntegrationTest#modpackInstallKeepsCapturedDirectoryAndInstanceWhenSettingChangesDuringButtonDisable`
+  为 `/pack.zip` 增加请求开始/释放两个 `CountDownLatch` 屏障，读取活动目标前保持 HTTP 未返回，读取后
+  才释放，并在 `finally` 中保证释放；保留原有文件落点、成功通知、实例选择和目录断言，消除测试时序竞争。
+- R9：`ContentInstallTarget` 将实例名校验由 `trim()` 后 `isEmpty()` 改为 `isBlank()`，拒绝 ASCII 空格、
+  制表符、U+3000 和 U+2003；旧 String 兼容入口继续保留原有异步错误处理契约，未改变后端实例名规则。
+- 架构验收：`ArchitectureBoundaryTest` 增加下载纯状态类隔离、View 只读任务状态/只发取消请求、ViewModel
+  不读取后端 `DownloadPolicyStore`/`SettingsService`、任务与下载 ViewModel 不创建执行池等规则，并显式
+  断言选择器命中现有类型，避免空集合假通过。
+- 验收测试：新增 `DownloadLifecycleAcceptanceTest`，覆盖受管任务与旧 `runDownload` 共用单队列、工作体
+  并发不超过 1 的提交顺序，以及取消后独立 `BackendException` 保留原错误码与失败文案；A01–A16 矩阵由
+  既有定向测试与新增测试共同提供证据。
+- 文档同步：`architecture.md`、`version-download-and-launch.md`、`ui.md`、`roadmap.md` 记录六态状态
+  唯一来源、共享进度投影、`DownloadTaskSnapshot` 与 `ContentInstallTarget` 职责分离、真实入口、取消
+  决策、FX 交付、页面释放和整体调度仍为部分完成的限制。
+
+验证：前后端及语言定向测试通过（CAMLFront 359、CAMLBackend 14、CAMLLanguage 4，均 0 failure / 0 error /
+0 skipped）；竞争测试三轮每轮 75 项通过，XML 报告保存于 `CAMLFront/build/p042-evidence/round-1..3`；
+`./gradlew test --continue` 通过（CAMLBackend 825、CAMLFront 543、CAMLLanguage 4、CAMLUI 1，合计 1373，
+0 failure / 0 error / 0 skipped）；`git diff --check` 通过。
+
+当时未实施：下载/安装/内容更新仍共享单线程 `downloadExecutor`，未实现跨任务并行、持久队列或跨进程恢复；
+内容下载创建任务后仍不自动进入进度详情页；未进行真实安装器/真实游戏客户端与 Windows 矩阵复测。
+
 ## 2026-12-20 P0-3.8 审核补强：整合包选择与旧入口来源冻结
 
 基线：`d0d483f`。
