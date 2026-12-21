@@ -1,0 +1,413 @@
+# CAML 下载兼容性审计（A01）
+
+> 审计日期：2026-12-21
+> 本地基线：`4807fb6a155ebb97c82338cf6bdb1b6cdbfa08a4`（分支 `namelessgod2008`，开始时 `git status --short` 与 `git diff --stat` 均为空）
+> JDK：`25.0.5.1`（Oracle GraalVM 25.6.5.1+4.1，build 25.0.5.1+4-LTS-jvmci-25.6-b29）
+> 测试平台：Arch Linux `7.3.9-zen1-1-zen` x86_64，Gradle Wrapper 9.8.2，JavaFX 25.0.3；桌面环境 `DISPLAY=:0`、`WAYLAND_DISPLAY=wayland-1`，界面测试由 `FxTestSupport` 调用 `Platform.startup`
+> 本步范围：只新增本文件；生产代码、测试代码、语言资源和设计文档均未修改
+
+## 1. 结论摘要
+
+当前基线同时存在两条下载通道，二者共用 `FrontendServices.downloadExecutor` 的单线程队列，但完成任务、取消、关闭和页面所有权的语义不同：
+
+- **正式迁移**：版本安装和内容详情安装已经走受管六态任务（`DownloadTask`、`DownloadTaskRunner.startManaged`、`ManagedDownload`、`FrontendServices.startManagedDownload`）。内容安装通过 `ContentInstallTarget` 冻结目录、实例名和隔离模式；两条受管路径都在提交前捕获 `DownloadTaskSnapshot`。任务可在页面销毁后继续运行，页面只停止写 UI。
+- **保留公共适配**：`BackendDownloads` 的 13 个旧安装重载、后端旧构造器与下载 setter、独立 `DownloadTask` 构造与直写方法、独立 `DownloadTelemetry()`、通用 `AsyncTaskHandle`，以及前端 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack`、`startContentInstall`（String 实例名）和 `startVersionInstallNow` 兼容重载仍需保留公开签名和原有错误语义。
+- **内部方法可删**：本基线中唯一有充分证据、且无公开契约的候选是 `DownloadTaskRunner.start(Spec, Start, ...)` 与嵌套接口 `Start`（生产调用 0，测试调用 10，无反射）；删除工作属于后续步骤，本步不删除。
+- **延后**：实例管理页的 `updateInstanceMod` 链路仍走 `runDownload` + `AsyncTaskHandle`，且后端 `BackendInstances.updateInstanceMod` 在进入锁后重新读取隔离设置，并新建 `DownloadCancellationToken`；该链路的受管迁移、文件落点冻结和真实取消令牌传递留待后续步骤，本步只登记现状。
+
+四种归类的逐项映射见第 5 节和第 7 节，结果来自当前代码，不表示后续迁移已经完成。
+
+## 2. 检索方式与统计口径
+
+下列命令均在仓库根目录执行；逐条打开匹配处后，把**声明、生产调用、测试调用、方法引用、覆盖/反射**分开统计。命令 2 中的语言资源键名（如 `operation.downloadMod`）和变量名（如 `QueuedDownloadSnapshotTest` 的 `byte[] downloadContent`）不按前端方法调用计数；`CAMLBackend` 的同名方法单独列为后端重载，不并入前端调用。
+
+```bash
+git grep -nE 'runDownload|TaskLane.DOWNLOAD|downloadExecutor|LegacyDownloadRun|startManaged|DownloadTaskRunner|new DownloadTask\(' -- CAMLFront/src
+git grep -nE '(downloadMod|downloadContent|installModpack|startContentInstall|updateInstanceMod|installAtTarget|startVersionInstallNow)\b' -- '*.java'
+git grep -nE 'getDeclared(Method|Field)|newTaskFor|activeManagedDownloadCount|shutdownManagedDownloads' -- CAMLFront/src/test
+git grep -nE 'class DownloadTask|class AsyncTaskHandle|class ManagedDownload|record ContentInstallTarget' -- CAMLFront/src/main
+```
+
+### 2.1 命令 1 的分类计数
+
+| 检索符号 | 生产声明/内部使用 | 生产外部调用 | 测试调用/覆盖/反射 | 方法引用 | 说明 |
+|---|---|---:|---|---|---|
+| `runDownload` | `FrontendServices.java:189` 声明；`:191` 转发到 `run(TaskLane.DOWNLOAD, ...)` | 4 处：`ContentDownloadViewModel.java:143,186,218`、`InstanceContentViewModel.java:174` | 42 处 `services.runDownload(...)` 调用；`DownloadLifecycleAcceptanceTest.java:110` 为断言字符串；无反射 | 0 处指向本方法的引用 | 与 A01 T1 一致：内容 ViewModel 3 处，实例内容 ViewModel 1 处 |
+| `TaskLane.DOWNLOAD` | `FrontendServices.java:829` 枚举声明；`:191`、`:408` 使用 | 0（由 `runDownload` 间接进入） | 0 | 0 | `run(TaskLane)` 对 DOWNLOAD 走 `submitLegacyDownload`；对 DIRECTORY_SCAN 走独立扫描线程 |
+| `downloadExecutor` | `FrontendServices.java:33` 字段、`:92/:94` 构造器注入、`:97-103` 单线程池 | `:264` 受管 `execute`；`:434` 旧通道 `submit`；`:396` lane 选择；`:688` 关闭 | 0 处访问字段；`LegacyDownloadChannelTest.java:593-594`、`ManagedDownloadExecutionTest.java:2003-2004` 通过包内构造器注入测试执行器；`ArchitectureBoundaryTest.java:269` 为规则说明文字 | 不适用 | 全仓库唯一的下载单线程池，名称为 `caml-download-worker` |
+| `LegacyDownloadRun` | `FrontendServices.java:84` 登记集合、`:424` 创建、`:738-826` 私有 `Runnable` 实现；`:468,478,670,680` 类型使用 | 0（外部可见性为 private） | 0 | 0 | 旧通道的排队门禁、Future 绑定、shutdown 取消都在该类内 |
+| `startManaged` | `FrontendServices.java:206` `startManagedDownload` 声明；`DownloadTaskRunner.java:87` `startManaged` 声明；`DownloadTaskRunner.java:98` 转发 | 2 处 `runner.startManaged`：`ContentDownloadViewModel.java:301`、`VersionInstallViewModel.java:178` | 22 行：`ManagedDownloadExecutionTest` 8 处 `services.startManagedDownload` 调用；`DownloadInstallConfirmationTest:933`、`DownloadTaskIntegrationTest:1800`、`VersionInstallAdviceTest:345` 覆盖 `startManagedDownload`；`DownloadTaskIntegrationTest:1826` 调 `super`；`DownloadTaskIntegrationTest:924`、`ManagedDownloadRunnerTest` 8 处调用 `runner.startManaged`；`ManagedDownloadRunnerTest:72` 为测试方法名 | `DownloadTaskRunner.java:99` 传递 `tasks::register` | 受管路径的实际入口 |
+| `DownloadTaskRunner` | 类声明 `DownloadTaskRunner.java:18`、构造器 `:41`；`ContentDownloadViewModel.java:34,49` 与 `VersionInstallViewModel.java:35,52` 持有/创建；`ContentDownloadViewModel.java:295,302`、`VersionInstallViewModel.java:175,179` 使用 `Work`/`Spec` | 2 个实例由 ViewModel 创建；2 个 `startManaged` 调用 | 33 处测试引用，主要集中在 `DownloadTaskRunnerTest`（10 个用例）、`ManagedDownloadRunnerTest`（8 个用例）和 `DownloadTaskIntegrationTest`；无反射 | `Work` 被 lambda 实现；`startManaged` 本身无测试替身覆盖 | 测试还直接调用旧的 `start`，见 `DownloadTaskRunnerTest` |
+| `new DownloadTask(` | 声明 2 个构造器：`DownloadTask.java:28`（public）与 `:34`（private）；创建调用 2 处：`DownloadTask.java:50`（`createManaged`）与 `DownloadTaskRunner.java:51`（旧 `start`） | 0（在受管路径中全部通过 `createManaged`） | 12 处测试直接构造：`DownloadTaskTest` 9、`ModDetailDownloadLifecycleTest:1625`、`TasksViewTest:374`、`TasksViewModelTest:41`；无反射 | 0 | 直接构造的是非受管任务，终态直写允许，见第 5.3 节 |
+
+### 2.2 命令 2 的前端后端分开统计
+
+`-- '*.java'` 的命中总数（含声明、内部转发、字符串键和测试变量名）为：前端主源码 44 行、前端测试 42 行、后端主源码 14 行、后端测试 6 行、`CAMLLanguage` 生成器 22 行（均为 `operation.*` 文本键，不计作调用）。去掉字符串键、变量名和内部转发后，实际入口统计如下：
+
+| 符号 | 前端 main 声明 | 前端 main 实际调用 | 前端 test 调用/覆盖 | 后端 main 声明/调用 | 后端 test 调用 | 结论 |
+|---|---:|---|---|---|---|---|
+| `downloadMod` | 3：`ContentDownloadViewModel.java:116,130`、`DownloadsViewModel.java:175`（主源码另有 3 行 `operation.downloadMod` 键名：`ContentDownloadViewModel.java:143,187,290`） | 3：`ContentDownloadViewModel.java:126`（内部转发）、`:144`（后端调用）、`DownloadsViewModel.java:184` | 3 调用：`InstanceInstallRefreshTest.java:128,278,410`；5 行为语言键名/断言；无覆盖 | `BackendDownloads.java:277,285,294` 声明；`:281,290` 内部转发（实现内 `:299` 调 `modService`） | 0 | 前端 `DownloadsViewModel.downloadMod` 无生产调用，只被 3 个旧测试用作阻塞任务 |
+| `downloadContent` | 3：`ContentDownloadViewModel.java:157,172`、`DownloadsViewModel.java:188` | 3：`ContentDownloadViewModel.java:168`（内部转发）、`:235`（后端调用）、`DownloadsViewModel.java:198` | 0 调用；2 行是 `QueuedDownloadSnapshotTest.java:521,523` 的参数名 | `BackendDownloads.java:303,311,320` 声明；`:307,316` 内部转发、`:325` 调 `modService` | 3：`DownloadPolicyIsolationTest.java:314,328,339` | 前端公共/包内兼容方法无生产调用，无前端测试调用 |
+| `installModpack` | 3：`ContentDownloadViewModel.java:196,209`、`DownloadsViewModel.java:202`（主源码另有 3 行 `operation.installModpack` 键名：`ContentDownloadViewModel.java:189,219,292`） | 3：`:205`（内部转发）、`:246`（后端调用）、`DownloadsViewModel.java:210` | 0 调用；1 行是 `DownloadTaskIntegrationTest.java:188` 的语言键名 | `BackendDownloads.java:329,337` 声明；`:333` 内部转发（实现内 `:342` 调 `modpackInstaller`） | 0 | 前端旧整合包入口无生产调用，旧测试改用 `startContentInstall` |
+| `startContentInstall` | 2：`ContentDownloadViewModel.java:250`、`DownloadsViewModel.java:404` | 2：`ContentDetailViewModel.java:154`、`DownloadsViewModel.java:407` | 14 调用 + 2 覆盖：`ModDetailDownloadLifecycleTest.java:1536`、`DownloadTaskIntegrationTest.java:1960` 为覆盖；其余调用在 `InstanceInstallRefreshTest`（4）、`DownloadTaskIntegrationTest`（6）、`QueuedDownloadSnapshotTest`（4） | 0 | 0 | 这是 String 实例名兼容入口；生产调用仅由未使用的 `ContentDetailViewModel.install` 转到它 |
+| `startContentInstallAtTarget` | 2：`ContentDownloadViewModel.java:273`、`DownloadsViewModel.java:410` | 3：`ContentDownloadViewModel.java:270`、`ContentDetailViewModel.java:163`、`DownloadsViewModel.java:414` | 1 调用（`QueuedDownloadSnapshotTest.java:228`）+ 2 覆盖（`ModDetailDownloadLifecycleTest.java:1544`、`DownloadTaskIntegrationTest.java:1968`） | 0 | 0 | 正式内容安装入口；`ModDetailView.java:488` 经 `ContentDetailViewModel.installAtTarget` 进入 |
+| `updateInstanceMod` | 2：`HomeViewModel.java:304`、`InstanceContentViewModel.java:170` | 3：`ManageInstancesView.java:294`、`HomeViewModel.java:308`、`InstanceContentViewModel.java:175` | 0 | 1 声明：`BackendInstances.java:391` | 3：`InstanceModUpdateTest.java:45,76,105` | 唯一仍由生产 UI 触发的旧内容更新链；没有前端测试覆盖 |
+| `installAtTarget` | 1：`ContentDetailViewModel.java:157` | 1：`ModDetailView.java:488` | 0；由 `ModDetailDownloadLifecycleTest` 通过真实视图间接覆盖 | 0 | 0 | 正式内容安装的完整目标入口 |
+| `startVersionInstallNow` | 4：`DownloadsViewModel.java:376,398`、`VersionInstallViewModel.java:159,165` | 5：`DownloadsViewModel.java:378,401`、`VersionInstallViewModel.java:77,162`、`DownloadsView.java:452` | 14 调用 + 1 覆盖：覆盖在 `DownloadInstallConfirmationTest.java:709`；调用在 `MainViewOverlayTest:203`、`DownloadInstallConfirmationTest:718`、`InstanceInstallRefreshTest:235`、`DownloadTaskIntegrationTest`（7）、`QueuedDownloadSnapshotTest`（2）、`VersionInstallAdviceTest`（2） | 0 | 0 | 正式 UI 只调用带显式 `DownloadTaskSnapshot` 的重载（`DownloadsView:452`）；无快照重载为兼容入口 |
+
+补充：`DownloadsViewModel.startVersionInstall`（369-374）与 `VersionInstallViewModel.startVersionInstall`（63-91）在当前前端主源码中均为 0 生产调用，`VersionInstallAdviceTest.java:45,66,93,116,135,252,257` 共 7 处测试调用。设计文档中提到的 UI 入口需要按实际源码区分：`DownloadsView` 先 `checkInstallJava`（304），确认后再捕获快照（439）并调用 `startVersionInstallNow(request, snapshot, ...)`（452）。
+
+### 2.3 命令 3 的测试反射与门禁统计
+
+| 匹配项 | 数量 | 逐项位置与用途 |
+|---|---:|---|
+| `getDeclaredMethod` | 3 | `ModDetailDownloadLifecycleTest.java:1370` 反射 `ModDetailView.startDownload(ModFile, CamlButton)`；`DownloadTaskIntegrationTest.java:1539` 为通用 `invokeMethod` 辅助方法；`:1592` 反射 `ModDetailView.refreshDownloadState(DownloadTask, CamlButton)` |
+| `getDeclaredField` | 12 | `LegacyDownloadChannelTest.java:581` 反射 `FrontendServices.legacyDownloadRuns`；`ModDetailDownloadLifecycleTest.java:1392,1399,1405,1411,1417,1423` 反射 `downloadTaskListeners`、`activeButtonTasks`、`activeContentOperations`、`taskOperations`、`buttonFiles`、`DownloadTask.listeners`，`:1845` 为通用 `readField`；`DownloadTaskStateViewTest.java:629,665` 反射 `stageMarkers` 与通用字段；`TasksViewTest.java:439` 反射 `refreshTimeline`；`DownloadTaskIntegrationTest.java:1529` 为通用 `readField` |
+| `newTaskFor` | 1 | `LegacyDownloadChannelTest.java:708`，`PausingCancelExecutor` 重写 `FutureTask.cancel` 以暂停第一次取消，验证关闭门禁；不是生产调用 |
+| `activeManagedDownloadCount` | 53 | `LegacyDownloadChannelTest` 1、`ManagedDownloadExecutionTest` 42、`DownloadLifecycleAcceptanceTest` 2、`ManagedDownloadRunnerTest` 8；全部是受管活动集合断言 |
+| `shutdownManagedDownloads` | 7 | `LegacyDownloadChannelTest:251`、`ManagedDownloadExecutionTest:518,732,801,1022,1238`、`ManagedDownloadRunnerTest:404`；当前生产代码无调用，只有测试使用 |
+
+### 2.4 命令 4 的类型定位
+
+命令 4 的 `class DownloadTask` 前缀同时匹配了同名前缀类。逐项打开后共 9 个类型声明：
+
+- 本步指定的四类：`ManagedDownload.java:21`、`AsyncTaskHandle.java:14`、`DownloadTask.java:15`、`ContentInstallTarget.java:11`。
+- 同一前缀下的相邻类型：`DownloadTaskLifecycle.java:6`、`DownloadTaskTransitions.java:6`、`DownloadTaskPresentation.java:9`、`DownloadTaskList.java:14`、`DownloadTaskRunner.java:18`。
+- 没有发现 `ContentInstallTarget`、`DownloadTaskSnapshot` 之外的额外安装目标类型；没有 `module-info.java`，因此不存在 JPMS `exports` 声明，模块边界由 Gradle 源码依赖和 `ArchitectureBoundaryTest` 约束。
+
+## 3. 四组调用链追踪
+
+### 3.1 实例管理页的旧 Mod 更新链（延后迁移）
+
+两个页面都会创建 `ManageInstancesView`：`HomeView.java:90`（`showInstanceMods`）和 `InstancesView.java:192`（路由 `MODS`）。前者通过 `HomeView.setSubPage` 使用 `PageNavigator.Retention.DISPOSE`（`HomeView.java:114-120`），后者通过 `InstancesView.setContentPage` 进入同一保留策略（`InstancesView.java:207-212`）；`PageNavigator` 在离开时调用 `PageLifecycle.dispose()`（`PageNavigator.java:76-79`、`105-124`）。
+
+实际写入任务与查询任务的区分：
+
+- 查询句柄：`ManageInstancesView.java:47` 的 `updateTask` 只由 `loadUpdates()` 在 `:252-264` 赋值为 `controller.checkInstanceModUpdates(...)`，并在 `loadInstance()` 的 `:141-145` 被取消，最后在 `dispose()` 的 `:376-382` 清空。它属于查询/扫描，不是安装写入。
+- 实际写入：`ManageInstancesView.java:291-307` 的 `updateMod(ModRow, InstanceModUpdate)` 先禁用行按钮，再调用 `scope.track(controller.updateInstanceMod(...))`（`:294`）。成功回调仅在 `!scope.isClosed()` 时调用 `loadInstance()`（`:297-300`）；失败回调同样在关闭保护下恢复按钮并显示错误（`:302-305`）。
+- 链路：`ManageInstancesView.updateMod` -> `HomeViewModel.updateInstanceMod`（`HomeViewModel.java:304-311`）-> `InstanceContentViewModel.updateInstanceMod`（`InstanceContentViewModel.java:170-178`）-> `FrontendServices.runDownload`（`InstanceContentViewModel.java:174`，经 `FrontendServices.java:189-192`、`:392-414`）-> `BackendInstances.updateInstanceMod`（`BackendInstances.java:391-463`）。
+
+关键事实：
+
+- `InstanceContentViewModel.updateInstanceMod` 只把 `DownloadListener` 传给后端（`InstanceContentViewModel.java:175-176`），没有捕获 `DownloadTaskSnapshot`，也没有向前端传入 `DownloadCancellationToken`。
+- `BackendInstances.updateInstanceMod` 在 `InstanceInstallLock` 内调用 `configuredIsolation()` 重新读取 `SettingsService.versionIsolationMode()`（`BackendInstances.java:403-407`），再由 `InstanceInspector.dataDirectory(...).resolve("mods")` 解析落点（`:406-407`）；这不是提交时冻结的安装目标。
+- 真正下载到 staging 时，后端创建的是 `new DownloadCancellationToken()`（`BackendInstances.java:441`），没有接收前端 `AsyncTaskHandle` 对应的取消令牌；关闭页面只会取消 `AsyncTaskHandle` 的 Future 并中断工作线程，后端是否在下一次读取时响应取决于 I/O/中断行为。成功/失败/回滚和设置回写位于 `:443-454`。
+- 管理页关闭后不会再更新 UI：`ViewScope.close()` 逆序执行 `task::cancel`（`ViewScope.java:63-72`），`AsyncTaskHandle.cancel()` 会 `completion.cancel(true)` 并 `running.cancel(true)`（`AsyncTaskHandle.java:38-45`）；`ManageInstancesView` 的回调还额外检查 `!scope.isClosed()`。因此页面关闭可以阻止回调写 UI，但不能保证后端的整个磁盘发布过程已经停止。
+
+### 3.2 `DownloadsViewModel` 三个 `AsyncTaskHandle` 入口及对应重载
+
+`DownloadsViewModel` 对外暴露三个返回 `AsyncTaskHandle<ModDownloadResult>` 的旧方法；它们都转发到 `ContentDownloadViewModel` 的包内/私有重载，并在入口处捕获 `DownloadTaskSnapshot`：
+
+1. `DownloadsViewModel.downloadMod`（`DownloadsViewModel.java:175-186`）-> `ContentDownloadViewModel.downloadMod`（`:116-155`）：公开重载在 `:125` 捕获快照，私有重载把布尔 `fullVersionIsolation` 转为 `VersionIsolationMode`（`:140-142`），调用 `context.runDownload`（`:143`），工作体调用 `BackendDownloads.downloadMod(..., snapshot, listener, token)`（`:144-152`）。
+2. `DownloadsViewModel.downloadContent`（`:188-200`）-> `ContentDownloadViewModel.downloadContent`（`:157-194`）：在 `:167` 捕获快照，`:183-185` 映射隔离模式，`:186` 进入 `runDownload`，工作体 `downloadContentNow`（`:226-237`）调用 `BackendDownloads.downloadContent(..., snapshot, listener, token)`（`:235`）。
+3. `DownloadsViewModel.installModpack`（`:202-217`）-> `ContentDownloadViewModel.installModpack`（`:196-224`）：在 `:204` 捕获快照，`:218` 进入 `runDownload`，工作体 `installModpackNow`（`:239-248`）调用 `BackendDownloads.installModpack(..., snapshot, listener, token)`（`:246`）；成功包装器在 `DownloadsViewModel.java:210-216` 通知 `onInstanceInstalled` 后再调用调用方成功回调。
+
+这三个入口均不产生 `DownloadTask` 六态记录，也不进入 `DownloadTaskList`。它们没有页面所有权：页面的 `ViewScope` 只能取消调用方持有的 `AsyncTaskHandle`，不能从 `FrontendServices` 活动集合找到它们。当前生产调用为 0；`InstanceInstallRefreshTest` 通过 `downloadsViewModel().downloadMod(...)` 在共享单线程队列中制造阻塞（`:128,278,410`），以便观察后续 `startContentInstall` 安装的排队/刷新行为。
+
+### 3.3 `DownloadTaskRunner` 的旧 `start` 与受管 `startManaged`
+
+- 旧路径 `DownloadTaskRunner.start`（`DownloadTaskRunner.java:45-85`）：
+  - 构造 `new DownloadTelemetry()`（`:49`）、`new DownloadCancellationToken()`（`:50`）、`new DownloadTask(...)`（`:51`）并在 `tasks.register(task)`（`:53`）登记。
+  - 调用 `Start<T>.start(telemetry, token, onSuccess, onError)`（`:57-65`）；`Start<T>` 接口定义在 `:27-31`，其实现返回 `AsyncTaskHandle<?>`。
+  - 成功/失败回调通过 `completeAndRun`/`failAndRun` 直接写 `task.complete()` 或 `task.fail(message)`（`:59-65`、`:102-112`）；成功/失败后再调用业务回调，并合并监听器与业务回调异常（`:135-167`）。
+  - 启动同步抛错时在 `:66-75` 调用 `task.fail(ErrorText.translate(error))` 后重新抛出；正常返回后 `task.attach(running::cancel)`（`:76`），若 `running.isCancelled() && task.isRunning()` 则 `task.markCancelled()`（`:77-80`）；随后调用 `onStarted`（`:81-83`）。
+  - 生产调用 0；`DownloadTaskRunnerTest.java` 10 个用例调用 10 次。`Start` 无生产调用，`completeAndRun`/`failAndRun`/`runTerminalWrite` 是该路径的私有辅助方法，属于后续可删候选，本步不动。
+- 受管路径 `DownloadTaskRunner.startManaged`（`:87-100`）：
+  - `DownloadTask.createManaged`（`DownloadTask.java:46-55`）创建 `QUEUED` 任务、受管生命周期和禁用直写的 `DownloadTelemetry(lifecycle, false)`（`:48`）。
+  - `Work<T>.run(DownloadListener, DownloadCancellationToken)`（`DownloadTaskRunner.java:33-37`）由 `supplier` 包装为 `work.run(managed.task().telemetry(), managed.control().executionToken())`（`:96-97`）。
+  - 转发给 `FrontendServices.startManagedDownload(managed, operation, supplier, onSuccess, onError, onStarted, tasks::register)`（`:98-99`）。生产调用 2 处（`ContentDownloadViewModel.java:301`、`VersionInstallViewModel.java:178`），测试直接调用 9 处；无反射。
+- 独立 `DownloadTask` 的创建与终态：
+  - public 构造器 `DownloadTask.java:28-33` 使用 `telemetry.lifecycle()`、`managed=false`，初始状态来自 `new DownloadTelemetry()` 的 `RUNNING`；`token()` 对非受管任务返回可写令牌（`:69-75`），`attach` 绑定取消动作（`:113-124`），`cancel` 使用该动作或取消令牌（`:126-148`）。
+  - `complete()`、`fail(String)`、`markCancelled()`（`:150-170`）只允许非受管任务，受管任务会被 `ensureDirectTerminalWriteAllowed`（`:194-199`）拒绝；`dispatchTerminalOnce`（`:180-192`）在生命周期锁内只派发一次监听器并清空取消动作。
+  - 受管任务只能通过 `DownloadTask.Control` 改变状态：`createManaged` 在 `:46-55` 创建并绑定 `Control`，`token()` 对受管任务抛异常（`:69-75`），`attach` 与直写方法也抛异常。`Control.tryStart`（`:268-271`）负责 `QUEUED -> RUNNING`；`requestCancel`（`:273-275`）经 `transitionCancel`（`:281-328`）在 `QUEUED` 直接取消、在 `RUNNING` 进入 `CANCELLING` 并置位令牌；`trySucceed`（`:330-348`）、`tryFail`（`:365-384`）、`tryCancelAfterExit`（`:401-419`）、`reject`（`:436-455`）和 `cancelQueuedFallback`（`:471-484`）构成受管终态/取消裁决；`DownloadTaskTransitions.java:10-26` 是唯一允许转换表。
+
+### 3.4 `FrontendServices` 的 DOWNLOAD lane、活动登记、旧 FX 投递与关闭
+
+- 公共入口：`runDownload`（`FrontendServices.java:189-192`）-> `run(TaskLane.DOWNLOAD, ...)`（`:392-414`）。`run` 先把 lane 映射到执行器（`:395-404`）；`DIRECTORY_SCAN` 在 `:405-407` 转 `submitDirectoryScan`，`DOWNLOAD` 在 `:408-411` 转 `submitLegacyDownload`，其余 lane 才走通用 `submit`（`:412-413`）。`TaskLane.DOWNLOAD` 的 `FailureMode.REPORT`、`fatal=false` 定义在 `:829`。
+- 旧通道提交与物理提交点：`submitLegacyDownload`（`:416-455`）在 `downloadChannelLock` 内检查 `downloadChannelShutdown` 并登记 `legacyDownloadRuns`（`:426-431`），随后在 **`:434 downloadExecutor.submit(run)`** 提交 `LegacyDownloadRun`；`RejectedExecutionException` 或运行时/Error 会撤销登记并取消/抛出（`:435-443`）。`LegacyDownloadRun.run`（`:756-762`）先通过 `tryStartLegacyDownload`（`:468-476`）确认通道仍开放且仍在集合中，否则 `denyStart` 并 `completion.cancel(false)`；启动后执行 `execute(supplier, completion)`。旧通道的 `newTask`（`:527-547`）在 `Platform.runLater` 投递成功前检查 `task.isCancelled()`，错误路径经 `handleFailure`/`notifyError`（`:105-116`、`:549-578`）；`whileDownloadChannelOpen`（`:457-466`）在关闭后阻断成功/失败业务回调。旧 FX 投递还出现在 `sendLog`（`:177-183`）和 `reportError`（`:632-646`）。
+- 受管登记与物理提交点：`submitDownloadTask`（`:194-204`）和 `startManagedDownload`（`:206-233`）先经过 `createManagedDownload`（`:235-242`）绑定 `download::handleCancelResult`，再由 `submitManagedDownload`（`:244-279`）在锁内检查 `managedDownloadsShutdown`/状态并加入 `activeManagedDownloads`（`:246-255`），然后在 **`:264 downloadExecutor.execute(download.futureTask())`** 提交受管 `FutureTask`。拒绝路径区分 `ALREADY_CANCELLED`、`REJECTED`，并清理活动集合（`:257-278`）。
+- 活动集合含义：`activeManagedDownloads`（`:83`）持有已提交且尚未终结的受管下载；`activeManagedDownloadCount()`（`:309-313`）返回其大小，**不是累计任务总数**，不包含旧通道。`ManagedDownload.finishTerminal`（`ManagedDownload.java:365-384`）在安排 FX 交付前先移除活动记录；提交失败/拒绝路径也会移除。旧通道没有公开任务计数，`legacyDownloadRuns`（`:84`）只在内部用于关闭门禁，`completion.whenComplete` 时撤销登记（`:453`），全量关闭时清空（`:675-676`）。界面可见的受管任务总数由 `DownloadTaskList.tasks()`（`DownloadTaskList.java:15`）维护，注册点为 `DownloadTaskRunner` 的 `tasks.register`（`:53`、`:99`），旧通道不注册到该列表。
+- 受管启动门禁与 FX 交付：`ManagedDownload.runWork`（`ManagedDownload.java:227-266`）在 worker 上先调用 `services.tryStartManagedDownload(this)`（`FrontendServices.java:290-297`），成功后 `control.tryStart()` 才进入工作体；失败则排队取消或收口终态。终态 `finishTerminal`（`:365-384`）先在 FX 线程或 `Platform.runLater` 安排交付；`deliver`（`:386-397`）若发现 `isManagedDownloadsShutdown()` 直接返回，否则先 `control.dispatchTerminalOnce()` 再执行成功/失败业务回调。`DownloadTask.dispatchTerminalOnce` 保证监听器只派发一次（`DownloadTask.java:180-192`）。
+- 两种关闭入口：
+  - `shutdownManagedDownloads()`（`FrontendServices.java:281-288`）：只置 `managedDownloadsShutdown=true`，复制并取消 `activeManagedDownloads`；不置 `downloadChannelShutdown`，不清 `legacyDownloadRuns`，不关闭 `downloadExecutor`。当前生产调用 0，仅测试使用 7 处。
+  - `shutdown()`（`:648-666`）-> `shutdownDownloadChannel()`（`:668-690`）：锁内同时置 `downloadChannelShutdown` 和 `managedDownloadsShutdown`，复制受管/旧集合并清空旧集合；锁外先取消受管任务（`:679`），再取消旧任务（`:680-686`），`finally` 中执行 `downloadExecutor.shutdown()`（`:688`）；随后关闭目录扫描和其他线程池，最后只等待设置执行器最多 5 秒（`:657-665`）。`MainViewModel.shutdown()` 在 `:240-260` 调用它。
+
+## 4. 两种关闭顺序与场景预期
+
+### 4.1 关闭方式 A：`shutdownManagedDownloads()`
+
+```text
+shutdownManagedDownloads()
+  -> lock(downloadChannelLock)
+       managedDownloadsShutdown = true
+       active = copy(activeManagedDownloads)
+  -> cancelManagedDownloads(active)
+       -> ManagedDownload.cancelFromShutdown() -> cancelForced()
+          -> control.requestCancel()
+             QUEUED  -> CANCELLED（token.cancel；不进入工作体）
+             RUNNING -> CANCELLING（token.cancel；不重复信号）
+          -> applyForcedCancelResult()
+             queued  -> futureTask.cancel(false)；finishTerminal(CANCELLED)
+             running -> futureTask.cancel(true)；等待 worker 退出后再按实际结果终结
+  -> 受管终态交付：deliver() 先检查 isManagedDownloadsShutdown()，若已关闭则
+     保留终态并直接返回（不派发终态监听器/业务回调）
+```
+
+该方式不触及旧通道，旧任务仍可提交/执行/回调和完成；受管新提交会返回 `ALREADY_CANCELLED` 或被 `rejectBeforeStart` 处理。证据：`ManagedDownloadExecutionTest.shutdownBeforePendingFxDeliverySuppressesUiButKeepsTerminalState`（493-524）、`submissionAfterShutdownCancelsWithoutStartedCallback`（396-424）、`LegacyDownloadChannelTest.managedOnlyShutdownDoesNotSuppressLegacyCallbacks`（249-285）。
+
+### 4.2 关闭方式 B：`shutdown()`
+
+```text
+shutdown()
+  -> shutdownDownloadChannel()
+       -> lock(downloadChannelLock)
+            downloadChannelShutdown = true
+            managedDownloadsShutdown = true
+            managed = copy(activeManagedDownloads)
+            legacy = copy(legacyDownloadRuns)
+            legacyDownloadRuns.clear()
+       -> cancelManagedDownloads(managed)          [先]
+       -> for LegacyDownloadRun: cancelFromShutdown() [后]
+            cancelled = true；completion.cancel(false)
+            future != null 且未取消过 -> future.cancel(true)
+       -> finally: downloadExecutor.shutdown()
+  -> shutdownDirectoryScans()                       [独立扫描通道]
+  -> shutdownNow 其他线程池；等待 settingsExecutor 最多 5 秒
+```
+
+关键顺序：两条提交入口在同一把 `downloadChannelLock` 下同时关闭；管理任务先取消，旧任务随后取消，最后关闭单线程执行器。`downloadExecutor.shutdown()` 不会中断已经进入清理的工作体，已排队任务由取消标记/Future 取消和 `tryStartLegacyDownload`/`tryStartManagedDownload` 门禁阻止。证据：`LegacyDownloadChannelTest.fullShutdownClosesBothSubmissionEntrancesAtomically`（97-99）、`shutdownCompletesQueuedLegacyHandleAsCancelled`（102-134）、`shutdownCancelsRunningLegacyHandleWithoutLateSuccess`（137-165）、`shutdownBeforeLegacyFutureBindingCompletesHandle`（167-220）；`ManagedDownloadExecutionTest.fullShutdownPreservesLegacyDownloadShutdownSemantics`（1040-1095）、`shutdownCancelsRunningAndQueuedTasksWithoutWaitingForWorkerExit`（697-752）、`shutdownAndPublicCancellationSendOneEffectiveSignal`（754-845）。
+
+### 4.3 四种场景的预期
+
+| 场景 | 仅受管关闭 `shutdownManagedDownloads()` | 全量关闭 `shutdown()` |
+|---|---|---|
+| 关闭前已完成，但 FX 尚未运行 | 任务已进入终态并移出活动集合（`ManagedDownload.finishTerminal`）；排队的 `deliver` 因 `managedDownloadsShutdown` 直接返回，终态保留，监听器与成功/失败业务回调均不执行；见 `shutdownBeforePendingFxDeliverySuppressesUiButKeepsTerminalState`（493-524） | 同一受管行为；旧任务若已完成但回调仍在 FX 队列，`downloadChannelShutdown` 使 `whileDownloadChannelOpen` 返回 false，回调被抑制；见 `LegacyDownloadChannelTest:229-246`、`ManagedDownloadExecutionTest:493-524` |
+| 已排队 | `control.requestCancel` 将 `QUEUED -> CANCELLED`，`futureTask.cancel(false)`，工作体不进入，终态交付被关闭标志抑制；新提交返回 `ALREADY_CANCELLED`；见 `ManagedDownloadExecutionTest:697-845` | 受管同上；旧 `LegacyDownloadRun` 由 `cancelFromShutdown` 取消 Future，`run()` 的通道门禁拒绝启动，排队任务即使被 worker 取出也不会执行；见 `LegacyDownloadChannelTest:81-134`、`385-449` |
+| 正在清理 | `RUNNING -> CANCELLING`，`futureTask.cancel(true)` 只发一次中断；重复取消返回 `IGNORED`；worker 退出后按实际结果：正常返回 `SUCCEEDED`、取消类异常 `CANCELLED`、独立失败 `FAILED`；终态交付受关闭标志抑制。见 `ManagedDownloadExecutionTest:697-845`、`245-356` | 受管同左，且 `downloadExecutor.shutdown()` 不 `shutdownNow()`，不再次中断清理线程；旧运行任务被中断，迟到返回被已取消的 completion 丢弃，`whileDownloadChannelOpen` 阻止迟到回调；见 `ManagedDownloadExecutionTest:943-1037`、`1040-1095`，`LegacyDownloadChannelTest:137-165` |
+| 提交抛错 | 若提交时 `managedDownloadsShutdown` 已置位，返回 `ALREADY_CANCELLED`；`RejectedExecutionException` 在受管分支会转 `FAILED` 并回报错误（非关闭路径）；`RuntimeException`/`Error` 先清理活动集合、失败收口并原样抛出；`register` 回调抛错也走 `failBeforeSubmitPreserving`。见 `ManagedDownloadExecutionTest:562-695`、`847-...`、`1524-1552`；`FrontendServices.java:244-279`、`:702-708` | 受管同左；旧通道在通道关闭后返回 `AsyncTaskHandle.cancelled()`，执行器拒绝/抛出时先撤销登记再取消或重抛；`LegacyDownloadChannelTest:223-226`、`536-578` 用反射断言无 `legacyDownloadRuns` 泄漏；`fullShutdownClosesBothSubmissionEntrancesAtomically` 验证竞态提交不会漏入；`ManagedDownloadExecutionTest:1604-1652` 验证投影错误不会让旧通道保持开放 |
+
+## 5. 入口审计表
+
+表头字段与 A01 要求一致；行号均为当前 SHA。`页面关闭效果` 指页面销毁/隐藏时该入口自身是否取消或阻止真实任务，而不是调用方另行调用 `cancel()` 的效果。
+
+### 5.1 版本与内容安装入口重载
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `DownloadsViewModel.startVersionInstallNow(InstallRequest, DownloadTaskSnapshot, Consumer<DownloadTask>)` | public | `DownloadsView.java:452` | `DownloadInstallConfirmationTest:709,718`；`DownloadTaskIntegrationTest:630,679,741` | 调用方先捕获快照（`DownloadsView.java:403,439`）；`VersionInstallViewModel.java:171-174` 读取隔离设置 | 受管 `Control.executionToken()` | 无页面取消；任务留给 `DownloadTaskList` 和任务页 | void，成功通过 `onStarted` 返回 `DownloadTask` | `Objects.requireNonNull` 校验 request/snapshot；取消走六态；失败经 `ManagedDownload` 回调 | 正式迁移 | `DownloadInstallConfirmationTest`、`DownloadTaskIntegrationTest`、`QueuedDownloadSnapshotTest`、A01-T1 |
+| `DownloadsViewModel.startVersionInstallNow(InstallRequest, Consumer<DownloadTask>)` | public | 0 生产调用 | `DownloadTaskIntegrationTest:1101,1136,1219,1297`；`MainViewOverlayTest:203`；`InstanceInstallRefreshTest:235`；`QueuedDownloadSnapshotTest:120,169`；`VersionInstallAdviceTest:78,103` | 经 `VersionInstallViewModel.java:159-163` 在入队前捕获快照；隔离设置同显式重载 | 受管 `Control.executionToken()` | 无页面取消 | void，回调返回任务 | 保留版本快照兼容语义；无显式快照时自行捕获 | 保留公共适配 | `VersionInstallAdviceTest`、`DownloadTaskIntegrationTest` |
+| `DownloadsViewModel.startVersionInstall(InstallRequest, Consumer<DownloadTask>, Consumer<JavaCompatibilityCheck>, Consumer<String>)` | public | 0 生产调用 | `VersionInstallAdviceTest:45,66,93,116,135,252,257`（7 处） | `VersionInstallViewModel.java:68` 捕获初快照，`:161` 在检查后重新捕获；`:204-207` 检测来源修订变化 | 启动成功后受管 `Control.executionToken()` | 无页面取消；Java 检查任务由 `VersionInstallViewModel` 管理 | void，成功/警告/错误通过回调 | 来源变化以 `onCheckError` 上报；Java 检查失败不提交 | 保留公共适配 | `VersionInstallAdviceTest` |
+| `VersionInstallViewModel.startVersionInstallNow(InstallRequest, DownloadTaskSnapshot, Consumer<DownloadTask>)` | package-private | `DownloadsViewModel.java:398-401`；`VersionInstallViewModel.java:159-163` | 经公共入口间接覆盖 | `launchSettings.fullVersionIsolation()`（`:171-174`） | 受管 `Control.executionToken()` | 无页面取消 | void | `request`/`snapshot` 非空校验（`:168-169`）；`runner.startManaged` | 正式迁移 | `DownloadInstallConfirmationTest`、`DownloadTaskIntegrationTest` |
+| `VersionInstallViewModel.startVersionInstallNow(InstallRequest, Consumer<DownloadTask>)` | package-private | `DownloadsViewModel.java:378`；`VersionInstallViewModel.java:77` | 经公共入口间接覆盖 | `:161` 捕获快照；隔离设置同左 | 受管 `Control.executionToken()` | 无页面取消 | void | 兼容无快照入口，入队前捕获 | 保留公共适配 | `VersionInstallAdviceTest` |
+| `VersionInstallViewModel.startVersionInstall(InstallRequest, Consumer<DownloadTask>, Consumer<JavaCompatibilityCheck>, Consumer<String>)` | package-private | `DownloadsViewModel.java:369-373` | 经 `DownloadsViewModel.startVersionInstall` 及 7 个测试调用 | `:68`、`:161`、`:204-207` | 受管 | 无页面取消 | void | Java 检查代次由 `GenerationGuard` 控制；来源过期走错误回调 | 保留公共适配 | `VersionInstallAdviceTest` |
+| `DownloadsViewModel.startContentInstall(ModContentType, ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | public | 0 生产调用 | `InstanceInstallRefreshTest:145,296,362,426`；`DownloadTaskIntegrationTest:539,567,745,807,1346,1390`；`QueuedDownloadSnapshotTest:129,248,323,544` | `ContentDownloadViewModel.java:253-269` 读取当前 `LaunchSettings`：无目录直接 `onError` 并返回 null；空白实例规范化后走异步失败；合法值创建 `ContentInstallTarget` | 受管 `Control.executionToken()` | 无页面取消 | `DownloadTask` 或 null | 无目录同步报错（`:254-259`）；实例名空白保持异步校验兼容；失败/取消六态 | 保留公共适配 | `DownloadTaskIntegrationTest`（含 `legacyStringInstallEntryKeepsNoDirectoryErrorAndAsyncInstanceValidation`）、`InstanceInstallRefreshTest` |
+| `DownloadsViewModel.startContentInstallAtTarget(ModContentType, ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | public | `ContentDetailViewModel.java:163` | 经 `ModDetailView` 真实控件测试；`QueuedDownloadSnapshotTest:228` | 不读设置；使用调用方目标 | 受管 `Control.executionToken()` | 无页面取消 | `DownloadTask` | `target` 非空校验（`ContentDownloadViewModel.java:279`）；六态 | 正式迁移 | `ModDetailDownloadLifecycleTest`、`QueuedDownloadSnapshotTest`、`DownloadTaskIntegrationTest`、A01-T2 |
+| `ContentDetailViewModel.install(ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | public | 0 生产调用 | 0 直接测试调用 | 由 `DownloadsViewModel.startContentInstall` 读取当前设置 | 受管 | 无页面取消 | `DownloadTask` | 兼容 String 实例名语义 | 保留公共适配 | 通过 `DownloadsViewModel` 兼容用例间接覆盖 |
+| `ContentDetailViewModel.installAtTarget(ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | public | `ModDetailView.java:488` | `ModDetailDownloadLifecycleTest`、`DownloadTaskIntegrationTest` 真实视图夹具 | 不读设置；目标由 `currentInstallTarget` 冻结（`ContentDetailViewModel.java:102-124`） | 受管 `Control.executionToken()` | 无页面取消；`ModDetailView.dispose` 只移除监听和操作记录（`ModDetailView.java:638-651`） | `DownloadTask` 或 null（已释放） | 页面已释放时返回 null（`:160-162`）；任务继续运行 | 正式迁移 | `ModDetailDownloadLifecycleTest`、`DownloadTaskIntegrationTest`、A01-T2 |
+| `ContentDownloadViewModel.startContentInstall(ModContentType, ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `DownloadsViewModel.java:407` | 经 `DownloadsViewModel` 间接覆盖；`ModDetailDownloadLifecycleTest:1536` 为测试子类覆盖 | 同 `ContentDownloadViewModel.java:253-269` | 受管 | 无页面取消 | `DownloadTask` 或 null | 与公共兼容入口相同 | 保留公共适配 | `DownloadTaskIntegrationTest`、`InstanceInstallRefreshTest` |
+| `ContentDownloadViewModel.startContentInstallAtTarget(ModContentType, ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `DownloadsViewModel.java:414`；`ContentDownloadViewModel.java:270` | `ModDetailDownloadLifecycleTest:1544`、`DownloadTaskIntegrationTest:1968` 覆盖 | 不读设置；`startContentInstallWork`（`:284-310`）在 `:294` 捕获 `DownloadTaskSnapshot` | 受管 `Control.executionToken()` | 无页面取消 | `DownloadTask` | 通过 `runner.startManaged` 启动；六态 | 正式迁移 | `ModDetailDownloadLifecycleTest`、`QueuedDownloadSnapshotTest`、`DownloadTaskIntegrationTest` |
+| `ContentDownloadViewModel.downloadMod(ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `DownloadsViewModel.java:184` | 经 `InstanceInstallRefreshTest:128,278,410` 的公共入口间接覆盖 | 布尔 `fullVersionIsolation` 参数；`:125` 捕获 `DownloadTaskSnapshot` | 调用方传入 `DownloadCancellationToken` | 调用方持有 `AsyncTaskHandle`；页面需自行取消 | `AsyncTaskHandle<ModDownloadResult>` | 走 `runDownload`；取消为 `AsyncTaskHandle.cancel()` 加调用方令牌 | 保留公共适配 | `InstanceInstallRefreshTest`（阻塞夹具）、A01-T4 |
+| `ContentDownloadViewModel.downloadContent(ModContentType, ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `DownloadsViewModel.java:198` | 0 前端测试直接调用 | 布尔 `fullVersionIsolation`；`:167` 捕获快照 | 调用方令牌 | 调用方持有句柄 | `AsyncTaskHandle<ModDownloadResult>` | 同 `downloadMod` | 保留公共适配 | 基线构建/架构测试；待后续兼容验证 |
+| `ContentDownloadViewModel.installModpack(ModFile, Path, String, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `DownloadsViewModel.java:210` | 0 前端测试直接调用 | `:204` 捕获快照；不读 `LaunchSettings` | 调用方令牌 | 调用方持有句柄 | `AsyncTaskHandle<ModDownloadResult>` | 成功包装器在 `DownloadsViewModel.java:210-216` 通知实例安装回调；同旧 `runDownload` | 保留公共适配 | 基线构建/架构测试；当前旧整合包测试改用 `startContentInstall` |
+| `DownloadsViewModel.downloadMod(ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | 0 生产调用 | 3 调用：`InstanceInstallRefreshTest:128,278,410` | 布尔隔离参数 + 入口快照 | 调用方令牌 | 调用方持有句柄 | `AsyncTaskHandle<ModDownloadResult>` | 旧通道共享单线程队列；不产生 `DownloadTask` | 保留公共适配 | `InstanceInstallRefreshTest`、`DownloadLifecycleAcceptanceTest` |
+| `DownloadsViewModel.downloadContent(ModContentType, ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | 0 生产调用 | 0 | 布尔隔离参数 + 入口快照 | 调用方令牌 | 调用方持有句柄 | `AsyncTaskHandle<ModDownloadResult>` | 同上 | 保留公共适配 | 基线构建/架构测试 |
+| `DownloadsViewModel.installModpack(ModFile, Path, String, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | 0 生产调用 | 0 | 入口快照 | 调用方令牌 | 调用方持有句柄 | `AsyncTaskHandle<ModDownloadResult>` | 成功后通知 `onInstanceInstalled`（`:210-216`） | 保留公共适配 | 基线构建/架构测试 |
+| `InstanceContentViewModel.updateInstanceMod(Path, String, String, ModFile, DownloadListener, Consumer<ModDownloadResult>, Consumer<String>)` | package-private | `HomeViewModel.java:308`；最终由 `ManageInstancesView.java:294` 触发 | 0 前端测试直接调用；后端由 `InstanceModUpdateTest` 覆盖 | 前端不读 `LaunchSettings`；后端在 `BackendInstances.java:405` 重新读取隔离 | 无令牌参数；后端在 `:441` 新建令牌 | `ManageInstancesView` 通过 `scope.track` 取消句柄；关闭后回调被阻止，不取消后端新建令牌 | `AsyncTaskHandle<ModDownloadResult>` | `runDownload`；后端回调/中断取消语义见 3.1 | 延后（A02/A03） | `InstanceModUpdateTest`、`InstanceInstallRefreshTest`、A01-T3 |
+| `HomeViewModel.updateInstanceMod(...)`（同 `InstanceContentViewModel.updateInstanceMod` 参数） | public | `ManageInstancesView.java:294` | 0 前端测试直接调用 | 同上 | 同上 | 同上 | `AsyncTaskHandle<ModDownloadResult>` | 仅委托，不新增语义 | 延后（调用方迁移后保留或收拢） | `InstanceModUpdateTest`、`InstanceInstallRefreshTest`、A01-T3 |
+
+### 5.2 `FrontendServices` 通道、登记与关闭入口
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `<T> AsyncTaskHandle<T> runDownload(String, IoSupplier<T>, Consumer<T>, Consumer<String>)` | public | `ContentDownloadViewModel.java:143,186,218`；`InstanceContentViewModel.java:174` | 42 调用（见 2.1） | 无 | 无；由 supplier 自行捕获/创建令牌 | 无页面作用域；调用方持有句柄 | `AsyncTaskHandle<T>` | `TaskLane.DOWNLOAD` 走旧通道；失败 `FailureMode.REPORT`；关闭后提交返回 cancelled | 保留公共适配 | `LegacyDownloadChannelTest`、`ManagedDownloadExecutionTest`、`DownloadLifecycleAcceptanceTest`、A01-T4 |
+| `<T> AsyncTaskHandle<T> run(TaskLane, String, IoSupplier<T>, Consumer<T>, Consumer<String>)` | public | `FrontendServices.java:191`（`runDownload`）；其他 `run*` 方法内部调用 | 0 测试直接调用 `run(TaskLane` | 无 | 无 | 无页面作用域 | `AsyncTaskHandle<T>` | `DOWNLOAD` 特判到 `submitLegacyDownload`（`:408-411`）；`DIRECTORY_SCAN` 使用独立线程池 | 保留公共适配 | `DirectoryScanSchedulingTest`、`LegacyDownloadChannelTest` |
+| `<T> Submission submitDownloadTask(String, DownloadTask.Control, IoSupplier<T>, Consumer<T>, Consumer<String>)` | public | 0 生产调用 | 43 调用（`ManagedDownloadExecutionTest` 36、`LegacyDownloadChannelTest` 3、`DownloadLifecycleAcceptanceTest` 4） | 无 | 调用方提供的 `DownloadTask.Control` | 无页面作用域 | `Submission` | 关闭时 `ALREADY_CANCELLED`；执行器拒绝时 `REJECTED`/`FAILED`；运行时错误清理后重抛 | 保留公共适配 | `ManagedDownloadExecutionTest`、`DownloadLifecycleAcceptanceTest`、A01-T2 |
+| `<T> DownloadTask startManagedDownload(DownloadTask.Managed, String, IoSupplier<T>, Consumer<T>, Consumer<String>, Consumer<DownloadTask>, Consumer<DownloadTask>)` | public | `DownloadTaskRunner.java:98` | 8 调用（`ManagedDownloadExecutionTest`）+ 3 测试覆盖 + 1 `super` 调用；另 9 处 `runner.startManaged` 间接进入 | 无 | `ManagedDownload` 绑定 `Control`；工作体使用 `executionToken()` | 无页面作用域；任务可跨页面存活 | `DownloadTask` | 登记回调抛错时失败清理并重抛；关闭后取消；终态单次交付 | 正式迁移 | `ManagedDownloadRunnerTest`、`DownloadTaskIntegrationTest`、`DownloadTaskRaceTest`、A01-T1/T2 |
+| `void shutdownManagedDownloads()` | public | 0 生产调用；仅测试 | 7 行（见 2.3） | 无 | 对活动受管任务调用 `control.requestCancel()` | 仅关闭受管提交；不影响旧通道和执行器 | void | 见 4.1；终态保留，FX 回调抑制 | 保留公共适配（受管关闭契约） | `ManagedDownloadExecutionTest`、`LegacyDownloadChannelTest`、`ManagedDownloadRunnerTest` |
+| `void shutdown()` | public | `MainViewModel.java:259` | 各测试 teardown 及 `ManagedDownloadExecutionTest`/`LegacyDownloadChannelTest` 等 | 无 | 取消受管和旧任务 | 全量关闭：管理/旧提交门禁和下载执行器均关闭；不取消页面以外的外部资源 | void | 见 4.2；不等待 `downloadExecutor` 终止，只等待设置线程最多 5 秒 | 正式迁移（启动器退出路径） | `ManagedDownloadExecutionTest`、`LegacyDownloadChannelTest`、`DownloadLifecycleAcceptanceTest` |
+| `void shutdownDownloadChannel()` | private | `FrontendServices.java:649` | 通过 `shutdown()` 间接测试 | 无 | 取消受管/旧任务 | 见 4.2 | void | 锁内关闭两个标志；`finally` 关闭执行器 | 正式迁移（内部实现） | `ManagedDownloadExecutionTest`、`LegacyDownloadChannelTest` |
+| `boolean tryStartManagedDownload(ManagedDownload<?>)` / `void removeActiveManagedDownload(ManagedDownload<?>)` / `boolean isManagedDownloadsShutdown()` | package-private | `ManagedDownload.java:228,365-369`；`FrontendServices.java:292,306` | 由 `ManagedDownloadExecutionTest` 等间接覆盖 | 无 | 无 | 无 | boolean/void | 锁内检查活动集合和关闭标志；`tryStartControl()` 是 `QUEUED -> RUNNING` 的唯一门禁 | 正式迁移（内部实现） | `ManagedDownloadExecutionTest`、`DownloadTaskRaceTest` |
+| `int activeManagedDownloadCount()` | public | 0 生产调用；仅测试 | 53 行（见 2.3） | 无 | 无 | 无 | int | 返回当前受管活动集合大小，不是累计总数，不含旧任务 | 保留公共适配（观测值） | `ManagedDownloadExecutionTest`、`ManagedDownloadRunnerTest`、`DownloadLifecycleAcceptanceTest` |
+| `private void submitLegacyDownload(...)` / `private boolean tryStartLegacyDownload(LegacyDownloadRun)` / `private void unregisterLegacyDownload(LegacyDownloadRun)` | private | `FrontendServices.java:409,434,468,478`；`LegacyDownloadRun.run` `:756` | `LegacyDownloadChannelTest` 通过 `runDownload`、反射 `legacyDownloadRuns` 和 `newTaskFor` 夹具间接测试 | 无 | 由调用方/业务体自行管理 | 无页面作用域 | `AsyncTaskHandle`/boolean/void | 物理提交点在 `:434`；门禁在 `:468-476`；关闭和异常时撤销登记 | 保留公共适配（内部实现；随 `runDownload` 保留） | `LegacyDownloadChannelTest`、`ManagedDownloadExecutionTest` |
+| `private static final class LegacyDownloadRun implements Runnable`（`run`、`tryStart`、`denyStart`、`cancelFromGate`、`attachFuture`、`cancelFromShutdown`、`cancelBeforeStart`） | private | `FrontendServices.java:424,738-826` | `LegacyDownloadChannelTest` 通过 `PausingCancelExecutor`/`SubmitPausingExecutor` 间接控制时序 | 无 | 完成时取消 `CompletableFuture`；Future 由 `attachFuture` 绑定 | 无页面作用域 | void | 未绑定 Future 时可被 shutdown 先取消，绑定后补发 `Future.cancel(true)`；`cancelFromGate` 拒绝启动 | 保留公共适配（内部实现） | `LegacyDownloadChannelTest`、`ManagedDownloadExecutionTest` |
+
+### 5.3 `DownloadTaskRunner`、`DownloadTask`、`ManagedDownload`、`DownloadTelemetry`、`AsyncTaskHandle`
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `<T> DownloadTask start(Spec, Start<T>, Consumer<T>, Consumer<String>, Consumer<DownloadTask>)` | package-private | 0 生产调用 | `DownloadTaskRunnerTest` 10 个用例的 10 次调用；无反射 | 无 | `new DownloadCancellationToken()`（`:50`） | 无页面作用域 | `DownloadTask` | 返回 `AsyncTaskHandle.cancelled()` 时转 `CANCELLED`；启动异常先 `task.fail` 再重抛；成功/失败直写 `complete/fail` | 内部方法可删（A05 及以后；本步保留） | `DownloadTaskRunnerTest`（10 个用例） |
+| `<T> DownloadTask startManaged(FrontendServices, Spec, String, Work<T>, Consumer<T>, Consumer<String>, Consumer<DownloadTask>)` | package-private | `ContentDownloadViewModel.java:301`、`VersionInstallViewModel.java:178` | 9 次直接调用（`ManagedDownloadRunnerTest` 8、`DownloadTaskIntegrationTest:924`）+ 间接覆盖 | 无 | `managed.control().executionToken()`（`:97`） | 无页面作用域；页面销毁不取消真实受管任务 | `DownloadTask` | 经 `FrontendServices.startManagedDownload` 登记；`Work` 抛出的异常由 `ManagedDownload` 分类为 `CANCELLED`/`FAILED`/`SUCCEEDED` | 正式迁移 | `ManagedDownloadRunnerTest`、`DownloadTaskIntegrationTest`、`DownloadTaskRaceTest` |
+| `DownloadTaskRunner.Start<T>.start(DownloadTelemetry, DownloadCancellationToken, Consumer<T>, Consumer<String>)` | package-private（嵌套接口） | 仅 `DownloadTaskRunner.start` 的测试 lambda（10 处） | 通过 `DownloadTaskRunnerTest` 的 lambda 使用；无反射 | 无 | 调用方传入的 `telemetry`/`token` | 无 | `AsyncTaskHandle<?>` | 旧回调式执行适配；无生产实现 | 内部方法可删（与 `start` 一并评估） | `DownloadTaskRunnerTest` |
+| `DownloadTaskRunner.Work<T>.run(DownloadListener, DownloadCancellationToken)` | package-private（嵌套接口） | `ContentDownloadViewModel.java:295-300`、`VersionInstallViewModel.java:175-177` | 生产 lambda 2 处；测试 lambda 多处（`ManagedDownloadRunnerTest`、`DownloadTaskIntegrationTest`） | 无 | 受管 `executionToken()` | 无页面取消 | `T` 或 `IOException`/`InterruptedException` | 工作体异常由 `ManagedDownload` 统一分类，不直接在 worker 写 UI | 正式迁移 | `ManagedDownloadRunnerTest`、`DownloadTaskIntegrationTest` |
+| `DownloadTask(String, Object[], String, DownloadTelemetry, DownloadCancellationToken)` | public | `DownloadTaskRunner.java:51` | `DownloadTaskTest` 9、`ModDetailDownloadLifecycleTest:1625`、`TasksViewTest:374`、`TasksViewModelTest:41` | 无 | 传入的 `DownloadCancellationToken` | 无页面作用域 | `DownloadTask` | 非受管；`token()` 返回可写令牌；`attach`/`complete`/`fail`/`markCancelled` 直写允许 | 保留公共适配 | `DownloadTaskTest`、`DownloadTaskLifecycleTest`、`DownloadTaskRaceTest` |
+| `DownloadTask.createManaged(String, Object[], String)` | public | `DownloadTaskRunner.java:94` | `ManagedDownloadRunnerTest`、`DownloadTaskIntegrationTest` 等使用；无反射 | 无 | 内部 `new DownloadCancellationToken()` | 无页面作用域 | `DownloadTask.Managed` | 创建 `QUEUED` 任务、`DownloadTelemetry(lifecycle, false)` 和 `Control`；直写被禁用 | 正式迁移 | `ManagedDownloadRunnerTest`、`DownloadTaskTest`、`DownloadTaskRaceTest` |
+| `void attach(BooleanSupplier)` | public | `DownloadTaskRunner.java:76` | `DownloadTaskTest`/`DownloadTaskLifecycleTest` 覆盖；无反射 | 无 | 非受管任务的取消动作 | 无 | void | 受管任务抛 `UnsupportedOperationException`（`:115-118`）；终态后不绑定 | 保留公共适配 | `DownloadTaskTest` |
+| `boolean cancel()` | public | `DownloadProgressView.java:98`（用户点击取消当前 `DownloadTask`）；生产无其他直接调用；测试通过 `task::cancel` 调用，见 `DownloadTaskRaceTest:515`、`DownloadTaskIntegrationTest` | 测试覆盖取消/重入竞态；无反射（反射的是 `DownloadTask.listeners`） | 无 | 受管委托 `Control.cancel()`；非受管用 `cancelAction` 或 `token.cancel()` | `ModDetailView.dispose` 只释放监听，不取消真实任务；任务页/进度页取消按钮调用本方法；`ManageInstancesView` 的 `ViewScope.track` 取消的是 `AsyncTaskHandle.cancel()`，不是本方法 | boolean | `QUEUED` 直接取消；`RUNNING` 进入 `CANCELLING`；终态返回 false | 正式迁移/保留公共 API | `DownloadTaskTest`、`DownloadTaskRaceTest`、`ManagedDownloadExecutionTest`、`ModDetailDownloadLifecycleTest` |
+| `void markCancelled()` / `void complete()` / `void fail(String)` | public | `DownloadTaskRunner.java:68,78,103`；视图/测试直接调用 | `DownloadTaskTest`、`DownloadTaskLifecycleTest`、`TasksViewModelTest` 等；无反射 | 无 | 非受管任务令牌/直写 | 无页面取消 | void | 受管任务由 `ensureDirectTerminalWriteAllowed` 拒绝（`:194-199`）；终态不可重复写入 | 保留公共适配 | `DownloadTaskTest`、`DownloadTaskLifecycleTest` |
+| `void dispatchTerminalOnce()` | package-private | `DownloadTask` 直写方法（`:154,161,168`）；`ManagedDownload.deliver`（`ManagedDownload.java:390`）通过 `Control` 调用 | `DownloadTaskTest`、`DownloadTaskLifecycleTest`；`getDeclaredField("listeners")` 观察监听器数量 | 无 | 无 | 无 | void（实际 boolean） | 生命周期锁内保证一次派发、清空取消动作（`:180-192`） | 正式迁移（内部实现） | `DownloadTaskTest`、`ModDetailDownloadLifecycleTest` |
+| `ManagedDownload(FrontendServices, String, DownloadTask.Control, IoSupplier<T>, Consumer<T>, Consumer<String>)` | package-private | `FrontendServices.java:238-241` | 经 `ManagedDownloadExecutionTest` 覆盖 | 无 | `Control` | 无页面作用域 | 实例 | 构造时绑定 `Control.bindCancelAction`（`:240`） | 正式迁移 | `ManagedDownloadExecutionTest`、`DownloadTaskRaceTest` |
+| `void ManagedDownload.finishTerminal(TerminalKind, T, String)` / `void deliver(TerminalKind, T, String)` | private | `ManagedDownload.java:259,271,293,305,329,340,358,365-397` | `ManagedDownloadExecutionTest` 的 FX 交付/关闭/错误回调用例 | 无 | 无 | `deliver` 检查 `isManagedDownloadsShutdown()`（`:387-389`） | void | 先移出活动集合，再按 FX 规则派发监听器和业务回调；监听器异常与业务异常合并（`:435-453`） | 正式迁移（内部实现） | `ManagedDownloadExecutionTest`、`ManagedDownloadRunnerTest` |
+| `public DownloadTelemetry()` | public | `DownloadTaskRunner.java:49`（独立旧 `start`） | 34 处无参构造；`DownloadTelemetryTest`、`DownloadTaskTest`、`DownloadTaskLifecycleTest` 等 | 无 | 无（监听器/遥测状态） | 无页面作用域 | 实例 | 创建 `RUNNING` 生命周期且允许直写终态；独立遥测构造器保留 | 保留公共适配 | `DownloadTelemetryTest`、`DownloadTaskTest`、`DownloadTaskLifecycleTest` |
+| `DownloadTelemetry(DownloadTaskLifecycle)` | package-private | 0 生产调用 | `DownloadTaskLifecycleTest` 17 处构造调用（其中 4 处跨行写法，均为单参）；`DownloadTaskTest` 间接使用 | 无 | 无 | 无 | 实例 | 以传入生命周期初始化，默认允许直写终态（供测试/独立遥测使用） | 正式迁移（内部构造） | `DownloadTaskLifecycleTest`、`DownloadTaskTest`、`DownloadTaskRaceTest` |
+| `DownloadTelemetry(DownloadTaskLifecycle, boolean)` | package-private | `DownloadTask.java:48`（受管任务传 `false`） | 0 处测试直接构造；受管任务测试间接覆盖 | 无 | 无 | 无 | 实例 | `false` 禁止直写终态；受管任务必须经 `Control` | 正式迁移（内部构造） | `DownloadTaskLifecycleTest`、`DownloadTaskRaceTest` |
+| `AsyncTaskHandle(CompletableFuture<T>, Future<?>)` / `static <T> AsyncTaskHandle<T> cancelled()` | public / public static | main 3 处 `new`（`FrontendServices.java:531`、`GameDirectoryViewModel.java:214`、`AsyncTaskHandle.java:30`）；`cancelled()` main 8 处（`FrontendServices` 7、`GameDirectoryViewModel:113`） | 16 处 `new`、12 处 `cancelled()` 测试使用；无反射 | 无 | 无 | 调用方通过 `cancel()` 取消；页面作用域由 `ViewScope.track` 负责 | 实例/取消句柄 | `cancel()` 取消 completion 并中断 running；`isCancelled`/`isDone` 供页面判断 | 保留公共适配 | `AsyncTaskHandleTest`、`LegacyDownloadChannelTest`、`ManagedDownloadExecutionTest`、`DirectoryScanSchedulingTest` |
+
+### 5.4 后端 `BackendDownloads` 与 `BackendInstances` 重载
+
+后端方法都是同步阻塞 API，调用线程由执行器提供；它们不读前端页面作用域，也不自行切换 UI。表中“调用方”只统计仓库源码中的可见调用，不把 `CAMLFront` 的同名方法算作后端调用。
+
+#### 5.4.1 下载、整合包和实例安装重载
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `ModDownloadResult downloadMod(ModFile, Path, String, VersionIsolationMode, DownloadListener)` | public | 0 仓库调用 | 0 | 无（内部捕获快照） | `new DownloadCancellationToken()`（`:281-282`） | 无页面作用域 | `ModDownloadResult` | 同步 `IOException`/`InterruptedException`；经 6 参重载捕获快照 | 保留公共适配 | 后端下载测试/基线编译 |
+| `ModDownloadResult downloadMod(ModFile, Path, String, VersionIsolationMode, DownloadListener, DownloadCancellationToken)` | public | 0 仓库调用 | 0 | 无（`captureTaskSnapshot()` `:290-291`） | 调用方令牌 | 无 | `ModDownloadResult` | 同上；快照在调用线程捕获 | 保留公共适配 | 后端下载测试 |
+| `ModDownloadResult downloadMod(ModFile, Path, String, VersionIsolationMode, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken)` | public | `ContentDownloadViewModel.java:144-152` | 经前端集成测试间接覆盖 | 不读可变设置；使用显式 snapshot | 调用方令牌 | 无 | `ModDownloadResult` | `Objects.requireNonNull(snapshot)`（`:300`）；委托 `modService.download` | 保留公共适配（显式重载） | `DownloadPolicyIsolationTest`、`DownloadTaskIntegrationTest` |
+| `ModDownloadResult downloadContent(ModContentType, ModFile, Path, String, VersionIsolationMode, DownloadListener)` | public | 0 仓库调用 | 0 | 无（内部捕获快照） | `new DownloadCancellationToken()`（`:307-308`） | 无 | `ModDownloadResult` | 同步异常；委托 7 参重载 | 保留公共适配 | 后端下载测试 |
+| `ModDownloadResult downloadContent(ModContentType, ModFile, Path, String, VersionIsolationMode, DownloadListener, DownloadCancellationToken)` | public | 0 仓库调用 | `DownloadPolicyIsolationTest.java:328,339`（2 处） | 无（`:316-317` 捕获快照） | 调用方令牌 | 无 | `ModDownloadResult` | 同上 | 保留公共适配 | `DownloadPolicyIsolationTest` |
+| `ModDownloadResult downloadContent(ModContentType, ModFile, Path, String, VersionIsolationMode, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken)` | public | `ContentDownloadViewModel.java:235-236` | `DownloadPolicyIsolationTest.java:314`（1 处）；前端经集成测试间接覆盖 | 显式 snapshot | 调用方令牌 | 无 | `ModDownloadResult` | 校验 snapshot；委托 `modService.download` | 保留公共适配（显式重载） | `DownloadPolicyIsolationTest`、`DownloadTaskIntegrationTest` |
+| `ModDownloadResult installModpack(ModFile, Path, String, DownloadListener, DownloadCancellationToken)` | public | 0 仓库调用 | 0 | 无（`:333` 捕获快照） | 调用方令牌 | 无 | `ModDownloadResult` | 同步异常；委托显式快照重载 | 保留公共适配 | 整合包后端测试/基线编译 |
+| `ModDownloadResult installModpack(ModFile, Path, String, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken)` | public | `ContentDownloadViewModel.java:246-247` | 经 `InstanceInstallRefreshTest`/`QueuedDownloadSnapshotTest` 间接覆盖 | 显式 snapshot | 调用方令牌 | 无 | `ModDownloadResult` | 校验 snapshot；委托 `modpackInstaller.install` | 保留公共适配（显式重载） | `QueuedDownloadSnapshotTest`、`InstanceInstallRefreshTest` |
+| `InstalledVersion installInstance(InstallRequest, DownloadListener, DownloadCancellationToken)` | public | 0 仓库生产调用 | `InstallInstanceApiTest.java:31,37`（2 处） | `resolveInstallIsolationMode`（`:377-383`）：Forge+OptiFine 读 `SettingsService.versionIsolationMode()`，其余 `FULL` | 调用方令牌 | 无 | `InstalledVersion` | `Objects.requireNonNull(request)`；内部捕获快照（`:357`）后调用 5 参重载 | 保留公共适配 | `InstallInstanceApiTest` |
+| `InstalledVersion installInstance(InstallRequest, VersionIsolationMode, DownloadListener, DownloadCancellationToken)` | public | 0 仓库直接调用 | 0 | 无（`captureTaskSnapshot()` `:365`） | 调用方令牌 | 无 | `InstalledVersion` | 捕获快照后委托显式重载 | 保留公共适配 | 后端安装测试 |
+| `InstalledVersion installInstance(InstallRequest, VersionIsolationMode, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken)` | public | `VersionInstallViewModel` 经 `FrontendServices.downloads().installInstance` 调用（`VersionInstallViewModel.java:176-177`）；`BackendDownloads.installLegacy` 调用（`:395-396`） | 4 处直接调用：`DownloadPolicyIsolationTest.java:90,105,196,218`；另经 `DownloadTaskIntegrationTest`、`QueuedDownloadSnapshotTest` 间接覆盖 | 显式 snapshot，不读可变设置 | 调用方令牌 | 无 | `InstalledVersion` | 校验参数（`:372-374`）；委托 `dispatcher.installNew` | 正式迁移（后端显式快照入口） | `DownloadPolicyIsolationTest`、`DownloadTaskIntegrationTest`、`QueuedDownloadSnapshotTest` |
+
+#### 5.4.2 `BackendDownloads` 的 13 个旧安装重载（全部保留）
+
+这些重载均经私有 `installLegacy`（`BackendDownloads.java:385-397`）构造 `InstallRequest`、捕获 `DownloadTaskSnapshot`（`:394`）、解析隔离模式并进入 `installInstance`；公开签名和 String 实例名语义不得删除。
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `InstalledVersion installVersion(String versionId, Path gameDirectory, DownloadListener listener)` | public | 0 仓库直接调用 | 0 直接引用 | 经 `installLegacy` 捕获快照；Forge+OptiFine 才读隔离，Vanilla 为 `FULL` | `:402` 委托 4 参重载，最终在 5 参处新建令牌 | 无页面作用域 | `InstalledVersion` | 同步异常；`installLegacy` 校验实例名 | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installVersion(String versionId, String instanceId, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `GameDirectoryInspectionTest.java:62`、`InstallInstanceApiTest.java:29` | 同上 | 4 参重载转 5 参，新建令牌（`:408-409`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | `GameDirectoryInspectionTest`、`InstallInstanceApiTest` |
+| `InstalledVersion installVersion(String versionId, String instanceId, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 直接引用（由 4 参重载进入） | 同上；`installLegacy` 在 `:394` 捕获快照 | 调用方令牌 | 无 | `InstalledVersion` | 同 `installLegacy`；取消令牌传至 `installInstance` | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installFabricVersion(String gameVersion, String instanceId, String loaderVersion, FabricApiVersion apiVersion, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `RealClientSmokeMain.java:179`（测试源码中的 smoke 工具，不是 JUnit 断言） | 同上（Fabric 走 `FULL`） | `new DownloadCancellationToken()`（`:449-450`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | 冒烟工具调用/后端安装兼容回归 |
+| `InstalledVersion installFabricVersion(String gameVersion, String instanceId, String loaderVersion, FabricApiVersion apiVersion, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 | 同上 | 调用方令牌 | 无 | `InstalledVersion` | `installLegacy`；Fabric spec | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installForgeVersion(String gameVersion, String instanceId, ForgeVersion version, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `RealClientSmokeMain.java:202`（smoke 工具） | 同上 | `new DownloadCancellationToken()`（`:491-492`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | 冒烟工具调用/后端安装兼容回归 |
+| `InstalledVersion installForgeVersion(String gameVersion, String instanceId, ForgeVersion version, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 | 同上 | 调用方令牌 | 无 | `InstalledVersion` | `installLegacy`；Forge spec | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installNeoForgeVersion(String gameVersion, String instanceId, NeoForgeVersion version, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `RealClientSmokeMain.java:215`（smoke 工具） | 同上 | `new DownloadCancellationToken()`（`:508-509`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | 冒烟工具调用/后端安装兼容回归 |
+| `InstalledVersion installNeoForgeVersion(String gameVersion, String instanceId, NeoForgeVersion version, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 | 同上 | 调用方令牌 | 无 | `InstalledVersion` | `installLegacy`；NeoForge spec | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installQuiltVersion(String gameVersion, String instanceId, String loaderVersion, QuiltApiVersion apiVersion, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `RealClientSmokeMain.java:190`（smoke 工具） | 同上 | `new DownloadCancellationToken()`（`:561-562`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | 冒烟工具调用/后端安装兼容回归 |
+| `InstalledVersion installQuiltVersion(String gameVersion, String instanceId, String loaderVersion, QuiltApiVersion apiVersion, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 | 同上 | 调用方令牌 | 无 | `InstalledVersion` | `installLegacy`；Quilt spec | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+| `InstalledVersion installForgeOptiFineVersion(String gameVersion, String instanceId, ForgeVersion forgeVersion, OptiFineVersion optiFineVersion, Path gameDirectory, DownloadListener listener)` | public | 0 生产调用 | `RealClientSmokeMain.java:244`（smoke 工具） | 同上；Forge+OptiFine 会在 `resolveInstallIsolationMode` 读取当前隔离设置（`:377-383`） | `new DownloadCancellationToken()`（`:579-580`） | 无 | `InstalledVersion` | 同上 | 保留公共适配（13 之一） | 冒烟工具调用/后端安装兼容回归 |
+| `InstalledVersion installForgeOptiFineVersion(String gameVersion, String instanceId, ForgeVersion forgeVersion, OptiFineVersion optiFineVersion, Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)` | public | 0 仓库调用 | 0 | 同上 | 调用方令牌 | 无 | `InstalledVersion` | `installLegacy`；Forge+OptiFine spec | 保留公共适配（13 之一） | 后端安装/兼容回归 |
+
+#### 5.4.3 实例内容更新入口
+
+| 完整签名 | 可见性 | 调用方及行号 | 测试/反射 | 读取的设置 | 令牌来源 | 页面关闭效果 | 返回值 | 异常/取消语义 | 处置 | 验收用例 |
+|---|---|---|---|---|---|---|---|---|---|---|
+| `ModDownloadResult updateInstanceMod(Path gameDirectory, String instanceId, String currentFileName, ModFile latestFile, DownloadListener listener)` | public | `InstanceContentViewModel.java:175-176` | `InstanceModUpdateTest.java:45,76,105` | 规范化目录、`InstanceNameRules.validate`（`:398`）；锁内 `configuredIsolation()`（`:405`）；`InstanceInspector.dataDirectory`（`:406-407`） | 方法内新建 `new DownloadCancellationToken()`（`:441`），不接收外部令牌 | 无页面作用域；前端 `ManageInstancesView` 另外用 `ViewScope` 取消句柄 | `ModDownloadResult` | `InstanceInstallLock` 内 staging/原子替换/回滚（`:443-454`）；中断仅依赖 Future 中断，令牌未被前端置位 | 保留公共适配（行为延后迁移/补令牌） | `InstanceModUpdateTest`；A01-T3 |
+
+#### 5.4.4 必须保留的构造器、setter 与独立类型
+
+| 类型/成员 | 可见性/位置 | 用途与保留理由 |
+|---|---|---|
+| `BackendDownloads(Path, SettingsService, VersionManifestService, ModService, ModpackInstaller, ModIconService, FabricService, ForgeService, NeoForgeService, QuiltService, OptiFineService, LoaderInstallDispatcher, InstallerApprovalService, DownloadPolicyStore)` | package-private；`BackendDownloads.java:83-115` | 运行 `CAMLBackend` 组装（`CAMLBackend.java:108-114`）；后端旧构造器不改为公开 API，也不删除 |
+| `BackendDownloads.setInstallerApproval(InstallerApproval)` | public；`:117-119` | 运行/测试/审批路径使用；保留 setter |
+| `BackendDownloads.setDownloadConcurrency(int)` | public；`:165-172` | 设置持久化并同步 policy；保留兼容 setter |
+| `BackendDownloads.setArchiveExtractionLimits(int, long, long)` | public；`:186-195` | 历史配置入口，测试和设置服务使用；保留 |
+| `BackendDownloads.setDownloadSource(DownloadSourceMode, String)` | public；`:205-220` | 自定义/镜像来源设置；保留 |
+| `BackendInstances(SettingsService, MetadataService, ModService)` | package-private；`BackendInstances.java:42-46` | `CAMLBackend` 组装；保留后端旧构造器 |
+| `CAMLBackend(BackendConfig)` | public；`CAMLBackend.java:82` | 公开后端 facade 构造器；保留 |
+| `DownloadTask(String, Object[], String, DownloadTelemetry, DownloadCancellationToken)` 及非受管 `attach`/`complete`/`fail`/`markCancelled` | public；`DownloadTask.java:28,113,150,158,165` | 独立任务兼容能力，`DownloadTaskRunner.start` 与测试使用；`ContentInstallTarget`/受管控制不改变其契约 |
+| `DownloadTelemetry()` | public；`DownloadTelemetry.java:43-45` | 独立遥测构造器；生产 `DownloadTaskRunner.start:49` 和 34 处测试使用 |
+| `AsyncTaskHandle(CompletableFuture<T>, Future<?>)` / `AsyncTaskHandle.cancelled()` / `cancel()` / `isCancelled()` / `isDone()` | public；`AsyncTaskHandle.java:19,27,38,47,51` | 通用异步句柄；旧通道、目录扫描、版本 Java 检查等共享；不得因旧下载迁移删除 |
+
+## 6. 当前已存在且本步不改动的契约
+
+- **内容安装目标**：`ContentInstallTarget`（`ContentInstallTarget.java:11-25`）要求 `gameDirectory` 非空并规范化为绝对路径，`instanceId` 经 trim 后非空白（`isBlank`），`isolationMode` 非空；它是不可变 record，不持有 `LaunchSettings`、JavaFX 属性，也不在 FX 线程探测文件系统。`ContentDetailViewModel.currentInstallTarget`（`:102-124`）在页面点击时冻结：整合包强制 `FULL` 并 trim 实例名，普通内容按当前 `selectedInstanceId` 和 `fullVersionIsolation` 生成目标。
+- **策略快照**：`DownloadTaskSnapshot` 与安装目标职责分离。受管内容安装的捕获点是 `ContentDownloadViewModel.startContentInstallWork`：`ContentDownloadViewModel.java:294`；正式版本安装的捕获点是 `DownloadsView.java:403,439`（最终确认时）与兼容 `VersionInstallViewModel.java:161`；旧内容兼容重载分别在 `ContentDownloadViewModel.java:125,167,204` 捕获；后端对应显式重载在 `BackendDownloads.java:226` 捕获默认策略。`DownloadTaskSnapshot` 不重新读取 `SettingsService`。
+- **状态转换**：`DownloadTaskState`（`DownloadTaskState.java:6-29`）定义 `QUEUED/RUNNING/CANCELLING/SUCCEEDED/FAILED/CANCELLED`，`isActive()` 包含前三态，`canCancel()` 只包含 `QUEUED/RUNNING`；`DownloadTaskTransitions`（`:10-26`）是唯一允许转换表，终态不能再次写入。受管任务只能经 `DownloadTask.Control` 写入（`DownloadTask.java:194-199`），非受管任务直写保留兼容。
+- **执行器与线程**：`FrontendServices.newDownloadExecutor`（`:97-103`）创建名为 `caml-download-worker` 的单线程守护执行器；受管 `ManagedDownload.futureTask` 与旧 `LegacyDownloadRun` 都提交到它（`:264`、`:434`）。`directoryScanExecutor`（`:34-38`）只承载 `TaskLane.DIRECTORY_SCAN`；`DownloadTaskRunner` 与 `ManagedDownload` 不创建线程。`ArchitectureBoundaryTest.java:256-271` 禁止 task/download viewmodel 包依赖执行器类型。
+- **架构测试实际范围**：`ArchitectureBoundaryTest.java:155-197` 约束状态规则不依赖 UI/服务/persistence 及 `DownloadPolicyStore`，View 不得写任务状态/遥测；`:240-254` 禁止 ViewModel 直接依赖 `DownloadPolicyStore`/`SettingsService`；`:200-237` 提供反向夹具。`DownloadTaskPresentation` 的无状态性和 `ContentInstallTarget` 不可变性尚无专门 ArchUnit 规则完整固化，本步只记录事实，不修改测试或文档。
+- **页面作用域**：`ModDetailView` 在构造时通过 `scope.listen` 监听目标相关属性（`ModDetailView.java:139` 等），`dispose()` 关闭 scope、移除任务监听器、清空 `activeButtonTasks`/`buttonFiles`/`activeContentOperations`/`taskOperations`（`:638-651`），不取消真实任务；`ManageInstancesView` 的旧 `updateMod` 通过 `scope.track` 取消 `AsyncTaskHandle`（`:294`），回调用 `!scope.isClosed()` 防护（`:297,302`）。
+- **后端目录语义**：`GameDataLayout.resolve`（`:47-55`）中 `FULL -> versions/<id>`、`NONE -> .minecraft` 根目录；`effectiveIsolation`（`:21-28`）检测到 `.caml-modpack.json` 时强制 `FULL`；`InstanceLayout.gameDataDirectory`（`:48-50`）和 `InstanceInspector.dataDirectory`（`:58-62`）只做路径解析，文件系统探测由后端在合适线程完成。`BackendInstances.updateInstanceMod` 在锁内重新读取设置，见 3.1。
+
+## 7. 四列处置汇总
+
+### 正式迁移
+
+- 版本安装：`DownloadsView.submitConfirmedInstall` -> `DownloadsViewModel.startVersionInstallNow(request, snapshot, ...)` -> `VersionInstallViewModel.startVersionInstallNow(request, snapshot, ...)` -> `DownloadTaskRunner.startManaged` -> `FrontendServices.startManagedDownload` -> `ManagedDownload` -> `downloadExecutor` -> `BackendDownloads.installInstance(request, isolation, snapshot, ...)`。
+- 内容详情安装：`ModDetailView.startDownload` 捕获 `ContentInstallTarget` -> `ContentDetailViewModel.installAtTarget` -> `DownloadsViewModel.startContentInstallAtTarget` -> `ContentDownloadViewModel.startContentInstallAtTarget` -> `startContentInstallWork`（捕获 `DownloadTaskSnapshot`）-> `DownloadTaskRunner.startManaged` -> `FrontendServices.startManagedDownload` -> `ManagedDownload` -> `downloadExecutor` -> `BackendDownloads.downloadContent`/`installModpack`。
+- 受管执行基础设施：`DownloadTaskRunner.startManaged`/`Work`、`ManagedDownload`、`FrontendServices.submitDownloadTask`/`startManagedDownload`/`tryStartManagedDownload`/`removeActiveManagedDownload`、`DownloadTask.createManaged`/`Control`/`dispatchTerminalOnce`、`TaskLane.DOWNLOAD` 共享线程、`DownloadTaskPresentation`（当前展示投影，不在本次修改范围）。
+
+### 保留公共适配
+
+- `BackendDownloads` 的 13 个旧安装重载（`installVersion`×3、`installFabricVersion`×2、`installForgeVersion`×2、`installNeoForgeVersion`×2、`installQuiltVersion`×2、`installForgeOptiFineVersion`×2），以及 `downloadMod`×3、`downloadContent`×3、`installModpack`×2、`installInstance`×3。
+- `BackendDownloads` 旧构造器和 `setInstallerApproval`/`setDownloadConcurrency`/`setArchiveExtractionLimits`/`setDownloadSource` setter；`BackendInstances` 旧构造器和 `updateInstanceMod` 公共签名；`CAMLBackend(BackendConfig)`。
+- 前端旧入口：`DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack`、`startContentInstall`（String 实例名）、`startVersionInstallNow` 无快照重载、`startVersionInstall`；`ContentDetailViewModel.install`；`ContentDownloadViewModel` 对应包内方法。
+- `FrontendServices.runDownload`/`run(TaskLane...)`/`submitLegacyDownload`/`LegacyDownloadRun`（旧通道）；`FrontendServices.submitDownloadTask` 与 `shutdownManagedDownloads()`（公共测试/兼容入口）；`activeManagedDownloadCount()` 观测值。
+- 独立任务能力：`DownloadTask` 公开构造器、`attach`、`cancel`、`complete`、`fail`、`markCancelled` 及非受管令牌；`DownloadTelemetry()` 独立构造器；通用 `AsyncTaskHandle` 构造器、`cancelled()`、`cancel()`、`isCancelled()`、`isDone()`。
+
+### 内部方法可删
+
+- `DownloadTaskRunner.start(Spec, Start<T>, ...)` 与嵌套 `Start<T>`（生产调用 0，测试 `DownloadTaskRunnerTest` 10 次，无反射）；其私有辅助 `completeAndRun`/`failAndRun`/`runTerminalWrite`（`DownloadTaskRunner.java:102-133`）仅在旧 `start` 内使用。按照 A05 的前置条件，在后续步骤确认没有生产调用后再处理；本步不删除、不修改。
+- 当前没有其他满足“包内可见、无生产调用、无公开 API 约定、无反射依赖”的下载入口方法。`LegacyDownloadRun` 虽为私有实现，但被公开 `runDownload` 兼容通道依赖，不能提前删除。
+
+### 延后
+
+- 管理实例页旧 Mod 更新迁入受管任务：`ManageInstancesView.updateMod` -> `HomeViewModel.updateInstanceMod` -> `InstanceContentViewModel.updateInstanceMod` -> `FrontendServices.runDownload` -> `BackendInstances.updateInstanceMod`。当前缺少 `DownloadTaskSnapshot`、缺少调用方取消令牌（后端在 `BackendInstances.java:441` 新建），且 `InstanceInstallRefreshTest` 故意用旧 `downloadMod` 阻塞单线程队列（`:128,278,410`）来验证刷新/排队。
+- 移除旧 `runDownload`/`LegacyDownloadRun` 通道本身、清理 `DownloadsViewModel` 三个无生产调用的公共旧方法：保留至兼容调用和测试夹具迁移完成。
+- 全局下载去重、调度器、跨页面任务归属和 P0-4.3 范围：本步不引入，不改变线程数或队列策略。
+
+## 8. A01 验收对照
+
+| 编号 | 结果 | 证据 |
+|---|---|---|
+| T1：基线直接 `runDownload` 调用数 | 通过：`InstanceContentViewModel` 1 处（`:174`），`ContentDownloadViewModel` 3 处（`:143,186,218`），合计 4 处生产调用 | 2.1、2.2 统计；全仓库 `runDownload` 测试 42 调用均为测试代码，不与生产计数混淆 |
+| T2：`FrontendServices` 两个物理提交点及活动数含义 | 通过：受管 `execute` 在 `:264`（`activeManagedDownloads` 登记后）；旧 `submit` 在 `:434`（`legacyDownloadRuns` 登记后）；`activeManagedDownloadCount()` 只返回当前活动受管数（`:309-313`），不是累计总数、不含旧任务；受管任务总数只在 `DownloadTaskList.tasks()` | 3.4、5.2、5.3 |
+| T3：管理页关闭、NONE/FULL 目录、旧任务中断 | 通过：`ManageInstancesView` 关闭通过 `scope.close()`/`ViewScope.track` 取消 `AsyncTaskHandle`，回调检查 `!scope.isClosed()`（`:297,302`）；`FULL -> versions/<id>`、`NONE -> .minecraft`、整合包强制 `FULL`（`GameDataLayout.java:21-28,47-55`、`InstanceInspector.java:58-62`）；旧任务中断依赖 Future 中断，后端新建令牌（`BackendInstances.java:441`）是已知兼容缺口 | 3.1、3.4、6；`InstanceInstallRefreshTest`、`InstanceModUpdateTest` |
+| T4：文档外零改动与后续可复查清单 | 通过：仅新增 `design/download-compatibility-audit.md`；没有修改源码、测试、资源或其他设计文档；本文件第 5、6、7 节构成后续可复查的兼容接口清单 | `git status --short` 只显示本文件；`git diff --check` 通过；未填写未发生的迁移结果 |
+
+## 9. 基线验证记录
+
+### 9.1 命令与模块状态
+
+```bash
+git diff --check
+git status --short
+./gradlew --configure-on-demand :CAMLBackend:test --rerun --tests '*InstanceModUpdateTest'
+./gradlew --configure-on-demand :CAMLFront:test --rerun --tests '*DownloadTaskRunnerTest' --tests '*ManagedDownloadRunnerTest' --tests '*LegacyDownloadChannelTest' --tests '*DownloadLifecycleAcceptanceTest' --tests '*ArchitectureBoundaryTest'
+./gradlew test --continue
+./gradlew test --continue --rerun
+git diff --check
+git diff --stat
+git status --short
+```
+
+- JDK 25 / Gradle Wrapper 9.8.2；定向命令使用 `--rerun`，测试任务全部实际执行，无失败。
+- `./gradlew test --continue` 执行了 `:CAMLBackend:test` 与 `:CAMLFront:test`；`:CAMLLanguage:test`、`:CAMLUI:test` 为 `UP-TO-DATE`，因此**不把这两个任务计入本次实际通过**。随后执行 `./gradlew test --continue --rerun`，四个模块的测试任务均为实际执行。
+- 全量 `--rerun` 结果为各模块 `tests / failures / errors / skipped`：`CAMLBackend` 825/0/0/0（157 个 suite），`CAMLFront` 545/0/0/0（72 个 suite），`CAMLLanguage` 4/0/0/0（2 个 suite），`CAMLUI` 1/0/0/0（1 个 suite）。定向与全量分别计数，未把两组计数相加作为单一实际执行数。
+
+### 9.2 定向测试明细（实际执行）
+
+| 模块与命令 | 测试类 | tests | failures | errors | skipped | XML |
+|---|---|---:|---:|---:|---:|---|
+| `:CAMLBackend:test --rerun --tests '*InstanceModUpdateTest'` | `InstanceModUpdateTest` | 3 | 0 | 0 | 0 | `CAMLBackend/build/test-results/test/TEST-org.chs.camlauncher.backend.api.InstanceModUpdateTest.xml` |
+| `:CAMLFront:test --rerun --tests '*DownloadTaskRunnerTest' ...` | `ArchitectureBoundaryTest` | 13 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/TEST-org.chs.camlauncher.front.ArchitectureBoundaryTest.xml` |
+| 同上 | `LegacyDownloadChannelTest` | 13 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/TEST-org.chs.camlauncher.front.model.LegacyDownloadChannelTest.xml` |
+| 同上 | `DownloadLifecycleAcceptanceTest` | 2 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/TEST-org.chs.camlauncher.front.viewmodel.download.DownloadLifecycleAcceptanceTest.xml` |
+| 同上 | `DownloadTaskRunnerTest` | 10 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/TEST-org.chs.camlauncher.front.viewmodel.download.DownloadTaskRunnerTest.xml` |
+| 同上 | `ManagedDownloadRunnerTest` | 8 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/TEST-org.chs.camlauncher.front.viewmodel.download.ManagedDownloadRunnerTest.xml` |
+
+定向前端合计：5 个 suite、46 个 tests、0 failures / 0 errors / 0 skipped。随后全量 `--rerun` 会覆盖同一 `build/test-results/test` 路径的 XML；当前这些文件反映全量运行，但每个类别的 tests 数与定向运行一致（见上表类名）。
+
+### 9.3 全量测试明细（实际执行）
+
+| 模块 | tests | failures | errors | skipped | XML 目录 |
+|---|---:|---:|---:|---:|---|
+| `CAMLBackend` | 825 | 0 | 0 | 0 | `CAMLBackend/build/test-results/test/` |
+| `CAMLFront` | 545 | 0 | 0 | 0 | `CAMLFront/build/test-results/test/` |
+| `CAMLLanguage` | 4 | 0 | 0 | 0 | `CAMLLanguage/build/test-results/test/` |
+| `CAMLUI` | 1 | 0 | 0 | 0 | `CAMLUI/build/test-results/test/` |
+
+### 9.4 未执行项、平台限制与剩余风险
+
+- 未在 Windows 或 macOS 运行；本报告只记录 Linux x86_64（Arch Linux）上的 JDK 25 / JavaFX 25.0.3 结果。
+- 未使用真实网络游戏目录或外部 Minecraft 数据；所有验证均为仓库测试及其临时目录/回环夹具。
+- `shutdownManagedDownloads()` 目前无生产调用，只有测试覆盖；后续若改变其公共语义，需要同步更新 `LegacyDownloadChannelTest`、`ManagedDownloadExecutionTest` 和 `ManagedDownloadRunnerTest`。
+- `BackendInstances.updateInstanceMod` 在锁内读取可变隔离设置且不转发外部取消令牌；`InstanceInstallRefreshTest` 依赖旧 `downloadMod` 阻塞共享队列，后续迁移时必须用等价并发夹具替换而不能降低断言。
+- `LegacyDownloadChannelTest` 反射 `legacyDownloadRuns` 并重写 `newTaskFor`；`DownloadTaskIntegrationTest`/`ModDetailDownloadLifecycleTest` 反射视图方法和监听器字段；重构内部结构时应保留测试可观察契约或先提供等价验证入口。
+- 文档与架构检查限制：仓库没有 `module-info.java`，公开可见性由 Java 修饰符和模块依赖决定；`ArchitectureBoundaryTest` 目前没有专门检查 `DownloadTaskPresentation` 无状态性和 `ContentInstallTarget` 不可变性的细粒度规则，不能把本清单中的代码事实表述为已由 ArchUnit 固化。
+
+本步结束，等待审核后进入下一任务书。
