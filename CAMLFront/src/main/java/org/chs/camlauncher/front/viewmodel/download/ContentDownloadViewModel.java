@@ -261,9 +261,9 @@ final class ContentDownloadViewModel {
                 || settings.fullVersionIsolation()
                 ? VersionIsolationMode.FULL
                 : VersionIsolationMode.NONE;
-        if (instanceId == null || instanceId.trim().isEmpty()) {
+        if (instanceId == null || instanceId.trim().isBlank()) {
             return startContentInstallWork(type, file, settings.gameDirectory(),
-                    instanceId, isolationMode, onSuccess, onError);
+                    instanceId == null ? null : "", isolationMode, onSuccess, onError);
         }
         ContentInstallTarget target = new ContentInstallTarget(
                 settings.gameDirectory(), instanceId, isolationMode);

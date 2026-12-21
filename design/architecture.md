@@ -410,8 +410,13 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   主要依赖线程中断，不响应中断的操作可能继续执行。
 - 受管下载的终态回调只在 FX 线程交付：工作线程先提交终态并移出活动集合，再通过 `Platform.runLater`
   派发监听和业务回调；`FrontendServices.shutdown()` 与 `MainViewModel.shutdown()` 先拒绝新提交、取消
-  排队/运行任务并关闭下载通道，关闭后的迟到 FX 回调不会写 UI。`DownloadTask` 状态机、
-  `DownloadTaskPresentation` 和 `ContentInstallTarget` 由 `ArchitectureBoundaryTest` 固化边界。
+  排队/运行任务并关闭下载通道，关闭后的迟到 FX 回调不会写 UI。`ArchitectureBoundaryTest` 固化的范围是：
+  `DownloadTaskState`、`DownloadTaskTransitions`、`DownloadTaskLifecycle` 不依赖 View、ViewModel、
+  FrontendServices、JavaFX、网络、文件系统、文本服务、后端设置服务或 `DownloadPolicyStore`；View
+  不得通过方法调用、方法引用或 `DownloadTask.Control` 访问写任务状态，也不得调用 `DownloadTelemetry`
+  的遥测写入方法；ViewModel 不依赖 `DownloadPolicyStore`/`SettingsService`；任务与下载 ViewModel 不创建
+  执行池。`DownloadTaskPresentation` 的无状态性质和 `ContentInstallTarget` 的不可变/无服务依赖尚无专门
+  ArchUnit 规则完整验证，目前按代码审查约束。
 - 已知例外/缺口：启动成功设置写入使用设置线程；
   账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 
@@ -426,7 +431,7 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
 
 ## 11. 测试
 
-- 232 个测试类、1373 项测试，0 failure / 0 error / 0 skipped（CAMLBackend 825、CAMLFront 543、
+- 232 个测试类、1375 项测试，0 failure / 0 error / 0 skipped（CAMLBackend 825、CAMLFront 545、
   CAMLLanguage 4、CAMLUI 1）。
 - JaCoCo 行覆盖需在 MVVM 重构后重新统计；旧覆盖率不再作为当前基线。
 - 网络测试使用本地 HTTP 服务；进程测试使用假 Java 主类；前端 ArchUnit 固化模块边界。

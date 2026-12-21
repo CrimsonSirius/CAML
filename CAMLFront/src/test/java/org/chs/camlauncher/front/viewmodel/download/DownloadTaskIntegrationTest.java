@@ -552,31 +552,49 @@ class DownloadTaskIntegrationTest {
                     env.settings.setSelectedInstanceId("1.20.1");
                     return null;
                 });
-                AtomicReference<DownloadTask> invalidTask = new AtomicReference<>();
-                CountDownLatch invalidDone = new CountDownLatch(1);
-                AtomicReference<String> invalidError = new AtomicReference<>();
-                onFxThread(() -> {
-                    invalidTask.set(env.viewModel.startContentInstall(
-                            ModContentType.MOD, file, "   ",
-                            result -> invalidDone.countDown(),
-                            message -> {
-                                invalidError.set(message);
-                                invalidDone.countDown();
-                            }));
-                    return null;
-                });
-                assertNotNull(invalidTask.get());
-                assertTrue(invalidDone.await(30, TimeUnit.SECONDS));
-                onFxThread(() -> null);
-                assertTrue(invalidTask.get().snapshot().failed());
-                assertNotNull(invalidError.get());
+                Path installed = game.resolve("mods/legacy.jar");
+                for (String blank : List.of(" ", "\t", "\u3000", "\u2003")) {
+                    String label = blank.codePoints()
+                            .mapToObj(codePoint -> String.format("U+%04X", codePoint))
+                            .toList()
+                            .toString();
+                    AtomicReference<DownloadTask> invalidTask = new AtomicReference<>();
+                    CountDownLatch invalidDone = new CountDownLatch(1);
+                    AtomicInteger successCalls = new AtomicInteger();
+                    AtomicInteger errorCalls = new AtomicInteger();
+                    AtomicReference<String> invalidError = new AtomicReference<>();
+                    onFxThread(() -> {
+                        invalidTask.set(env.viewModel.startContentInstall(
+                                ModContentType.MOD, file, blank,
+                                result -> {
+                                    successCalls.incrementAndGet();
+                                    invalidDone.countDown();
+                                },
+                                message -> {
+                                    errorCalls.incrementAndGet();
+                                    invalidError.set(message);
+                                    invalidDone.countDown();
+                                }));
+                        return null;
+                    });
+                    assertNotNull(invalidTask.get(), "空白输入必须异步创建任务: " + label);
+                    assertTrue(invalidDone.await(30, TimeUnit.SECONDS),
+                            "空白输入必须异步结束: " + label);
+                    onFxThread(() -> null);
+                    assertEquals(DownloadTaskState.FAILED, invalidTask.get().state(), label);
+                    assertTrue(invalidTask.get().snapshot().failed(), label);
+                    assertEquals(0, successCalls.get(), label);
+                    assertEquals(1, errorCalls.get(), label);
+                    assertNotNull(invalidError.get(), label);
+                    assertFalse(invalidError.get().isBlank(), label);
+                    assertFalse(Files.exists(installed), "空白输入不得写入目标文件: " + label);
+                }
 
                 AtomicInteger successes = new AtomicInteger();
                 AtomicInteger errors = new AtomicInteger();
                 DownloadTask validTask = installContent(env, ModContentType.MOD, file,
                         "legacy-target", successes, errors);
                 assertTrue(validTask.snapshot().finished());
-                Path installed = game.resolve("mods/legacy.jar");
                 assertTrue(Files.isRegularFile(installed));
                 assertEquals("r7-legacy", Files.readString(installed, StandardCharsets.UTF_8));
                 assertEquals(1, successes.get());

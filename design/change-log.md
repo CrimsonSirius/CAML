@@ -3,6 +3,29 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-21 P0-4.2 最终审核修复 R10–R13
+
+基线：`2528ed7`。
+
+- R10：`ContentDownloadViewModel.startContentInstall` 旧 String 入口改用 `trim().isBlank()`，并将非 null
+  纯空白实例名规范为空字符串交给原后台校验路径；ASCII 空格、制表符、U+3000、U+2003 均异步失败、不写
+  目标文件，旧入口的 null 与无游戏目录行为保留；扩展 `legacyStringInstallEntryKeepsNoDirectoryErrorAndAsyncInstanceValidation`。
+- R11：`ArchitectureBoundaryTest` 将 `DownloadPolicyStore` 从 `resideInAnyPackage` 中移出，增加
+  `haveFullyQualifiedName` 独立规则；在隔离临时副本中为 `DownloadTaskLifecycle` 注入 Store 字段验证旧规则
+  放行、新规则报告 Architecture Violation、恢复干净生产代码后通过。
+- R12：View 访问规则改用 `JavaAccess<?>` + `accessTargetWhere`，补充 `DownloadTelemetry` 的
+  `onProgress`/`onSummary`/`onPlanRetry`/`onStage`；通过隔离夹具验证普通调用、方法引用、Control 访问和
+  遥测写入均被拦截，合法快照/取消/监听器操作及无关同名方法不被误拦截。
+- R13：修正版本安装快照捕获点文档（正式路径由 `DownloadsView` 最终确认阶段捕获并传入显式重载；
+  `VersionInstallViewModel` 内捕获为兼容路径）；缩小架构测试保障范围表述；路线图明确受管安装覆盖范围与
+  旧 `runDownload`/`AsyncTaskHandle` 兼容入口仍共用单线程下载执行器。
+
+验证：定向测试通过（CAMLFront 150，0 failure / 0 error / 0 skipped）；`./gradlew test --continue`
+及强制重跑通过（CAMLBackend 825、CAMLFront 545、CAMLLanguage 4、CAMLUI 1，合计 1375，
+0 failure / 0 error / 0 skipped）；`git diff --check` 通过。
+
+当时未实施：未改变下载线程池/调度策略，未进入 P0-4.3；真实游戏客户端、Windows 矩阵与真实安装器未验证。
+
 ## 2026-12-21 P0-4.2 最终验收与 06 收尾修复
 
 基线：`6545be8`。

@@ -136,8 +136,12 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
 - 版本安装入口：`DownloadsView` → `DownloadsViewModel.startVersionInstall`/`startVersionInstallNow` →
   `VersionInstallViewModel` → `DownloadTaskRunner.startManaged` → `FrontendServices.startManagedDownload`
   → 单线程 `downloadExecutor` → 工作体 `Control.tryStart()` → `CAMLBackend.downloads().installInstance(...)`。
-  `startVersionInstall` 在 Java 兼容性检查前捕获来源代次快照以检测选择过期；实际提交由
-  `startVersionInstallNow` 在入队前重新捕获一次任务策略快照，检查本身不改变下载策略。
+  正式 UI 路径由 `DownloadsView` 在最终确认阶段捕获 `DownloadTaskSnapshot`，通过显式
+  `DownloadsViewModel.startVersionInstallNow(request, snapshot, ...)` 传入
+  `VersionInstallViewModel.startVersionInstallNow(request, snapshot, ...)`。无显式快照的
+  `VersionInstallViewModel.startVersionInstallNow(request, onStarted)` 是兼容入口，在入队前自行捕获快照；
+  `startVersionInstall` 在 Java 兼容性检查前捕获来源代次快照仅用于检测选择过期，检查完成后走提交路径。
+  两条路径都在入队前确定任务策略快照，不在后台重新读取默认值。
 - 内容安装入口：`ModDetailView.startDownload` 在 FX 线程通过 `ContentDetailViewModel.currentInstallTarget`
   捕获 `ContentInstallTarget`，再经 `ContentDetailViewModel.installAtTarget` →
   `DownloadsViewModel.startContentInstallAtTarget` → `ContentDownloadViewModel.startContentInstallAtTarget`
