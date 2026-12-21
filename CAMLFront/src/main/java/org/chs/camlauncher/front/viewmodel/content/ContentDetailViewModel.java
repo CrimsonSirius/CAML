@@ -18,6 +18,7 @@ import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.GenerationGuard;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 
 import java.nio.file.Path;
@@ -98,7 +99,7 @@ public final class ContentDetailViewModel {
         return settings == null ? "" : settings.selectedInstanceId();
     }
 
-    public Optional<InstallTarget> currentInstallTarget(String modpackInstanceName) {
+    public Optional<ContentInstallTarget> currentInstallTarget(String modpackInstanceName) {
         LaunchSettings settings = downloads.boundLaunchSettings();
         if (settings == null || settings.gameDirectory() == null) {
             return Optional.empty();
@@ -108,7 +109,7 @@ public final class ContentDetailViewModel {
             if (instance.isBlank()) {
                 return Optional.empty();
             }
-            return Optional.of(new InstallTarget(
+            return Optional.of(new ContentInstallTarget(
                     settings.gameDirectory(), instance, VersionIsolationMode.FULL));
         }
         String instance = settings.selectedInstanceId();
@@ -118,7 +119,7 @@ public final class ContentDetailViewModel {
         VersionIsolationMode isolation = settings.fullVersionIsolation()
                 ? VersionIsolationMode.FULL
                 : VersionIsolationMode.NONE;
-        return Optional.of(new InstallTarget(
+        return Optional.of(new ContentInstallTarget(
                 settings.gameDirectory(), instance.trim(), isolation));
     }
 
@@ -153,6 +154,16 @@ public final class ContentDetailViewModel {
         return downloads.startContentInstall(type, file, instanceId, onSuccess, onError);
     }
 
+    public DownloadTask installAtTarget(ModFile file, ContentInstallTarget target,
+                                        Consumer<ModDownloadResult> onSuccess,
+                                        Consumer<String> onError) {
+        if (disposed) {
+            return null;
+        }
+        return downloads.startContentInstallAtTarget(
+                type, file, target, onSuccess, onError);
+    }
+
     public static String defaultInstanceName(ModProjectSummary summary) {
         String name = summary.name() == null ? "modpack" : summary.name();
         String cleaned = name
@@ -160,17 +171,6 @@ public final class ContentDetailViewModel {
                 .trim()
                 .replaceAll("[. ]+$", "");
         return cleaned.isBlank() ? "modpack" : cleaned;
-    }
-
-    public record InstallTarget(Path gameDirectory, String instanceId,
-                                VersionIsolationMode isolationMode) {
-        public InstallTarget {
-            gameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
-                    .toAbsolutePath()
-                    .normalize();
-            instanceId = Objects.requireNonNull(instanceId, "instanceId").trim();
-            isolationMode = Objects.requireNonNull(isolationMode, "isolationMode");
-        }
     }
 
     public void dispose() {

@@ -5,6 +5,7 @@ import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
@@ -190,6 +191,96 @@ class QueuedDownloadSnapshotTest {
                 assertTrue(newRequests.contains("/b" + MANIFEST_PATH), newRequests.toString());
             } finally {
                 services.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void queuedExplicitTargetKeepsDirectoryWhileNewTaskUsesCurrentSettings() throws Exception {
+        byte[] firstBytes = "r7-queued-target-a".getBytes(StandardCharsets.UTF_8);
+        byte[] secondBytes = "r7-queued-target-b".getBytes(StandardCharsets.UTF_8);
+        Path gameA = Files.createDirectories(tempDirectory.resolve("r7-queued-game-a"));
+        Path gameB = Files.createDirectories(tempDirectory.resolve("r7-queued-game-b"));
+        try (TestServer server = new TestServer()) {
+            server.serve("/frozen-a.jar", firstBytes);
+            server.serve("/frozen-b.jar", secondBytes);
+            server.start();
+            CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                    tempDirectory.resolve("data-r7-queued"),
+                    tempDirectory.resolve("backend-game-r7-queued")));
+            backend.start();
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                DownloadsViewModel viewModel = new DownloadsViewModel(services);
+                LaunchSettings settings = new LaunchSettings(
+                        2048, gameA, false, "1.20.1",
+                        JavaSelectionMode.AUTO, null, false, "");
+                viewModel.bindLaunchSettings(settings);
+                try (LaneBlocker blocker = LaneBlocker.block(services)) {
+                    ContentInstallTarget targetA = new ContentInstallTarget(
+                            gameA, "1.20.1", VersionIsolationMode.NONE);
+                    ModFile firstFile = queuedModFile(
+                            server.base() + "/frozen-a.jar", "frozen-a.jar", firstBytes);
+                    CountDownLatch firstDone = new CountDownLatch(1);
+                    AtomicReference<DownloadTask> firstTask = new AtomicReference<>();
+                    AtomicReference<String> firstError = new AtomicReference<>();
+                    onFxThread(() -> {
+                        firstTask.set(viewModel.startContentInstallAtTarget(
+                                ModContentType.MOD, firstFile, targetA,
+                                result -> firstDone.countDown(),
+                                message -> {
+                                    firstError.set(message);
+                                    firstDone.countDown();
+                                }));
+                        return null;
+                    });
+                    assertNotNull(firstTask.get());
+                    assertTrue(firstTask.get().isQueued());
+
+                    ModFile secondFile = queuedModFile(
+                            server.base() + "/frozen-b.jar", "frozen-b.jar", secondBytes);
+                    CountDownLatch secondDone = new CountDownLatch(1);
+                    AtomicReference<DownloadTask> secondTask = new AtomicReference<>();
+                    AtomicReference<String> secondError = new AtomicReference<>();
+                    onFxThread(() -> {
+                        settings.setGameDirectory(gameB);
+                        settings.setFullVersionIsolation(true);
+                        secondTask.set(viewModel.startContentInstall(
+                                ModContentType.MOD, secondFile, "1.20.1",
+                                result -> secondDone.countDown(),
+                                message -> {
+                                    secondError.set(message);
+                                    secondDone.countDown();
+                                }));
+                        return null;
+                    });
+                    assertNotNull(secondTask.get());
+                    assertTrue(secondTask.get().isQueued());
+
+                    blocker.release();
+                    assertTrue(firstDone.await(30, TimeUnit.SECONDS));
+                    assertTrue(secondDone.await(30, TimeUnit.SECONDS));
+                    onFxThread(() -> null);
+
+                    assertTrue(firstTask.get().snapshot().finished(), firstError.get());
+                    assertTrue(secondTask.get().snapshot().finished(), secondError.get());
+                    Path firstInstalled = gameA.resolve("mods/frozen-a.jar");
+                    assertTrue(Files.isRegularFile(firstInstalled));
+                    assertEquals("r7-queued-target-a",
+                            Files.readString(firstInstalled, StandardCharsets.UTF_8));
+                    assertFalse(Files.exists(gameB.resolve("mods/frozen-a.jar")));
+
+                    Path secondInstalled =
+                            gameB.resolve("versions/1.20.1/mods/frozen-b.jar");
+                    assertTrue(Files.isRegularFile(secondInstalled));
+                    assertEquals("r7-queued-target-b",
+                            Files.readString(secondInstalled, StandardCharsets.UTF_8));
+                    assertFalse(Files.exists(gameA.resolve(
+                            "versions/1.20.1/mods/frozen-b.jar")));
+                }
+            } finally {
+                services.shutdown();
+                backend.close();
             }
         }
     }
@@ -484,6 +575,25 @@ class QueuedDownloadSnapshotTest {
                 List.of(),
                 "2026-01-01T00:00:00Z",
                 0);
+    }
+
+    private static ModFile queuedModFile(String downloadUrl, String fileName, byte[] content) {
+        return new ModFile(
+                ModSource.MODRINTH,
+                "project",
+                "version",
+                "Test Mod",
+                "1.0",
+                fileName,
+                List.of(URI.create(downloadUrl)),
+                sha1(content),
+                "",
+                content.length,
+                List.of("1.21.5"),
+                List.of("fabric"),
+                List.of(),
+                "2026-01-01T00:00:00Z",
+                0L);
     }
 
     private static byte[] modpackZip() throws IOException {

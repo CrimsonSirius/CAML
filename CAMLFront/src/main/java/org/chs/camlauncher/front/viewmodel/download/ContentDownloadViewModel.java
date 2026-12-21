@@ -257,16 +257,40 @@ final class ContentDownloadViewModel {
             }
             return null;
         }
+        VersionIsolationMode isolationMode = type == ModContentType.MODPACK
+                || settings.fullVersionIsolation()
+                ? VersionIsolationMode.FULL
+                : VersionIsolationMode.NONE;
+        if (instanceId == null || instanceId.trim().isEmpty()) {
+            return startContentInstallWork(type, file, settings.gameDirectory(),
+                    instanceId, isolationMode, onSuccess, onError);
+        }
+        ContentInstallTarget target = new ContentInstallTarget(
+                settings.gameDirectory(), instanceId, isolationMode);
+        return startContentInstallAtTarget(type, file, target, onSuccess, onError);
+    }
+
+    DownloadTask startContentInstallAtTarget(ModContentType type, ModFile file,
+                                             ContentInstallTarget target,
+                                             Consumer<ModDownloadResult> onSuccess,
+                                             Consumer<String> onError) {
+        Objects.requireNonNull(type, "type");
+        Objects.requireNonNull(file, "file");
+        Objects.requireNonNull(target, "target");
+        return startContentInstallWork(type, file, target.gameDirectory(),
+                target.instanceId(), target.isolationMode(), onSuccess, onError);
+    }
+
+    private DownloadTask startContentInstallWork(ModContentType type, ModFile file,
+                                                 Path gameDirectory, String instanceId,
+                                                 VersionIsolationMode isolationMode,
+                                                 Consumer<ModDownloadResult> onSuccess,
+                                                 Consumer<String> onError) {
         String titleKey = contentOperation(type,
                 "operation.downloadMod", "operation.downloadShader",
                 "operation.downloadResourcePack", "operation.downloadMap",
                 "operation.installModpack");
         boolean modpack = type == ModContentType.MODPACK;
-        Path gameDirectory = settings.gameDirectory();
-        boolean fullVersionIsolation = settings.fullVersionIsolation();
-        VersionIsolationMode isolationMode = fullVersionIsolation
-                ? VersionIsolationMode.FULL
-                : VersionIsolationMode.NONE;
         DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
         DownloadTaskRunner.Work<ModDownloadResult> work = modpack
                 ? (listener, token) -> installModpackNow(

@@ -407,6 +407,14 @@ public class DownloadsViewModel {
         return contentDownload.startContentInstall(type, file, instanceId, onSuccess, onError);
     }
 
+    public DownloadTask startContentInstallAtTarget(ModContentType type, ModFile file,
+                                                    ContentInstallTarget target,
+                                                    Consumer<ModDownloadResult> onSuccess,
+                                                    Consumer<String> onError) {
+        return contentDownload.startContentInstallAtTarget(
+                type, file, target, onSuccess, onError);
+    }
+
     public void cancelJavaCompatibilityCheck() {
         versionInstall.cancelJavaCompatibilityCheck();
     }

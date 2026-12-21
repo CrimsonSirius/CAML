@@ -37,6 +37,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.MainViewModel;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
+import org.chs.camlauncher.ui.control.CamlTextField;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Field;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
@@ -55,8 +57,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
+import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -202,6 +206,362 @@ class DownloadTaskIntegrationTest {
                 assertTrue(noneTask.snapshot().finished());
                 assertTrue(Files.isRegularFile(noneGame.resolve("mods/sample-mod-none.jar")));
                 assertFalse(Files.exists(noneGame.resolve("versions/none-instance")));
+            }
+        }
+    }
+
+    @Test
+    void modDetailBaselineDownloadWritesToCapturedTarget() throws Exception {
+        byte[] content = "r7-baseline".getBytes(StandardCharsets.UTF_8);
+        Path game = tempDirectory.resolve("r7-baseline-game");
+        Files.createDirectories(game);
+        try (TestServer server = new TestServer()) {
+            server.serve("/frozen-baseline.jar", content);
+            server.start();
+            try (TestEnv env = openEnv("r7-baseline", game, false, server)) {
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("1.20.1");
+                    return null;
+                });
+                ModFile file = contentFile(ModContentType.MOD,
+                        server.base() + "/frozen-baseline.jar", "r7-baseline.jar", content);
+                try (ModDetailFixture fixture = openModDetail(env, ModContentType.MOD,
+                        contentSummary(ModContentType.MOD), file)) {
+                    DownloadTask task = clickDownload(fixture);
+                    awaitTerminal(task);
+
+                    assertTrue(task.snapshot().finished());
+                    Path installed = game.resolve("mods/r7-baseline.jar");
+                    assertTrue(Files.isRegularFile(installed));
+                    assertEquals("r7-baseline", Files.readString(installed, StandardCharsets.UTF_8));
+                    assertEquals(1, env.services.operations.size());
+                }
+            }
+        }
+    }
+
+    @Test
+    void modDetailDownloadKeepsCapturedDirectoryWhenSettingChangesDuringButtonDisable()
+            throws Exception {
+        byte[] content = "r7-directory".getBytes(StandardCharsets.UTF_8);
+        Path gameA = Files.createDirectories(tempDirectory.resolve("r7-directory-a"));
+        Path gameB = Files.createDirectories(tempDirectory.resolve("r7-directory-b"));
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseRequest = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/frozen-directory.jar", exchange -> {
+                requestStarted.countDown();
+                try {
+                    if (!releaseRequest.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release download");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+                respond(exchange, content);
+            });
+            server.start();
+            try (TestEnv env = openEnv("r7-directory", gameA, false, server)) {
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("1.20.1");
+                    return null;
+                });
+                ModFile file = contentFile(ModContentType.MOD,
+                        server.base() + "/frozen-directory.jar", "r7-directory.jar", content);
+                try (ModDetailFixture fixture = openModDetail(env, ModContentType.MOD,
+                        contentSummary(ModContentType.MOD), file)) {
+                    AtomicBoolean switched = new AtomicBoolean();
+                    onFxThread(() -> {
+                        fixture.button.disabledProperty().addListener(
+                                (observable, oldValue, disabled) -> {
+                                    if (disabled && switched.compareAndSet(false, true)) {
+                                        env.settings.setGameDirectory(gameB);
+                                    }
+                                });
+                        return null;
+                    });
+
+                    DownloadTask task = clickDownload(fixture);
+                    try {
+                        assertTrue(switched.get());
+                        assertEquals(gameB, onFxThread(env.settings::gameDirectory));
+                        assertEquals(List.of(new ActiveTargetSnapshot(
+                                        gameA.toAbsolutePath().normalize(), "1.20.1", "NONE")),
+                                activeTargets(fixture.view));
+                        assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                    } finally {
+                        releaseRequest.countDown();
+                    }
+                    awaitTerminal(task);
+
+                    assertTrue(task.snapshot().finished());
+                    Path installed = gameA.resolve("mods/r7-directory.jar");
+                    assertTrue(Files.isRegularFile(installed));
+                    assertEquals("r7-directory", Files.readString(installed, StandardCharsets.UTF_8));
+                    assertFalse(Files.exists(gameB.resolve("mods/r7-directory.jar")));
+                    assertEquals(1, env.services.operations.size());
+                }
+            }
+        }
+    }
+
+    @Test
+    void modDetailDownloadKeepsCapturedNoneIsolationWhenSettingChangesDuringButtonDisable()
+            throws Exception {
+        byte[] content = "r7-none".getBytes(StandardCharsets.UTF_8);
+        Path game = Files.createDirectories(tempDirectory.resolve("r7-none-game"));
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseRequest = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/frozen-none.jar", exchange -> {
+                requestStarted.countDown();
+                try {
+                    if (!releaseRequest.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release download");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+                respond(exchange, content);
+            });
+            server.start();
+            try (TestEnv env = openEnv("r7-none", game, false, server)) {
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("1.20.1");
+                    return null;
+                });
+                ModFile file = contentFile(ModContentType.MOD,
+                        server.base() + "/frozen-none.jar", "r7-none.jar", content);
+                try (ModDetailFixture fixture = openModDetail(env, ModContentType.MOD,
+                        contentSummary(ModContentType.MOD), file)) {
+                    AtomicBoolean switched = new AtomicBoolean();
+                    onFxThread(() -> {
+                        fixture.button.disabledProperty().addListener(
+                                (observable, oldValue, disabled) -> {
+                                    if (disabled && switched.compareAndSet(false, true)) {
+                                        env.settings.setFullVersionIsolation(true);
+                                    }
+                                });
+                        return null;
+                    });
+
+                    DownloadTask task = clickDownload(fixture);
+                    try {
+                        assertTrue(switched.get());
+                        assertTrue(onFxThread(env.settings::fullVersionIsolation));
+                        assertEquals(List.of(new ActiveTargetSnapshot(
+                                        game.toAbsolutePath().normalize(), "1.20.1", "NONE")),
+                                activeTargets(fixture.view));
+                        assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                    } finally {
+                        releaseRequest.countDown();
+                    }
+                    awaitTerminal(task);
+
+                    assertTrue(task.snapshot().finished());
+                    Path installed = game.resolve("mods/r7-none.jar");
+                    assertTrue(Files.isRegularFile(installed));
+                    assertEquals("r7-none", Files.readString(installed, StandardCharsets.UTF_8));
+                    assertFalse(Files.exists(
+                            game.resolve("versions/1.20.1/mods/r7-none.jar")));
+                }
+            }
+        }
+    }
+
+    @Test
+    void modDetailDownloadKeepsCapturedFullIsolationWhenSettingChangesDuringButtonDisable()
+            throws Exception {
+        byte[] content = "r7-full".getBytes(StandardCharsets.UTF_8);
+        Path game = Files.createDirectories(tempDirectory.resolve("r7-full-game"));
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseRequest = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/frozen-full.jar", exchange -> {
+                requestStarted.countDown();
+                try {
+                    if (!releaseRequest.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release download");
+                    }
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    throw new IOException(error);
+                }
+                respond(exchange, content);
+            });
+            server.start();
+            try (TestEnv env = openEnv("r7-full", game, true, server)) {
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("1.20.1");
+                    return null;
+                });
+                ModFile file = contentFile(ModContentType.MOD,
+                        server.base() + "/frozen-full.jar", "r7-full.jar", content);
+                try (ModDetailFixture fixture = openModDetail(env, ModContentType.MOD,
+                        contentSummary(ModContentType.MOD), file)) {
+                    AtomicBoolean switched = new AtomicBoolean();
+                    onFxThread(() -> {
+                        fixture.button.disabledProperty().addListener(
+                                (observable, oldValue, disabled) -> {
+                                    if (disabled && switched.compareAndSet(false, true)) {
+                                        env.settings.setFullVersionIsolation(false);
+                                    }
+                                });
+                        return null;
+                    });
+
+                    DownloadTask task = clickDownload(fixture);
+                    try {
+                        assertTrue(switched.get());
+                        assertFalse(onFxThread(env.settings::fullVersionIsolation));
+                        assertEquals(List.of(new ActiveTargetSnapshot(
+                                        game.toAbsolutePath().normalize(), "1.20.1", "FULL")),
+                                activeTargets(fixture.view));
+                        assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                    } finally {
+                        releaseRequest.countDown();
+                    }
+                    awaitTerminal(task);
+
+                    assertTrue(task.snapshot().finished());
+                    Path installed = game.resolve("versions/1.20.1/mods/r7-full.jar");
+                    assertTrue(Files.isRegularFile(installed));
+                    assertEquals("r7-full", Files.readString(installed, StandardCharsets.UTF_8));
+                    assertFalse(Files.exists(game.resolve("mods/r7-full.jar")));
+                }
+            }
+        }
+    }
+
+    @Test
+    void modpackInstallKeepsCapturedDirectoryAndInstanceWhenSettingChangesDuringButtonDisable()
+            throws Exception {
+        byte[] packBytes = modpackZip();
+        Path gameA = Files.createDirectories(tempDirectory.resolve("r7-pack-a"));
+        Path gameB = Files.createDirectories(tempDirectory.resolve("r7-pack-b"));
+        try (TestServer server = new TestServer()) {
+            serveFixture(server, "/a", versionFixture());
+            server.serve("/pack.zip", packBytes);
+            server.start();
+            try (TestEnv env = openEnv("r7-pack", gameA, true, server)) {
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("selected-in-a");
+                    return null;
+                });
+                ModFile pack = modpackFile(server.base() + "/pack.zip", packBytes);
+                try (ModDetailFixture fixture = openModDetail(env, ModContentType.MODPACK,
+                        contentSummary(ModContentType.MODPACK), pack)) {
+                    setModpackName(fixture.view, "pack-a");
+                    AtomicReference<Path> notifiedDirectory = new AtomicReference<>();
+                    AtomicReference<String> notifiedInstance = new AtomicReference<>();
+                    CountDownLatch notified = new CountDownLatch(1);
+                    fixture.downloads.setOnInstanceInstalled((directory, instanceId) -> {
+                        notifiedDirectory.set(directory);
+                        notifiedInstance.set(instanceId);
+                        notified.countDown();
+                    });
+                    AtomicBoolean switched = new AtomicBoolean();
+                    onFxThread(() -> {
+                        fixture.button.disabledProperty().addListener(
+                                (observable, oldValue, disabled) -> {
+                                    if (disabled && switched.compareAndSet(false, true)) {
+                                        env.settings.setGameDirectory(gameB);
+                                        env.settings.setSelectedInstanceId("selected-in-b");
+                                    }
+                                });
+                        return null;
+                    });
+
+                    DownloadTask task = clickDownload(fixture);
+                    assertTrue(switched.get());
+                    assertEquals(gameB, onFxThread(env.settings::gameDirectory));
+                    assertEquals("selected-in-b", onFxThread(env.settings::selectedInstanceId));
+                    assertEquals(List.of(new ActiveTargetSnapshot(
+                                    gameA.toAbsolutePath().normalize(), "pack-a", "FULL")),
+                            activeTargets(fixture.view));
+
+                    assertTrue(notified.await(30, TimeUnit.SECONDS));
+                    awaitTerminal(task);
+
+                    assertTrue(task.snapshot().finished());
+                    assertEquals(gameA.toAbsolutePath().normalize(),
+                            notifiedDirectory.get().toAbsolutePath().normalize());
+                    assertEquals("pack-a", notifiedInstance.get());
+                    assertTrue(Files.isDirectory(gameA.resolve("versions/pack-a")));
+                    assertFalse(Files.exists(gameB.resolve("versions/pack-a")));
+                    assertEquals(gameB, onFxThread(env.settings::gameDirectory));
+                    assertEquals("selected-in-b", onFxThread(env.settings::selectedInstanceId));
+                }
+            }
+        }
+    }
+
+    @Test
+    void legacyStringInstallEntryKeepsNoDirectoryErrorAndAsyncInstanceValidation()
+            throws Exception {
+        byte[] content = "r7-legacy".getBytes(StandardCharsets.UTF_8);
+        Path game = Files.createDirectories(tempDirectory.resolve("r7-legacy-game"));
+        try (TestServer server = new TestServer()) {
+            server.serve("/legacy.jar", content);
+            server.start();
+            try (TestEnv env = openEnv("r7-legacy", game, false, server)) {
+                ModFile file = contentFile(ModContentType.MOD,
+                        server.base() + "/legacy.jar", "legacy.jar", content);
+
+                onFxThread(() -> {
+                    env.settings.setGameDirectory(null);
+                    return null;
+                });
+                AtomicReference<DownloadTask> noDirTask = new AtomicReference<>();
+                AtomicReference<String> noDirError = new AtomicReference<>();
+                onFxThread(() -> {
+                    noDirTask.set(env.viewModel.startContentInstall(
+                            ModContentType.MOD, file, "legacy-target",
+                            result -> {
+                            },
+                            noDirError::set));
+                    return null;
+                });
+                assertNull(noDirTask.get());
+                assertEquals(UiText.tr("mods.detail.noGameDirectory"), noDirError.get());
+                assertTrue(env.viewModel.downloadTasks().isEmpty());
+
+                onFxThread(() -> {
+                    env.settings.setGameDirectory(game);
+                    env.settings.setSelectedInstanceId("1.20.1");
+                    return null;
+                });
+                AtomicReference<DownloadTask> invalidTask = new AtomicReference<>();
+                CountDownLatch invalidDone = new CountDownLatch(1);
+                AtomicReference<String> invalidError = new AtomicReference<>();
+                onFxThread(() -> {
+                    invalidTask.set(env.viewModel.startContentInstall(
+                            ModContentType.MOD, file, "   ",
+                            result -> invalidDone.countDown(),
+                            message -> {
+                                invalidError.set(message);
+                                invalidDone.countDown();
+                            }));
+                    return null;
+                });
+                assertNotNull(invalidTask.get());
+                assertTrue(invalidDone.await(30, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertTrue(invalidTask.get().snapshot().failed());
+                assertNotNull(invalidError.get());
+
+                AtomicInteger successes = new AtomicInteger();
+                AtomicInteger errors = new AtomicInteger();
+                DownloadTask validTask = installContent(env, ModContentType.MOD, file,
+                        "legacy-target", successes, errors);
+                assertTrue(validTask.snapshot().finished());
+                Path installed = game.resolve("mods/legacy.jar");
+                assertTrue(Files.isRegularFile(installed));
+                assertEquals("r7-legacy", Files.readString(installed, StandardCharsets.UTF_8));
+                assertEquals(1, successes.get());
+                assertEquals(0, errors.get());
             }
         }
     }
@@ -1028,6 +1388,129 @@ class DownloadTaskIntegrationTest {
                 new LoaderSpec.OptiFine(optiFine));
     }
 
+    private static ModDetailFixture openModDetail(TestEnv env, ModContentType type,
+                                                  ModProjectSummary summary, ModFile file)
+            throws Exception {
+        FixtureContentDownloadsViewModel downloads =
+                new FixtureContentDownloadsViewModel(env.services, summary, file);
+        downloads.bindLaunchSettings(env.settings);
+        ContentDetailViewModel content = new ContentDetailViewModel(downloads, type, summary);
+        AtomicReference<ModDetailView> viewRef = new AtomicReference<>();
+        AtomicReference<CamlButton> buttonRef = new AtomicReference<>();
+        onFxThread(() -> {
+            ModDetailView view = new ModDetailView(content);
+            StackPane host = new StackPane(view);
+            Scene scene = new Scene(host, 1000, 800);
+            CamlTheme.install(scene);
+            addStylesheet(scene, "/themes/coffee.css");
+            addStylesheet(scene, "/styles/app.css");
+            host.applyCss();
+            host.layout();
+            Button header = (Button) view.lookup(".app-mod-group-header");
+            assertNotNull(header);
+            header.fire();
+            view.applyCss();
+            view.layout();
+            String label = UiText.tr(type == ModContentType.MODPACK
+                    ? "modpacks.detail.install"
+                    : "mods.detail.download");
+            CamlButton button = (CamlButton) findButton(view, label);
+            assertNotNull(button);
+            viewRef.set(view);
+            buttonRef.set(button);
+            return null;
+        });
+        return new ModDetailFixture(viewRef.get(), buttonRef.get(), downloads);
+    }
+
+    private static ModProjectSummary contentSummary(ModContentType type) {
+        return new ModProjectSummary(
+                ModSource.MODRINTH,
+                "project-" + type.name(),
+                "project",
+                "Test " + type.name(),
+                "Test summary",
+                "author",
+                "",
+                0L,
+                "2026-01-01T00:00:00Z",
+                List.of(),
+                List.of("1.21.5"),
+                type == ModContentType.MOD ? List.of("fabric") : List.of(),
+                "");
+    }
+
+    private static DownloadTask clickDownload(ModDetailFixture fixture) throws Exception {
+        return onFxThread(() -> {
+            fixture.button.fire();
+            assertEquals(1, fixture.downloads.downloadTasks().size());
+            return fixture.downloads.downloadTasks().getLast();
+        });
+    }
+
+    private static void awaitTerminal(DownloadTask task) throws Exception {
+        CountDownLatch terminal = new CountDownLatch(1);
+        Runnable signal = terminal::countDown;
+        if (!task.snapshot().isTerminal()) {
+            task.addListener(signal);
+        }
+        if (task.snapshot().isTerminal()) {
+            signal.run();
+        }
+        assertTrue(terminal.await(30, TimeUnit.SECONDS),
+                () -> "task terminal timeout: " + task.snapshot());
+        onFxThread(() -> null);
+    }
+
+    private static List<ActiveTargetSnapshot> activeTargets(ModDetailView view) throws Exception {
+        return onFxThread(() -> {
+            @SuppressWarnings("unchecked")
+            Map<Object, Object> active = (Map<Object, Object>)
+                    readField(view, "activeContentOperations");
+            List<ActiveTargetSnapshot> targets = new ArrayList<>();
+            for (Object key : active.keySet()) {
+                Object target = invokeMethod(key, "target");
+                targets.add(new ActiveTargetSnapshot(
+                        (Path) invokeMethod(target, "gameDirectory"),
+                        (String) invokeMethod(target, "instanceId"),
+                        invokeMethod(target, "isolationMode").toString()));
+            }
+            return targets;
+        });
+    }
+
+    private static void setModpackName(ModDetailView view, String name) throws Exception {
+        onFxThread(() -> {
+            CamlTextField field = (CamlTextField) readField(view, "modpackNameField");
+            field.setText(name);
+            return null;
+        });
+    }
+
+    private static Object readField(Object target, String name) {
+        try {
+            Field field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static Object invokeMethod(Object target, String name) {
+        try {
+            Method method = target.getClass().getDeclaredMethod(name);
+            method.setAccessible(true);
+            return method.invoke(target);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private record ActiveTargetSnapshot(Path gameDirectory, String instanceId,
+                                        String isolationMode) {
+    }
+
     private static ModFile contentFile(ModContentType type, String url, String fileName,
                                        byte[] content) {
         return new ModFile(
@@ -1441,6 +1924,18 @@ class DownloadTaskIntegrationTest {
                                                 String instanceId,
                                                 Consumer<ModDownloadResult> onSuccess,
                                                 Consumer<String> onError) {
+            return cancellingTask();
+        }
+
+        @Override
+        public DownloadTask startContentInstallAtTarget(ModContentType type, ModFile contentFile,
+                                                        ContentInstallTarget target,
+                                                        Consumer<ModDownloadResult> onSuccess,
+                                                        Consumer<String> onError) {
+            return cancellingTask();
+        }
+
+        private DownloadTask cancellingTask() {
             DownloadTask.Managed managed = DownloadTask.createManaged(
                     "download.progress.title", new Object[]{"content"}, "content");
             assertTrue(managed.control().tryStart());
@@ -1449,6 +1944,52 @@ class DownloadTaskIntegrationTest {
             managedRef.set(managed);
             registerDownloadTask(managed.task());
             return managed.task();
+        }
+    }
+
+    private static final class FixtureContentDownloadsViewModel extends DownloadsViewModel {
+        private final ModProjectSummary summary;
+        private final ModFile file;
+
+        private FixtureContentDownloadsViewModel(FrontendServices services,
+                                                 ModProjectSummary summary, ModFile file) {
+            super(services);
+            this.summary = summary;
+            this.file = file;
+        }
+
+        @Override
+        public AsyncTaskHandle<ModProjectDetail> fetchContentProject(
+                ModContentType type,
+                ModSource source,
+                String projectId,
+                Consumer<ModProjectDetail> onLoaded,
+                Consumer<String> onError) {
+            ModProjectDetail detail = new ModProjectDetail(summary, "", List.of(file));
+            onLoaded.accept(detail);
+            CompletableFuture<ModProjectDetail> future = CompletableFuture.completedFuture(detail);
+            return new AsyncTaskHandle<>(future, future);
+        }
+    }
+
+    private static final class ModDetailFixture implements AutoCloseable {
+        private final ModDetailView view;
+        private final CamlButton button;
+        private final FixtureContentDownloadsViewModel downloads;
+
+        private ModDetailFixture(ModDetailView view, CamlButton button,
+                                 FixtureContentDownloadsViewModel downloads) {
+            this.view = view;
+            this.button = button;
+            this.downloads = downloads;
+        }
+
+        @Override
+        public void close() throws Exception {
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
         }
     }
 

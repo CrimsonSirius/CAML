@@ -19,6 +19,7 @@ import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.control.CamlTextField;
@@ -461,7 +462,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             return;
         }
 
-        ContentDetailViewModel.InstallTarget target = viewModel.currentInstallTarget(instance)
+        ContentInstallTarget target = viewModel.currentInstallTarget(instance)
                 .orElse(null);
         if (target == null) {
             setStatus(UiText.tr(modpack
@@ -484,7 +485,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
         DownloadTask task;
         try {
-            task = viewModel.install(file, target.instanceId(),
+            task = viewModel.installAtTarget(file, target,
                     scope.live(result -> {
                         if (activeOperation == operation.token()) {
                             setStatus(UiText.tr(modpack
@@ -649,7 +650,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         viewModel.dispose();
     }
 
-    private record ContentOperationKey(ModFile file, ContentDetailViewModel.InstallTarget target) {
+    private record ContentOperationKey(ModFile file, ContentInstallTarget target) {
     }
 
     private record ActiveContentOperation(ContentOperationKey key, Object token) {
