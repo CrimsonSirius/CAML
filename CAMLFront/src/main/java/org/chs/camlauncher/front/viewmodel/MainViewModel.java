@@ -53,6 +53,7 @@ public final class MainViewModel implements InstallerApproval {
         this.launchSettings = Objects.requireNonNull(launchSettings, "launchSettings");
         homeViewModel = new HomeViewModel(services);
         downloadsViewModel = new DownloadsViewModel(services);
+        homeViewModel.bindModUpdates(downloadsViewModel);
         settingsViewModel = new SettingsViewModel(services);
         accountViewModel = new AccountViewModel(services);
         instancesViewModel = new InstancesViewModel(
@@ -255,6 +256,7 @@ public final class MainViewModel implements InstallerApproval {
             pending.decision().complete(false);
         }
         homeViewModel.dispose();
+        downloadsViewModel.disposeModUpdates();
         settingsViewModel.shutdown();
         services.shutdown();
     }

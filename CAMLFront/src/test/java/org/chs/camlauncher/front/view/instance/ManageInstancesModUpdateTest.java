@@ -1,0 +1,1303 @@
+package org.chs.camlauncher.front.view.instance;
+
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import javafx.event.ActionEvent;
+import javafx.scene.Node;
+import javafx.scene.Parent;
+import javafx.scene.Scene;
+import javafx.scene.control.ButtonBase;
+import javafx.scene.control.Label;
+import javafx.scene.control.ToggleButton;
+import javafx.scene.layout.StackPane;
+import org.chs.camlauncher.backend.api.CAMLBackend;
+import org.chs.camlauncher.backend.config.BackendConfig;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceMod;
+import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.mod.model.ModFile;
+import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
+import org.chs.camlauncher.backend.settings.GameLocation;
+import org.chs.camlauncher.front.model.FrontendServices;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
+import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.chs.camlauncher.front.view.FxTestSupport;
+import org.chs.camlauncher.front.view.common.OverlayOwner;
+import org.chs.camlauncher.front.view.common.OverlayService;
+import org.chs.camlauncher.front.view.home.HomeView;
+import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.MainViewModel;
+import org.chs.camlauncher.front.viewmodel.account.AccountViewModel;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.download.ModUpdateRequest;
+import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
+import org.chs.camlauncher.front.viewmodel.instance.InstancesViewModel;
+import org.chs.camlauncher.ui.control.CamlButton;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.io.OutputStream;
+import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.security.MessageDigest;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.HexFormat;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CancellationException;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class ManageInstancesModUpdateTest {
+    @TempDir
+    Path tempDirectory;
+
+    private UiTextTestScope uiText;
+
+    @BeforeAll
+    static void startToolkit() throws Exception {
+        FxTestSupport.ensureStarted();
+    }
+
+    @BeforeEach
+    void initializeUiText() throws Exception {
+        uiText = UiTextTestScope.initialize(tempDirectory.resolve("ui"));
+    }
+
+    @AfterEach
+    void restoreUiText() {
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
+    @Test
+    void homeViewEntrySubmitsManagedUpdateOnce() throws Exception {
+        byte[] content = "home-new".getBytes(StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path game = tempDirectory.resolve("game-home-entry");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(game.resolve("versions").resolve("target").resolve("target.json"),
+                    "{}");
+            Files.writeString(mods.resolve("old.jar"), "old-home");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+            List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+            try (TestEnv env = openEnv("home-entry", game,
+                    VersionIsolationMode.FULL, "target")) {
+                AtomicReference<HomeView> homeRef = new AtomicReference<>();
+                StackPane homeHost = onFxThread(() -> {
+                    HomeView view = new HomeView(
+                            env.home, env.accounts, env.settings, new NoopOverlayService());
+                    homeRef.set(view);
+                    return mount(view);
+                });
+                HomeView homeView = homeRef.get();
+                try {
+                    ButtonBase manageInstances = onFxThread(() ->
+                            findButton(homeView, UiText.tr("home.manageInstances")));
+                    onFxThread(() -> {
+                        manageInstances.fire();
+                        return null;
+                    });
+                    completeLatestInspect(env, details);
+                    onFxThread(() -> {
+                        relayout(homeHost);
+                        return null;
+                    });
+
+                    ButtonBase manageMods = onFxThread(() ->
+                            findButton(homeView, UiText.tr("instances.manage.manageMods")));
+                    onFxThread(() -> {
+                        manageMods.fire();
+                        return null;
+                    });
+                    completeLatestInspect(env, details);
+                    completeLatestUpdates(env, updates);
+                    onFxThread(() -> {
+                        relayout(homeHost);
+                        return null;
+                    });
+
+                    ButtonBase updateButton = onFxThread(() ->
+                            findButton(homeView, UiText.tr("instances.manage.mods.update")));
+                    assertFalse(updateButton.isDisabled());
+                    onFxThread(() -> {
+                        updateButton.fire();
+                        return null;
+                    });
+                    DownloadTask task = awaitSingleDownloadTask(env);
+                    awaitTerminal(task);
+
+                    assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                    assertEquals("home-new", Files.readString(mods.resolve("new.jar")));
+                    assertFalse(Files.exists(mods.resolve("old.jar")));
+                    assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                } finally {
+                    onFxThread(() -> {
+                        homeView.dispose();
+                        return null;
+                    });
+                }
+            }
+        }
+    }
+
+    @Test
+    void instancesViewEntrySubmitsManagedUpdateOnce() throws Exception {
+        byte[] content = "instances-new".getBytes(StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path game = tempDirectory.resolve("game-instances-entry");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-instances");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+            List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+            try (TestEnv env = openEnv("instances-entry", game,
+                    VersionIsolationMode.FULL, "target")) {
+                InstancesViewModel instances = new InstancesViewModel(
+                        env.home, env.accounts, env.settings, List.of());
+                instances.openDetail("target");
+                instances.openMods();
+                AtomicReference<InstancesView> instancesRef = new AtomicReference<>();
+                StackPane instancesHost = onFxThread(() -> {
+                    InstancesView view = new InstancesView(
+                            instances, env.home, env.accounts, env.settings,
+                            List.of(new GameLocation("test", game)), new NoopOverlayService());
+                    instancesRef.set(view);
+                    return mount(view);
+                });
+                InstancesView instancesView = instancesRef.get();
+                try {
+                    completeLatestInspect(env, details);
+                    completeLatestUpdates(env, updates);
+                    onFxThread(() -> {
+                        relayout(instancesHost);
+                        return null;
+                    });
+
+                    ButtonBase updateButton = onFxThread(() ->
+                            findButton(instancesView, UiText.tr("instances.manage.mods.update")));
+                    assertFalse(updateButton.isDisabled());
+                    onFxThread(() -> {
+                        updateButton.fire();
+                        return null;
+                    });
+                    DownloadTask task = awaitSingleDownloadTask(env);
+                    awaitTerminal(task);
+
+                    assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                    assertEquals("instances-new", Files.readString(mods.resolve("new.jar")));
+                    assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                } finally {
+                    onFxThread(() -> {
+                        instancesView.dispose();
+                        return null;
+                    });
+                }
+            }
+        }
+    }
+
+    @Test
+    void queuedUpdateSurvivesPageCloseAndReopenDoesNotResubmit() throws Exception {
+        byte[] content = "queue-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path game = tempDirectory.resolve("game-queued-close");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-queued");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+            List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+            try (TestEnv env = openEnv("queued-close", game,
+                    VersionIsolationMode.FULL, "target")) {
+                env.services.runDownload("blocker", () -> {
+                    blockerEntered.countDown();
+                    if (!releaseBlocker.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("blocker timeout");
+                    }
+                    return null;
+                }, null, null);
+                assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+                ManageInstancesView view = openView(env, game, "target", details, updates);
+                CamlButton oldButton = updateButton(view, "old.jar");
+                Label oldStatus = statusLabel(view);
+                clickUpdate(view);
+
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertEquals(DownloadTaskState.QUEUED, task.state());
+                assertTrue(oldButton.isDisabled());
+                assertEquals(0, server.count("/new.jar"));
+                AtomicInteger oldButtonWrites = new AtomicInteger();
+                AtomicInteger oldStatusWrites = new AtomicInteger();
+                onFxThread(() -> {
+                    oldButton.disabledProperty().addListener((observable, before, after) ->
+                            oldButtonWrites.incrementAndGet());
+                    oldStatus.textProperty().addListener((observable, before, after) ->
+                            oldStatusWrites.incrementAndGet());
+                    view.dispose();
+                    return null;
+                });
+
+                int inspectBeforeReopen = env.home.inspectRequests.size();
+                ManageInstancesView reopened = openView(env, game, "target", details, updates);
+                CamlButton reopenedButton = updateButton(reopened, "old.jar");
+                assertTrue(reopenedButton.isDisabled());
+                assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(0, server.count("/new.jar"));
+                assertEquals(inspectBeforeReopen + 1, env.home.inspectRequests.size());
+
+                releaseBlocker.countDown();
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                assertEquals("queue-new", Files.readString(mods.resolve("new.jar")));
+                assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(0, oldButtonWrites.get());
+                assertEquals(0, oldStatusWrites.get());
+
+                InstanceDetails updatedDetails = realDetails(
+                        game, "target", VersionIsolationMode.FULL);
+                completeLatestInspect(env, updatedDetails);
+                if (!env.home.updateRequests.isEmpty()) {
+                    completeLatestUpdates(env, List.of());
+                }
+                assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertTrue(updateButton(reopened, "new.jar").isDisabled());
+                onFxThread(() -> {
+                    reopened.dispose();
+                    return null;
+                });
+            }
+        } finally {
+            releaseBlocker.countDown();
+        }
+    }
+
+    @Test
+    void runningCancelKeepsButtonDisabledUntilWorkExitAndListenerCleanup() throws Exception {
+        byte[] content = "cancel-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-cancel");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-cancel");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+            List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+            try (TestEnv env = openEnv("cancel", game,
+                    VersionIsolationMode.FULL, "target")) {
+                env.services.holdCancellationExit();
+                ManageInstancesView view = openView(env, game, "target", details, updates);
+                CamlButton button = updateButton(view, "old.jar");
+                clickUpdate(view);
+
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS) || task.isTerminal());
+                if (!task.isTerminal()) {
+                    assertEquals(DownloadTaskState.RUNNING, task.state());
+                    assertTrue(button.isDisabled());
+                    assertTrue(onFxThread(task::cancel));
+                    assertEquals(DownloadTaskState.CANCELLING, task.state());
+                    assertTrue(button.isDisabled());
+                }
+                releaseResponse.countDown();
+                if (!task.isTerminal()) {
+                    assertTrue(env.services.awaitInterrupted());
+                    assertEquals(DownloadTaskState.CANCELLING, task.state());
+                    assertTrue(button.isDisabled());
+                }
+                env.services.releaseCancellationExit();
+                awaitTerminal(task);
+
+                assertEquals(DownloadTaskState.CANCELLED, task.state());
+                assertFalse(button.isDisabled());
+                assertEquals(UiText.tr("download.progress.cancelledHint"),
+                        statusLabel(view).getText());
+                assertEquals(0, taskListenerCount(task));
+                assertTrue(updateObservations(view).isEmpty());
+                assertFalse(Files.exists(mods.resolve("new.jar")));
+                assertEquals("old-cancel", Files.readString(mods.resolve("old.jar")));
+                onFxThread(() -> {
+                    view.dispose();
+                    return null;
+                });
+            } finally {
+                releaseResponse.countDown();
+            }
+        }
+    }
+
+    @Test
+    void successRefreshesOnceAndRealFailureReportsUpdateFailed() throws Exception {
+        byte[] content = "success-new".getBytes(StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path game = tempDirectory.resolve("game-outcomes-view");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-success");
+            Files.writeString(mods.resolve("broken.jar"), "old-broken");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ModFile broken = modFileWithoutUri("broken-latest.jar");
+            InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+            try (TestEnv env = openEnv("outcomes-view", game,
+                    VersionIsolationMode.FULL, "target")) {
+                ManageInstancesView view = openView(env, game, "target", details,
+                        List.of(updateAvailable("old.jar", latest),
+                                updateAvailable("broken.jar", broken)));
+                assertEquals(1, env.home.inspectRequests.size());
+                clickUpdate(view, "old.jar");
+                DownloadTask success = awaitSingleDownloadTask(env);
+                awaitTerminal(success);
+
+                assertEquals(DownloadTaskState.SUCCEEDED, success.state());
+                assertEquals(2, env.home.inspectRequests.size());
+                assertEquals(0, taskListenerCount(success));
+                assertEquals("success-new", Files.readString(mods.resolve("new.jar")));
+
+                InstanceDetails afterSuccess = realDetails(
+                        game, "target", VersionIsolationMode.FULL);
+                completeLatestInspect(env, afterSuccess);
+                if (!env.home.updateRequests.isEmpty()) {
+                    completeLatestUpdates(env, List.of(
+                            updateAvailable("broken.jar", broken)));
+                }
+
+                clickUpdate(view, "broken.jar");
+                DownloadTask failure = awaitLastTask(env);
+                awaitTerminal(failure);
+                assertEquals(DownloadTaskState.FAILED, failure.state());
+                assertEquals(2, env.home.inspectRequests.size());
+                assertTrue(statusLabel(view).getText().contains(
+                        UiText.tr("instances.manage.mods.updateFailed",
+                                failure.snapshot().failureMessage())));
+                assertFalse(updateButton(view, "broken.jar").isDisabled());
+                assertEquals(0, taskListenerCount(failure));
+                assertEquals("old-broken", Files.readString(mods.resolve("broken.jar")));
+                onFxThread(() -> {
+                    view.dispose();
+                    return null;
+                });
+            }
+        }
+    }
+
+    @Test
+    void unboundHomeViewModelDisablesUpdatesAndShowsExistingError() throws Exception {
+        byte[] content = "unbound-new".getBytes(StandardCharsets.UTF_8);
+        Path game = tempDirectory.resolve("game-unbound");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-unbound");
+        ModFile latest = modFile("http://127.0.0.1:1/new.jar", "new.jar", content);
+        InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("unbound-data"), game))) {
+            backend.start();
+            GatedFrontendServices services = new GatedFrontendServices(backend);
+            TestHomeViewModel home = new TestHomeViewModel(services);
+            try {
+                ManageInstancesView view = onFxThread(() ->
+                        new ManageInstancesView(home, game, "target"));
+                completeLatestInspect(home, details);
+                completeLatestUpdates(home,
+                        List.of(updateAvailable("old.jar", latest)));
+
+                assertFalse(home.hasModUpdateBinding());
+                ModUpdateRequest request = request(game, "target",
+                        VersionIsolationMode.FULL, "old.jar", latest);
+                assertTrue(home.activeModUpdate(request).isEmpty());
+                assertNull(home.startModUpdate(request));
+                assertTrue(updateButton(view, "old.jar").isDisabled());
+                assertTrue(statusLabel(view).getText().contains(
+                        UiText.tr("instances.manage.mods.updateFailed",
+                                UiText.tr("error.unknown"))));
+                onFxThread(() -> {
+                    view.dispose();
+                    return null;
+                });
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void displayedTargetWinsOverGlobalSettingChangesWithSyncReentry() throws Exception {
+        byte[] content = "target-new".getBytes(StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path gameA = tempDirectory.resolve("game-target-a");
+            Path gameB = tempDirectory.resolve("game-target-b");
+            Path modsA = modsDirectory(gameA, "target", VersionIsolationMode.NONE);
+            Files.writeString(modsA.resolve("old.jar"), "old-target");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            InstanceDetails shown = realDetails(gameA, "target", VersionIsolationMode.NONE);
+            List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+            try (TestEnv env = openEnv("target-wins", gameA,
+                    VersionIsolationMode.NONE, "target")) {
+                ManageInstancesView view = openView(env, gameA, "target", shown, updates);
+                onFxThread(() -> {
+                    env.settings.setSelectedInstanceId("other");
+                    env.settings.setGameDirectory(gameB);
+                    env.settings.setFullVersionIsolation(true);
+                    return null;
+                });
+
+                CamlButton button = updateButton(view, "old.jar");
+                AtomicInteger reentries = new AtomicInteger();
+                onFxThread(() -> {
+                    button.disabledProperty().addListener((observable, before, after) -> {
+                        if (after && reentries.getAndIncrement() == 0) {
+                            button.getOnAction().handle(new ActionEvent(button, button));
+                        }
+                    });
+                    return null;
+                });
+                clickUpdate(view);
+                DownloadTask task = awaitSingleDownloadTask(env);
+                awaitTerminal(task);
+
+                assertEquals(1, reentries.get());
+                assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(1, server.count("/new.jar"));
+                assertEquals("target-new", Files.readString(modsA.resolve("new.jar")));
+                assertFalse(Files.exists(gameB.resolve("mods/new.jar")));
+                assertFalse(Files.exists(gameA.resolve("versions/target/mods/new.jar")));
+                onFxThread(() -> {
+                    view.dispose();
+                    return null;
+                });
+            }
+        }
+    }
+
+    @Test
+    void lateOldInspectAndUpdateListsCannotOverwriteNewGeneration() throws Exception {
+        Path game = tempDirectory.resolve("game-generation");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-generation");
+        InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+        ModFile latest = modFile("http://127.0.0.1:1/new.jar", "new.jar",
+                "generation".getBytes(StandardCharsets.UTF_8));
+        List<InstanceModUpdate> updates = List.of(updateAvailable("old.jar", latest));
+        try (TestEnv env = openEnv("generation", game,
+                VersionIsolationMode.FULL, "target")) {
+            ManageInstancesView view = onFxThread(() ->
+                    new ManageInstancesView(env.home, game, "target"));
+            onFxThread(() -> {
+                invokeLoadInstance(view);
+                return null;
+            });
+
+            onFxThread(() -> {
+                env.home.completeInspect(0, details);
+                return null;
+            });
+            assertTrue(modRows(view).isEmpty());
+
+            completeLatestInspect(env, details);
+            int staleUpdateIndex = env.home.updateRequests.size() - 1;
+            onFxThread(() -> {
+                invokeLoadInstance(view);
+                return null;
+            });
+            onFxThread(() -> {
+                env.home.completeUpdates(staleUpdateIndex, updates);
+                return null;
+            });
+            assertTrue(updateButton(view, "old.jar").isDisabled());
+
+            completeLatestInspect(env, details);
+            completeLatestUpdates(env, updates);
+            assertEquals(1, modRows(view).size());
+            assertFalse(updateButton(view, "old.jar").isDisabled());
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void toggleAndIconQueryLifecycleRemainsIndependent() throws Exception {
+        Path game = tempDirectory.resolve("game-toggle");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-toggle");
+        ModFile latest = modFile("http://127.0.0.1:1/new.jar", "new.jar",
+                "toggle".getBytes(StandardCharsets.UTF_8));
+        InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+        try (TestEnv env = openEnv("toggle", game,
+                VersionIsolationMode.FULL, "target")) {
+            ManageInstancesView view = openView(env, game, "target", details,
+                    List.of(updateAvailable("old.jar", latest)));
+            assertFalse(updateButton(view, "old.jar").isDisabled());
+            assertEquals(1, env.home.iconHandles.size());
+            AsyncTaskHandle<byte[]> iconHandle = env.home.iconHandles.getFirst();
+            assertFalse(iconHandle.isCancelled());
+
+            ToggleButton toggle = onFxThread(() ->
+                    findToggle((Node) readField(view, "modsList")));
+            onFxThread(() -> {
+                toggle.fire();
+                return null;
+            });
+            assertTrue(env.home.toggleCompleted.await(5, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertEquals(1, env.home.setDisabledCalls.get());
+            assertFalse(updateButton(view, "old.jar").isDisabled());
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+            assertTrue(iconHandle.isCancelled());
+
+            ManageInstancesView pendingView = onFxThread(() ->
+                    new ManageInstancesView(env.home, game, "target"));
+            completeLatestInspect(env, details);
+            AsyncTaskHandle<List<InstanceModUpdate>> pendingCheck =
+                    env.home.lastUpdateHandle();
+            assertNotNull(pendingCheck);
+            assertFalse(pendingCheck.isCancelled());
+            onFxThread(() -> {
+                pendingView.dispose();
+                return null;
+            });
+            assertTrue(pendingCheck.isCancelled());
+        }
+    }
+
+    @Test
+    void mainShutdownClearsManagedIndexAndCompletedUpdateWritesRealFile() throws Exception {
+        byte[] content = "main-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch runningStarted = new CountDownLatch(1);
+        CountDownLatch releaseRunning = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serve("/ok.jar", content);
+            server.serveBlocked("/run.jar", "run-content".getBytes(StandardCharsets.UTF_8),
+                    runningStarted, releaseRunning);
+            server.serve("/queued.jar", "queued-content".getBytes(StandardCharsets.UTF_8));
+            server.start();
+            Path game = tempDirectory.resolve("game-main");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-main");
+            Files.writeString(mods.resolve("old-run.jar"), "old-run");
+            Files.writeString(mods.resolve("old-queued.jar"), "old-queued");
+            LaunchSettings settings = new LaunchSettings(2048, game, true, "target",
+                    JavaSelectionMode.AUTO, null, false, "");
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                    tempDirectory.resolve("main-data"), game))) {
+                backend.start();
+                MainViewModel main = new MainViewModel(backend, settings, List.of());
+                boolean shutDown = false;
+                try {
+                    ModUpdateRequest successRequest = request(game, "target",
+                            VersionIsolationMode.FULL, "old.jar",
+                            modFile(server.base() + "/ok.jar", "new.jar", content));
+                    DownloadTask success = onFxThread(() ->
+                            main.homeViewModel().startModUpdate(successRequest));
+                    assertNotNull(success);
+                    awaitTerminal(success);
+                    assertEquals(DownloadTaskState.SUCCEEDED, success.state());
+                    assertEquals("main-new", Files.readString(mods.resolve("new.jar")));
+                    assertEquals(1, onFxThread(() ->
+                            main.downloadsViewModel().downloadTasks().size()));
+
+                    ModUpdateRequest runningRequest = request(game, "target",
+                            VersionIsolationMode.FULL, "old-run.jar",
+                            modFile(server.base() + "/run.jar", "new-run.jar",
+                                    "run-content".getBytes(StandardCharsets.UTF_8)));
+                    ModUpdateRequest queuedRequest = request(game, "target",
+                            VersionIsolationMode.FULL, "old-queued.jar",
+                            modFile(server.base() + "/queued.jar", "new-queued.jar",
+                                    "queued-content".getBytes(StandardCharsets.UTF_8)));
+                    DownloadTask running = onFxThread(() ->
+                            main.homeViewModel().startModUpdate(runningRequest));
+                    assertTrue(runningStarted.await(5, TimeUnit.SECONDS));
+                    DownloadTask queued = onFxThread(() ->
+                            main.homeViewModel().startModUpdate(queuedRequest));
+                    assertEquals(DownloadTaskState.QUEUED, queued.state());
+                    assertEquals(3, onFxThread(() ->
+                            main.downloadsViewModel().downloadTasks().size()));
+
+                    main.shutdown();
+                    shutDown = true;
+                    releaseRunning.countDown();
+
+                    assertEquals(DownloadTaskState.CANCELLED, queued.state());
+                    assertTrue(running.state() == DownloadTaskState.CANCELLING
+                            || running.state() == DownloadTaskState.CANCELLED);
+                    assertTrue(main.homeViewModel().activeModUpdate(runningRequest).isEmpty());
+                    assertTrue(main.homeViewModel().activeModUpdate(queuedRequest).isEmpty());
+                    assertTrue(activeModUpdates(main.downloadsViewModel()).isEmpty());
+                    assertTrue(updateListeners(main.downloadsViewModel()).isEmpty());
+                } finally {
+                    releaseRunning.countDown();
+                    if (!shutDown) {
+                        main.shutdown();
+                    }
+                }
+            }
+        } finally {
+            releaseRunning.countDown();
+        }
+    }
+
+    private TestEnv openEnv(String name, Path game, VersionIsolationMode mode,
+                            String selectedInstance) throws Exception {
+        LaunchSettings settings = new LaunchSettings(
+                2048, game, mode == VersionIsolationMode.FULL, selectedInstance,
+                JavaSelectionMode.AUTO, null, false, "");
+        CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-" + name), game));
+        backend.start();
+        GatedFrontendServices services = new GatedFrontendServices(backend);
+        DownloadsViewModel downloads = new DownloadsViewModel(services);
+        TestHomeViewModel home = new TestHomeViewModel(services);
+        home.attachLaunchSettings(settings);
+        downloads.bindLaunchSettings(settings);
+        home.bindModUpdates(downloads);
+        AccountViewModel accounts = new AccountViewModel(services);
+        return new TestEnv(backend, services, downloads, home, accounts, settings);
+    }
+
+    private ManageInstancesView openView(TestEnv env, Path game, String instance,
+                                         InstanceDetails details,
+                                         List<InstanceModUpdate> updates) throws Exception {
+        ManageInstancesView view = onFxThread(() ->
+                new ManageInstancesView(env.home, game, instance));
+        completeLatestInspect(env, details);
+        if (!env.home.updateRequests.isEmpty()) {
+            completeLatestUpdates(env, updates);
+        }
+        return view;
+    }
+
+    private static void completeLatestInspect(TestEnv env, InstanceDetails details)
+            throws Exception {
+        onFxThread(() -> {
+            assertFalse(env.home.inspectRequests.isEmpty());
+            env.home.completeInspect(env.home.inspectRequests.size() - 1, details);
+            return null;
+        });
+    }
+
+    private static void completeLatestInspect(TestHomeViewModel home, InstanceDetails details)
+            throws Exception {
+        onFxThread(() -> {
+            assertFalse(home.inspectRequests.isEmpty());
+            home.completeInspect(home.inspectRequests.size() - 1, details);
+            return null;
+        });
+    }
+
+    private static void completeLatestUpdates(TestEnv env, List<InstanceModUpdate> updates)
+            throws Exception {
+        onFxThread(() -> {
+            assertFalse(env.home.updateRequests.isEmpty());
+            env.home.completeUpdates(env.home.updateRequests.size() - 1, updates);
+            return null;
+        });
+    }
+
+    private static void completeLatestUpdates(TestHomeViewModel home,
+                                              List<InstanceModUpdate> updates) throws Exception {
+        onFxThread(() -> {
+            assertFalse(home.updateRequests.isEmpty());
+            home.completeUpdates(home.updateRequests.size() - 1, updates);
+            return null;
+        });
+    }
+
+    private static void clickUpdate(ManageInstancesView view) throws Exception {
+        clickUpdate(view, "old.jar");
+    }
+
+    private static void clickUpdate(ManageInstancesView view, String fileName) throws Exception {
+        onFxThread(() -> {
+            CamlButton button = updateButton(view, fileName);
+            assertFalse(button.isDisabled());
+            button.fire();
+            return null;
+        });
+    }
+
+    private static DownloadTask awaitSingleDownloadTask(TestEnv env) throws Exception {
+        DownloadTask task = onFxThread(() -> env.downloads.downloadTasks().getLast());
+        assertNotNull(task);
+        return task;
+    }
+
+    private static DownloadTask awaitLastTask(TestEnv env) throws Exception {
+        DownloadTask task = onFxThread(() -> env.downloads.downloadTasks().getLast());
+        assertNotNull(task);
+        return task;
+    }
+
+    private static void awaitTerminal(DownloadTask task) throws Exception {
+        CountDownLatch terminal = new CountDownLatch(1);
+        Runnable signal = terminal::countDown;
+        task.addListener(signal);
+        if (task.isTerminal() && Boolean.TRUE.equals(readField(task, "terminalNotified"))) {
+            signal.run();
+        }
+        try {
+            assertTrue(terminal.await(30, TimeUnit.SECONDS),
+                    () -> "task terminal timeout: " + task.snapshot());
+        } finally {
+            task.removeListener(signal);
+        }
+        onFxThread(() -> null);
+    }
+
+    private static InstanceDetails realDetails(Path game, String instance,
+                                               VersionIsolationMode mode) throws IOException {
+        Path version = game.resolve("versions").resolve(instance)
+                .toAbsolutePath().normalize();
+        Path data = mode == VersionIsolationMode.FULL
+                ? version
+                : game.toAbsolutePath().normalize();
+        Path modsDirectory = data.resolve("mods");
+        List<InstanceMod> mods = new ArrayList<>();
+        if (Files.isDirectory(modsDirectory)) {
+            try (var entries = Files.list(modsDirectory)) {
+                for (Path path : entries.filter(Files::isRegularFile).sorted().toList()) {
+                    String name = path.getFileName().toString();
+                    if (!name.endsWith(".jar") && !name.endsWith(".jar.disabled")) {
+                        continue;
+                    }
+                    boolean enabled = name.endsWith(".jar");
+                    String base = enabled ? name : name.substring(0, name.length() - 9);
+                    mods.add(new InstanceMod(base, "1.0", Files.size(path), enabled));
+                }
+            }
+        }
+        return new InstanceDetails(
+                instance,
+                version,
+                data,
+                modsDirectory,
+                mods,
+                data.resolve("resourcepacks"),
+                List.of(),
+                data.resolve("saves"),
+                List.of());
+    }
+
+    private static Path modsDirectory(Path game, String instance, VersionIsolationMode mode)
+            throws IOException {
+        Path data = mode == VersionIsolationMode.FULL
+                ? game.resolve("versions").resolve(instance)
+                : game;
+        return Files.createDirectories(data.resolve("mods"));
+    }
+
+    private static ModUpdateRequest request(Path game, String instance,
+                                            VersionIsolationMode mode,
+                                            String currentFileName, ModFile latestFile) {
+        return new ModUpdateRequest(
+                new ContentInstallTarget(game, instance, mode),
+                currentFileName,
+                latestFile);
+    }
+
+    private static InstanceModUpdate updateAvailable(String fileName, ModFile latestFile) {
+        return new InstanceModUpdate(fileName, "1.0", "2.0", true, latestFile, null);
+    }
+
+    private static ModFile modFile(String url, String fileName, byte[] content) {
+        return new ModFile(
+                ModSource.MODRINTH,
+                "project",
+                "version",
+                "Test Mod",
+                "2.0",
+                fileName,
+                List.of(URI.create(url)),
+                sha1(content),
+                "",
+                content.length,
+                List.of("1.21.4"),
+                List.of("fabric"),
+                List.of(),
+                "",
+                1L);
+    }
+
+    private static ModFile modFileWithoutUri(String fileName) {
+        return new ModFile(
+                ModSource.MODRINTH,
+                "project",
+                "version",
+                "Broken Mod",
+                "2.0",
+                fileName,
+                List.of(),
+                "0000000000000000000000000000000000000000",
+                "",
+                0L,
+                List.of("1.21.4"),
+                List.of("fabric"),
+                List.of(),
+                "",
+                1L);
+    }
+
+    private static String sha1(byte[] content) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-1");
+            return HexFormat.of().formatHex(digest.digest(content));
+        } catch (Exception error) {
+            throw new IllegalStateException(error);
+        }
+    }
+
+    private static CamlButton updateButton(ManageInstancesView view, String fileName) {
+        Object row = modRows(view).get(fileName);
+        assertNotNull(row, "missing mod row " + fileName);
+        return (CamlButton) invokeMethod(row, "updateButton");
+    }
+
+    private static Label statusLabel(ManageInstancesView view) {
+        return (Label) readField(view, "statusLabel");
+    }
+
+    private static Map<?, ?> modRows(ManageInstancesView view) {
+        return (Map<?, ?>) readField(view, "modRows");
+    }
+
+    private static Map<?, ?> updateObservations(ManageInstancesView view) {
+        return (Map<?, ?>) readField(view, "updateObservations");
+    }
+
+    private static Map<?, ?> activeModUpdates(DownloadsViewModel viewModel) {
+        return (Map<?, ?>) readField(contentDownload(viewModel), "activeModUpdates");
+    }
+
+    private static Map<?, ?> updateListeners(DownloadsViewModel viewModel) {
+        return (Map<?, ?>) readField(contentDownload(viewModel), "modUpdateListeners");
+    }
+
+    private static Object contentDownload(DownloadsViewModel viewModel) {
+        return readField(viewModel, "contentDownload");
+    }
+
+    private static int taskListenerCount(DownloadTask task) {
+        Object listeners = readField(task, "listeners");
+        return listeners instanceof Collection<?> collection ? collection.size() : -1;
+    }
+
+    private static void invokeLoadInstance(ManageInstancesView view) {
+        try {
+            Method method = ManageInstancesView.class.getDeclaredMethod("loadInstance");
+            method.setAccessible(true);
+            method.invoke(view);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static Object invokeMethod(Object target, String name) {
+        try {
+            Method method = target.getClass().getDeclaredMethod(name);
+            method.setAccessible(true);
+            return method.invoke(target);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static Object readField(Object target, String name) {
+        try {
+            Field field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
+    }
+
+    private static ButtonBase findButton(Node root, String text) {
+        if (root instanceof ButtonBase button && text.equals(button.getText())) {
+            return button;
+        }
+        if (root instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                ButtonBase found = findButton(child, text);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static StackPane mount(Node node) {
+        StackPane host = new StackPane(node);
+        new Scene(host, 1000, 800);
+        relayout(host);
+        return host;
+    }
+
+    private static void relayout(Parent host) {
+        host.applyCss();
+        host.layout();
+    }
+
+    private static ToggleButton findToggle(Node root) {
+        if (root instanceof ToggleButton toggle) {
+            return toggle;
+        }
+        if (root instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                ToggleButton found = findToggle(child);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static final class TestEnv implements AutoCloseable {
+        private final CAMLBackend backend;
+        private final GatedFrontendServices services;
+        private final DownloadsViewModel downloads;
+        private final TestHomeViewModel home;
+        private final AccountViewModel accounts;
+        private final LaunchSettings settings;
+        private boolean closed;
+
+        private TestEnv(CAMLBackend backend, GatedFrontendServices services,
+                        DownloadsViewModel downloads, TestHomeViewModel home,
+                        AccountViewModel accounts, LaunchSettings settings) {
+            this.backend = backend;
+            this.services = services;
+            this.downloads = downloads;
+            this.home = home;
+            this.accounts = accounts;
+            this.settings = settings;
+        }
+
+        @Override
+        public void close() {
+            if (closed) {
+                return;
+            }
+            closed = true;
+            services.releaseCancellationExit();
+            downloads.disposeModUpdates();
+            services.shutdown();
+            backend.close();
+        }
+    }
+
+    private static final class GatedFrontendServices extends FrontendServices {
+        private final AtomicBoolean gate = new AtomicBoolean();
+        private final CountDownLatch interrupted = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        private GatedFrontendServices(CAMLBackend backend) {
+            super(backend);
+        }
+
+        private void holdCancellationExit() {
+            gate.set(true);
+        }
+
+        private boolean awaitInterrupted() throws InterruptedException {
+            return interrupted.await(5, TimeUnit.SECONDS);
+        }
+
+        private void releaseCancellationExit() {
+            release.countDown();
+        }
+
+        @Override
+        public <T> DownloadTask startManagedDownload(
+                DownloadTask.Managed managed, String operation, IoSupplier<T> supplier,
+                Consumer<T> onSuccess, Consumer<String> onError,
+                Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
+            IoSupplier<T> effective = supplier;
+            if (gate.get()) {
+                IoSupplier<T> delegate = supplier;
+                effective = () -> {
+                    try {
+                        return delegate.get();
+                    } catch (InterruptedException failure) {
+                        holdAfterInterrupt(failure);
+                        throw failure;
+                    } catch (CancellationException failure) {
+                        holdAfterInterrupt(failure);
+                        throw failure;
+                    }
+                };
+            }
+            return super.startManagedDownload(managed, operation, effective,
+                    onSuccess, onError, onStarted, register);
+        }
+
+        private void holdAfterInterrupt(Throwable failure) {
+            interrupted.countDown();
+            boolean restore = Thread.interrupted() || failure instanceof InterruptedException;
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+            try {
+                while (true) {
+                    try {
+                        long remaining = deadline - System.nanoTime();
+                        if (remaining <= 0 || release.await(remaining, TimeUnit.NANOSECONDS)) {
+                            return;
+                        }
+                    } catch (InterruptedException further) {
+                        restore = true;
+                        failure.addSuppressed(further);
+                    }
+                }
+            } finally {
+                if (restore) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        }
+    }
+
+    private static final class TestHomeViewModel extends HomeViewModel {
+        private final List<PendingInspect> inspectRequests = new ArrayList<>();
+        private final List<PendingUpdates> updateRequests = new ArrayList<>();
+        private final List<AsyncTaskHandle<byte[]>> iconHandles = new ArrayList<>();
+        private final AtomicInteger setDisabledCalls = new AtomicInteger();
+        private final CountDownLatch toggleCompleted = new CountDownLatch(1);
+
+        private TestHomeViewModel(FrontendServices services) {
+            super(services);
+        }
+
+        @Override
+        public AsyncTaskHandle<InstanceDetails> inspectInstance(
+                Path gameDirectory, String instanceId,
+                Consumer<InstanceDetails> callback, Consumer<String> onError) {
+            CompletableFuture<InstanceDetails> completion = new CompletableFuture<>();
+            AsyncTaskHandle<InstanceDetails> handle =
+                    new AsyncTaskHandle<>(completion, completion);
+            inspectRequests.add(new PendingInspect(handle, completion, callback, onError));
+            return handle;
+        }
+
+        @Override
+        public AsyncTaskHandle<List<InstanceModUpdate>> checkInstanceModUpdates(
+                Path gameDirectory, String instanceId,
+                Consumer<List<InstanceModUpdate>> onLoaded, Consumer<String> onError) {
+            CompletableFuture<List<InstanceModUpdate>> completion = new CompletableFuture<>();
+            AsyncTaskHandle<List<InstanceModUpdate>> handle =
+                    new AsyncTaskHandle<>(completion, completion);
+            updateRequests.add(new PendingUpdates(handle, completion, onLoaded, onError));
+            return handle;
+        }
+
+        @Override
+        public AsyncTaskHandle<byte[]> loadInstanceModIcon(
+                Path gameDirectory, String instanceId, String fileName,
+                Consumer<byte[]> onLoaded, Consumer<String> onError) {
+            CompletableFuture<byte[]> completion = new CompletableFuture<>();
+            AsyncTaskHandle<byte[]> handle = new AsyncTaskHandle<>(completion, completion);
+            iconHandles.add(handle);
+            return handle;
+        }
+
+        @Override
+        public AsyncTaskHandle<Void> setModDisabled(
+                Path gameDirectory, String instanceId, String fileName, boolean disabled,
+                Runnable onSuccess, Consumer<String> onError) {
+            setDisabledCalls.incrementAndGet();
+            return super.setModDisabled(gameDirectory, instanceId, fileName, disabled,
+                    () -> {
+                        if (onSuccess != null) {
+                            onSuccess.run();
+                        }
+                        toggleCompleted.countDown();
+                    },
+                    message -> {
+                        if (onError != null) {
+                            onError.accept(message);
+                        }
+                        toggleCompleted.countDown();
+                    });
+        }
+
+        private void completeInspect(int index, InstanceDetails details) {
+            PendingInspect pending = inspectRequests.get(index);
+            if (pending.handle.isCancelled()) {
+                return;
+            }
+            pending.completion.complete(details);
+            pending.callback.accept(details);
+        }
+
+        private void completeUpdates(int index, List<InstanceModUpdate> updates) {
+            PendingUpdates pending = updateRequests.get(index);
+            if (pending.handle.isCancelled()) {
+                return;
+            }
+            pending.completion.complete(updates);
+            pending.callback.accept(updates);
+        }
+
+        private AsyncTaskHandle<List<InstanceModUpdate>> lastUpdateHandle() {
+            if (updateRequests.isEmpty()) {
+                return null;
+            }
+            return updateRequests.getLast().handle;
+        }
+    }
+
+    private record PendingInspect(
+            AsyncTaskHandle<InstanceDetails> handle,
+            CompletableFuture<InstanceDetails> completion,
+            Consumer<InstanceDetails> callback,
+            Consumer<String> onError
+    ) {
+    }
+
+    private record PendingUpdates(
+            AsyncTaskHandle<List<InstanceModUpdate>> handle,
+            CompletableFuture<List<InstanceModUpdate>> completion,
+            Consumer<List<InstanceModUpdate>> callback,
+            Consumer<String> onError
+    ) {
+    }
+
+    private static final class NoopOverlayService implements OverlayService {
+        @Override
+        public void show(OverlayOwner owner, Node content, boolean blocking) {
+        }
+
+        @Override
+        public void dismiss(OverlayOwner owner) {
+        }
+
+        @Override
+        public void dismissTop() {
+        }
+    }
+
+    @FunctionalInterface
+    private interface Handler {
+        void handle(HttpExchange exchange) throws IOException;
+    }
+
+    private static final class TestServer implements AutoCloseable {
+        private final HttpServer server;
+        private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "manage-mod-update-test-http");
+            thread.setDaemon(true);
+            return thread;
+        });
+        private final List<String> requests = new CopyOnWriteArrayList<>();
+        private boolean started;
+
+        private TestServer() throws IOException {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+        }
+
+        private void serve(String path, byte[] body) {
+            serve(path, exchange -> respond(exchange, body));
+        }
+
+        private void serve(String path, Handler handler) {
+            server.createContext(path, exchange -> {
+                requests.add(exchange.getRequestURI().getPath());
+                handler.handle(exchange);
+            });
+        }
+
+        private void serveBlocked(String path, byte[] body,
+                                  CountDownLatch started, CountDownLatch release) {
+            serve(path, exchange -> {
+                started.countDown();
+                try {
+                    if (!release.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("timed out waiting to release response");
+                    }
+                    respond(exchange, body);
+                } catch (InterruptedException error) {
+                    Thread.currentThread().interrupt();
+                    exchange.close();
+                } catch (IOException error) {
+                    exchange.close();
+                }
+            });
+        }
+
+        private void start() {
+            server.start();
+            started = true;
+        }
+
+        private String base() {
+            return "http://127.0.0.1:" + server.getAddress().getPort();
+        }
+
+        private int count(String path) {
+            return (int) requests.stream().filter(path::equals).count();
+        }
+
+        @Override
+        public void close() {
+            if (started) {
+                server.stop(0);
+            }
+            executor.shutdownNow();
+        }
+    }
+
+    private static void respond(HttpExchange exchange, byte[] body) throws IOException {
+        exchange.sendResponseHeaders(200, body.length);
+        try (OutputStream output = exchange.getResponseBody()) {
+            output.write(body);
+        }
+    }
+}
