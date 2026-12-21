@@ -15,7 +15,10 @@ import org.chs.camlauncher.backend.runtime.model.JavaCompatibilityCheck;
 import org.chs.camlauncher.backend.settings.GameLocation;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
+import org.chs.camlauncher.front.viewmodel.download.ModUpdateRequest;
 
 import java.nio.file.Path;
 import java.util.Comparator;
@@ -33,6 +36,7 @@ public class HomeViewModel {
     private final InstanceContentViewModel instanceContent;
     private final LaunchSessionViewModel launchSession;
     private LaunchSettings launchSettings;
+    private DownloadsViewModel downloadsViewModel;
 
     public HomeViewModel(FrontendServices context) {
         this.context = Objects.requireNonNull(context, "context");
@@ -78,6 +82,18 @@ public class HomeViewModel {
 
     public LaunchSettings launchSettings() {
         return launchSettings;
+    }
+
+    public void bindModUpdates(DownloadsViewModel downloadsViewModel) {
+        Objects.requireNonNull(downloadsViewModel, "downloadsViewModel");
+        if (this.downloadsViewModel != null) {
+            throw new IllegalStateException("Mod updates already bound");
+        }
+        this.downloadsViewModel = downloadsViewModel;
+    }
+
+    public boolean hasModUpdateBinding() {
+        return downloadsViewModel != null;
     }
 
     public void setNewestVersionFirst(Comparator<String> newestVersionFirst) {
@@ -308,6 +324,18 @@ public class HomeViewModel {
         return instanceContent.updateInstanceMod(
                 gameDirectory, instanceId, currentFileName, latestFile,
                 listener, onSuccess, onError);
+    }
+
+    public DownloadTask startModUpdate(ModUpdateRequest request) {
+        Objects.requireNonNull(request, "request");
+        DownloadsViewModel bound = downloadsViewModel;
+        return bound == null ? null : bound.startModUpdate(request);
+    }
+
+    public Optional<DownloadTask> activeModUpdate(ModUpdateRequest request) {
+        Objects.requireNonNull(request, "request");
+        DownloadsViewModel bound = downloadsViewModel;
+        return bound == null ? Optional.empty() : bound.activeModUpdate(request);
     }
 
     public void dismissGameExit(String sessionId) {

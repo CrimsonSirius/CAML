@@ -19,7 +19,15 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Supplier;
@@ -32,6 +40,9 @@ final class ContentDownloadViewModel {
     private final Supplier<LaunchSettings> launchSettings;
     private final BiConsumer<Path, String> onInstanceInstalled;
     private final DownloadTaskRunner runner;
+    private final Map<ModUpdateKey, DownloadTask> activeModUpdates = new HashMap<>();
+    private final Map<DownloadTask, Runnable> modUpdateListeners = new IdentityHashMap<>();
+    private final Set<ModUpdateKey> submittingModUpdates = new HashSet<>();
 
     ContentDownloadViewModel(FrontendServices context, DownloadTaskList tasks,
                              Supplier<LaunchSettings> launchSettings) {
@@ -307,6 +318,100 @@ final class ContentDownloadViewModel {
                         modpack, gameDirectory, instanceId, result, onSuccess),
                 onError,
                 null);
+    }
+
+    DownloadTask startModUpdate(ModUpdateRequest request) {
+        Objects.requireNonNull(request, "request");
+        ModUpdateKey key = new ModUpdateKey(request.target(), request.currentFileName());
+        DownloadTask active = activeModUpdates.get(key);
+        if (active != null) {
+            if (!active.isTerminal()) {
+                return active;
+            }
+            clearModUpdate(key, active);
+        }
+        if (!submittingModUpdates.add(key)) {
+            return null;
+        }
+        try {
+            ContentInstallTarget target = request.target();
+            String currentFileName = request.currentFileName();
+            String titleKey = "operation.updateMod";
+            DownloadTaskRunner.Spec spec = new DownloadTaskRunner.Spec(
+                    titleKey, new Object[]{currentFileName}, currentFileName);
+            DownloadTaskRunner.Work<ModDownloadResult> work = (listener, token) ->
+                    context.instances().updateInstanceMod(
+                            target.gameDirectory(),
+                            target.instanceId(),
+                            currentFileName,
+                            request.latestFile(),
+                            target.isolationMode(),
+                            listener,
+                            token);
+            DownloadTask task = runner.startManaged(
+                    context, spec, UiText.tr(titleKey, currentFileName), work,
+                    null, null, null);
+            registerModUpdate(key, task);
+            return task;
+        } finally {
+            submittingModUpdates.remove(key);
+        }
+    }
+
+    Optional<DownloadTask> activeModUpdate(ModUpdateRequest request) {
+        Objects.requireNonNull(request, "request");
+        ModUpdateKey key = new ModUpdateKey(request.target(), request.currentFileName());
+        DownloadTask task = activeModUpdates.get(key);
+        if (task == null) {
+            return Optional.empty();
+        }
+        if (task.isTerminal()) {
+            clearModUpdate(key, task);
+            return Optional.empty();
+        }
+        return Optional.of(task);
+    }
+
+    void disposeModUpdates() {
+        List<Map.Entry<DownloadTask, Runnable>> listeners =
+                new ArrayList<>(modUpdateListeners.entrySet());
+        for (Map.Entry<DownloadTask, Runnable> entry : listeners) {
+            entry.getKey().removeListener(entry.getValue());
+        }
+        modUpdateListeners.clear();
+        activeModUpdates.clear();
+    }
+
+    private void registerModUpdate(ModUpdateKey key, DownloadTask task) {
+        if (task == null) {
+            return;
+        }
+        activeModUpdates.put(key, task);
+        Runnable listener = new Runnable() {
+            @Override
+            public void run() {
+                clearModUpdate(key, task, this);
+            }
+        };
+        modUpdateListeners.put(task, listener);
+        task.addListener(listener);
+        if (task.isTerminal()) {
+            clearModUpdate(key, task, listener);
+        }
+    }
+
+    private void clearModUpdate(ModUpdateKey key, DownloadTask task) {
+        clearModUpdate(key, task, modUpdateListeners.get(task));
+    }
+
+    private void clearModUpdate(ModUpdateKey key, DownloadTask task, Runnable listener) {
+        activeModUpdates.remove(key, task);
+        if (listener != null && modUpdateListeners.remove(task, listener)) {
+            task.removeListener(listener);
+        }
+    }
+
+    private record ModUpdateKey(ContentInstallTarget target, String currentFileName) {
     }
 
     private void publishContentSuccess(boolean modpack,

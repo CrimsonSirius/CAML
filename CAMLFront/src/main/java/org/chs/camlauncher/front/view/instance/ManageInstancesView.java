@@ -8,16 +8,22 @@ import javafx.scene.control.ToggleButton;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.*;
-import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceMod;
 import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
+import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.front.viewmodel.home.HomeViewModel;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
+import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
+import org.chs.camlauncher.front.viewmodel.download.ModUpdateRequest;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.theme.CamlMetricsScope;
 
@@ -42,9 +48,12 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             CamlButton.outlined(UiText.tr("instances.manage.openModsFolder"));
     private final List<AsyncTaskHandle<byte[]>> iconTasks = new ArrayList<>();
     private final Map<String, ModRow> modRows = new LinkedHashMap<>();
+    private final Map<DownloadTask, UpdateObservation> updateObservations = new IdentityHashMap<>();
     private final ViewScope scope = new ViewScope();
     private final CamlMetricsScope metricsScope;
+    private AsyncTaskHandle<InstanceDetails> detailsTask;
     private AsyncTaskHandle<?> updateTask;
+    private int loadGeneration;
     private int lastModCount;
 
     public ManageInstancesView(HomeViewModel controller, Path gameDirectory, String instanceId) {
@@ -139,10 +148,18 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     }
 
     private void loadInstance() {
+        if (detailsTask != null) {
+            detailsTask.cancel();
+            detailsTask = null;
+        }
         if (updateTask != null) {
             updateTask.cancel();
             updateTask = null;
         }
+        if (scope.isClosed()) {
+            return;
+        }
+        int generation = ++loadGeneration;
         if (gameDirectory == null) {
             setStatus(UiText.tr("instances.manage.noGameDirectory"), true);
             return;
@@ -155,27 +172,71 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
         setContentVisible(true);
         setStatus(UiText.tr("instances.manage.mods.scanning"), false);
-        scope.track(controller.inspectInstance(gameDirectory, instanceId,
-                this::applyDetails,
-                message -> {
-                    if (!scope.isClosed()) {
-                        setStatus(UiText.tr("instances.manage.mods.scanFailed", message), true);
+        detailsTask = controller.inspectInstance(gameDirectory, instanceId,
+                details -> {
+                    if (scope.isClosed() || generation != loadGeneration) {
+                        return;
                     }
-                }));
+                    applyDetails(details, generation);
+                },
+                message -> {
+                    if (scope.isClosed() || generation != loadGeneration) {
+                        return;
+                    }
+                    setStatus(UiText.tr("instances.manage.mods.scanFailed", message), true);
+                });
+        scope.track(detailsTask);
     }
 
-    private void applyDetails(InstanceDetails details) {
-        if (scope.isClosed()) {
+    private void applyDetails(InstanceDetails details, int generation) {
+        if (scope.isClosed() || generation != loadGeneration) {
             return;
         }
+        detailsTask = null;
+        ContentInstallTarget target = resolveInstallTarget(details);
         instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
         pathLabel.setText(UiText.tr("instances.manage.folder", details.gameDataDirectory()));
         openFolderButton.setDisable(false);
-        populateMods(details);
-        loadUpdates();
+        populateMods(details, target);
+        if (target == null) {
+            setStatus(UiText.tr("instances.manage.mods.scanFailed",
+                    UiText.tr("error.unknown")), true);
+            return;
+        }
+        loadUpdates(generation);
     }
 
-    private void populateMods(InstanceDetails details) {
+    private ContentInstallTarget resolveInstallTarget(InstanceDetails details) {
+        if (details == null || gameDirectory == null || instanceId == null) {
+            return null;
+        }
+        String expectedInstance = instanceId.trim();
+        if (!details.instanceId().equals(expectedInstance)) {
+            return null;
+        }
+        Path root = gameDirectory.toAbsolutePath().normalize();
+        Path versionDirectory = details.versionDirectory() == null
+                ? null
+                : details.versionDirectory().toAbsolutePath().normalize();
+        Path dataDirectory = details.gameDataDirectory() == null
+                ? null
+                : details.gameDataDirectory().toAbsolutePath().normalize();
+        if (dataDirectory == null) {
+            return null;
+        }
+        if (dataDirectory.equals(root)) {
+            return new ContentInstallTarget(
+                    root, details.instanceId(), VersionIsolationMode.NONE);
+        }
+        if (dataDirectory.equals(versionDirectory)) {
+            return new ContentInstallTarget(
+                    root, details.instanceId(), VersionIsolationMode.FULL);
+        }
+        return null;
+    }
+
+    private void populateMods(InstanceDetails details, ContentInstallTarget target) {
+        detachUpdateListeners();
         cancelIconTasks();
         modRows.clear();
         modsList.getChildren().clear();
@@ -237,7 +298,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             updateModToggleText(state, enabledState[0]);
             state.setOnAction(event -> toggleMod(state, mod, enabledState));
 
-            ModRow modRow = new ModRow(mod, version, update);
+            ModRow modRow = new ModRow(mod, version, update, target);
             modRows.put(mod.fileName(), modRow);
 
             HBox row = new HBox(iconFrame, title, size, update, state);
@@ -249,31 +310,47 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         setStatus(UiText.tr("instances.manage.mods.count", lastModCount), false);
     }
 
-    private void loadUpdates() {
-        if (modRows.isEmpty()) {
+    private void loadUpdates(int generation) {
+        if (scope.isClosed() || generation != loadGeneration || modRows.isEmpty()) {
             return;
         }
+        if (updateTask != null) {
+            updateTask.cancel();
+            updateTask = null;
+        }
         updateTask = controller.checkInstanceModUpdates(gameDirectory, instanceId,
-                this::applyUpdates,
-                message -> {
-                    if (!scope.isClosed()) {
-                        setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
+                updates -> {
+                    if (scope.isClosed() || generation != loadGeneration) {
+                        return;
                     }
+                    updateTask = null;
+                    applyUpdates(updates, generation);
+                },
+                message -> {
+                    if (scope.isClosed() || generation != loadGeneration) {
+                        return;
+                    }
+                    updateTask = null;
+                    setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
                 });
         scope.track(updateTask);
     }
 
-    private void applyUpdates(List<InstanceModUpdate> updates) {
-        if (scope.isClosed()) {
+    private void applyUpdates(List<InstanceModUpdate> updates, int generation) {
+        if (scope.isClosed() || generation != loadGeneration) {
             return;
         }
         Map<String, InstanceModUpdate> byFile = new LinkedHashMap<>();
         for (InstanceModUpdate update : updates) {
             byFile.put(update.fileName(), update);
         }
+        boolean hasAvailableUpdate = false;
         for (ModRow row : modRows.values()) {
             InstanceModUpdate update = byFile.get(row.mod().fileName());
+            row.update(update);
             if (update == null) {
+                row.updateButton().setOnAction(null);
+                refreshUpdateRow(row);
                 continue;
             }
             row.versionLabel().setText(versionText(update));
@@ -281,29 +358,188 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             if (update.updateAvailable()) {
                 row.versionLabel().getStyleClass().add("app-instance-mod-version-update");
             }
-            row.updateButton().setDisable(!update.updateAvailable());
-            if (update.updateAvailable() && update.latestFile() != null) {
-                row.updateButton().setOnAction(event -> updateMod(row, update));
+            ModUpdateRequest request = buildUpdateRequest(row);
+            if (request == null) {
+                row.updateButton().setOnAction(null);
+                refreshUpdateRow(row);
+                continue;
             }
+            hasAvailableUpdate = true;
+            row.updateButton().setOnAction(event -> updateMod(row));
+            DownloadTask active = controller.activeModUpdate(request).orElse(null);
+            if (active != null) {
+                observeUpdate(row, active);
+                if (!scope.isClosed() && isCurrentRow(row)
+                        && row.activeTask() == active && !active.isTerminal()) {
+                    setStatus(UiText.tr("instances.manage.mods.updating",
+                            row.mod().fileName()), false);
+                }
+            } else {
+                refreshUpdateRow(row);
+            }
+        }
+        if (!controller.hasModUpdateBinding() && hasAvailableUpdate) {
+            setStatus(UiText.tr("instances.manage.mods.updateFailed",
+                    UiText.tr("error.unknown")), true);
         }
     }
 
-    private void updateMod(ModRow row, InstanceModUpdate update) {
-        row.updateButton().setDisable(true);
+    private void updateMod(ModRow row) {
+        if (scope.isClosed() || !isCurrentRow(row)) {
+            return;
+        }
+        if (row.activeTask() != null) {
+            refreshUpdateRow(row);
+            return;
+        }
+        ModUpdateRequest request = buildUpdateRequest(row);
+        if (request == null) {
+            refreshUpdateRow(row);
+            return;
+        }
+        if (!controller.hasModUpdateBinding()) {
+            refreshUpdateRow(row);
+            setStatus(UiText.tr("instances.manage.mods.updateFailed",
+                    UiText.tr("error.unknown")), true);
+            return;
+        }
+        DownloadTask task;
+        try {
+            task = controller.startModUpdate(request);
+        } catch (RuntimeException error) {
+            refreshUpdateRow(row);
+            if (!scope.isClosed() && isCurrentRow(row)) {
+                setStatus(UiText.tr("instances.manage.mods.updateFailed",
+                        ErrorText.translate(error)), true);
+            }
+            return;
+        }
+        if (task == null) {
+            refreshUpdateRow(row);
+            return;
+        }
+        if (scope.isClosed() || !isCurrentRow(row)) {
+            return;
+        }
         setStatus(UiText.tr("instances.manage.mods.updating", row.mod().fileName()), false);
-        scope.track(controller.updateInstanceMod(gameDirectory, instanceId, row.mod().fileName(),
-                update.latestFile(), DownloadListener.NONE,
-                result -> {
-                    if (!scope.isClosed()) {
-                        loadInstance();
-                    }
-                },
-                message -> {
-                    if (!scope.isClosed()) {
-                        row.updateButton().setDisable(false);
-                        setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
-                    }
-                }));
+        observeUpdate(row, task);
+    }
+
+    private void observeUpdate(ModRow row, DownloadTask task) {
+        if (scope.isClosed() || task == null || !isCurrentRow(row)) {
+            return;
+        }
+        UpdateObservation existing = updateObservations.get(task);
+        if (existing != null && existing.row == row && row.activeTask() == task) {
+            if (task.isTerminal()) {
+                handleUpdateTerminal(row, task);
+            } else {
+                refreshUpdateRow(row);
+            }
+            return;
+        }
+        DownloadTask previous = row.activeTask();
+        if (previous != null && previous != task) {
+            detachObservation(previous, row);
+        }
+        if (existing != null) {
+            detachObservation(task, existing.row);
+        }
+        row.activeTask(task);
+        Runnable listener = () -> handleUpdateTerminal(row, task);
+        updateObservations.put(task, new UpdateObservation(row, listener));
+        task.addListener(listener);
+        if (task.isTerminal()) {
+            handleUpdateTerminal(row, task);
+        } else {
+            refreshUpdateRow(row);
+        }
+    }
+
+    private void handleUpdateTerminal(ModRow row, DownloadTask task) {
+        if (row == null || task == null || row.activeTask() != task) {
+            return;
+        }
+        detachObservation(task, row);
+        if (scope.isClosed() || !isCurrentRow(row)) {
+            return;
+        }
+        DownloadTaskState state = task.state();
+        if (state == DownloadTaskState.SUCCEEDED) {
+            loadInstance();
+        } else if (state == DownloadTaskState.FAILED) {
+            String message = task.snapshot().failureMessage();
+            if (message == null || message.isBlank()) {
+                message = UiText.tr("error.unknown");
+            }
+            setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
+            refreshUpdateRow(row);
+        } else if (state == DownloadTaskState.CANCELLED) {
+            setStatus(UiText.tr("download.progress.cancelledHint"), false);
+            refreshUpdateRow(row);
+        } else {
+            refreshUpdateRow(row);
+        }
+    }
+
+    private void refreshUpdateRow(ModRow row) {
+        if (scope.isClosed() || !isCurrentRow(row)) {
+            return;
+        }
+        boolean eligible = controller.hasModUpdateBinding()
+                && row.target() != null
+                && row.update() != null
+                && row.update().updateAvailable()
+                && row.update().latestFile() != null
+                && row.mod().fileName() != null
+                && row.mod().fileName().equals(row.update().fileName())
+                && row.update().latestFile().fileName() != null
+                && !row.update().latestFile().fileName().isBlank();
+        row.updateButton().setDisable(!eligible || row.activeTask() != null);
+    }
+
+    private ModUpdateRequest buildUpdateRequest(ModRow row) {
+        if (row == null || !isCurrentRow(row) || row.target() == null
+                || row.update() == null) {
+            return null;
+        }
+        InstanceModUpdate update = row.update();
+        ModFile latestFile = update.latestFile();
+        String currentFileName = row.mod().fileName();
+        if (currentFileName == null || currentFileName.isBlank()
+                || !currentFileName.equals(update.fileName())
+                || !update.updateAvailable()
+                || latestFile == null
+                || latestFile.fileName() == null || latestFile.fileName().isBlank()) {
+            return null;
+        }
+        return new ModUpdateRequest(row.target(), currentFileName, latestFile);
+    }
+
+    private void detachUpdateListeners() {
+        for (Map.Entry<DownloadTask, UpdateObservation> entry
+                : new ArrayList<>(updateObservations.entrySet())) {
+            entry.getKey().removeListener(entry.getValue().listener);
+        }
+        updateObservations.clear();
+        for (ModRow row : modRows.values()) {
+            row.activeTask(null);
+        }
+    }
+
+    private void detachObservation(DownloadTask task, ModRow row) {
+        UpdateObservation observation = updateObservations.get(task);
+        if (observation != null && observation.row == row) {
+            updateObservations.remove(task);
+            task.removeListener(observation.listener);
+        }
+        if (row != null && row.activeTask() == task) {
+            row.activeTask(null);
+        }
+    }
+
+    private boolean isCurrentRow(ModRow row) {
+        return row != null && modRows.get(row.mod().fileName()) == row;
     }
 
     private void openFolder() {
@@ -375,12 +611,71 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
 
     @Override
     public void dispose() {
+        detachUpdateListeners();
         scope.close();
         cancelIconTasks();
+        loadGeneration++;
+        detailsTask = null;
         updateTask = null;
         modRows.clear();
     }
 
-    private record ModRow(InstanceMod mod, Label versionLabel, CamlButton updateButton) {
+    private static final class ModRow {
+        private final InstanceMod mod;
+        private final Label versionLabel;
+        private final CamlButton updateButton;
+        private final ContentInstallTarget target;
+        private InstanceModUpdate update;
+        private DownloadTask activeTask;
+
+        private ModRow(InstanceMod mod, Label versionLabel, CamlButton updateButton,
+                       ContentInstallTarget target) {
+            this.mod = mod;
+            this.versionLabel = versionLabel;
+            this.updateButton = updateButton;
+            this.target = target;
+        }
+
+        private InstanceMod mod() {
+            return mod;
+        }
+
+        private Label versionLabel() {
+            return versionLabel;
+        }
+
+        private CamlButton updateButton() {
+            return updateButton;
+        }
+
+        private ContentInstallTarget target() {
+            return target;
+        }
+
+        private InstanceModUpdate update() {
+            return update;
+        }
+
+        private void update(InstanceModUpdate update) {
+            this.update = update;
+        }
+
+        private DownloadTask activeTask() {
+            return activeTask;
+        }
+
+        private void activeTask(DownloadTask activeTask) {
+            this.activeTask = activeTask;
+        }
+    }
+
+    private static final class UpdateObservation {
+        private final ModRow row;
+        private final Runnable listener;
+
+        private UpdateObservation(ModRow row, Runnable listener) {
+            this.row = row;
+            this.listener = listener;
+        }
     }
 }

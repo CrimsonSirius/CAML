@@ -35,6 +35,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
@@ -413,6 +414,18 @@ public class DownloadsViewModel {
                                                     Consumer<String> onError) {
         return contentDownload.startContentInstallAtTarget(
                 type, file, target, onSuccess, onError);
+    }
+
+    public DownloadTask startModUpdate(ModUpdateRequest request) {
+        return contentDownload.startModUpdate(request);
+    }
+
+    public Optional<DownloadTask> activeModUpdate(ModUpdateRequest request) {
+        return contentDownload.activeModUpdate(request);
+    }
+
+    public void disposeModUpdates() {
+        contentDownload.disposeModUpdates();
     }
 
     public void cancelJavaCompatibilityCheck() {
