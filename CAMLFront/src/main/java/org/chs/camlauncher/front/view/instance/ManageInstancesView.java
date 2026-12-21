@@ -53,6 +53,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     private final CamlMetricsScope metricsScope;
     private AsyncTaskHandle<InstanceDetails> detailsTask;
     private AsyncTaskHandle<?> updateTask;
+    private ContentInstallTarget currentTarget;
     private int loadGeneration;
     private int lastModCount;
 
@@ -169,41 +170,79 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             return;
         }
 
+        currentTarget = null;
+        openFolderButton.setDisable(true);
         instanceLabel.setText(UiText.tr("instances.manage.instance", instanceId));
         setContentVisible(true);
         setStatus(UiText.tr("instances.manage.mods.scanning"), false);
+        long updateGeneration = controller.modUpdateGeneration(gameDirectory, instanceId);
         detailsTask = controller.inspectInstance(gameDirectory, instanceId,
                 details -> {
                     if (scope.isClosed() || generation != loadGeneration) {
                         return;
                     }
-                    applyDetails(details, generation);
+                    detailsTask = null;
+                    if (controller.modUpdateGeneration(gameDirectory, instanceId)
+                            != updateGeneration) {
+                        loadInstance();
+                        return;
+                    }
+                    applyDetails(details, generation, updateGeneration);
                 },
                 message -> {
                     if (scope.isClosed() || generation != loadGeneration) {
                         return;
                     }
+                    detailsTask = null;
                     setStatus(UiText.tr("instances.manage.mods.scanFailed", message), true);
                 });
         scope.track(detailsTask);
     }
 
-    private void applyDetails(InstanceDetails details, int generation) {
+    private void applyDetails(InstanceDetails details, int generation,
+                              long updateGeneration) {
         if (scope.isClosed() || generation != loadGeneration) {
             return;
         }
         detailsTask = null;
         ContentInstallTarget target = resolveInstallTarget(details);
-        instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
-        pathLabel.setText(UiText.tr("instances.manage.folder", details.gameDataDirectory()));
-        openFolderButton.setDisable(false);
-        populateMods(details, target);
-        if (target == null) {
+        if (details == null) {
+            currentTarget = null;
+            detachUpdateListeners();
+            cancelIconTasks();
+            modRows.clear();
+            modsList.getChildren().clear();
+            openFolderButton.setDisable(true);
             setStatus(UiText.tr("instances.manage.mods.scanFailed",
                     UiText.tr("error.unknown")), true);
             return;
         }
-        loadUpdates(generation);
+        instanceLabel.setText(UiText.tr("instances.manage.instance", details.instanceId()));
+        pathLabel.setText(UiText.tr("instances.manage.folder", details.gameDataDirectory()));
+        if (target == null) {
+            currentTarget = null;
+            detachUpdateListeners();
+            cancelIconTasks();
+            modRows.clear();
+            modsList.getChildren().clear();
+            lastModCount = details.modCount();
+            openFolderButton.setDisable(true);
+            setContentVisible(true);
+            setStatus(UiText.tr("instances.manage.mods.scanFailed",
+                    UiText.tr("error.unknown")), true);
+            return;
+        }
+        currentTarget = target;
+        openFolderButton.setDisable(false);
+        populateMods(details, target, generation);
+        if (scope.isClosed() || generation != loadGeneration) {
+            return;
+        }
+        restoreActiveUpdates(target, generation, updateGeneration);
+        if (scope.isClosed() || generation != loadGeneration) {
+            return;
+        }
+        loadUpdates(generation, target, updateGeneration);
     }
 
     private ContentInstallTarget resolveInstallTarget(InstanceDetails details) {
@@ -211,31 +250,37 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             return null;
         }
         String expectedInstance = instanceId.trim();
-        if (!details.instanceId().equals(expectedInstance)) {
+        if (expectedInstance.isBlank() || details.instanceId() == null
+                || !details.instanceId().equals(expectedInstance)) {
             return null;
         }
         Path root = gameDirectory.toAbsolutePath().normalize();
+        Path expectedVersion = root.resolve("versions").resolve(expectedInstance).normalize();
         Path versionDirectory = details.versionDirectory() == null
                 ? null
                 : details.versionDirectory().toAbsolutePath().normalize();
         Path dataDirectory = details.gameDataDirectory() == null
                 ? null
                 : details.gameDataDirectory().toAbsolutePath().normalize();
-        if (dataDirectory == null) {
+        Path modsDirectory = details.modsDirectory() == null
+                ? null
+                : details.modsDirectory().toAbsolutePath().normalize();
+        if (!expectedVersion.equals(versionDirectory) || dataDirectory == null
+                || !(dataDirectory.equals(root) || dataDirectory.equals(expectedVersion))) {
             return null;
         }
-        if (dataDirectory.equals(root)) {
-            return new ContentInstallTarget(
-                    root, details.instanceId(), VersionIsolationMode.NONE);
+        if (modsDirectory == null
+                || !modsDirectory.equals(dataDirectory.resolve("mods").normalize())) {
+            return null;
         }
-        if (dataDirectory.equals(versionDirectory)) {
-            return new ContentInstallTarget(
-                    root, details.instanceId(), VersionIsolationMode.FULL);
-        }
-        return null;
+        VersionIsolationMode mode = dataDirectory.equals(root)
+                ? VersionIsolationMode.NONE
+                : VersionIsolationMode.FULL;
+        return new ContentInstallTarget(root, expectedInstance, mode);
     }
 
-    private void populateMods(InstanceDetails details, ContentInstallTarget target) {
+    private void populateMods(InstanceDetails details, ContentInstallTarget target,
+                              int generation) {
         detachUpdateListeners();
         cancelIconTasks();
         modRows.clear();
@@ -261,8 +306,12 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             iconFrame.getChildren().add(placeholder);
 
             AsyncTaskHandle<byte[]> iconTask = controller.loadInstanceModIcon(
-                    gameDirectory, instanceId, mod.fileName(),
-                    bytes -> applyModIcon(iconFrame, bytes),
+                    target, mod.fileName(),
+                    bytes -> {
+                        if (!scope.isClosed() && generation == loadGeneration) {
+                            applyModIcon(iconFrame, bytes);
+                        }
+                    },
                     ignored -> {
                     });
             if (iconTask != null) {
@@ -292,13 +341,13 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             update.setDisable(true);
 
             boolean[] enabledState = {mod.enabled()};
+            ModRow modRow = new ModRow(mod, version, update, target);
             ToggleButton state = new ToggleButton();
             state.getStyleClass().add("app-instance-mod-toggle");
             state.setSelected(!enabledState[0]);
             updateModToggleText(state, enabledState[0]);
-            state.setOnAction(event -> toggleMod(state, mod, enabledState));
+            state.setOnAction(event -> toggleMod(state, modRow, enabledState));
 
-            ModRow modRow = new ModRow(mod, version, update, target);
             modRows.put(mod.fileName(), modRow);
 
             HBox row = new HBox(iconFrame, title, size, update, state);
@@ -310,33 +359,77 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         setStatus(UiText.tr("instances.manage.mods.count", lastModCount), false);
     }
 
-    private void loadUpdates(int generation) {
-        if (scope.isClosed() || generation != loadGeneration || modRows.isEmpty()) {
+    private void restoreActiveUpdates(ContentInstallTarget target, int generation,
+                                      long updateGeneration) {
+        if (scope.isClosed() || generation != loadGeneration || target == null) {
+            return;
+        }
+        for (ModRow row : new ArrayList<>(modRows.values())) {
+            if (scope.isClosed() || generation != loadGeneration || !isCurrentRow(row)) {
+                return;
+            }
+            DownloadTask active = controller.activeModUpdate(
+                    target, row.mod().fileName()).orElse(null);
+            if (active != null) {
+                observeUpdate(row, active);
+                if (!scope.isClosed() && generation == loadGeneration && isCurrentRow(row)
+                        && row.activeTask() == active && !active.isTerminal()) {
+                    setStatus(UiText.tr("instances.manage.mods.updating",
+                            row.mod().fileName()), false);
+                }
+            }
+        }
+        if (!scope.isClosed() && generation == loadGeneration
+                && controller.modUpdateGeneration(gameDirectory, instanceId)
+                != updateGeneration) {
+            loadInstance();
+        }
+    }
+
+    private void loadUpdates(int generation, ContentInstallTarget target,
+                             long updateGeneration) {
+        if (scope.isClosed() || generation != loadGeneration || modRows.isEmpty()
+                || target == null) {
+            return;
+        }
+        if (controller.modUpdateGeneration(gameDirectory, instanceId) != updateGeneration) {
+            loadInstance();
             return;
         }
         if (updateTask != null) {
             updateTask.cancel();
             updateTask = null;
         }
-        updateTask = controller.checkInstanceModUpdates(gameDirectory, instanceId,
+        updateTask = controller.checkInstanceModUpdates(target,
                 updates -> {
                     if (scope.isClosed() || generation != loadGeneration) {
                         return;
                     }
                     updateTask = null;
-                    applyUpdates(updates, generation);
+                    if (controller.modUpdateGeneration(gameDirectory, instanceId)
+                            != updateGeneration) {
+                        loadInstance();
+                        return;
+                    }
+                    applyUpdates(updates, generation, target, updateGeneration);
                 },
                 message -> {
                     if (scope.isClosed() || generation != loadGeneration) {
                         return;
                     }
                     updateTask = null;
+                    if (controller.modUpdateGeneration(gameDirectory, instanceId)
+                            != updateGeneration) {
+                        loadInstance();
+                        return;
+                    }
                     setStatus(UiText.tr("instances.manage.mods.updateFailed", message), true);
                 });
         scope.track(updateTask);
     }
 
-    private void applyUpdates(List<InstanceModUpdate> updates, int generation) {
+    private void applyUpdates(List<InstanceModUpdate> updates, int generation,
+                              ContentInstallTarget target, long updateGeneration) {
         if (scope.isClosed() || generation != loadGeneration) {
             return;
         }
@@ -345,7 +438,13 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             byFile.put(update.fileName(), update);
         }
         boolean hasAvailableUpdate = false;
-        for (ModRow row : modRows.values()) {
+        for (ModRow row : new ArrayList<>(modRows.values())) {
+            if (scope.isClosed() || generation != loadGeneration) {
+                return;
+            }
+            if (!isCurrentRow(row)) {
+                continue;
+            }
             InstanceModUpdate update = byFile.get(row.mod().fileName());
             row.update(update);
             if (update == null) {
@@ -366,10 +465,11 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             }
             hasAvailableUpdate = true;
             row.updateButton().setOnAction(event -> updateMod(row));
-            DownloadTask active = controller.activeModUpdate(request).orElse(null);
+            DownloadTask active = controller.activeModUpdate(
+                    target, row.mod().fileName()).orElse(null);
             if (active != null) {
                 observeUpdate(row, active);
-                if (!scope.isClosed() && isCurrentRow(row)
+                if (!scope.isClosed() && generation == loadGeneration && isCurrentRow(row)
                         && row.activeTask() == active && !active.isTerminal()) {
                     setStatus(UiText.tr("instances.manage.mods.updating",
                             row.mod().fileName()), false);
@@ -377,6 +477,22 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
             } else {
                 refreshUpdateRow(row);
             }
+            if (scope.isClosed() || generation != loadGeneration) {
+                return;
+            }
+            if (controller.modUpdateGeneration(gameDirectory, instanceId)
+                    != updateGeneration) {
+                loadInstance();
+                return;
+            }
+        }
+        if (scope.isClosed() || generation != loadGeneration) {
+            return;
+        }
+        if (controller.modUpdateGeneration(gameDirectory, instanceId)
+                != updateGeneration) {
+            loadInstance();
+            return;
         }
         if (!controller.hasModUpdateBinding() && hasAvailableUpdate) {
             setStatus(UiText.tr("instances.manage.mods.updateFailed",
@@ -543,34 +659,49 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
     }
 
     private void openFolder() {
+        ContentInstallTarget target = currentTarget;
+        if (scope.isClosed() || target == null) {
+            return;
+        }
         openFolderButton.setDisable(true);
+        if (scope.isClosed() || currentTarget != target) {
+            return;
+        }
         if (lastModCount > 0) {
             setStatus(UiText.tr("instances.manage.openContentFolder.opening"), false);
         }
-        scope.track(controller.openInstanceContentFolder(gameDirectory, instanceId, "mods",
+        scope.track(controller.openInstanceContentFolder(target, "mods",
                 () -> {
-                    if (!scope.isClosed()) {
+                    if (!scope.isClosed() && currentTarget == target) {
                         openFolderButton.setDisable(false);
-                        if (lastModCount > 0) {
+                        if (!scope.isClosed() && currentTarget == target && lastModCount > 0) {
                             setStatus(UiText.tr("instances.manage.mods.count", lastModCount), false);
                         }
                     }
                 },
                 message -> {
-                    if (!scope.isClosed()) {
+                    if (!scope.isClosed() && currentTarget == target) {
                         openFolderButton.setDisable(false);
-                        setStatus(UiText.tr(
-                                "instances.manage.openContentFolder.failed", message), true);
+                        if (!scope.isClosed() && currentTarget == target) {
+                            setStatus(UiText.tr(
+                                    "instances.manage.openContentFolder.failed", message), true);
+                        }
                     }
                 }));
     }
 
-    private void toggleMod(ToggleButton button, InstanceMod mod, boolean[] enabledState) {
+    private void toggleMod(ToggleButton button, ModRow row, boolean[] enabledState) {
+        if (scope.isClosed() || !isCurrentRow(row) || row.target() == null) {
+            return;
+        }
         boolean targetDisabled = button.isSelected();
         button.setDisable(true);
-        scope.track(controller.setModDisabled(gameDirectory, instanceId, mod.fileName(), targetDisabled,
+        if (scope.isClosed() || !isCurrentRow(row)) {
+            return;
+        }
+        scope.track(controller.setModDisabled(row.target(), row.mod().fileName(), targetDisabled,
                 () -> {
-                    if (scope.isClosed()) {
+                    if (scope.isClosed() || !isCurrentRow(row)) {
                         return;
                     }
                     enabledState[0] = !targetDisabled;
@@ -579,13 +710,15 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                     button.setDisable(false);
                 },
                 message -> {
-                    if (scope.isClosed()) {
+                    if (scope.isClosed() || !isCurrentRow(row)) {
                         return;
                     }
                     button.setSelected(!enabledState[0]);
                     updateModToggleText(button, enabledState[0]);
                     button.setDisable(false);
-                    setStatus(UiText.tr("instances.manage.mods.toggleFailed", message), true);
+                    if (!scope.isClosed() && isCurrentRow(row)) {
+                        setStatus(UiText.tr("instances.manage.mods.toggleFailed", message), true);
+                    }
                 }));
     }
 
@@ -617,6 +750,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
         loadGeneration++;
         detailsTask = null;
         updateTask = null;
+        currentTarget = null;
         modRows.clear();
     }
 

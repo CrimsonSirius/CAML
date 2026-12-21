@@ -284,6 +284,49 @@ class ManagedModUpdateTest {
     }
 
     @Test
+    void requestCancelWithoutPhysicalInterruptRequiresExecutionTokenPropagation() throws Exception {
+        byte[] content = new byte[8192];
+        Arrays.fill(content, (byte) 't');
+        CountDownLatch transferStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveTwoPhase("/token.jar", content, transferStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-token-propagation");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-token");
+            try (TestEnv env = openEnv("token-propagation", game)) {
+                ModUpdateRequest request = request(game, "target", VersionIsolationMode.FULL,
+                        "old.jar", modFile(server.base() + "/token.jar", "new.jar", content));
+
+                DownloadTask task = startUpdate(env.viewModel, request);
+                assertTrue(transferStarted.await(5, TimeUnit.SECONDS), "传输未开始");
+                assertTrue(onFxThread(task::isRunning));
+                assertEquals(1, env.services.managedSubmissions.size());
+                DownloadTask.Managed managed = env.services.managedSubmissions.getFirst();
+
+                assertEquals(
+                        DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        onFxThread(() -> managed.control().requestCancel()));
+                assertEquals(DownloadTaskState.CANCELLING, task.state());
+                assertTrue(managed.control().executionToken().isCancelled());
+
+                releaseResponse.countDown();
+                awaitTerminal(task);
+
+                assertEquals(DownloadTaskState.CANCELLED, task.state());
+                assertEquals("old-token", Files.readString(mods.resolve("old.jar")));
+                assertFalse(Files.exists(mods.resolve("new.jar")));
+                assertEquals(1, onFxThread(() -> env.viewModel.downloadTasks().size()));
+                assertTrue(active(env.viewModel, request).isEmpty());
+                assertNoStaging(mods);
+            }
+        } finally {
+            releaseResponse.countDown();
+        }
+    }
+
+    @Test
     void listRegistrationSyncResubmitReturnsNullWithoutExtraTask() throws Exception {
         byte[] content = "sync-new".getBytes(StandardCharsets.UTF_8);
         CountDownLatch requestStarted = new CountDownLatch(1);

@@ -207,9 +207,16 @@ public final class BackendInstances {
 
     public void openInstanceContentFolder(Path gameDirectory, String instanceId,
                                           String directoryName) throws IOException {
-        Path directory = InstanceInspector.contentDirectory(
-                gameDirectory, instanceId, directoryName,
+        openInstanceContentFolder(gameDirectory, instanceId, directoryName,
                 configuredIsolation());
+    }
+
+    public void openInstanceContentFolder(Path gameDirectory, String instanceId,
+                                          String directoryName,
+                                          VersionIsolationMode isolationMode) throws IOException {
+        Objects.requireNonNull(isolationMode, "isolationMode");
+        Path directory = InstanceInspector.contentDirectory(
+                gameDirectory, instanceId, directoryName, isolationMode);
         Files.createDirectories(directory);
         DirectoryOpener.open(directory);
     }
@@ -241,52 +248,75 @@ public final class BackendInstances {
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
             VersionIsolationMode isolationMode = configuredIsolation();
-            String baseName = normalizeModFileName(fileName);
-            Path modsDirectory = InstanceInspector.dataDirectory(
-                            normalizedGameDirectory, instance, isolationMode)
-                    .resolve("mods");
-            Path enabledPath = ContentFileResolver.enabledPath(modsDirectory, baseName, "mod file");
-            Path disabledPath = ContentFileResolver.disabledPath(
-                    modsDirectory, baseName, "disabled mod file");
-            Path disabledExisting = ContentFileResolver.findDisabled(
-                    modsDirectory, baseName, false, "disabled mod file");
-            boolean enabledExists = Files.isRegularFile(enabledPath);
-            boolean disabledExists = disabledExisting != null;
+            setModDisabledLocked(normalizedGameDirectory, instance, fileName, disabled,
+                    isolationMode);
+        }
+    }
 
-            boolean moved = false;
-            Path source = disabled ? enabledPath : disabledExisting;
-            Path target = disabled ? disabledPath : enabledPath;
-            if (enabledExists && disabledExists) {
+    public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
+                               boolean disabled, VersionIsolationMode isolationMode)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(isolationMode, "isolationMode");
+        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
+                .toAbsolutePath()
+                .normalize();
+        String instance = InstanceNameRules.validate(instanceId);
+        try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
+                normalizedGameDirectory, instance)) {
+            setModDisabledLocked(normalizedGameDirectory, instance, fileName, disabled,
+                    isolationMode);
+        }
+    }
+
+    private void setModDisabledLocked(Path normalizedGameDirectory, String instance,
+                                      String fileName, boolean disabled,
+                                      VersionIsolationMode isolationMode)
+            throws IOException, InterruptedException {
+        String baseName = normalizeModFileName(fileName);
+        Path modsDirectory = InstanceInspector.dataDirectory(
+                        normalizedGameDirectory, instance, isolationMode)
+                .resolve("mods");
+        Path enabledPath = ContentFileResolver.enabledPath(modsDirectory, baseName, "mod file");
+        Path disabledPath = ContentFileResolver.disabledPath(
+                modsDirectory, baseName, "disabled mod file");
+        Path disabledExisting = ContentFileResolver.findDisabled(
+                modsDirectory, baseName, false, "disabled mod file");
+        boolean enabledExists = Files.isRegularFile(enabledPath);
+        boolean disabledExists = disabledExisting != null;
+
+        boolean moved = false;
+        Path source = disabled ? enabledPath : disabledExisting;
+        Path target = disabled ? disabledPath : enabledPath;
+        if (enabledExists && disabledExists) {
+            throw new IOException("目标 Mod 文件已存在: " + target);
+        }
+        if (disabled && disabledExists) {
+            // 已是禁用状态，只需同步设置。
+        } else if (!disabled && enabledExists) {
+            // 已是启用状态，只需同步设置。
+        } else if (source != null && Files.isRegularFile(source)) {
+            if (Files.exists(target)) {
                 throw new IOException("目标 Mod 文件已存在: " + target);
             }
-            if (disabled && disabledExists) {
-                // 已是禁用状态，只需同步设置。
-            } else if (!disabled && enabledExists) {
-                // 已是启用状态，只需同步设置。
-            } else if (source != null && Files.isRegularFile(source)) {
-                if (Files.exists(target)) {
-                    throw new IOException("目标 Mod 文件已存在: " + target);
-                }
-                AtomicFiles.createOnly(source, target);
-                moved = true;
-            } else {
-                throw new IOException("Mod 文件不存在: "
-                        + (disabled ? enabledPath : disabledPath));
-            }
+            AtomicFiles.createOnly(source, target);
+            moved = true;
+        } else {
+            throw new IOException("Mod 文件不存在: "
+                    + (disabled ? enabledPath : disabledPath));
+        }
 
-            try {
-                settingsService.setModDisabled(
-                        normalizedGameDirectory, instance, baseName, disabled);
-            } catch (IOException | RuntimeException e) {
-                if (moved) {
-                    try {
-                        AtomicFiles.createOnly(target, source);
-                    } catch (IOException rollbackFailure) {
-                        LOGGER.warn("回滚 Mod 文件状态失败: {}", target, rollbackFailure);
-                    }
+        try {
+            settingsService.setModDisabled(
+                    normalizedGameDirectory, instance, baseName, disabled);
+        } catch (IOException | RuntimeException e) {
+            if (moved) {
+                try {
+                    AtomicFiles.createOnly(target, source);
+                } catch (IOException rollbackFailure) {
+                    LOGGER.warn("回滚 Mod 文件状态失败: {}", target, rollbackFailure);
                 }
-                throw e;
             }
+            throw e;
         }
     }
 
@@ -337,13 +367,24 @@ public final class BackendInstances {
 
     public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName)
             throws IOException {
-        return InstanceModIconService.load(gameDirectory, instanceId, fileName,
-                configuredIsolation());
+        return loadInstanceModIcon(gameDirectory, instanceId, fileName, configuredIsolation());
+    }
+
+    public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName,
+                                      VersionIsolationMode isolationMode) throws IOException {
+        Objects.requireNonNull(isolationMode, "isolationMode");
+        return InstanceModIconService.load(gameDirectory, instanceId, fileName, isolationMode);
     }
 
     public List<InstanceModUpdate> checkInstanceModUpdates(
             Path gameDirectory, String instanceId) throws IOException, InterruptedException {
-        VersionIsolationMode isolationMode = configuredIsolation();
+        return checkInstanceModUpdates(gameDirectory, instanceId, configuredIsolation());
+    }
+
+    public List<InstanceModUpdate> checkInstanceModUpdates(
+            Path gameDirectory, String instanceId, VersionIsolationMode isolationMode)
+            throws IOException, InterruptedException {
+        Objects.requireNonNull(isolationMode, "isolationMode");
         InstanceDetails details = inspectInstance(gameDirectory, instanceId, isolationMode);
         InstanceEnvironment environment = InstanceEnvironmentResolver.resolve(
                 gameDirectory, instanceId, metadata);
