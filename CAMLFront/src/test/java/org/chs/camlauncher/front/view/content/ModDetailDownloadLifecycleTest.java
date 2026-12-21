@@ -6,6 +6,7 @@ import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.layout.StackPane;
+import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
@@ -20,6 +21,7 @@ import org.chs.camlauncher.backend.runtime.model.JavaSelectionMode;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.ErrorText;
 import org.chs.camlauncher.front.text.UiText;
@@ -29,6 +31,7 @@ import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
+import org.chs.camlauncher.ui.control.CamlComboBox;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.AfterEach;
@@ -43,10 +46,12 @@ import java.lang.reflect.Method;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -485,6 +490,418 @@ class ModDetailDownloadLifecycleTest {
     }
 
     @Test
+    void sameFileAcrossVersionGroupsCannotBeSubmittedTwice() throws Exception {
+        ModFile multiVersion = createFile(ModContentType.MOD, "multi-version", "Multi Mod",
+                "multi.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("duplicate-version-groups"), ModContentType.MOD,
+                List.of(multiVersion))) {
+            DownloadTask.Managed managed = h.newManagedTask();
+            h.downloads.behavior = (type, file, instance, success, error) -> managed.task();
+
+            h.clickDownload();
+            assertEquals(1, h.downloads.installCalls);
+            assertEquals(DownloadTaskState.QUEUED, managed.task().state());
+            Button first = h.downloadButton();
+            assertTrue(onFxThread(first::isDisabled));
+
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+            Button duplicate = buttons.stream()
+                    .filter(button -> button != first)
+                    .findFirst()
+                    .orElseThrow();
+            assertTrue(onFxThread(duplicate::isDisabled));
+
+            onFxThread(() -> {
+                duplicate.fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+            assertEquals(DownloadTaskState.QUEUED, managed.task().state());
+        }
+    }
+
+    @Test
+    void expandedDuplicateButtonsDisableTogetherAndRestoreAfterTerminal() throws Exception {
+        ModFile multiVersion = createFile(ModContentType.MOD, "expanded-duplicate", "Multi Mod",
+                "multi.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("expanded-duplicate"), ModContentType.MOD,
+                List.of(multiVersion))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(1, h.downloads.installCalls);
+            assertTrue(onFxThread(() -> buttons.stream().allMatch(Button::isDisabled)));
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertTrue(onFxThread(() -> buttons.stream().noneMatch(Button::isDisabled)));
+        }
+    }
+
+    @Test
+    void filterRebuildKeepsButtonDisabledDuringRunningAndCancelling() throws Exception {
+        ModFile multiVersion = createFile(ModContentType.MOD, "filter-rebuild", "Multi Mod",
+                "multi.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("filter-running"), ModContentType.MOD,
+                List.of(multiVersion))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.clickDownload();
+            DownloadTask running = h.downloads.lastTask;
+            assertEquals(DownloadTaskState.RUNNING, running.state());
+
+            h.selectVersion("1.20.1");
+            h.expandGroup(0);
+            Button rebuilt = h.downloadButtons().getFirst();
+            assertTrue(onFxThread(rebuilt::isDisabled));
+            onFxThread(() -> {
+                rebuilt.fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+
+            onFxThread(() -> {
+                running.complete();
+                return null;
+            });
+            assertFalse(onFxThread(rebuilt::isDisabled));
+        }
+
+        try (Harness h = new Harness(
+                tempDirectory.resolve("filter-cancelling"), ModContentType.MOD,
+                List.of(multiVersion))) {
+            AtomicReference<DownloadTask.Managed> managedRef = new AtomicReference<>();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask.Managed managed = h.newManagedTask();
+                assertTrue(managed.control().tryStart());
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        managed.control().requestCancel());
+                managedRef.set(managed);
+                return managed.task();
+            };
+
+            h.clickDownload();
+            assertEquals(DownloadTaskState.CANCELLING, h.downloads.lastTask.state());
+            h.selectVersion("1.20.1");
+            h.expandGroup(0);
+            Button rebuilt = h.downloadButtons().getFirst();
+            assertTrue(onFxThread(rebuilt::isDisabled));
+            onFxThread(() -> {
+                rebuilt.fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+
+            onFxThread(() -> {
+                assertTrue(managedRef.get().control().tryCancelAfterExit());
+                assertTrue(managedRef.get().control().dispatchTerminalOnce());
+                return null;
+            });
+            assertFalse(onFxThread(rebuilt::isDisabled));
+        }
+    }
+
+    @Test
+    void sameFileAcrossLoaderGroupsStaysDisabledAfterFirstSubmission() throws Exception {
+        ModFile multiLoader = createFile(ModContentType.MOD, "multi-loader", "Multi Loader",
+                "multi-loader.jar", List.of("1.20.1"), List.of("fabric", "forge"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("duplicate-loader-groups"), ModContentType.MOD,
+                List.of(multiLoader))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(1, h.downloads.installCalls);
+
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+            assertTrue(onFxThread(() -> buttons.stream().allMatch(Button::isDisabled)));
+
+            Button duplicate = buttons.stream()
+                    .filter(button -> button != h.downloadButton())
+                    .findFirst()
+                    .orElseThrow();
+            onFxThread(() -> {
+                duplicate.fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertTrue(onFxThread(() -> buttons.stream().noneMatch(Button::isDisabled)));
+        }
+    }
+
+    @Test
+    void differentFilesFromSameGroupInstallIndependently() throws Exception {
+        ModFile firstFile = createFile(ModContentType.MOD, "first-version", "First Mod",
+                "first.jar", List.of("1.20.1"), List.of("fabric"));
+        ModFile secondFile = createFile(ModContentType.MOD, "second-version", "Second Mod",
+                "second.jar", List.of("1.20.1"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("different-group-files"), ModContentType.MOD,
+                List.of(firstFile, secondFile))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            Button firstButton = h.downloadButtonForFile("First Mod");
+            Button secondButton = h.downloadButtonForFile("Second Mod");
+
+            onFxThread(() -> {
+                firstButton.fire();
+                return null;
+            });
+            DownloadTask first = h.downloads.lastTask;
+            assertTrue(onFxThread(firstButton::isDisabled));
+            assertFalse(onFxThread(secondButton::isDisabled));
+
+            onFxThread(() -> {
+                secondButton.fire();
+                return null;
+            });
+            DownloadTask second = h.downloads.lastTask;
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(first != second);
+            assertTrue(onFxThread(() -> firstButton.isDisabled() && secondButton.isDisabled()));
+
+            onFxThread(() -> {
+                first.complete();
+                return null;
+            });
+            assertFalse(onFxThread(firstButton::isDisabled));
+            assertTrue(onFxThread(secondButton::isDisabled));
+
+            Path resultPath = tempDirectory.resolve("second-ui.jar");
+            onFxThread(() -> {
+                second.complete();
+                h.downloads.lastSuccess.accept(new DownloadedFile(resultPath, secondFile));
+                return null;
+            });
+            assertFalse(onFxThread(secondButton::isDisabled));
+            assertEquals(successStatus(ModContentType.MOD, resultPath), h.statusText());
+        }
+    }
+
+    @Test
+    void distinctFilesWithSameDisplayNameTrackIndependentOperations() throws Exception {
+        ModFile firstFile = createFile(ModContentType.MOD, "same-name-v1", "Same Mod",
+                "same-mod-a.jar", List.of("1.20.1"), List.of("fabric"));
+        ModFile secondFile = createFile(ModContentType.MOD, "same-name-v2", "Same Mod",
+                "same-mod-b.jar", List.of("1.20.1"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("same-name-files"), ModContentType.MOD,
+                List.of(firstFile, secondFile))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+
+            onFxThread(() -> {
+                buttons.get(0).fire();
+                return null;
+            });
+            DownloadTask first = h.downloads.lastTask;
+            assertTrue(onFxThread(buttons.get(0)::isDisabled));
+            assertFalse(onFxThread(buttons.get(1)::isDisabled));
+
+            onFxThread(() -> {
+                buttons.get(1).fire();
+                return null;
+            });
+            DownloadTask second = h.downloads.lastTask;
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(first != second);
+            assertTrue(onFxThread(() -> buttons.stream().allMatch(Button::isDisabled)));
+
+            onFxThread(() -> {
+                first.complete();
+                second.complete();
+                return null;
+            });
+            assertTrue(onFxThread(() -> buttons.stream().noneMatch(Button::isDisabled)));
+        }
+    }
+
+    @Test
+    void disposeClearsTrackingWithoutCancellingRunningTask() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("dispose-tracking"), ModContentType.MOD)) {
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                task.attach(() -> true);
+                return task;
+            };
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertNotNull(task);
+            assertTrue(task.snapshot().isActive());
+
+            h.disposeView();
+
+            assertTrue(downloadTaskListeners(h.view).isEmpty());
+            assertTrue(activeButtonTasks(h.view).isEmpty());
+            assertTrue(activeContentOperations(h.view).isEmpty());
+            assertTrue(taskOperations(h.view).isEmpty());
+            assertTrue(buttonFiles(h.view).isEmpty());
+            assertTrue(task.snapshot().isActive());
+            assertFalse(task.snapshot().isTerminal());
+        }
+    }
+
+    @Test
+    void cancelledUnlockReentryStartsNewTaskWithoutOverwritingStatus() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("unlock-cancel-reentry"), ModContentType.MOD)) {
+            AtomicReference<DownloadTask> firstRef = new AtomicReference<>();
+            AtomicReference<DownloadTask> secondRef = new AtomicReference<>();
+            AtomicInteger call = new AtomicInteger();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                if (call.getAndIncrement() == 0) {
+                    task.attach(() -> true);
+                    firstRef.set(task);
+                } else {
+                    secondRef.set(task);
+                }
+                return task;
+            };
+            h.clickDownload();
+            DownloadTask first = firstRef.get();
+            assertNotNull(first);
+
+            AtomicBoolean reentered = new AtomicBoolean();
+            onFxThread(() -> {
+                h.downloadButton().disabledProperty().addListener((observable, oldValue, disabled) -> {
+                    if (!disabled && reentered.compareAndSet(false, true)) {
+                        h.downloadButton().fire();
+                    }
+                });
+                first.cancel();
+                return null;
+            });
+
+            DownloadTask second = secondRef.get();
+            assertNotNull(second);
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(first.snapshot().cancelled());
+            assertTrue(second.snapshot().isActive());
+            assertTrue(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(downloadingStatus(ModContentType.MOD, h.file().name()), h.statusText());
+            assertEquals(0, taskListenerCount(first));
+            assertEquals(1, taskListenerCount(second));
+            assertTrue(activeButtonTasks(h.view).get(h.downloadButton()) == second);
+
+            Path resultPath = tempDirectory.resolve("reentry-cancel.jar");
+            onFxThread(() -> {
+                second.complete();
+                h.downloads.lastSuccess.accept(new DownloadedFile(resultPath, h.file()));
+                return null;
+            });
+            assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(successStatus(ModContentType.MOD, resultPath), h.statusText());
+        }
+    }
+
+    @Test
+    void failedUnlockReentryStartsNewTaskWithoutOverwritingStatus() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("unlock-fail-reentry"), ModContentType.MOD)) {
+            AtomicReference<DownloadTask> firstRef = new AtomicReference<>();
+            AtomicReference<DownloadTask> secondRef = new AtomicReference<>();
+            AtomicInteger call = new AtomicInteger();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                if (call.getAndIncrement() == 0) {
+                    firstRef.set(task);
+                } else {
+                    secondRef.set(task);
+                }
+                return task;
+            };
+            h.clickDownload();
+            DownloadTask first = firstRef.get();
+            assertNotNull(first);
+
+            AtomicBoolean reentered = new AtomicBoolean();
+            onFxThread(() -> {
+                h.downloadButton().disabledProperty().addListener((observable, oldValue, disabled) -> {
+                    if (!disabled && reentered.compareAndSet(false, true)) {
+                        h.downloadButton().fire();
+                    }
+                });
+                first.fail("first failure");
+                return null;
+            });
+
+            DownloadTask second = secondRef.get();
+            assertNotNull(second);
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(first.snapshot().failed());
+            assertTrue(second.snapshot().isActive());
+            assertTrue(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(downloadingStatus(ModContentType.MOD, h.file().name()), h.statusText());
+            assertEquals(0, taskListenerCount(first));
+            assertEquals(1, taskListenerCount(second));
+            assertTrue(activeButtonTasks(h.view).get(h.downloadButton()) == second);
+        }
+    }
+
+    @Test
+    void batchRestoreReentryKeepsDuplicateButtonsDisabledForNewTask() throws Exception {
+        ModFile multiVersion = createFile(ModContentType.MOD, "batch-reentry", "Multi Mod",
+                "multi.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("batch-reentry"), ModContentType.MOD,
+                List.of(multiVersion))) {
+            AtomicInteger call = new AtomicInteger();
+            AtomicReference<DownloadTask> secondRef = new AtomicReference<>();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                if (call.getAndIncrement() > 0) {
+                    secondRef.set(task);
+                }
+                return task;
+            };
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+            onFxThread(() -> {
+                buttons.getFirst().fire();
+                return null;
+            });
+            DownloadTask first = h.downloads.lastTask;
+
+            AtomicBoolean reentered = new AtomicBoolean();
+            onFxThread(() -> {
+                for (Button button : buttons) {
+                    button.disabledProperty().addListener((observable, oldValue, disabled) -> {
+                        if (!disabled && reentered.compareAndSet(false, true)) {
+                            button.fire();
+                        }
+                    });
+                }
+                first.complete();
+                return null;
+            });
+
+            DownloadTask second = secondRef.get();
+            assertNotNull(second);
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(second.snapshot().isActive());
+            assertTrue(onFxThread(() -> buttons.stream().allMatch(Button::isDisabled)));
+            assertEquals(downloadingStatus(ModContentType.MOD, multiVersion.name()), h.statusText());
+        }
+    }
+
+    @Test
     void differentFilesCompleteIndependentlyWithoutOverwritingNewStatus() throws Exception {
         try (Harness h = new Harness(tempDirectory.resolve("different-files"), ModContentType.MOD)) {
             AtomicInteger calls = new AtomicInteger();
@@ -611,6 +1028,24 @@ class ModDetailDownloadLifecycleTest {
         return (Map<Button, DownloadTask>) field.get(view);
     }
 
+    private static Map<?, ?> activeContentOperations(ModDetailView view) throws Exception {
+        Field field = ModDetailView.class.getDeclaredField("activeContentOperations");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(view);
+    }
+
+    private static Map<?, ?> taskOperations(ModDetailView view) throws Exception {
+        Field field = ModDetailView.class.getDeclaredField("taskOperations");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(view);
+    }
+
+    private static Map<?, ?> buttonFiles(ModDetailView view) throws Exception {
+        Field field = ModDetailView.class.getDeclaredField("buttonFiles");
+        field.setAccessible(true);
+        return (Map<?, ?>) field.get(view);
+    }
+
     private static int taskListenerCount(DownloadTask task) throws Exception {
         Field field = DownloadTask.class.getDeclaredField("listeners");
         field.setAccessible(true);
@@ -646,10 +1081,18 @@ class ModDetailDownloadLifecycleTest {
     }
 
     private static ModFile createFile(ModContentType type, String name, String fileName) {
+        return createFile(type, "version", name, fileName,
+                List.of("1.20.1"),
+                type == ModContentType.MOD ? List.of("fabric") : List.of());
+    }
+
+    private static ModFile createFile(ModContentType type, String versionId, String name,
+                                      String fileName, List<String> gameVersions,
+                                      List<String> loaders) {
         return new ModFile(
                 ModSource.MODRINTH,
                 "project",
-                "version",
+                versionId,
                 name,
                 "1.0.0",
                 fileName,
@@ -657,8 +1100,8 @@ class ModDetailDownloadLifecycleTest {
                 "hash",
                 "",
                 1L,
-                List.of("1.20.1"),
-                type == ModContentType.MOD ? List.of("fabric") : List.of(),
+                gameVersions,
+                loaders,
                 List.of(),
                 "2026-01-01T00:00:00Z",
                 0L);
@@ -691,26 +1134,27 @@ class ModDetailDownloadLifecycleTest {
 
         private final ModContentType type;
         private final ModProjectSummary summary;
-        private final ModFile file;
+        private final List<ModFile> files;
         private InstallBehavior behavior = (contentType, contentFile, instance, success, error) -> null;
         private int installCalls;
+        private final List<ModFile> installedFiles = new ArrayList<>();
         private DownloadTask lastTask;
         private Consumer<ModDownloadResult> lastSuccess;
         private Consumer<String> lastError;
 
         private ControlledDownloadsViewModel(FrontendServices services, ModContentType type,
-                                             ModProjectSummary summary, ModFile file) {
+                                             ModProjectSummary summary, List<ModFile> files) {
             super(services);
             this.type = type;
             this.summary = summary;
-            this.file = file;
+            this.files = List.copyOf(files);
         }
 
         @Override
         public AsyncTaskHandle<ModProjectDetail> fetchContentProject(
                 ModContentType contentType, ModSource source, String projectId,
                 Consumer<ModProjectDetail> onLoaded, Consumer<String> onError) {
-            onLoaded.accept(new ModProjectDetail(summary, "", List.of(file)));
+            onLoaded.accept(new ModProjectDetail(summary, "", files));
             return completed();
         }
 
@@ -720,6 +1164,7 @@ class ModDetailDownloadLifecycleTest {
                                                 Consumer<ModDownloadResult> onSuccess,
                                                 Consumer<String> onError) {
             installCalls++;
+            installedFiles.add(contentFile);
             lastSuccess = onSuccess;
             lastError = onError;
             lastTask = behavior.install(contentType, contentFile, instanceId, onSuccess, onError);
@@ -743,15 +1188,19 @@ class ModDetailDownloadLifecycleTest {
         private boolean disposed;
 
         private Harness(Path root, ModContentType type) throws Exception {
+            this(root, type, List.of(createFile(type)));
+        }
+
+        private Harness(Path root, ModContentType type, List<ModFile> contentFiles) throws Exception {
             Path data = root.resolve("data");
             Path game = Files.createDirectories(root.resolve("game"));
             backend = new CAMLBackend(new BackendConfig(data, game));
             backend.start();
             services = new FrontendServices(backend);
             this.type = type;
-            file = createFile(type);
+            file = contentFiles.getFirst();
             ModProjectSummary summary = summary(type);
-            downloads = new ControlledDownloadsViewModel(services, type, summary, file);
+            downloads = new ControlledDownloadsViewModel(services, type, summary, contentFiles);
             LaunchSettings settings = new LaunchSettings(
                     2048, game, false, "1.20.1",
                     JavaSelectionMode.AUTO, null, false, "");
@@ -788,12 +1237,81 @@ class ModDetailDownloadLifecycleTest {
             return task;
         }
 
+        private DownloadTask.Managed newManagedTask() {
+            DownloadTask.Managed managed = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"content"}, "content");
+            downloads.registerDownloadTask(managed.task());
+            return managed;
+        }
+
         private ModFile file() {
             return file;
         }
 
         private Button downloadButton() {
             return button;
+        }
+
+        private String downloadLabel() {
+            return UiText.tr(type == ModContentType.MODPACK
+                    ? "modpacks.detail.install"
+                    : "mods.detail.download");
+        }
+
+        private void expandGroup(int index) throws Exception {
+            onFxThread(() -> {
+                VBox groups = (VBox) readField(view, "groupsBox");
+                List<Button> headers = new ArrayList<>();
+                for (Node child : groups.getChildren()) {
+                    if (child instanceof VBox card
+                            && !card.getChildren().isEmpty()
+                            && card.getChildren().getFirst() instanceof Button header) {
+                        headers.add(header);
+                    }
+                }
+                Button header = headers.get(index);
+                header.fire();
+                view.applyCss();
+                view.layout();
+                return null;
+            });
+        }
+
+        private List<Button> downloadButtons() throws Exception {
+            String label = downloadLabel();
+            return onFxThread(() -> collectButtons(view, label));
+        }
+
+        private Button downloadButtonForFile(String namePrefix) throws Exception {
+            String label = downloadLabel();
+            return onFxThread(() -> {
+                List<Node> rows = new ArrayList<>();
+                collectNodesWithStyle(view, "app-mod-version-row", rows);
+                for (Node row : rows) {
+                    if (containsLabelStartingWith(row, namePrefix + " · ")) {
+                        Button found = findButton(row, label);
+                        assertNotNull(found, "未找到文件下载按钮: " + namePrefix);
+                        return found;
+                    }
+                }
+                throw new AssertionError("未找到文件行: " + namePrefix);
+            });
+        }
+
+        private void selectVersion(String version) throws Exception {
+            onFxThread(() -> {
+                @SuppressWarnings("unchecked")
+                CamlComboBox<ModChoice<String>> box = (CamlComboBox<ModChoice<String>>)
+                        readField(view, "versionBox");
+                ModChoice<String> choice = box.getItems().stream()
+                        .filter(item -> version.equals(item.value()))
+                        .findFirst()
+                        .orElseThrow(() -> new AssertionError("版本筛选项不存在: " + version));
+                box.setValue(choice);
+                view.applyCss();
+                view.layout();
+                return null;
+            });
         }
 
         private void clickDownload() throws Exception {
@@ -852,5 +1370,58 @@ class ModDetailDownloadLifecycleTest {
             }
         }
         return null;
+    }
+
+    private static List<Button> collectButtons(Node node, String text) {
+        List<Button> found = new ArrayList<>();
+        collectButtons(node, text, found);
+        return found;
+    }
+
+    private static void collectButtons(Node node, String text, List<Button> found) {
+        if (node instanceof Button button && text.equals(button.getText())) {
+            found.add(button);
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                collectButtons(child, text, found);
+            }
+        }
+    }
+
+    private static void collectNodesWithStyle(Node node, String styleClass, List<Node> found) {
+        if (node.getStyleClass().contains(styleClass)) {
+            found.add(node);
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                collectNodesWithStyle(child, styleClass, found);
+            }
+        }
+    }
+
+    private static boolean containsLabelStartingWith(Node node, String prefix) {
+        if (node instanceof Label label && label.getText() != null
+                && label.getText().startsWith(prefix)) {
+            return true;
+        }
+        if (node instanceof Parent parent) {
+            for (Node child : parent.getChildrenUnmodifiable()) {
+                if (containsLabelStartingWith(child, prefix)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static Object readField(Object target, String name) {
+        try {
+            Field field = target.getClass().getDeclaredField(name);
+            field.setAccessible(true);
+            return field.get(target);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 }

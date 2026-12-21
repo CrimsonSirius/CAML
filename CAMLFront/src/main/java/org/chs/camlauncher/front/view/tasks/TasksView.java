@@ -10,7 +10,6 @@ import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -18,11 +17,11 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.front.task.DownloadTask;
-import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.BackNavigable;
 import org.chs.camlauncher.front.view.common.BackNavigationSupport;
+import org.chs.camlauncher.front.view.common.DownloadTaskPresentation;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.PageNavigator;
 import org.chs.camlauncher.front.view.common.ViewScope;
@@ -165,22 +164,6 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
                     ? snapshot.currentStage()
                     : snapshot.failureMessage();
             case CANCELLED -> UiText.tr("download.progress.cancelledHint");
-        };
-    }
-
-    private static double progress(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.state() == DownloadTaskState.SUCCEEDED) {
-            return 1;
-        }
-        if (snapshot.totalBytes() > 0) {
-            return Math.max(0, Math.min(1,
-                    snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
-        }
-        return switch (snapshot.state()) {
-            case QUEUED -> 0;
-            case RUNNING, CANCELLING -> ProgressBar.INDETERMINATE_PROGRESS;
-            case SUCCEEDED -> 1;
-            case FAILED, CANCELLED -> 0;
         };
     }
 
@@ -348,7 +331,7 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
             applyStatusClass(row.status(), snapshot);
             row.subject().setText(task.subject());
             row.detail().setText(detailText(snapshot));
-            row.progress().setProgress(progress(snapshot));
+            row.progress().setProgress(DownloadTaskPresentation.progress(snapshot));
         }
         if (shown && anyActive) {
             if (refreshTimeline.getStatus() != Animation.Status.RUNNING) {
