@@ -32,6 +32,7 @@ import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
+import org.chs.camlauncher.ui.control.CamlTextField;
 import org.chs.camlauncher.ui.theme.CamlMotion;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.AfterEach;
@@ -902,6 +903,377 @@ class ModDetailDownloadLifecycleTest {
     }
 
     @Test
+    void modpackRenameRefreshesButtonsAndTerminalDoesNotDisableNewTarget() throws Exception {
+        ModFile pack = createFile(ModContentType.MODPACK, "modpack-rename", "Modpack",
+                "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-modpack-rename"), ModContentType.MODPACK,
+                List.of(pack))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.setModpackName("A");
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(1, h.downloads.installCalls);
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            h.setModpackName("B");
+            assertEquals(List.of(false, false), disabledStates(buttons));
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertEquals(List.of(false, false), disabledStates(buttons));
+        }
+    }
+
+    @Test
+    void modpackRenameBackRecomputesActiveTargetButtonState() throws Exception {
+        ModFile pack = createFile(ModContentType.MODPACK, "modpack-rename-back", "Modpack",
+                "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-modpack-rename-back"), ModContentType.MODPACK,
+                List.of(pack))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.setModpackName("A");
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            h.setModpackName("B");
+            assertEquals(List.of(false, false), disabledStates(buttons));
+
+            h.setModpackName("A");
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertEquals(List.of(false, false), disabledStates(buttons));
+        }
+    }
+
+    @Test
+    void twoModpackTargetsRemainIndependentUntilBothComplete() throws Exception {
+        ModFile pack = createFile(ModContentType.MODPACK, "modpack-two-targets", "Modpack",
+                "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-two-targets"), ModContentType.MODPACK,
+                List.of(pack))) {
+            AtomicInteger calls = new AtomicInteger();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                calls.incrementAndGet();
+                return h.newTask();
+            };
+            h.setModpackName("A");
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+
+            h.clickDownload();
+            DownloadTask first = h.downloads.lastTask;
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            h.setModpackName("B");
+            assertEquals(List.of(false, false), disabledStates(buttons));
+            onFxThread(() -> {
+                buttons.get(1).fire();
+                return null;
+            });
+            DownloadTask second = h.downloads.lastTask;
+            assertEquals(2, h.downloads.installCalls);
+            assertEquals(2, calls.get());
+            assertTrue(first != second);
+            assertEquals(List.of("A", "B"), h.downloads.installedInstances);
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            onFxThread(() -> {
+                first.complete();
+                return null;
+            });
+            assertTrue(second.snapshot().isActive());
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            onFxThread(() -> {
+                second.complete();
+                return null;
+            });
+            assertEquals(List.of(false, false), disabledStates(buttons));
+        }
+    }
+
+    @Test
+    void fullIsolationInstanceSwitchRefreshesDuplicateButtons() throws Exception {
+        ModFile file = createFile(ModContentType.MOD, "instance-switch", "Mod",
+                "instance-switch.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-instance-switch"), ModContentType.MOD,
+                List.of(file))) {
+            h.setFullVersionIsolation(true);
+            h.downloads.behavior = (type, content, instance, success, error) -> h.newTask();
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            h.setSelectedInstance("1.20.2");
+            assertEquals(List.of(false, false), disabledStates(buttons));
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertEquals(List.of(false, false), disabledStates(buttons));
+        }
+    }
+
+    @Test
+    void sameInstanceIdInDifferentGameDirectoriesUsesDistinctTargets() throws Exception {
+        Path root = tempDirectory.resolve("r6-different-game-dirs");
+        Path gameA = Files.createDirectories(root.resolve("game-a"));
+        Path gameB = Files.createDirectories(root.resolve("game-b"));
+        ModFile file = createFile(ModContentType.MOD, "different-game-targets", "Mod",
+                "different-game-targets.jar", List.of("1.20.1", "1.20.2"), List.of("fabric"));
+        try (Harness h = new Harness(root, ModContentType.MOD, List.of(file))) {
+            h.downloads.behavior = (type, content, instance, success, error) -> h.newTask();
+            h.setGameDirectory(gameA);
+            h.setSelectedInstance("1.20.1");
+            Button firstButton = h.downloadButton();
+
+            onFxThread(() -> {
+                firstButton.fire();
+                return null;
+            });
+            DownloadTask first = h.downloads.lastTask;
+            assertEquals(List.of(true), disabledStates(List.of(firstButton)));
+
+            h.setGameDirectory(gameB);
+            assertEquals(List.of(false), disabledStates(List.of(firstButton)));
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+            assertEquals(List.of(false, false), disabledStates(buttons));
+
+            onFxThread(() -> {
+                buttons.get(1).fire();
+                return null;
+            });
+            DownloadTask second = h.downloads.lastTask;
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(first != second);
+            assertEquals(List.of("1.20.1", "1.20.1"), h.downloads.installedInstances);
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            onFxThread(() -> {
+                first.complete();
+                return null;
+            });
+            assertTrue(second.snapshot().isActive());
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            onFxThread(() -> {
+                second.complete();
+                return null;
+            });
+            assertEquals(List.of(false, false), disabledStates(buttons));
+        }
+    }
+
+    @Test
+    void normalizedEquivalentGameDirectoryKeepsSameOperation() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("r6-normalized-game"), ModContentType.MOD)) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(List.of(true), disabledStates(List.of(h.downloadButton())));
+
+            Path equivalent = h.gameDirectory().resolve("..").resolve("game");
+            assertFalse(equivalent.equals(h.gameDirectory()));
+            h.setGameDirectory(equivalent);
+            assertEquals(List.of(true), disabledStates(List.of(h.downloadButton())));
+            onFxThread(() -> {
+                h.downloadButton().fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertEquals(List.of(false), disabledStates(List.of(h.downloadButton())));
+        }
+    }
+
+    @Test
+    void targetSwitchSynchronousReentryLeavesDuplicateButtonsDisabled() throws Exception {
+        ModFile pack = createFile(ModContentType.MODPACK, "target-reentry", "Modpack",
+                "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-target-reentry"), ModContentType.MODPACK,
+                List.of(pack))) {
+            AtomicInteger calls = new AtomicInteger();
+            AtomicReference<DownloadTask> secondRef = new AtomicReference<>();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                if (calls.getAndIncrement() > 0) {
+                    secondRef.set(task);
+                }
+                return task;
+            };
+            h.setModpackName("A");
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            assertEquals(2, buttons.size());
+            h.clickDownload();
+
+            AtomicBoolean reentered = new AtomicBoolean();
+            onFxThread(() -> {
+                buttons.get(0).disabledProperty().addListener((observable, oldValue, disabled) -> {
+                    if (!disabled && reentered.compareAndSet(false, true)) {
+                        buttons.get(0).fire();
+                    }
+                });
+                return null;
+            });
+
+            h.setModpackName("B");
+            DownloadTask second = secondRef.get();
+            assertNotNull(second);
+            assertEquals(2, h.downloads.installCalls);
+            assertTrue(second.snapshot().isActive());
+            assertEquals(List.of(true, true), disabledStates(buttons));
+            assertEquals(downloadingStatus(ModContentType.MODPACK, pack.name()), h.statusText());
+        }
+    }
+
+    @Test
+    void disposedPageDoesNotReactToInstallTargetChanges() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("r5-disposed-target"), ModContentType.MOD)) {
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                task.attach(() -> true);
+                return task;
+            };
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            Button button = h.downloadButton();
+            String downloading = h.statusText();
+            assertTrue(onFxThread(button::isDisabled));
+
+            h.disposeView();
+            Path otherGame = Files.createDirectories(tempDirectory.resolve("r5-disposed-other-game"));
+            h.setSelectedInstance("1.20.2");
+            h.setGameDirectory(otherGame);
+            h.setFullVersionIsolation(true);
+
+            assertTrue(onFxThread(button::isDisabled));
+            assertEquals(downloading, h.statusText());
+            assertTrue(activeContentOperations(h.view).isEmpty());
+            assertTrue(task.snapshot().isActive());
+            assertFalse(task.snapshot().isTerminal());
+        }
+    }
+
+    @Test
+    void targetSwitchRefreshesButtonsForQueuedRunningAndCancellingTasks() throws Exception {
+        for (DownloadTaskState activeState : List.of(
+                DownloadTaskState.QUEUED,
+                DownloadTaskState.RUNNING,
+                DownloadTaskState.CANCELLING)) {
+            ModFile pack = createFile(ModContentType.MODPACK, "state-" + activeState.name(),
+                    "Modpack", "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+            try (Harness h = new Harness(
+                    tempDirectory.resolve("r5-state-" + activeState.name()),
+                    ModContentType.MODPACK, List.of(pack))) {
+                AtomicReference<DownloadTask.Managed> managedRef = new AtomicReference<>();
+                h.downloads.behavior = (type, file, instance, success, error) -> {
+                    DownloadTask.Managed managed = h.newManagedTask();
+                    if (activeState != DownloadTaskState.QUEUED) {
+                        assertTrue(managed.control().tryStart());
+                        if (activeState == DownloadTaskState.CANCELLING) {
+                            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                                    managed.control().requestCancel());
+                        }
+                    }
+                    managedRef.set(managed);
+                    return managed.task();
+                };
+                h.setModpackName("A");
+                h.expandGroup(1);
+                List<Button> buttons = h.downloadButtons();
+
+                h.clickDownload();
+                assertEquals(activeState, managedRef.get().task().state());
+                assertEquals(List.of(true, true), disabledStates(buttons));
+
+                h.setModpackName("B");
+                assertEquals(List.of(false, false), disabledStates(buttons));
+
+                h.setModpackName("A");
+                assertEquals(List.of(true, true), disabledStates(buttons));
+            }
+        }
+    }
+
+    @Test
+    void isolationChangesUpdateNormalContentButNotModpackDuplicates() throws Exception {
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-isolation-normal"), ModContentType.MOD)) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.clickDownload();
+            DownloadTask task = h.downloads.lastTask;
+            assertEquals(List.of(true), disabledStates(List.of(h.downloadButton())));
+
+            h.setFullVersionIsolation(true);
+            assertEquals(List.of(false), disabledStates(List.of(h.downloadButton())));
+
+            h.setFullVersionIsolation(false);
+            assertEquals(List.of(true), disabledStates(List.of(h.downloadButton())));
+
+            onFxThread(() -> {
+                task.complete();
+                return null;
+            });
+            assertEquals(List.of(false), disabledStates(List.of(h.downloadButton())));
+        }
+
+        ModFile pack = createFile(ModContentType.MODPACK, "isolation-modpack", "Modpack",
+                "modpack.mrpack", List.of("1.20.1", "1.20.2"), List.of());
+        try (Harness h = new Harness(
+                tempDirectory.resolve("r5-isolation-modpack"), ModContentType.MODPACK,
+                List.of(pack))) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.setModpackName("A");
+            h.expandGroup(1);
+            List<Button> buttons = h.downloadButtons();
+            h.clickDownload();
+            assertEquals(List.of(true, true), disabledStates(buttons));
+
+            h.setFullVersionIsolation(true);
+            assertEquals(List.of(true, true), disabledStates(buttons));
+            h.setFullVersionIsolation(false);
+            assertEquals(List.of(true, true), disabledStates(buttons));
+            onFxThread(() -> {
+                buttons.get(0).fire();
+                return null;
+            });
+            assertEquals(1, h.downloads.installCalls);
+        }
+    }
+
+    @Test
     void differentFilesCompleteIndependentlyWithoutOverwritingNewStatus() throws Exception {
         try (Harness h = new Harness(tempDirectory.resolve("different-files"), ModContentType.MOD)) {
             AtomicInteger calls = new AtomicInteger();
@@ -1138,6 +1510,7 @@ class ModDetailDownloadLifecycleTest {
         private InstallBehavior behavior = (contentType, contentFile, instance, success, error) -> null;
         private int installCalls;
         private final List<ModFile> installedFiles = new ArrayList<>();
+        private final List<String> installedInstances = new ArrayList<>();
         private DownloadTask lastTask;
         private Consumer<ModDownloadResult> lastSuccess;
         private Consumer<String> lastError;
@@ -1165,6 +1538,7 @@ class ModDetailDownloadLifecycleTest {
                                                 Consumer<String> onError) {
             installCalls++;
             installedFiles.add(contentFile);
+            installedInstances.add(instanceId);
             lastSuccess = onSuccess;
             lastError = onError;
             lastTask = behavior.install(contentType, contentFile, instanceId, onSuccess, onError);
@@ -1183,6 +1557,7 @@ class ModDetailDownloadLifecycleTest {
         private final ControlledDownloadsViewModel downloads;
         private final ModContentType type;
         private final ModFile file;
+        private final LaunchSettings settings;
         private final ModDetailView view;
         private Button button;
         private boolean disposed;
@@ -1201,7 +1576,7 @@ class ModDetailDownloadLifecycleTest {
             file = contentFiles.getFirst();
             ModProjectSummary summary = summary(type);
             downloads = new ControlledDownloadsViewModel(services, type, summary, contentFiles);
-            LaunchSettings settings = new LaunchSettings(
+            settings = new LaunchSettings(
                     2048, game, false, "1.20.1",
                     JavaSelectionMode.AUTO, null, false, "");
             downloads.bindLaunchSettings(settings);
@@ -1250,6 +1625,39 @@ class ModDetailDownloadLifecycleTest {
 
         private Button downloadButton() {
             return button;
+        }
+
+        private Path gameDirectory() {
+            return settings.gameDirectory();
+        }
+
+        private void setGameDirectory(Path directory) throws Exception {
+            onFxThread(() -> {
+                settings.setGameDirectory(directory);
+                return null;
+            });
+        }
+
+        private void setSelectedInstance(String instanceId) throws Exception {
+            onFxThread(() -> {
+                settings.setSelectedInstanceId(instanceId);
+                return null;
+            });
+        }
+
+        private void setFullVersionIsolation(boolean full) throws Exception {
+            onFxThread(() -> {
+                settings.setFullVersionIsolation(full);
+                return null;
+            });
+        }
+
+        private void setModpackName(String name) throws Exception {
+            onFxThread(() -> {
+                CamlTextField field = (CamlTextField) readField(view, "modpackNameField");
+                field.setText(name);
+                return null;
+            });
         }
 
         private String downloadLabel() {
@@ -1423,5 +1831,9 @@ class ModDetailDownloadLifecycleTest {
         } catch (ReflectiveOperationException error) {
             throw new AssertionError(error);
         }
+    }
+
+    private static List<Boolean> disabledStates(List<Button> buttons) throws Exception {
+        return onFxThread(() -> buttons.stream().map(Button::isDisabled).toList());
     }
 }

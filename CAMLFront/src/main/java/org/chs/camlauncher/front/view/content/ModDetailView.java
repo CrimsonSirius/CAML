@@ -131,6 +131,15 @@ public final class ModDetailView extends VBox implements PageLifecycle {
                 setStatus(UiText.tr("mods.detail.failed", message), true);
             }
         });
+        scope.listen(viewModel.gameDirectoryProperty(), ignored -> refreshDownloadButtons());
+        if (type == ModContentType.MODPACK) {
+            scope.listen(modpackNameField.textProperty(), ignored -> refreshDownloadButtons());
+        } else {
+            scope.listen(viewModel.selectedInstanceIdProperty(),
+                    ignored -> refreshDownloadButtons());
+            scope.listen(viewModel.fullVersionIsolationProperty(),
+                    ignored -> refreshDownloadButtons());
+        }
         viewModel.load();
     }
 
@@ -403,10 +412,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
                         : "mods.detail.download"));
         download.setMinWidth(plan().paginationButtonWidth());
         buttonFiles.put(download, file);
-        ContentOperationKey operationKey = contentOperationKey(file);
-        download.setDisable(!file.hasDownloadUri()
-                || (operationKey != null
-                && activeContentOperations.containsKey(operationKey)));
+        refreshDownloadButton(download, file);
         download.setOnAction(event -> handleDownloadClick(file, download));
         HBox actions;
         if (type != ModContentType.MOD) {
@@ -431,9 +437,9 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     }
 
     private void handleDownloadClick(ModFile file, CamlButton button) {
-        ContentOperationKey key = contentOperationKey(file);
-        if (key != null && activeContentOperations.containsKey(key)) {
-            disableRelatedButtons(key);
+        if (shouldDisableDownload(file)) {
+            refreshDownloadButtons();
+            refreshDownloadButton(button, file);
             return;
         }
         startDownload(file, button);
@@ -441,9 +447,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
     private void startDownload(ModFile file, CamlButton button) {
         boolean modpack = type == ModContentType.MODPACK;
-        String instance = modpack
-                ? modpackNameField.getText().trim()
-                : viewModel.selectedInstance();
+        String instance = modpack ? currentModpackName() : viewModel.selectedInstance();
         if (!viewModel.hasGameDirectory()) {
             setStatus(UiText.tr("mods.detail.noGameDirectory"), true);
             return;
@@ -457,24 +461,30 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             return;
         }
 
-        ContentOperationKey key = new ContentOperationKey(file, instance);
+        ContentDetailViewModel.InstallTarget target = viewModel.currentInstallTarget(instance)
+                .orElse(null);
+        if (target == null) {
+            setStatus(UiText.tr(modpack
+                    ? "modpacks.install.instanceNameEmpty"
+                    : "mods.detail.noInstance"), true);
+            return;
+        }
+        ContentOperationKey key = new ContentOperationKey(file, target);
         ActiveContentOperation operation = new ActiveContentOperation(key, new Object());
         activeContentOperations.put(key, operation);
         activeOperation = operation.token();
         setStatus(UiText.tr(modpack
                 ? "modpacks.detail.installing"
                 : "mods.detail.downloading", file.name()), false);
-        disableRelatedButtons(key);
-        if (!button.isDisabled()) {
-            button.setDisable(true);
-        }
+        refreshDownloadButtons();
+        refreshDownloadButton(button, file);
         if (scope.isClosed() || activeContentOperations.get(key) != operation) {
             return;
         }
 
         DownloadTask task;
         try {
-            task = viewModel.install(file, instance,
+            task = viewModel.install(file, target.instanceId(),
                     scope.live(result -> {
                         if (activeOperation == operation.token()) {
                             setStatus(UiText.tr(modpack
@@ -490,8 +500,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         } catch (RuntimeException error) {
             LOGGER.warn("启动内容下载失败: {}", file.fileName(), error);
             releaseFailedStart(operation);
-            restoreRelatedButtons(key);
-            restoreOwnerButton(button, key);
+            refreshDownloadButtons();
+            refreshDownloadButton(button, file);
             if (!scope.isClosed() && activeOperation == null) {
                 setStatus(ErrorText.translate(error), true);
             }
@@ -499,8 +509,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         }
         if (task == null) {
             releaseFailedStart(operation);
-            restoreRelatedButtons(key);
-            restoreOwnerButton(button, key);
+            refreshDownloadButtons();
+            refreshDownloadButton(button, file);
             return;
         }
         if (scope.isClosed()) {
@@ -522,22 +532,17 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             return;
         }
         unregisterTaskListener(task);
-        boolean owner = activeButtonTasks.get(button) == task;
-        if (owner) {
+        if (activeButtonTasks.get(button) == task) {
             activeButtonTasks.remove(button, task);
         }
         ActiveContentOperation operation = taskOperations.remove(task);
         if (operation == null) {
             return;
         }
-        if (activeContentOperations.remove(operation.key(), operation)) {
-            restoreRelatedButtons(operation.key());
-        }
-        if (owner) {
-            restoreOwnerButton(button, operation.key());
-        }
-        boolean current = activeOperation == operation.token();
-        if (!scope.isClosed() && current && activeOperation == operation.token()) {
+        activeContentOperations.remove(operation.key(), operation);
+        refreshDownloadButtons();
+        refreshDownloadButton(button, operation.key().file());
+        if (!scope.isClosed() && activeOperation == operation.token()) {
             if (snapshot.failed()
                     && !statusLabel.getStyleClass().contains("field-hint-error")) {
                 setStatus(text("search.failed", snapshot.failureMessage()), true);
@@ -555,72 +560,55 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     }
 
     private ContentOperationKey contentOperationKey(ModFile file) {
-        String instance = currentInstallTarget();
-        return instance.isBlank() ? null : new ContentOperationKey(file, instance);
+        return viewModel.currentInstallTarget(currentModpackName())
+                .map(target -> new ContentOperationKey(file, target))
+                .orElse(null);
     }
 
-    private String currentInstallTarget() {
-        if (type == ModContentType.MODPACK) {
-            String value = modpackNameField.getText();
-            return value == null ? "" : value.trim();
+    private String currentModpackName() {
+        if (type != ModContentType.MODPACK) {
+            return "";
         }
-        String value = viewModel.selectedInstance();
-        return value == null ? "" : value;
+        String value = modpackNameField.getText();
+        return value == null ? "" : value.trim();
     }
 
-    private List<CamlButton> relatedButtons(ContentOperationKey key) {
-        List<CamlButton> related = new ArrayList<>();
-        for (Map.Entry<CamlButton, ModFile> entry : buttonFiles.entrySet()) {
-            CamlButton candidate = entry.getKey();
-            ModFile file = entry.getValue();
-            if (candidate == null || file == null) {
-                continue;
-            }
-            if (key.equals(contentOperationKey(file))) {
-                related.add(candidate);
-            }
+    private boolean shouldDisableDownload(ModFile file) {
+        if (!file.hasDownloadUri()) {
+            return true;
         }
-        return related;
+        ContentOperationKey key = contentOperationKey(file);
+        return key != null && activeContentOperations.containsKey(key);
     }
 
-    private void disableRelatedButtons(ContentOperationKey key) {
-        for (CamlButton candidate : relatedButtons(key)) {
+    private void refreshDownloadButton(CamlButton button, ModFile file) {
+        if (scope.isClosed() || button == null || file == null) {
+            return;
+        }
+        if (buttonFiles.containsKey(button) && buttonFiles.get(button) != file) {
+            return;
+        }
+        boolean disabled = shouldDisableDownload(file);
+        if (button.isDisabled() != disabled) {
+            button.setDisable(disabled);
+        }
+    }
+
+    private void refreshDownloadButtons() {
+        if (scope.isClosed()) {
+            return;
+        }
+        List<Map.Entry<CamlButton, ModFile>> buttons = new ArrayList<>(buttonFiles.entrySet());
+        for (Map.Entry<CamlButton, ModFile> entry : buttons) {
             if (scope.isClosed()) {
                 return;
             }
-            if (!candidate.isDisabled()) {
-                candidate.setDisable(true);
-            }
-        }
-    }
-
-    private void restoreRelatedButtons(ContentOperationKey key) {
-        boolean disabled = !key.file().hasDownloadUri();
-        for (CamlButton candidate : relatedButtons(key)) {
-            if (scope.isClosed() || activeContentOperations.containsKey(key)) {
-                return;
-            }
-            if (activeButtonTasks.containsKey(candidate)) {
+            CamlButton button = entry.getKey();
+            ModFile file = entry.getValue();
+            if (button == null || file == null || buttonFiles.get(button) != file) {
                 continue;
             }
-            if (candidate.isDisabled() != disabled) {
-                candidate.setDisable(disabled);
-            }
-            if (scope.isClosed() || activeContentOperations.containsKey(key)) {
-                return;
-            }
-        }
-    }
-
-    private void restoreOwnerButton(CamlButton button, ContentOperationKey key) {
-        if (scope.isClosed()
-                || activeContentOperations.containsKey(key)
-                || activeButtonTasks.containsKey(button)) {
-            return;
-        }
-        boolean disabled = !key.file().hasDownloadUri();
-        if (button.isDisabled() != disabled) {
-            button.setDisable(disabled);
+            refreshDownloadButton(button, file);
         }
     }
 
@@ -661,7 +649,7 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         viewModel.dispose();
     }
 
-    private record ContentOperationKey(ModFile file, String instanceId) {
+    private record ContentOperationKey(ModFile file, ContentDetailViewModel.InstallTarget target) {
     }
 
     private record ActiveContentOperation(ContentOperationKey key, Object token) {
