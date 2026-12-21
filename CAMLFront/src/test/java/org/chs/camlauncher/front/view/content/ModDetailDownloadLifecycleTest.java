@@ -29,6 +29,7 @@ import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 import org.chs.camlauncher.front.viewmodel.content.ContentDetailViewModel;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.ui.control.CamlButton;
 import org.chs.camlauncher.ui.control.CamlComboBox;
@@ -1536,6 +1537,22 @@ class ModDetailDownloadLifecycleTest {
                                                 String instanceId,
                                                 Consumer<ModDownloadResult> onSuccess,
                                                 Consumer<String> onError) {
+            return recordInstall(contentType, contentFile, instanceId, onSuccess, onError);
+        }
+
+        @Override
+        public DownloadTask startContentInstallAtTarget(ModContentType contentType,
+                                                        ModFile contentFile,
+                                                        ContentInstallTarget target,
+                                                        Consumer<ModDownloadResult> onSuccess,
+                                                        Consumer<String> onError) {
+            return recordInstall(contentType, contentFile, target.instanceId(),
+                    onSuccess, onError);
+        }
+
+        private DownloadTask recordInstall(ModContentType contentType, ModFile contentFile,
+                                           String instanceId, Consumer<ModDownloadResult> onSuccess,
+                                           Consumer<String> onError) {
             installCalls++;
             installedFiles.add(contentFile);
             installedInstances.add(instanceId);
