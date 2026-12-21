@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-20。
+> 最后核对：2026-12-21。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -130,6 +130,46 @@ Fabric/Quilt 安装的可选 API 文件会在版本目录提交后复制到共�
 文件也可能已被覆盖。正常整合包映射当前使用 `Optional.empty()`，不会携带 API 文件；该问题与
 R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独立文件发布问题统一处理。版本 staging
 目录的清理由外层调用方负责，不能仅凭目录仍存在判定分派器失败。
+
+### 5.1 前端受管下载入口与目标快照
+
+- 版本安装入口：`DownloadsView` → `DownloadsViewModel.startVersionInstall`/`startVersionInstallNow` →
+  `VersionInstallViewModel` → `DownloadTaskRunner.startManaged` → `FrontendServices.startManagedDownload`
+  → 单线程 `downloadExecutor` → 工作体 `Control.tryStart()` → `CAMLBackend.downloads().installInstance(...)`。
+  `startVersionInstall` 在 Java 兼容性检查前捕获来源代次快照以检测选择过期；实际提交由
+  `startVersionInstallNow` 在入队前重新捕获一次任务策略快照，检查本身不改变下载策略。
+- 内容安装入口：`ModDetailView.startDownload` 在 FX 线程通过 `ContentDetailViewModel.currentInstallTarget`
+  捕获 `ContentInstallTarget`，再经 `ContentDetailViewModel.installAtTarget` →
+  `DownloadsViewModel.startContentInstallAtTarget` → `ContentDownloadViewModel.startContentInstallAtTarget`
+  → `startContentInstallWork` 进入受管任务。目标包含规范化绝对 `gameDirectory`、非空白
+  `instanceId` 与 `VersionIsolationMode`（整合包强制 `FULL`，普通内容来自提交时的隔离设置）。
+  `ContentInstallTarget` 不持有 `LaunchSettings`、JavaFX Property，也不在 FX 线程做文件系统探测。
+- 两类快照职责分离：`DownloadTaskSnapshot` 冻结下载策略（来源、并发、解压限制、`sourceRevision`），
+  在任务提交/入队前捕获；`ContentInstallTarget` 冻结安装落点与隔离模式，在页面点击时捕获并贯穿工作体
+  和成功回调。二者互不替代；显式目标入口不会把目标降级为实例名字符串，也不会在执行期间重新读取
+  `LaunchSettings.gameDirectory()`、`fullVersionIsolation()` 或 `selectedInstanceId()`。
+- 排队取消：任务尚在 `QUEUED` 时 `cancel()` 直接转为 `CANCELLED`，`token.cancel()` 阻止工作体进入，
+  已受理时取消排队 `FutureTask`，不调用业务成功/失败回调；同一单线程队列的后续任务继续执行。提交前或登记
+  监听器内同步取消也走同一路径，只通知一次终态。
+- 运行中取消与清理：`RUNNING` 收到取消后进入 `CANCELLING`，`token.cancel()` 与
+  `FutureTask.cancel(true)` 只发送一次信号；在 worker 的 finally/清理退出前保持 `CANCELLING`，不派发终态、
+  不恢复内容详情按钮、不启动后继任务。worker 退出后按实际结果唯一裁决：取消类异常或中断为
+  `CANCELLED`；独立 HTTP/IO/校验/后端错误为 `FAILED` 并保留错误码与失败文案；已正常返回为 `SUCCEEDED`。
+- 已提交成功：后端已完成实际写入并正常返回时，即使清理期间收到取消请求也按 `SUCCEEDED` 处理，成功
+  回调与实例刷新各一次，不把已落盘结果改报为取消。普通版本/整合包成功后的实例选择仅在当前游戏目录
+  规范化后等于提交目录时更新；`onInstanceInstalled` 也只对当前目录触发界面刷新，切到别的目录不会污染
+  当前选择，也不会重复通知。
+- 审批等待：无哈希 installer 暂停等待 `InstallerApprovalService` 确认时，取消会令工作体退出；后续重新
+  安装必须重新请求审批，不能复用已取消/已拒绝的确认。`MainViewModel` 在撤回或关闭时完成待审批 future
+  为 `false`，审批发布与清理带同步重入保护。运行取消与等待已置位的中断同时发生时，仍等待工作体退出
+  后再终结，不吞掉独立错误。
+- 重试与快照：任务内自动重试沿用原 `DownloadTaskSnapshot` 和原 `ContentInstallTarget`，设置变化只影响
+  之后提交的新任务；手动重试创建新任务并重新捕获当前策略/目标。`onPlanRetry` 清理当前计划统计但
+  不改变累计下载语义。
+- 兼容入口：`DownloadsViewModel.downloadMod`、`downloadContent`、`installModpack` 返回
+  `AsyncTaskHandle` 的旧入口仍保留，入口处捕获 `DownloadTaskSnapshot` 后经同一单线程 `downloadExecutor`
+  执行（不产生受管六态记录）；`InstanceContentViewModel.updateMod` 的 Mod 更新继续走 `runDownload`。
+  目录扫描使用独立 `directoryScanExecutor`，不与下载队列共用线程。
 
 ## 6. 下载计划
 
@@ -271,5 +311,6 @@ JVM：
 已覆盖：规则、继承、参数、classpath、SHA-1/MD5、Range/续传、取消、staging、安装锁顺序、
 共享库短事务/读租约/恢复、跨资源发布失败与启动恢复、Forge/NeoForge 重试、退出分类、崩溃规则、
 假客户端端到端、请求级下载策略快照（来源切换、配置发布、归档/并发冻结、缓存顺序、前端排队与
-启动会话绑定）。
+启动会话绑定）、前端受管下载六态与单一终态、排队取消、运行清理、已提交成功、独立错误保留、
+审批等待取消、共享单线程队列与目录扫描隔离、`ContentInstallTarget` 目录/实例/隔离冻结和 R5–R9 回归。
 缺口：installer 缺失哈希、symlink、真实断电故障注入、Linux 五加载器之外矩阵、前端停止/回滚。

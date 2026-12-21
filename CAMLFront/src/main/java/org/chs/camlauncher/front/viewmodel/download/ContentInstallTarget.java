@@ -18,7 +18,7 @@ public record ContentInstallTarget(
                 .toAbsolutePath()
                 .normalize();
         instanceId = Objects.requireNonNull(instanceId, "instanceId").trim();
-        if (instanceId.isEmpty()) {
+        if (instanceId.isBlank()) {
             throw new IllegalArgumentException("instanceId must not be blank");
         }
         isolationMode = Objects.requireNonNull(isolationMode, "isolationMode");

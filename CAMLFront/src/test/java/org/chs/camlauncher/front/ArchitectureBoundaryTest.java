@@ -1,13 +1,19 @@
 package org.chs.camlauncher.front;
 
+import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.Set;
+
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * 把 README「架构约束」变成可执行的断言。
@@ -17,6 +23,13 @@ import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
  * 与前端模块的字节码。</p>
  */
 class ArchitectureBoundaryTest {
+    private static final String DOWNLOAD_TASK =
+            "org.chs.camlauncher.front.task.DownloadTask";
+    private static final String DOWNLOAD_TASK_CONTROL =
+            "org.chs.camlauncher.front.task.DownloadTask$Control";
+    private static final String DOWNLOAD_TELEMETRY =
+            "org.chs.camlauncher.front.task.DownloadTelemetry";
+
     private static JavaClasses classes;
 
     @BeforeAll
@@ -131,6 +144,102 @@ class ArchitectureBoundaryTest {
 
         noStore.check(classes);
         noSettings.check(classes);
+    }
+
+    @Test
+    void downloadStateRulesStayIndependentOfUiServicesAndPersistence() {
+        String state = "org.chs.camlauncher.front.task.DownloadTaskState";
+        String transitions = "org.chs.camlauncher.front.task.DownloadTaskTransitions";
+        String lifecycle = "org.chs.camlauncher.front.task.DownloadTaskLifecycle";
+        assertTrue(classes.contain(state), "ArchUnit 未导入 DownloadTaskState");
+        assertTrue(classes.contain(transitions), "ArchUnit 未导入 DownloadTaskTransitions");
+        assertTrue(classes.contain(lifecycle), "ArchUnit 未导入 DownloadTaskLifecycle");
+
+        DescribedPredicate<JavaClass> stateRules = DescribedPredicate.describe(
+                "下载状态枚举、转换表与纯生命周期",
+                type -> Set.of(state, transitions, lifecycle).contains(type.getName()));
+        ArchRule rule = noClasses()
+                .that(stateRules)
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "javafx..",
+                        "org.chs.camlauncher.front.view..",
+                        "org.chs.camlauncher.front.viewmodel..",
+                        "org.chs.camlauncher.front.model..",
+                        "org.chs.camlauncher.front.text..",
+                        "java.net..",
+                        "java.nio.file..",
+                        "org.chs.camlauncher.backend.download.DownloadPolicyStore",
+                        "org.chs.camlauncher.backend.settings..")
+                .because("纯状态规则不得依赖 View、ViewModel、FrontendServices、JavaFX、网络、文件系统、"
+                        + "文本服务或后端策略 Store");
+
+        rule.check(classes);
+    }
+
+    @Test
+    void viewsOnlyReadTaskStateAndRequestCancellation() {
+        assertTrue(classes.contain(DOWNLOAD_TASK), "ArchUnit 未导入 DownloadTask");
+        assertTrue(classes.contain(DOWNLOAD_TASK_CONTROL), "ArchUnit 未导入 DownloadTask.Control");
+        assertTrue(classes.contain(DOWNLOAD_TELEMETRY), "ArchUnit 未导入 DownloadTelemetry");
+
+        DescribedPredicate<JavaMethodCall> stateWrites = DescribedPredicate.describe(
+                "写入下载任务状态的方法",
+                call -> {
+                    String owner = call.getTarget().getOwner().getName();
+                    String name = call.getTarget().getName();
+                    if (DOWNLOAD_TASK_CONTROL.equals(owner)) {
+                        return true;
+                    }
+                    if (DOWNLOAD_TASK.equals(owner)) {
+                        return Set.of("attach", "complete", "fail", "markCancelled").contains(name);
+                    }
+                    if (DOWNLOAD_TELEMETRY.equals(owner)) {
+                        return Set.of("markCompleted", "markFailed", "markCancelled",
+                                "tryMarkCompleted", "tryMarkFailed", "tryMarkCancelled").contains(name);
+                    }
+                    return false;
+                });
+        ArchRule rule = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.view..")
+                .should().callMethodWhere(stateWrites)
+                .because("View 只能读取快照并发起取消请求，状态写操作必须由生命周期或受管执行器完成");
+
+        rule.check(classes);
+    }
+
+    @Test
+    void viewModelsDoNotReadBackendPolicyStoreOrSettingsService() {
+        ArchRule noPolicyStore = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.viewmodel..")
+                .should().dependOnClassesThat().haveFullyQualifiedName(
+                        "org.chs.camlauncher.backend.download.DownloadPolicyStore")
+                .because("ViewModel 只能使用前端已捕获的 DownloadTaskSnapshot，不能读取后端默认策略");
+        ArchRule noSettingsService = noClasses()
+                .that().resideInAPackage("org.chs.camlauncher.front.viewmodel..")
+                .should().dependOnClassesThat().haveFullyQualifiedName(
+                        "org.chs.camlauncher.backend.settings.SettingsService")
+                .because("ViewModel 不能直接读写后端设置服务");
+
+        noPolicyStore.check(classes);
+        noSettingsService.check(classes);
+    }
+
+    @Test
+    void taskAndDownloadViewModelsDoNotCreateExecutionPools() {
+        String[] packages = {
+                "org.chs.camlauncher.front.task..",
+                "org.chs.camlauncher.front.viewmodel.download.."
+        };
+        for (String forbidden : new String[]{
+                "java.util.concurrent.ExecutorService",
+                "java.util.concurrent.Executors",
+                "java.util.concurrent.ScheduledExecutorService",
+                "java.util.concurrent.ThreadPoolExecutor"}) {
+            noClasses().that().resideInAnyPackage(packages)
+                    .should().dependOnClassesThat().haveFullyQualifiedName(forbidden)
+                    .because("下载执行必须统一由 FrontendServices 的单线程 downloadExecutor 承担")
+                    .check(classes);
+        }
     }
 
 }
