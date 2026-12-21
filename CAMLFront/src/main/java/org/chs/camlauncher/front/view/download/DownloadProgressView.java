@@ -5,7 +5,6 @@ import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.geometry.Pos;
 import javafx.scene.control.Label;
-import javafx.scene.control.ProgressBar;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
@@ -17,6 +16,7 @@ import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.view.common.DownloadTaskPresentation;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
 import org.chs.camlauncher.front.view.common.ViewScope;
 import org.chs.camlauncher.front.view.common.ViewSupport;
@@ -170,7 +170,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
         speedLabel.setText(formatSpeed(snapshot.bytesPerSecond()));
         totalsLabel.setText(snapshot.finished()
                 ? UiText.tr("download.progress.completedTotal")
-                : snapshot.totalBytes() > 0
+                : DownloadTaskPresentation.hasUsableByteTotal(snapshot)
                 ? UiText.tr("download.progress.totalWithMax",
                 ViewSupport.formatBytes(snapshot.downloadedBytes()),
                 ViewSupport.formatBytes(snapshot.totalBytes()))
@@ -256,41 +256,37 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     }
 
     private void updateProgress(DownloadTelemetry.Snapshot snapshot) {
+        double progress = DownloadTaskPresentation.progress(snapshot);
+        progressBar.setProgress(progress);
         switch (snapshot.state()) {
             case QUEUED -> {
-                progressBar.setProgress(0);
                 progressDetail.setText(UiText.tr("download.progress.queuedHint"));
                 return;
             }
             case SUCCEEDED -> {
-                progressBar.setProgress(1.0);
                 progressDetail.setText(UiText.tr("download.progress.finishedHint"));
                 return;
             }
             case FAILED -> {
-                updateKnownProgress(snapshot);
                 progressDetail.setText(UiText.tr("download.progress.failedHint"));
                 return;
             }
             case CANCELLED -> {
-                updateKnownProgress(snapshot);
                 progressDetail.setText(UiText.tr("download.progress.cancelledHint"));
                 return;
             }
             case CANCELLING -> {
                 if (hasKnownProgress(snapshot)) {
-                    updateKnownProgress(snapshot);
+                    updateKnownProgress(snapshot, progress);
                 } else {
-                    progressBar.setProgress(0);
                     progressDetail.setText(UiText.tr("download.progress.cancellingHint"));
                 }
                 return;
             }
             case RUNNING -> {
                 if (hasKnownProgress(snapshot)) {
-                    updateKnownProgress(snapshot);
+                    updateKnownProgress(snapshot, progress);
                 } else {
-                    progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
                     progressDetail.setText(UiText.tr("download.progress.planning"));
                 }
             }
@@ -298,18 +294,12 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     }
 
     private static boolean hasKnownProgress(DownloadTelemetry.Snapshot snapshot) {
-        return (snapshot.totalBytes() > 0 && snapshot.currentPlanBytesKnown())
+        return DownloadTaskPresentation.hasUsableByteTotal(snapshot)
                 || snapshot.totalItems() > 0;
     }
 
-    private void updateKnownProgress(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.totalBytes() > 0 && snapshot.currentPlanBytesKnown()) {
-            double progress = Math.max(0, Math.min(1,
-                    snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
-            if (snapshot.completedItems() < snapshot.totalItems()) {
-                progress = Math.min(progress, 0.99);
-            }
-            progressBar.setProgress(progress);
+    private void updateKnownProgress(DownloadTelemetry.Snapshot snapshot, double progress) {
+        if (DownloadTaskPresentation.hasUsableByteTotal(snapshot)) {
             progressDetail.setText(UiText.tr("download.progress.bytesDetail",
                     progress * 100,
                     ViewSupport.formatBytes(snapshot.downloadedBytes()),
@@ -317,9 +307,6 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
                     snapshot.completedItems(),
                     snapshot.totalItems()));
         } else if (snapshot.totalItems() > 0) {
-            double progress = Math.max(0, Math.min(1,
-                    snapshot.completedItems() / (double) snapshot.totalItems()));
-            progressBar.setProgress(progress);
             progressDetail.setText(UiText.tr("download.progress.filesDetail",
                     snapshot.completedItems(), snapshot.totalItems()));
         }
@@ -353,7 +340,12 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
             row.getStyleClass().removeAll(STAGE_STATE_CLASSES);
 
             boolean done = state == DownloadTaskState.SUCCEEDED
-                    || (state != DownloadTaskState.QUEUED && index < currentIndex);
+                    || ((state == DownloadTaskState.RUNNING
+                    || state == DownloadTaskState.CANCELLING)
+                    && index < currentIndex)
+                    || ((state == DownloadTaskState.FAILED
+                    || state == DownloadTaskState.CANCELLED)
+                    && currentIndex > 0 && index < currentIndex - 1);
             boolean active = (state == DownloadTaskState.RUNNING
                     || state == DownloadTaskState.CANCELLING) && index == currentIndex;
             boolean failed = state == DownloadTaskState.FAILED && index == currentIndex;

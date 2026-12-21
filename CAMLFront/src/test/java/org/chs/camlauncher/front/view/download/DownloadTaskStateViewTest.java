@@ -28,6 +28,7 @@ import org.junit.jupiter.api.io.TempDir;
 
 import java.lang.reflect.Field;
 import java.nio.file.Path;
+import java.util.List;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.addStylesheet;
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
@@ -343,6 +344,209 @@ class DownloadTaskStateViewTest {
         });
     }
 
+    @Test
+    void multiPlanUnknownBytesUsesSharedProgressAndNoFalseByteDenominator() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed managed = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"multi-plan"}, "multi-plan");
+            assertTrue(managed.control().tryStart());
+            DownloadTelemetry telemetry = managed.task().telemetry();
+            telemetry.onSummary(new DownloadListener.DownloadSummary(100, 100, 1, 1));
+            telemetry.onSummary(new DownloadListener.DownloadSummary(0, 0, 0, 3));
+            telemetry.onSummary(new DownloadListener.DownloadSummary(30, 0, 1, 3));
+            DownloadTelemetry.Snapshot raw = telemetry.snapshot();
+            assertEquals(130, raw.downloadedBytes());
+            assertEquals(100, raw.totalBytes());
+            assertEquals(2, raw.completedItems());
+            assertEquals(4, raw.totalItems());
+            assertFalse(raw.currentPlanBytesKnown());
+
+            DownloadProgressView view = new DownloadProgressView(managed.task());
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+            CamlProgressBar progress = (CamlProgressBar) view.lookup(".caml-progress-bar");
+            Label totals = field(view, "totalsLabel", Label.class);
+            String expectedTotal = UiText.tr("download.progress.total",
+                    ViewSupport.formatBytes(130));
+            assertEquals(0.5, progress.getProgress(), 0.001);
+            assertFalse(progress.isIndeterminate());
+            assertEquals(expectedTotal, totals.getText());
+
+            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                    managed.control().requestCancel());
+            view.refreshNow();
+            assertEquals(0.5, progress.getProgress(), 0.001);
+            assertEquals(expectedTotal, totals.getText());
+
+            assertTrue(managed.control().tryCancelAfterExit());
+            view.refreshNow();
+            assertEquals(0.5, progress.getProgress(), 0.001);
+            assertFalse(progress.isIndeterminate());
+            assertEquals(expectedTotal, totals.getText());
+            assertEquals(Animation.Status.STOPPED, timeline(view).getStatus());
+            view.dispose();
+
+            DownloadProgressView reopened = new DownloadProgressView(managed.task());
+            Scene reopenedScene = layout(reopened);
+            reopened.onShow();
+            layout(reopened, reopenedScene);
+            CamlProgressBar reopenedProgress =
+                    (CamlProgressBar) reopened.lookup(".caml-progress-bar");
+            Label reopenedTotals = field(reopened, "totalsLabel", Label.class);
+            assertEquals(0.5, reopenedProgress.getProgress(), 0.001);
+            assertFalse(reopenedProgress.isIndeterminate());
+            assertEquals(expectedTotal, reopenedTotals.getText());
+            reopened.dispose();
+            return null;
+        });
+    }
+
+    @Test
+    void queuedCancellationRendersDeterministicZeroProgressAndIncompletePrepareStage() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed managed = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"queued-cancel"}, "queued-cancel");
+            assertEquals(DownloadTask.CancelResult.CANCELLED_BEFORE_START,
+                    managed.control().requestCancel());
+            assertTrue(managed.task().snapshot().cancelled());
+
+            DownloadProgressView view = new DownloadProgressView(managed.task());
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+            assertTerminalZeroWithoutDonePrepare(view);
+            view.dispose();
+
+            DownloadProgressView reopened = new DownloadProgressView(managed.task());
+            Scene reopenedScene = layout(reopened);
+            reopened.onShow();
+            layout(reopened, reopenedScene);
+            assertTerminalZeroWithoutDonePrepare(reopened);
+            reopened.dispose();
+            return null;
+        });
+    }
+
+    @Test
+    void terminalWithoutPlanRendersStableZeroProgress() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed failed = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"failed-no-plan"}, "failed-no-plan");
+            assertTrue(failed.control().tryStart());
+            DownloadProgressView failedView = new DownloadProgressView(failed.task());
+            Scene failedScene = layout(failedView);
+            failedView.onShow();
+            layout(failedView, failedScene);
+            failedView.onHide();
+            assertTrue(failed.control().tryFail("boom"));
+            failedView.onShow();
+            layout(failedView, failedScene);
+            assertTerminalZeroProgress(failedView, List.of("○", "!"));
+            failedView.dispose();
+
+            DownloadProgressView reopenedFailed = new DownloadProgressView(failed.task());
+            Scene reopenedFailedScene = layout(reopenedFailed);
+            reopenedFailed.onShow();
+            layout(reopenedFailed, reopenedFailedScene);
+            assertTerminalZeroProgress(reopenedFailed, List.of("○", "!"));
+            reopenedFailed.dispose();
+
+            DownloadTask.Managed cancelled = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"cancelled-no-plan"},
+                    "cancelled-no-plan");
+            assertTrue(cancelled.control().tryStart());
+            DownloadProgressView cancelledView = new DownloadProgressView(cancelled.task());
+            Scene cancelledScene = layout(cancelledView);
+            cancelledView.onShow();
+            layout(cancelledView, cancelledScene);
+            cancelledView.onHide();
+            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                    cancelled.control().requestCancel());
+            assertTrue(cancelled.control().tryCancelAfterExit());
+            cancelledView.onShow();
+            layout(cancelledView, cancelledScene);
+            assertTerminalZeroProgress(cancelledView, List.of("○", "×"));
+            cancelledView.dispose();
+
+            DownloadProgressView reopenedCancelled = new DownloadProgressView(cancelled.task());
+            Scene reopenedCancelledScene = layout(reopenedCancelled);
+            reopenedCancelled.onShow();
+            layout(reopenedCancelled, reopenedCancelledScene);
+            assertTerminalZeroProgress(reopenedCancelled, List.of("○", "×"));
+            reopenedCancelled.dispose();
+            return null;
+        });
+    }
+
+    @Test
+    void knownProgressTerminalKeepsProgressWithoutMarkingUnfinishedWorkStageDone() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed failed = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"failed-known"}, "failed-known");
+            assertTrue(failed.control().tryStart());
+            failed.task().telemetry().onStage(DownloadStage.of("version.downloadFiles"));
+            failed.task().telemetry().onSummary(
+                    new DownloadListener.DownloadSummary(40, 100, 1, 3));
+            DownloadProgressView failedView = new DownloadProgressView(failed.task());
+            Scene failedScene = layout(failedView);
+            failedView.onShow();
+            layout(failedView, failedScene);
+            failedView.onHide();
+            assertTrue(failed.control().tryFail("boom"));
+            failedView.onShow();
+            layout(failedView, failedScene);
+            assertKnownTerminalProgress(failedView, 0.4, List.of("✓", "○", "!"));
+            failedView.dispose();
+
+            DownloadProgressView reopenedFailed = new DownloadProgressView(failed.task());
+            Scene reopenedFailedScene = layout(reopenedFailed);
+            reopenedFailed.onShow();
+            layout(reopenedFailed, reopenedFailedScene);
+            assertKnownTerminalProgress(reopenedFailed, 0.4, List.of("✓", "○", "!"));
+            reopenedFailed.dispose();
+
+            DownloadTask.Managed cancelled = DownloadTask.createManaged(
+                    "download.progress.title", new Object[]{"cancelled-known"},
+                    "cancelled-known");
+            assertTrue(cancelled.control().tryStart());
+            cancelled.task().telemetry().onStage(DownloadStage.of("version.downloadFiles"));
+            cancelled.task().telemetry().onSummary(
+                    new DownloadListener.DownloadSummary(40, 100, 1, 3));
+            DownloadProgressView cancelledView = new DownloadProgressView(cancelled.task());
+            Scene cancelledScene = layout(cancelledView);
+            cancelledView.onShow();
+            layout(cancelledView, cancelledScene);
+            cancelledView.onHide();
+            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                    cancelled.control().requestCancel());
+            assertTrue(cancelled.control().tryCancelAfterExit());
+            cancelledView.onShow();
+            layout(cancelledView, cancelledScene);
+            assertKnownTerminalProgress(cancelledView, 0.4, List.of("✓", "○", "×"));
+            cancelledView.dispose();
+            return null;
+        });
+    }
+
+    @Test
+    void standaloneTelemetryCancellationWithoutPlanRendersZeroProgress() throws Exception {
+        onFxThread(() -> {
+            DownloadTelemetry telemetry = new DownloadTelemetry();
+            telemetry.markCancelled();
+            InstallRequest request = new InstallRequest(
+                    "1.20.1", InstanceId.of("standalone-cancelled"), dataDirectory,
+                    new LoaderSpec.Vanilla());
+            DownloadProgressView view = new DownloadProgressView(request, telemetry);
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+            assertTerminalZeroProgress(view, List.of("○", "×"));
+            view.dispose();
+            return null;
+        });
+    }
+
     private static DownloadTask.Managed managedTask(DownloadTaskState target) {
         DownloadTask.Managed managed = DownloadTask.createManaged(
                 "download.progress.title", new Object[]{"state-" + target.name()},
@@ -393,6 +597,41 @@ class DownloadTaskStateViewTest {
     private static String bytesDetail() {
         return UiText.tr("download.progress.bytesDetail", 40.0,
                 ViewSupport.formatBytes(40), ViewSupport.formatBytes(100), 1, 3);
+    }
+
+    private static void assertTerminalZeroWithoutDonePrepare(DownloadProgressView view) {
+        assertTerminalZeroProgress(view, List.of("○", "×"));
+        assertTrue(view.lookupAll(".app-download-stage-done").isEmpty());
+    }
+
+    private static void assertTerminalZeroProgress(DownloadProgressView view, List<String> markers) {
+        CamlProgressBar progress = (CamlProgressBar) view.lookup(".caml-progress-bar");
+        assertNotNull(progress);
+        assertEquals(0, progress.getProgress(), 0.001);
+        assertFalse(progress.isIndeterminate());
+        assertEquals(Animation.Status.STOPPED, timeline(view).getStatus());
+        assertEquals(markers, stageMarkers(view).stream().map(Label::getText).toList());
+    }
+
+    private static void assertKnownTerminalProgress(DownloadProgressView view, double expected,
+                                                    List<String> markers) {
+        CamlProgressBar progress = (CamlProgressBar) view.lookup(".caml-progress-bar");
+        assertNotNull(progress);
+        assertEquals(expected, progress.getProgress(), 0.001);
+        assertFalse(progress.isIndeterminate());
+        assertEquals(Animation.Status.STOPPED, timeline(view).getStatus());
+        assertEquals(markers, stageMarkers(view).stream().map(Label::getText).toList());
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Label> stageMarkers(DownloadProgressView view) {
+        try {
+            Field field = DownloadProgressView.class.getDeclaredField("stageMarkers");
+            field.setAccessible(true);
+            return (List<Label>) field.get(view);
+        } catch (ReflectiveOperationException error) {
+            throw new AssertionError(error);
+        }
     }
 
     private static Scene layout(DownloadProgressView view) {

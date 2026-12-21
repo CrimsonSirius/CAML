@@ -304,6 +304,45 @@ class TasksViewTest {
     }
 
     @Test
+    void multiPlanUnknownBytesUsesFileProgressAcrossCancellationStates() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed managed = DownloadTask.createManaged(
+                    "operation.installLoader", new Object[]{"Fabric", "multi-plan"},
+                    "multi-plan");
+            assertTrue(managed.control().tryStart());
+            DownloadTelemetry telemetry = managed.task().telemetry();
+            telemetry.onSummary(new DownloadListener.DownloadSummary(100, 100, 1, 1));
+            telemetry.onSummary(new DownloadListener.DownloadSummary(0, 0, 0, 3));
+            telemetry.onSummary(new DownloadListener.DownloadSummary(30, 0, 1, 3));
+            DownloadTelemetry.Snapshot raw = telemetry.snapshot();
+            assertEquals(130, raw.downloadedBytes());
+            assertEquals(100, raw.totalBytes());
+            assertEquals(2, raw.completedItems());
+            assertEquals(4, raw.totalItems());
+            assertTrue(!raw.currentPlanBytesKnown());
+
+            TasksView view = new TasksView(FXCollections.observableArrayList(managed.task()));
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+            CamlProgressBar progress = (CamlProgressBar) view.lookup(".app-task-progress");
+            assertNotNull(progress);
+            assertEquals(0.5, progress.getProgress(), 0.001);
+
+            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                    managed.control().requestCancel());
+            view.refreshNow();
+            assertEquals(0.5, progress.getProgress(), 0.001);
+
+            assertTrue(managed.control().tryCancelAfterExit());
+            view.refreshNow();
+            assertEquals(0.5, progress.getProgress(), 0.001);
+            view.dispose();
+            return null;
+        });
+    }
+
+    @Test
     void hiddenThenShownTaskListReadsLatestTerminalState() throws Exception {
         onFxThread(() -> {
             DownloadTask.Managed managed = managedTask(DownloadTaskState.RUNNING);
