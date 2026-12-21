@@ -203,6 +203,9 @@ public final class ENUSGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "Current file: %s · %s / %s");
         t.put("download.progress.finishedHint", "The instance is installed; you can return to the list.");
         t.put("download.progress.failedHint", "Download stopped; return to the list and try again.");
+        t.put("download.progress.queuedHint", "Waiting for previous tasks to finish");
+        t.put("download.progress.cancellingHint", "Stopping the download and cleaning temporary files");
+        t.put("download.progress.cancelledHint", "Download cancelled");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · files %d / %d");
         t.put("download.progress.filesDetail", "Files %d / %d");
         t.put("download.progress.planning", "Preparing download plan...");

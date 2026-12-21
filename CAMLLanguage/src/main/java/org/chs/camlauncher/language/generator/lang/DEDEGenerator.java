@@ -201,6 +201,9 @@ public final class DEDEGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "Aktuelle Datei: %s · %s / %s");
         t.put("download.progress.finishedHint", "Die Instanz ist installiert; du kannst zur Liste zurückkehren.");
         t.put("download.progress.failedHint", "Download gestoppt; kehre zur Liste zurück und versuche es erneut.");
+        t.put("download.progress.queuedHint", "Warte auf den Abschluss vorheriger Aufgaben");
+        t.put("download.progress.cancellingHint", "Download wird gestoppt und temporäre Dateien werden bereinigt");
+        t.put("download.progress.cancelledHint", "Download abgebrochen");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · Dateien %d / %d");
         t.put("download.progress.filesDetail", "Dateien %d / %d");
         t.put("download.progress.planning", "Download-Plan wird vorbereitet...");

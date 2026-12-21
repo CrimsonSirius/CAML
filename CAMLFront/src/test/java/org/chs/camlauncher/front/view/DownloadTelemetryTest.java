@@ -113,7 +113,8 @@ class DownloadTelemetryTest {
         assertTrue(snapshot.cancelled());
         assertFalse(snapshot.failed());
         assertFalse(snapshot.finished());
-        assertEquals(UiText.tr("download.progress.failedHint"), snapshot.currentStage());
+        assertEquals(UiText.tr("download.progress.cancelledHint"), snapshot.currentStage());
+        assertTrue(snapshot.stages().contains(UiText.tr("download.progress.cancelledHint")));
 
         telemetry.markCompleted();
         assertTrue(telemetry.snapshot().cancelled());

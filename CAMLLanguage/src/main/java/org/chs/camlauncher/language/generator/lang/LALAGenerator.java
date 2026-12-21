@@ -201,6 +201,9 @@ public final class LALAGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "Fasciculus praesens: %s · %s / %s");
         t.put("download.progress.finishedHint", "Instantia installata est; ad indicem redire potes.");
         t.put("download.progress.failedHint", "Depositum substitit; ad indicem redi et rursus tenta.");
+        t.put("download.progress.queuedHint", "Exspectantur priora munera ut perficiantur");
+        t.put("download.progress.cancellingHint", "Depositum sistitur et fasciculi temporarii purgantur");
+        t.put("download.progress.cancelledHint", "Depositum abrogatum est");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · fasciculi %d / %d");
         t.put("download.progress.filesDetail", "Fasciculi %d / %d");
         t.put("download.progress.planning", "Consilium depositi praeparatur...");

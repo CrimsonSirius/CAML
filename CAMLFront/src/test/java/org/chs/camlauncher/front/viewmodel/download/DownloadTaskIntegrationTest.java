@@ -495,7 +495,7 @@ class DownloadTaskIntegrationTest {
                 });
                 assertTrue(task.isTerminal());
                 assertFalse(onFxThread(() -> buttonRef.get().isDisabled()));
-                assertEquals(UiText.tr("download.progress.failedHint"),
+                assertEquals(UiText.tr("download.progress.cancelledHint"),
                         onFxThread(() -> {
                             Label status = (Label) viewRef.get().lookup(".app-mod-status");
                             assertNotNull(status);

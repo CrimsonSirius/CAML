@@ -201,6 +201,9 @@ public final class KOKRGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "현재 파일: %s · %s / %s");
         t.put("download.progress.finishedHint", "인스턴스 설치가 완료되었습니다. 목록으로 돌아갈 수 있습니다.");
         t.put("download.progress.failedHint", "다운로드가 중지되었습니다. 목록으로 돌아가 다시 시도하세요.");
+        t.put("download.progress.queuedHint", "앞선 작업이 끝날 때까지 기다리는 중");
+        t.put("download.progress.cancellingHint", "다운로드를 중지하고 임시 파일을 정리하는 중");
+        t.put("download.progress.cancelledHint", "다운로드가 취소되었습니다");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · 파일 %d / %d");
         t.put("download.progress.filesDetail", "파일 %d / %d");
         t.put("download.progress.planning", "다운로드 계획 준비 중...");

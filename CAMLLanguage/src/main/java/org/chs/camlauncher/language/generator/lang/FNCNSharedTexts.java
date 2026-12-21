@@ -248,9 +248,11 @@ final class FNCNSharedTexts {
         t.put("tasks.back", "回干活清单");
         t.put("tasks.empty", "还没活儿");
         t.put("tasks.open", "打开干活 %s · %s");
+        t.put("tasks.status.cancelling", "正收摊呢");
         t.put("tasks.status.cancelled", "撂挑子了");
         t.put("tasks.status.completed", "完事了");
         t.put("tasks.status.failed", "栽了");
+        t.put("tasks.status.queued", "排队候着");
         t.put("tasks.status.running", "正忙活");
         t.put("tasks.subtitle", "向下装载与打进的活儿");
         t.put("tasks.title", "干活");

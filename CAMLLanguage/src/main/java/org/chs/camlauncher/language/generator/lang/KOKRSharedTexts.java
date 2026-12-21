@@ -263,9 +263,11 @@ final class KOKRSharedTexts {
         t.put("tasks.back", "작업 목록으로 돌아가기");
         t.put("tasks.empty", "아직 작업이 없습니다");
         t.put("tasks.open", "작업 %s 열기 · %s");
+        t.put("tasks.status.cancelling", "취소 중");
         t.put("tasks.status.cancelled", "취소됨");
         t.put("tasks.status.completed", "완료됨");
         t.put("tasks.status.failed", "실패");
+        t.put("tasks.status.queued", "대기 중");
         t.put("tasks.status.running", "실행 중");
         t.put("tasks.subtitle", "다운로드 및 설치");
         t.put("tasks.title", "작업");

@@ -201,6 +201,9 @@ public final class RURUGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "Текущий файл: %s · %s / %s");
         t.put("download.progress.finishedHint", "Сборка установлена; можно вернуться к списку.");
         t.put("download.progress.failedHint", "Загрузка остановлена; вернитесь к списку и повторите попытку.");
+        t.put("download.progress.queuedHint", "Ожидание завершения предыдущих задач");
+        t.put("download.progress.cancellingHint", "Остановка загрузки и очистка временных файлов");
+        t.put("download.progress.cancelledHint", "Загрузка отменена");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · файлы %d / %d");
         t.put("download.progress.filesDetail", "Файлы %d / %d");
         t.put("download.progress.planning", "Подготовка плана загрузки...");

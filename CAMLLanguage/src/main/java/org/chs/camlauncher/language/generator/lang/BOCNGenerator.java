@@ -201,6 +201,9 @@ public final class BOCNGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "ད་ལྟའི་ཡིག་ཆ: %s · %s / %s");
         t.put("download.progress.finishedHint", "བཟོ་བཅོས་སྒྲིག་ཟིན། ཐོ་གཞུང་ལ་ཕྱིར་ལོག་ཆོག");
         t.put("download.progress.failedHint", "ཕབ་ལེན་མཚམས་བཅད་ཟིན། ཐོ་གཞུང་ལ་ཕྱིར་ལོག་ནས་ཡང་བསྐྱར་ཚོད་ལྟ་བྱོས");
+        t.put("download.progress.queuedHint", "སྔོན་གྱི་ལས་འགན་མཇུག་སྒྲིལ་བར་སྒུག་བཞིན...");
+        t.put("download.progress.cancellingHint", "ཕབ་ལེན་མཚམས་བཅད་ནས་གནས་སྐབས་ཡིག་ཆ་གཙང་སེལ་བྱེད་བཞིན...");
+        t.put("download.progress.cancelledHint", "ཕབ་ལེན་རྩིས་མེད་བྱས་ཟིན");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · ཡིག་ཆ %d / %d");
         t.put("download.progress.filesDetail", "ཡིག་ཆ %d / %d");
         t.put("download.progress.planning", "ཕབ་ལེན་གྱི་འཆར་གཞི་གྲ་སྒྲིག་བཞིན...");

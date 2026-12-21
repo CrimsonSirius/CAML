@@ -272,9 +272,11 @@ final class BOCNSharedTexts {
         t.put("tasks.back", "ལས་དོན་ཐོ་ཡིག་ལ་ཕྱིར་ལོག");
         t.put("tasks.empty", "ད་དུང་ལས་དོན་མེད");
         t.put("tasks.open", "ལས་དོན %s ཁ་ཕྱེ་བ · %s");
+        t.put("tasks.status.cancelling", "རྩིས་མེད་བཟོ་བཞིན་པ");
         t.put("tasks.status.cancelled", "རྩིས་མེད་བྱས་ཟིན");
         t.put("tasks.status.completed", "ལེགས་གྲུབ");
         t.put("tasks.status.failed", "ཕམ་སོང");
+        t.put("tasks.status.queued", "སྒུག་བཞིན་པ");
         t.put("tasks.status.running", "བྱེད་བཞིན་པ");
         t.put("tasks.subtitle", "ཕབ་ལེན་དང་འཇུག་པའི་ལས་དོན");
         t.put("tasks.title", "ལས་དོན");

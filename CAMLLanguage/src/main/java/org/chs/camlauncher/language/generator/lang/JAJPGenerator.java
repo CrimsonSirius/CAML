@@ -201,6 +201,9 @@ public final class JAJPGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "現在のファイル: %s · %s / %s");
         t.put("download.progress.finishedHint", "インスタンスのインストールが完了しました。一覧に戻れます。");
         t.put("download.progress.failedHint", "ダウンロードを停止しました。一覧に戻って再試行してください。");
+        t.put("download.progress.queuedHint", "前のタスクの完了を待っています");
+        t.put("download.progress.cancellingHint", "ダウンロードを停止し、一時ファイルを削除しています");
+        t.put("download.progress.cancelledHint", "ダウンロードをキャンセルしました");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · ファイル %d / %d");
         t.put("download.progress.filesDetail", "ファイル %d / %d");
         t.put("download.progress.planning", "ダウンロード計画を準備しています...");

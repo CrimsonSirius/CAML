@@ -201,6 +201,9 @@ public final class FRFRGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "Fichier actuel : %s · %s / %s");
         t.put("download.progress.finishedHint", "L’instance est installée ; vous pouvez revenir à la liste.");
         t.put("download.progress.failedHint", "Téléchargement interrompu ; revenez à la liste et réessayez.");
+        t.put("download.progress.queuedHint", "En attente de la fin des tâches précédentes");
+        t.put("download.progress.cancellingHint", "Arrêt du téléchargement et nettoyage des fichiers temporaires");
+        t.put("download.progress.cancelledHint", "Téléchargement annulé");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · fichiers %d / %d");
         t.put("download.progress.filesDetail", "Fichiers %d / %d");
         t.put("download.progress.planning", "Préparation du plan de téléchargement...");

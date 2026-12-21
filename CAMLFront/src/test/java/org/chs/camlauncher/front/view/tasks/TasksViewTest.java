@@ -8,11 +8,16 @@ import javafx.collections.FXCollections;
 import javafx.scene.Scene;
 import javafx.scene.control.Button;
 import javafx.scene.control.Label;
+import javafx.scene.control.ProgressBar;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadStage;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.chs.camlauncher.ui.control.CamlProgressBar;
 import org.chs.camlauncher.ui.theme.CamlTheme;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -135,6 +140,9 @@ class TasksViewTest {
 
             Timeline timeline = refreshTimeline(view);
             assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+            Label queued = (Label) view.lookup(".app-mod-source");
+            assertNotNull(queued);
+            assertEquals(UiText.tr("tasks.status.queued"), queued.getText());
 
             Button row = (Button) view.lookup(".app-mod-item");
             assertNotNull(row);
@@ -155,6 +163,173 @@ class TasksViewTest {
         });
     }
 
+    @Test
+    void allSixStatesRenderExpectedPresentationAndRefreshActivity() throws Exception {
+        onFxThread(() -> {
+            List<String> statusClasses = List.of(
+                    "app-task-status-running",
+                    "app-task-status-completed",
+                    "app-task-status-failed",
+                    "app-task-status-cancelled");
+            for (DownloadTaskState state : DownloadTaskState.values()) {
+                DownloadTask.Managed managed = managedTask(state);
+                TasksView view = new TasksView(FXCollections.observableArrayList(managed.task()));
+                Scene scene = layout(view);
+                view.onShow();
+                layout(view, scene);
+
+                Label icon = (Label) view.lookup(".app-task-icon");
+                Label status = (Label) view.lookup(".app-mod-source");
+                Label detail = (Label) view.lookup(".app-mod-meta");
+                CamlProgressBar progress = (CamlProgressBar) view.lookup(".app-task-progress");
+                assertNotNull(icon, state.name());
+                assertNotNull(status, state.name());
+                assertNotNull(detail, state.name());
+                assertNotNull(progress, state.name());
+
+                String expectedStatus;
+                String expectedIcon;
+                String expectedDetail;
+                String expectedClass;
+                double expectedProgress;
+                Animation.Status expectedTimeline;
+                switch (state) {
+                    case QUEUED -> {
+                        expectedStatus = UiText.tr("tasks.status.queued");
+                        expectedIcon = "○";
+                        expectedDetail = UiText.tr("download.progress.queuedHint");
+                        expectedClass = "app-task-status-running";
+                        expectedProgress = 0;
+                        expectedTimeline = Animation.Status.RUNNING;
+                    }
+                    case RUNNING -> {
+                        expectedStatus = UiText.tr("tasks.status.running");
+                        expectedIcon = "▶";
+                        expectedDetail = UiText.tr("download.stage.version.downloadFiles");
+                        expectedClass = "app-task-status-running";
+                        expectedProgress = 0.4;
+                        expectedTimeline = Animation.Status.RUNNING;
+                    }
+                    case CANCELLING -> {
+                        expectedStatus = UiText.tr("tasks.status.cancelling");
+                        expectedIcon = "…";
+                        expectedDetail = UiText.tr("download.progress.cancellingHint");
+                        expectedClass = "app-task-status-running";
+                        expectedProgress = 0.4;
+                        expectedTimeline = Animation.Status.RUNNING;
+                    }
+                    case SUCCEEDED -> {
+                        expectedStatus = UiText.tr("tasks.status.completed");
+                        expectedIcon = "✓";
+                        expectedDetail = UiText.tr("download.progress.finishedHint");
+                        expectedClass = "app-task-status-completed";
+                        expectedProgress = 1;
+                        expectedTimeline = Animation.Status.STOPPED;
+                    }
+                    case FAILED -> {
+                        expectedStatus = UiText.tr("tasks.status.failed");
+                        expectedIcon = "!";
+                        expectedDetail = "boom";
+                        expectedClass = "app-task-status-failed";
+                        expectedProgress = 0.4;
+                        expectedTimeline = Animation.Status.STOPPED;
+                    }
+                    case CANCELLED -> {
+                        expectedStatus = UiText.tr("tasks.status.cancelled");
+                        expectedIcon = "×";
+                        expectedDetail = UiText.tr("download.progress.cancelledHint");
+                        expectedClass = "app-task-status-cancelled";
+                        expectedProgress = 0.4;
+                        expectedTimeline = Animation.Status.STOPPED;
+                    }
+                    default -> throw new AssertionError(state);
+                }
+
+                assertEquals(expectedIcon, icon.getText(), state.name());
+                assertEquals(expectedStatus, status.getText(), state.name());
+                assertEquals(expectedDetail, detail.getText(), state.name());
+                assertEquals(expectedProgress, progress.getProgress(), 0.001, state.name());
+                for (String statusClass : statusClasses) {
+                    assertEquals(statusClass.equals(expectedClass),
+                            status.getStyleClass().contains(statusClass),
+                            state.name() + " " + statusClass);
+                }
+                assertEquals(expectedTimeline, refreshTimeline(view).getStatus(), state.name());
+                view.dispose();
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void queuedTaskTransitionsThroughRunningAndCancellingUntilTerminal() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed managed = DownloadTask.createManaged(
+                    "operation.installLoader", new Object[]{"Fabric", "queued-flow"},
+                    "queued-flow");
+            TasksView view = new TasksView(FXCollections.observableArrayList(managed.task()));
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+
+            Label status = (Label) view.lookup(".app-mod-source");
+            CamlProgressBar progress = (CamlProgressBar) view.lookup(".app-task-progress");
+            Timeline timeline = refreshTimeline(view);
+            assertEquals(UiText.tr("tasks.status.queued"), status.getText());
+            assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+
+            assertTrue(managed.control().tryStart());
+            view.refreshNow();
+            layout(view, scene);
+            assertEquals(UiText.tr("tasks.status.running"), status.getText());
+            assertEquals(ProgressBar.INDETERMINATE_PROGRESS, progress.getProgress(), 0.001);
+            assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+
+            assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                    managed.control().requestCancel());
+            view.refreshNow();
+            layout(view, scene);
+            assertEquals(UiText.tr("tasks.status.cancelling"), status.getText());
+            assertEquals(ProgressBar.INDETERMINATE_PROGRESS, progress.getProgress(), 0.001);
+            assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+
+            assertTrue(managed.control().tryCancelAfterExit());
+            view.refreshNow();
+            layout(view, scene);
+            assertEquals(UiText.tr("tasks.status.cancelled"), status.getText());
+            assertEquals(Animation.Status.STOPPED, timeline.getStatus());
+            view.dispose();
+            return null;
+        });
+    }
+
+    @Test
+    void hiddenThenShownTaskListReadsLatestTerminalState() throws Exception {
+        onFxThread(() -> {
+            DownloadTask.Managed managed = managedTask(DownloadTaskState.RUNNING);
+            TasksView view = new TasksView(FXCollections.observableArrayList(managed.task()));
+            Scene scene = layout(view);
+            view.onShow();
+            layout(view, scene);
+            Timeline timeline = refreshTimeline(view);
+            assertEquals(Animation.Status.RUNNING, timeline.getStatus());
+
+            view.onHide();
+            assertEquals(Animation.Status.STOPPED, timeline.getStatus());
+            assertTrue(managed.control().trySucceed());
+            view.onShow();
+            layout(view, scene);
+
+            Label status = (Label) view.lookup(".app-mod-source");
+            CamlProgressBar progress = (CamlProgressBar) view.lookup(".app-task-progress");
+            assertEquals(UiText.tr("tasks.status.completed"), status.getText());
+            assertEquals(1, progress.getProgress(), 0.001);
+            assertEquals(Animation.Status.STOPPED, timeline.getStatus());
+            view.dispose();
+            return null;
+        });
+    }
+
     private static DownloadTask task() {
         DownloadTelemetry telemetry = new DownloadTelemetry();
         DownloadTask task = new DownloadTask(
@@ -162,6 +337,47 @@ class TasksViewTest {
                 "fabric-test", telemetry, new DownloadCancellationToken());
         task.attach(() -> true);
         return task;
+    }
+
+    private static DownloadTask.Managed managedTask(DownloadTaskState target) {
+        DownloadTask.Managed managed = DownloadTask.createManaged(
+                "operation.installLoader", new Object[]{"Fabric", "state-" + target.name()},
+                "state-" + target.name());
+        DownloadTelemetry telemetry = managed.task().telemetry();
+        if (target != DownloadTaskState.QUEUED) {
+            assertTrue(managed.control().tryStart());
+        }
+        switch (target) {
+            case QUEUED -> {
+            }
+            case RUNNING -> {
+                telemetry.onStage(DownloadStage.of("version.downloadFiles"));
+                telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+            }
+            case CANCELLING -> {
+                telemetry.onStage(DownloadStage.of("version.downloadFiles"));
+                telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        managed.control().requestCancel());
+            }
+            case SUCCEEDED -> {
+                telemetry.onStage(DownloadStage.of("version.downloadFiles"));
+                telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+                assertTrue(managed.control().trySucceed());
+            }
+            case FAILED -> {
+                telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+                assertTrue(managed.control().tryFail("boom"));
+            }
+            case CANCELLED -> {
+                telemetry.onStage(DownloadStage.of("version.downloadFiles"));
+                telemetry.onSummary(new DownloadListener.DownloadSummary(40, 100, 1, 3));
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        managed.control().requestCancel());
+                assertTrue(managed.control().tryCancelAfterExit());
+            }
+        }
+        return managed;
     }
 
     private static Scene layout(TasksView view) {

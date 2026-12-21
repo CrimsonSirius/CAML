@@ -52,7 +52,9 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("tasks.empty", "暫無任務");
         t.put("tasks.back", "返回任務列表");
         t.put("tasks.open", "開啟任務 %s · %s");
+        t.put("tasks.status.queued", "排隊中");
         t.put("tasks.status.running", "進行中");
+        t.put("tasks.status.cancelling", "正在取消");
         t.put("tasks.status.completed", "已完成");
         t.put("tasks.status.failed", "失敗");
         t.put("tasks.status.cancelled", "已取消");
@@ -292,6 +294,9 @@ public final class ZHTWGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "目前檔案：%s · %s / %s");
         t.put("download.progress.finishedHint", "實例已安裝完成，可以返回清單。");
         t.put("download.progress.failedHint", "下載已停止，請返回清單後重試。");
+        t.put("download.progress.queuedHint", "等待前面的任務完成");
+        t.put("download.progress.cancellingHint", "正在停止下載並清理暫存檔案");
+        t.put("download.progress.cancelledHint", "下載已取消");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · 檔案 %d / %d");
         t.put("download.progress.filesDetail", "檔案 %d / %d");
         t.put("download.progress.planning", "正在準備下載計畫...");
