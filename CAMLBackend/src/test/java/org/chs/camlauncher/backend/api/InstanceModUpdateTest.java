@@ -5,6 +5,9 @@ import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
+import org.chs.camlauncher.backend.instance.content.InstanceDetails;
+import org.chs.camlauncher.backend.instance.content.InstanceMod;
+import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
 import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.mod.model.ModFile;
@@ -31,6 +34,8 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -552,6 +557,182 @@ class InstanceModUpdateTest {
         }
     }
 
+    @Test
+    void legacyQueryFollowsConfiguredIsolationAfterDisplayedNone() throws Exception {
+        Path game = root.resolve("game-query-legacy");
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("only-root.jar"), "1.0-root", null);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("only-version.jar"), "1.0-version", null);
+        Path data = root.resolve("data-query-legacy");
+        SettingsService settings = new SettingsService(data);
+        settings.setVersionIsolationMode(VersionIsolationMode.NONE);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            InstanceDetails displayed = backend.instances().inspectInstance(game, "A");
+            assertEquals(List.of("only-root.jar"),
+                    displayed.mods().stream().map(InstanceMod::fileName).toList());
+
+            settings.setVersionIsolationMode(VersionIsolationMode.FULL);
+            List<InstanceModUpdate> query =
+                    backend.instances().checkInstanceModUpdates(game, "A");
+
+            assertEquals(List.of("only-version.jar"),
+                    query.stream().map(InstanceModUpdate::fileName).toList());
+        }
+    }
+
+    @Test
+    void explicitNoneQueryReadsRootModWhenConfiguredIsolationIsFull() throws Exception {
+        Path game = root.resolve("game-query-none");
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("root.jar"), "1.0-root", null);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("version.jar"), "2.0-version", null);
+        Path data = root.resolve("data-query-none");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.FULL);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            List<InstanceModUpdate> updates = backend.instances().checkInstanceModUpdates(
+                    game, "A", VersionIsolationMode.NONE);
+
+            assertEquals(List.of("root.jar"),
+                    updates.stream().map(InstanceModUpdate::fileName).toList());
+            assertEquals("1.0-root", updates.getFirst().currentVersion());
+        }
+    }
+
+    @Test
+    void explicitFullQueryReadsVersionModWhenConfiguredIsolationIsNone() throws Exception {
+        Path game = root.resolve("game-query-full");
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("root.jar"), "1.0-root", null);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("version.jar"), "2.0-version", null);
+        Path data = root.resolve("data-query-full");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            List<InstanceModUpdate> updates = backend.instances().checkInstanceModUpdates(
+                    game, "A", VersionIsolationMode.FULL);
+
+            assertEquals(List.of("version.jar"),
+                    updates.stream().map(InstanceModUpdate::fileName).toList());
+            assertEquals("2.0-version", updates.getFirst().currentVersion());
+        }
+    }
+
+    @Test
+    void explicitNoneQueryRespectsModpackForcedFull() throws Exception {
+        Path game = root.resolve("game-query-modpack");
+        Path versionDirectory = Files.createDirectories(game.resolve("versions").resolve("A"));
+        Files.writeString(versionDirectory.resolve(GameDataLayout.MODPACK_MARKER_FILE), "{}");
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("root.jar"), "1.0-root", null);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("version.jar"), "2.0-version", null);
+        Path data = root.resolve("data-query-modpack");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            List<InstanceModUpdate> updates = backend.instances().checkInstanceModUpdates(
+                    game, "A", VersionIsolationMode.NONE);
+
+            assertEquals(List.of("version.jar"),
+                    updates.stream().map(InstanceModUpdate::fileName).toList());
+            assertEquals("2.0-version", updates.getFirst().currentVersion());
+        }
+    }
+
+    @Test
+    void explicitQueryUsesActualDirectoryForSameNamedMods() throws Exception {
+        Path game = root.resolve("game-query-same-name");
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("same.jar"), "1.0-root", null);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("same.jar"), "2.0-version", null);
+        Path data = root.resolve("data-query-same-name");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.FULL);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            List<InstanceModUpdate> rootUpdates = backend.instances().checkInstanceModUpdates(
+                    game, "A", VersionIsolationMode.NONE);
+            List<InstanceModUpdate> versionUpdates = backend.instances().checkInstanceModUpdates(
+                    game, "A", VersionIsolationMode.FULL);
+
+            assertEquals("1.0-root", rootUpdates.getFirst().currentVersion());
+            assertEquals("2.0-version", versionUpdates.getFirst().currentVersion());
+        }
+    }
+
+    @Test
+    void explicitQueryRejectsNullIsolationMode() throws Exception {
+        Path game = root.resolve("game-query-null");
+        Path data = root.resolve("data-query-null");
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            assertThrows(NullPointerException.class, () ->
+                    backend.instances().checkInstanceModUpdates(game, "A", null));
+        }
+    }
+
+    @Test
+    void explicitSetModDisabledUsesRequestedIsolation() throws Exception {
+        Path game = root.resolve("game-disable-explicit");
+        Path rootMods = modsDirectory(game, "A", VersionIsolationMode.NONE);
+        Path versionMods = modsDirectory(game, "A", VersionIsolationMode.FULL);
+        Files.writeString(rootMods.resolve("old.jar"), "root-old");
+        Files.writeString(versionMods.resolve("old.jar"), "version-old");
+        Files.writeString(rootMods.resolve("legacy.jar"), "root-legacy");
+        Files.writeString(versionMods.resolve("legacy.jar"), "version-legacy");
+        Path data = root.resolve("data-disable-explicit");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.FULL);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            backend.instances().setModDisabled(
+                    game, "A", "old.jar", true, VersionIsolationMode.NONE);
+
+            assertFalse(Files.exists(rootMods.resolve("old.jar")));
+            assertTrue(Files.isRegularFile(rootMods.resolve("old.jar.disabled")));
+            assertEquals("version-old", Files.readString(versionMods.resolve("old.jar")));
+
+            backend.instances().setModDisabled(
+                    game, "A", "old.jar", true, VersionIsolationMode.FULL);
+
+            assertFalse(Files.exists(versionMods.resolve("old.jar")));
+            assertTrue(Files.isRegularFile(versionMods.resolve("old.jar.disabled")));
+            assertEquals("root-old", Files.readString(rootMods.resolve("old.jar.disabled")));
+
+            backend.instances().setModDisabled(game, "A", "legacy.jar", true);
+
+            assertTrue(Files.isRegularFile(rootMods.resolve("legacy.jar")));
+            assertFalse(Files.exists(versionMods.resolve("legacy.jar")));
+            assertTrue(Files.isRegularFile(versionMods.resolve("legacy.jar.disabled")));
+        }
+    }
+
+    @Test
+    void explicitIconLoadUsesRequestedIsolation() throws Exception {
+        Path game = root.resolve("game-icon-explicit");
+        byte[] rootIcon = {1, 2, 3};
+        byte[] versionIcon = {4, 5, 6};
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.NONE)
+                .resolve("same.jar"), "1.0-root", rootIcon);
+        writeModJar(modsDirectory(game, "A", VersionIsolationMode.FULL)
+                .resolve("same.jar"), "2.0-version", versionIcon);
+        Path data = root.resolve("data-icon-explicit");
+        SettingsService settings = new SettingsService(data);
+        settings.setVersionIsolationMode(VersionIsolationMode.FULL);
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            assertArrayEquals(rootIcon, backend.instances().loadInstanceModIcon(
+                    game, "A", "same.jar", VersionIsolationMode.NONE));
+            assertArrayEquals(versionIcon, backend.instances().loadInstanceModIcon(
+                    game, "A", "same.jar", VersionIsolationMode.FULL));
+            assertArrayEquals(versionIcon, backend.instances().loadInstanceModIcon(
+                    game, "A", "same.jar"));
+        }
+    }
+
     private void assertSettingsFailureAfterDownloadRestoresOldMod(String replacementFileName)
             throws Exception {
         byte[] content = "new-mod".getBytes(StandardCharsets.UTF_8);
@@ -655,6 +836,29 @@ class InstanceModUpdateTest {
         try (var entries = Files.list(mods)) {
             assertTrue(entries.noneMatch(path ->
                     path.getFileName().toString().startsWith(".caml-mod-update-")));
+        }
+    }
+
+    private static Path modsDirectory(Path game, String instance, VersionIsolationMode mode)
+            throws IOException {
+        Path data = mode == VersionIsolationMode.FULL
+                ? game.resolve("versions").resolve(instance)
+                : game;
+        return Files.createDirectories(data.resolve("mods"));
+    }
+
+    private static void writeModJar(Path file, String version, byte[] icon) throws IOException {
+        Files.createDirectories(file.getParent());
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
+            zip.putNextEntry(new ZipEntry("fabric.mod.json"));
+            zip.write(("{\"schemaVersion\":1,\"id\":\"probe\",\"version\":\"" + version + "\"}")
+                    .getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+            if (icon != null) {
+                zip.putNextEntry(new ZipEntry("icon.png"));
+                zip.write(icon);
+                zip.closeEntry();
+            }
         }
     }
 }

@@ -14,6 +14,7 @@ import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
 
@@ -43,6 +44,7 @@ final class ContentDownloadViewModel {
     private final Map<ModUpdateKey, DownloadTask> activeModUpdates = new HashMap<>();
     private final Map<DownloadTask, Runnable> modUpdateListeners = new IdentityHashMap<>();
     private final Set<ModUpdateKey> submittingModUpdates = new HashSet<>();
+    private final Map<ContentInstallTarget, Long> modUpdateGenerations = new HashMap<>();
 
     ContentDownloadViewModel(FrontendServices context, DownloadTaskList tasks,
                              Supplier<LaunchSettings> launchSettings) {
@@ -360,7 +362,17 @@ final class ContentDownloadViewModel {
 
     Optional<DownloadTask> activeModUpdate(ModUpdateRequest request) {
         Objects.requireNonNull(request, "request");
-        ModUpdateKey key = new ModUpdateKey(request.target(), request.currentFileName());
+        return activeModUpdate(request.target(), request.currentFileName());
+    }
+
+    Optional<DownloadTask> activeModUpdate(ContentInstallTarget target,
+                                           String currentFileName) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(currentFileName, "currentFileName");
+        if (currentFileName.isBlank()) {
+            return Optional.empty();
+        }
+        ModUpdateKey key = new ModUpdateKey(target, currentFileName);
         DownloadTask task = activeModUpdates.get(key);
         if (task == null) {
             return Optional.empty();
@@ -372,6 +384,17 @@ final class ContentDownloadViewModel {
         return Optional.of(task);
     }
 
+    long modUpdateGeneration(Path gameDirectory, String instanceId) {
+        if (gameDirectory == null || instanceId == null || instanceId.isBlank()) {
+            return 0L;
+        }
+        long none = modUpdateGenerations.getOrDefault(new ContentInstallTarget(
+                gameDirectory, instanceId, VersionIsolationMode.NONE), 0L);
+        long full = modUpdateGenerations.getOrDefault(new ContentInstallTarget(
+                gameDirectory, instanceId, VersionIsolationMode.FULL), 0L);
+        return none + full;
+    }
+
     void disposeModUpdates() {
         List<Map.Entry<DownloadTask, Runnable>> listeners =
                 new ArrayList<>(modUpdateListeners.entrySet());
@@ -380,6 +403,7 @@ final class ContentDownloadViewModel {
         }
         modUpdateListeners.clear();
         activeModUpdates.clear();
+        modUpdateGenerations.clear();
     }
 
     private void registerModUpdate(ModUpdateKey key, DownloadTask task) {
@@ -405,9 +429,12 @@ final class ContentDownloadViewModel {
     }
 
     private void clearModUpdate(ModUpdateKey key, DownloadTask task, Runnable listener) {
-        activeModUpdates.remove(key, task);
+        boolean removed = activeModUpdates.remove(key, task);
         if (listener != null && modUpdateListeners.remove(task, listener)) {
             task.removeListener(listener);
+        }
+        if (removed && task.state() == DownloadTaskState.SUCCEEDED) {
+            modUpdateGenerations.merge(key.target(), 1L, Long::sum);
         }
     }
 

@@ -17,6 +17,7 @@ import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.viewmodel.LaunchSettings;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
 import org.chs.camlauncher.front.viewmodel.download.DownloadsViewModel;
 import org.chs.camlauncher.front.viewmodel.download.ModUpdateRequest;
 
@@ -271,6 +272,13 @@ public class HomeViewModel {
                 gameDirectory, instanceId, directoryName, onOpened, onError);
     }
 
+    public AsyncTaskHandle<Void> openInstanceContentFolder(
+            ContentInstallTarget target, String directoryName,
+            Runnable onOpened, Consumer<String> onError) {
+        return instanceContent.openInstanceContentFolder(
+                target, directoryName, onOpened, onError);
+    }
+
     public AsyncTaskHandle<Void> openGameDataLogsFolder(
             Path gameDataDirectory,
             Runnable onOpened, Consumer<String> onError) {
@@ -296,11 +304,25 @@ public class HomeViewModel {
                 gameDirectory, instanceId, fileName, onLoaded, onError);
     }
 
+    public AsyncTaskHandle<byte[]> loadInstanceModIcon(
+            ContentInstallTarget target, String fileName,
+            Consumer<byte[]> onLoaded, Consumer<String> onError) {
+        return instanceContent.loadInstanceModIcon(
+                target, fileName, onLoaded, onError);
+    }
+
     public AsyncTaskHandle<Void> setModDisabled(
             Path gameDirectory, String instanceId, String fileName, boolean disabled,
             Runnable onSuccess, Consumer<String> onError) {
         return instanceContent.setModDisabled(
                 gameDirectory, instanceId, fileName, disabled, onSuccess, onError);
+    }
+
+    public AsyncTaskHandle<Void> setModDisabled(
+            ContentInstallTarget target, String fileName, boolean disabled,
+            Runnable onSuccess, Consumer<String> onError) {
+        return instanceContent.setModDisabled(
+                target, fileName, disabled, onSuccess, onError);
     }
 
     public AsyncTaskHandle<Void> setResourcePackDisabled(
@@ -315,6 +337,12 @@ public class HomeViewModel {
             Consumer<List<InstanceModUpdate>> onLoaded, Consumer<String> onError) {
         return instanceContent.checkInstanceModUpdates(
                 gameDirectory, instanceId, onLoaded, onError);
+    }
+
+    public AsyncTaskHandle<List<InstanceModUpdate>> checkInstanceModUpdates(
+            ContentInstallTarget target,
+            Consumer<List<InstanceModUpdate>> onLoaded, Consumer<String> onError) {
+        return instanceContent.checkInstanceModUpdates(target, onLoaded, onError);
     }
 
     public AsyncTaskHandle<ModDownloadResult> updateInstanceMod(
@@ -336,6 +364,21 @@ public class HomeViewModel {
         Objects.requireNonNull(request, "request");
         DownloadsViewModel bound = downloadsViewModel;
         return bound == null ? Optional.empty() : bound.activeModUpdate(request);
+    }
+
+    public Optional<DownloadTask> activeModUpdate(ContentInstallTarget target,
+                                                  String currentFileName) {
+        Objects.requireNonNull(target, "target");
+        Objects.requireNonNull(currentFileName, "currentFileName");
+        DownloadsViewModel bound = downloadsViewModel;
+        return bound == null
+                ? Optional.empty()
+                : bound.activeModUpdate(target, currentFileName);
+    }
+
+    public long modUpdateGeneration(Path gameDirectory, String instanceId) {
+        DownloadsViewModel bound = downloadsViewModel;
+        return bound == null ? 0L : bound.modUpdateGeneration(gameDirectory, instanceId);
     }
 
     public void dismissGameExit(String sessionId) {

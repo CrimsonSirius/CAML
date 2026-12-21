@@ -424,6 +424,15 @@ public class DownloadsViewModel {
         return contentDownload.activeModUpdate(request);
     }
 
+    public Optional<DownloadTask> activeModUpdate(ContentInstallTarget target,
+                                                  String currentFileName) {
+        return contentDownload.activeModUpdate(target, currentFileName);
+    }
+
+    public long modUpdateGeneration(Path gameDirectory, String instanceId) {
+        return contentDownload.modUpdateGeneration(gameDirectory, instanceId);
+    }
+
     public void disposeModUpdates() {
         contentDownload.disposeModUpdates();
     }

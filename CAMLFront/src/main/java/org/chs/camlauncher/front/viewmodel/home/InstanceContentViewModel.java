@@ -8,6 +8,7 @@ import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.front.model.FrontendServices;
 import org.chs.camlauncher.front.task.AsyncTaskHandle;
 import org.chs.camlauncher.front.text.UiText;
+import org.chs.camlauncher.front.viewmodel.download.ContentInstallTarget;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -60,6 +61,22 @@ final class InstanceContentViewModel {
         return context.runJava(UiText.tr("operation.openInstanceContentFolder"), () -> {
             context.instances().openInstanceContentFolder(
                     gameDirectory, instanceId, directoryName);
+            return null;
+        }, ignored -> {
+            if (onOpened != null) {
+                onOpened.run();
+            }
+        }, onError);
+    }
+
+    AsyncTaskHandle<Void> openInstanceContentFolder(
+            ContentInstallTarget target, String directoryName,
+            Runnable onOpened, Consumer<String> onError) {
+        Objects.requireNonNull(target, "target");
+        return context.runJava(UiText.tr("operation.openInstanceContentFolder"), () -> {
+            context.instances().openInstanceContentFolder(
+                    target.gameDirectory(), target.instanceId(), directoryName,
+                    target.isolationMode());
             return null;
         }, ignored -> {
             if (onOpened != null) {
@@ -123,6 +140,17 @@ final class InstanceContentViewModel {
                 onLoaded, onError);
     }
 
+    AsyncTaskHandle<byte[]> loadInstanceModIcon(
+            ContentInstallTarget target, String fileName,
+            Consumer<byte[]> onLoaded, Consumer<String> onError) {
+        Objects.requireNonNull(target, "target");
+        return context.runIcon(UiText.tr("operation.loadInstanceModIcon"),
+                () -> context.instances().loadInstanceModIcon(
+                        target.gameDirectory(), target.instanceId(), fileName,
+                        target.isolationMode()),
+                onLoaded, onError);
+    }
+
     AsyncTaskHandle<Void> setModDisabled(
             Path gameDirectory, String instanceId, String fileName, boolean disabled,
             Runnable onSuccess, Consumer<String> onError) {
@@ -131,6 +159,22 @@ final class InstanceContentViewModel {
         }
         return context.runSettings(UiText.tr("operation.setModDisabled"), () -> {
             context.instances().setModDisabled(gameDirectory, instanceId, fileName, disabled);
+            return null;
+        }, ignored -> {
+            if (onSuccess != null) {
+                onSuccess.run();
+            }
+        }, onError);
+    }
+
+    AsyncTaskHandle<Void> setModDisabled(
+            ContentInstallTarget target, String fileName, boolean disabled,
+            Runnable onSuccess, Consumer<String> onError) {
+        Objects.requireNonNull(target, "target");
+        return context.runSettings(UiText.tr("operation.setModDisabled"), () -> {
+            context.instances().setModDisabled(
+                    target.gameDirectory(), target.instanceId(), fileName, disabled,
+                    target.isolationMode());
             return null;
         }, ignored -> {
             if (onSuccess != null) {
@@ -164,6 +208,16 @@ final class InstanceContentViewModel {
         }
         return context.runMetadata(UiText.tr("operation.checkModUpdates"),
                 () -> context.instances().checkInstanceModUpdates(gameDirectory, instanceId),
+                onLoaded, onError);
+    }
+
+    AsyncTaskHandle<List<InstanceModUpdate>> checkInstanceModUpdates(
+            ContentInstallTarget target,
+            Consumer<List<InstanceModUpdate>> onLoaded, Consumer<String> onError) {
+        Objects.requireNonNull(target, "target");
+        return context.runMetadata(UiText.tr("operation.checkModUpdates"),
+                () -> context.instances().checkInstanceModUpdates(
+                        target.gameDirectory(), target.instanceId(), target.isolationMode()),
                 onLoaded, onError);
     }
 
