@@ -43,7 +43,9 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("tasks.empty", "暂无任务");
         t.put("tasks.back", "返回任务列表");
         t.put("tasks.open", "打开任务 %s · %s");
+        t.put("tasks.status.queued", "排队中");
         t.put("tasks.status.running", "进行中");
+        t.put("tasks.status.cancelling", "正在取消");
         t.put("tasks.status.completed", "已完成");
         t.put("tasks.status.failed", "失败");
         t.put("tasks.status.cancelled", "已取消");
@@ -288,6 +290,9 @@ public final class ZHCNGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "当前文件：%s · %s / %s");
         t.put("download.progress.finishedHint", "实例已安装完成，可以返回列表。");
         t.put("download.progress.failedHint", "下载已停止，请返回列表后重试。");
+        t.put("download.progress.queuedHint", "等待前面的任务完成");
+        t.put("download.progress.cancellingHint", "正在停止下载并清理临时文件");
+        t.put("download.progress.cancelledHint", "下载已取消");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · 文件 %d / %d");
         t.put("download.progress.filesDetail", "文件 %d / %d");
         t.put("download.progress.planning", "正在准备下载计划...");

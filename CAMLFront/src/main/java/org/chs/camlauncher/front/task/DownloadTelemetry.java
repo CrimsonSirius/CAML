@@ -14,8 +14,7 @@ public final class DownloadTelemetry implements DownloadListener {
     private static final double MIN_SPEED_WINDOW_SECONDS = 0.25;
     private static final String FALLBACK_COMPLETED_STAGE = "Complete";
     private static final String FALLBACK_FAILED_STAGE = "Download failed";
-    private static final String FALLBACK_CANCELLED_STAGE =
-            "Download stopped; return to the list and try again.";
+    private static final String FALLBACK_CANCELLED_STAGE = "Download cancelled";
     private static final String FALLBACK_UNKNOWN_ERROR = "Unknown error";
 
     private final DownloadTaskLifecycle lifecycle;
@@ -203,7 +202,7 @@ public final class DownloadTelemetry implements DownloadListener {
                 stageLabel = translate("download.stage.failed", FALLBACK_FAILED_STAGE);
             }
             case CANCELLED -> stageLabel = translate(
-                    "download.progress.failedHint", FALLBACK_CANCELLED_STAGE);
+                    "download.progress.cancelledHint", FALLBACK_CANCELLED_STAGE);
             case QUEUED, RUNNING, CANCELLING -> {
             }
         }
@@ -266,7 +265,7 @@ public final class DownloadTelemetry implements DownloadListener {
     }
 
     String cancelledStageLabel() {
-        return translate("download.progress.failedHint", FALLBACK_CANCELLED_STAGE);
+        return translate("download.progress.cancelledHint", FALLBACK_CANCELLED_STAGE);
     }
 
     static String failureText(String message) {

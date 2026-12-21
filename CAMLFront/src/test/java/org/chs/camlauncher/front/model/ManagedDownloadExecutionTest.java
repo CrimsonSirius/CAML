@@ -1359,7 +1359,7 @@ class ManagedDownloadExecutionTest {
 
         try (UncaughtCapture uncaught = new UncaughtCapture();
              UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                     failingProvider("download.progress.failedHint", projectionError))) {
+                     failingProvider("download.progress.cancelledHint", projectionError))) {
             services.submitDownloadTask("cancellation-projection-error", managed.control(), () -> {
                 entered.countDown();
                 try {
@@ -1504,7 +1504,7 @@ class ManagedDownloadExecutionTest {
         AssertionError projectionError = new AssertionError("bad cancel translation");
         try (UncaughtCapture uncaught = new UncaughtCapture();
              UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                     failingProvider("download.progress.failedHint", projectionError))) {
+                     failingProvider("download.progress.cancelledHint", projectionError))) {
             try {
                 services.shutdown();
                 assertTrue(uncaught.await(5, TimeUnit.SECONDS));
@@ -1531,7 +1531,7 @@ class ManagedDownloadExecutionTest {
 
         try (UncaughtCapture uncaught = new UncaughtCapture();
              UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                     failingProvider("download.progress.failedHint", projectionError))) {
+                     failingProvider("download.progress.cancelledHint", projectionError))) {
             DownloadTask returned = services.startManagedDownload(
                     managed,
                     "after-shutdown-projection-error",
@@ -1579,7 +1579,8 @@ class ManagedDownloadExecutionTest {
         AtomicBoolean failedOnce = new AtomicBoolean();
         try (UncaughtCapture uncaught = new UncaughtCapture();
              UiTextTestProviderScope ignored = UiTextTestProviderScope.install(uiProvider(key -> {
-                 if ("download.progress.failedHint".equals(key) && failedOnce.compareAndSet(false, true)) {
+                 if ("download.progress.cancelledHint".equals(key)
+                         && failedOnce.compareAndSet(false, true)) {
                      throw projectionError;
                  }
                  return "translated-" + key;
@@ -1626,7 +1627,7 @@ class ManagedDownloadExecutionTest {
         AsyncTaskHandle<Void> lateLegacy;
         try (UncaughtCapture uncaught = new UncaughtCapture();
              UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                     failingProvider("download.progress.failedHint", projectionError))) {
+                     failingProvider("download.progress.cancelledHint", projectionError))) {
             try {
                 services.shutdown();
                 assertTrue(uncaught.await(5, TimeUnit.SECONDS));
@@ -1953,7 +1954,7 @@ class ManagedDownloadExecutionTest {
             }
         }, "managed-queued-shutdown");
         try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                pausingProvider("download.progress.failedHint", translationEntered,
+                pausingProvider("download.progress.cancelledHint", translationEntered,
                         releaseTranslation, new AtomicBoolean()))) {
             try {
                 shutdownThread.start();

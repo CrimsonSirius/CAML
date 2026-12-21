@@ -210,7 +210,9 @@ public abstract class LanguageTranslationGenerator {
         translations.putIfAbsent("tasks.empty", "No tasks yet");
         translations.putIfAbsent("tasks.back", "Back to tasks");
         translations.putIfAbsent("tasks.open", "Open task %s · %s");
+        translations.putIfAbsent("tasks.status.queued", "Queued");
         translations.putIfAbsent("tasks.status.running", "Running");
+        translations.putIfAbsent("tasks.status.cancelling", "Cancelling");
         translations.putIfAbsent("tasks.status.completed", "Completed");
         translations.putIfAbsent("tasks.status.failed", "Failed");
         translations.putIfAbsent("tasks.status.cancelled", "Cancelled");

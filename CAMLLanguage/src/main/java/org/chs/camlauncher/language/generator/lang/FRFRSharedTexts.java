@@ -285,9 +285,11 @@ final class FRFRSharedTexts {
         t.put("tasks.back", "Retour aux tâches");
         t.put("tasks.empty", "Aucune tâche pour l'instant");
         t.put("tasks.open", "Ouvrir la tâche %s · %s");
+        t.put("tasks.status.cancelling", "Annulation");
         t.put("tasks.status.cancelled", "Annulée");
         t.put("tasks.status.completed", "Terminée");
         t.put("tasks.status.failed", "Échouée");
+        t.put("tasks.status.queued", "En attente");
         t.put("tasks.status.running", "En cours");
         t.put("tasks.subtitle", "Téléchargements et installations");
         t.put("tasks.title", "Tâches");

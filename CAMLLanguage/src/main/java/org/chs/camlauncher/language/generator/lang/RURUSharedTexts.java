@@ -279,9 +279,11 @@ final class RURUSharedTexts {
         t.put("tasks.back", "Назад к задачам");
         t.put("tasks.empty", "Задач пока нет");
         t.put("tasks.open", "Открыть задачу %s · %s");
+        t.put("tasks.status.cancelling", "Отмена");
         t.put("tasks.status.cancelled", "Отменена");
         t.put("tasks.status.completed", "Завершена");
         t.put("tasks.status.failed", "Ошибка");
+        t.put("tasks.status.queued", "В очереди");
         t.put("tasks.status.running", "Выполняется");
         t.put("tasks.subtitle", "Загрузки и установки");
         t.put("tasks.title", "Задачи");

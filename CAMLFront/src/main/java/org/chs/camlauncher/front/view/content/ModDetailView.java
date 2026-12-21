@@ -49,6 +49,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
     private final ScrollPane scroll = new ScrollPane(groupsBox);
     private final Map<DownloadTask, Runnable> downloadTaskListeners = new LinkedHashMap<>();
     private final Map<CamlButton, DownloadTask> activeButtonTasks = new HashMap<>();
+    private final Map<DownloadTask, Object> taskOperations = new IdentityHashMap<>();
+    private Object activeOperation;
     private ModDownloadLayout.Plan appliedPlan;
     private final ViewScope scope = new ViewScope();
     private List<ModFile> files = List.of();
@@ -438,6 +440,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
             return;
         }
 
+        Object operation = new Object();
+        activeOperation = operation;
         button.setDisable(true);
         setStatus(UiText.tr(modpack
                 ? "modpacks.detail.installing"
@@ -445,21 +449,36 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         DownloadTask task;
         try {
             task = viewModel.install(file, instance,
-                    scope.live(result -> setStatus(UiText.tr(modpack
-                            ? "modpacks.detail.installed"
-                            : "mods.detail.downloaded", result.path()), false)),
-                    scope.live(message -> setStatus(text("search.failed", message), true)));
+                    scope.live(result -> {
+                        if (activeOperation == operation) {
+                            setStatus(UiText.tr(modpack
+                                    ? "modpacks.detail.installed"
+                                    : "mods.detail.downloaded", result.path()), false);
+                        }
+                    }),
+                    scope.live(message -> {
+                        if (activeOperation == operation) {
+                            setStatus(text("search.failed", message), true);
+                        }
+                    }));
         } catch (RuntimeException error) {
             LOGGER.warn("启动内容下载失败: {}", file.fileName(), error);
+            if (activeOperation == operation) {
+                activeOperation = null;
+            }
             button.setDisable(false);
             setStatus(ErrorText.translate(error), true);
             return;
         }
         if (task == null) {
+            if (activeOperation == operation) {
+                activeOperation = null;
+            }
             button.setDisable(false);
             return;
         }
         activeButtonTasks.put(button, task);
+        taskOperations.put(task, operation);
         Runnable listener = scope.live(() -> refreshDownloadState(task, button));
         task.addListener(listener);
         downloadTaskListeners.put(task, listener);
@@ -468,21 +487,24 @@ public final class ModDetailView extends VBox implements PageLifecycle {
 
     private void refreshDownloadState(DownloadTask task, CamlButton button) {
         var snapshot = task.snapshot();
-        boolean terminal = task.isTerminal();
-        if (!terminal) {
+        if (!snapshot.isTerminal()) {
             return;
         }
         boolean owner = activeButtonTasks.get(button) == task;
         if (owner) {
             activeButtonTasks.remove(button, task);
         }
+        Object operation = taskOperations.remove(task);
+        boolean current = operation != null && activeOperation == operation;
         if (!scope.isClosed() && owner) {
             button.setDisable(false);
-            if (snapshot.failed()
-                    && !statusLabel.getStyleClass().contains("field-hint-error")) {
-                setStatus(text("search.failed", snapshot.failureMessage()), true);
-            } else if (snapshot.cancelled()) {
-                setStatus(UiText.tr("download.progress.failedHint"), false);
+            if (current) {
+                if (snapshot.failed()
+                        && !statusLabel.getStyleClass().contains("field-hint-error")) {
+                    setStatus(text("search.failed", snapshot.failureMessage()), true);
+                } else if (snapshot.cancelled()) {
+                    setStatus(UiText.tr("download.progress.cancelledHint"), false);
+                }
             }
         }
         unregisterTaskListener(task);
@@ -518,6 +540,8 @@ public final class ModDetailView extends VBox implements PageLifecycle {
         }
         downloadTaskListeners.clear();
         activeButtonTasks.clear();
+        taskOperations.clear();
+        activeOperation = null;
         viewModel.dispose();
     }
 }

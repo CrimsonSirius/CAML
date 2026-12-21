@@ -14,6 +14,7 @@ import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.PageLifecycle;
@@ -52,6 +53,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     private final CamlButton cancelButton;
     private final Timeline refreshTimeline;
     private final ViewScope scope = new ViewScope();
+    private boolean shown;
 
     public DownloadProgressView(InstallRequest request, DownloadTelemetry telemetry) {
         this(UiText.tr("download.progress.title", request.instanceId().value()),
@@ -159,8 +161,10 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
         if (scope.isClosed()) {
             return;
         }
-        DownloadTelemetry.Snapshot snapshot = telemetry.snapshot();
-        boolean cancellable = task != null && task.canCancel();
+        DownloadTelemetry.Snapshot snapshot = task != null
+                ? task.snapshot()
+                : telemetry.snapshot();
+        boolean cancellable = task != null && snapshot.canCancel();
         cancelButton.setVisible(cancellable);
         cancelButton.setManaged(cancellable);
         speedLabel.setText(formatSpeed(snapshot.bytesPerSecond()));
@@ -176,41 +180,69 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
         updateStatus(snapshot);
         updateProgress(snapshot);
         updateStages(snapshot);
+        if (!snapshot.isActive()) {
+            refreshTimeline.stop();
+        } else if (shown && refreshTimeline.getStatus() != Animation.Status.RUNNING) {
+            refreshTimeline.play();
+        }
     }
 
     @Override
     public void dispose() {
+        shown = false;
         scope.close();
         refreshTimeline.stop();
     }
 
     @Override
     public void onShow() {
-        if (!scope.isClosed() && refreshTimeline.getStatus() != Animation.Status.RUNNING) {
+        if (!scope.isClosed()) {
+            shown = true;
             refreshNow();
-            refreshTimeline.play();
         }
     }
 
     @Override
     public void onHide() {
+        shown = false;
         refreshTimeline.stop();
     }
 
     private void updateStatus(DownloadTelemetry.Snapshot snapshot) {
         stageLabel.getStyleClass().removeAll(
                 "app-download-status-error", "app-download-status-success");
-        if (snapshot.failed()) {
-            stageLabel.setText(UiText.tr("download.progress.failed", snapshot.failureMessage()));
-            stageLabel.getStyleClass().add("app-download-status-error");
-        } else if (snapshot.cancelled()) {
-            stageLabel.setText(UiText.tr("download.progress.failedHint"));
-        } else if (snapshot.finished()) {
-            stageLabel.setText(UiText.tr("download.progress.completed"));
-            stageLabel.getStyleClass().add("app-download-status-success");
-        } else {
-            stageLabel.setText(snapshot.currentStage());
+        switch (snapshot.state()) {
+            case QUEUED -> {
+                stageLabel.setText(UiText.tr("tasks.status.queued"));
+                currentFileLabel.setText("");
+            }
+            case RUNNING -> {
+                stageLabel.setText(snapshot.currentStage());
+                updateCurrentFile(snapshot);
+            }
+            case CANCELLING -> {
+                stageLabel.setText(UiText.tr("tasks.status.cancelling"));
+                currentFileLabel.setText(UiText.tr("download.progress.cancellingHint"));
+            }
+            case SUCCEEDED -> {
+                stageLabel.setText(UiText.tr("download.progress.completed"));
+                stageLabel.getStyleClass().add("app-download-status-success");
+                currentFileLabel.setText("");
+            }
+            case FAILED -> {
+                stageLabel.setText(UiText.tr(
+                        "download.progress.failed", snapshot.failureMessage()));
+                stageLabel.getStyleClass().add("app-download-status-error");
+                currentFileLabel.setText("");
+            }
+            case CANCELLED -> {
+                stageLabel.setText(UiText.tr("download.progress.cancelledHint"));
+                currentFileLabel.setText("");
+            }
         }
+    }
+
+    private void updateCurrentFile(DownloadTelemetry.Snapshot snapshot) {
         if (snapshot.currentFile().isBlank()) {
             currentFileLabel.setText(UiText.tr("download.progress.waiting"));
         } else if (snapshot.currentFileTotal() > 0) {
@@ -224,20 +256,53 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
     }
 
     private void updateProgress(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            progressBar.setProgress(1.0);
-            progressDetail.setText(UiText.tr("download.progress.finishedHint"));
-            return;
+        switch (snapshot.state()) {
+            case QUEUED -> {
+                progressBar.setProgress(0);
+                progressDetail.setText(UiText.tr("download.progress.queuedHint"));
+                return;
+            }
+            case SUCCEEDED -> {
+                progressBar.setProgress(1.0);
+                progressDetail.setText(UiText.tr("download.progress.finishedHint"));
+                return;
+            }
+            case FAILED -> {
+                updateKnownProgress(snapshot);
+                progressDetail.setText(UiText.tr("download.progress.failedHint"));
+                return;
+            }
+            case CANCELLED -> {
+                updateKnownProgress(snapshot);
+                progressDetail.setText(UiText.tr("download.progress.cancelledHint"));
+                return;
+            }
+            case CANCELLING -> {
+                if (hasKnownProgress(snapshot)) {
+                    updateKnownProgress(snapshot);
+                } else {
+                    progressBar.setProgress(0);
+                    progressDetail.setText(UiText.tr("download.progress.cancellingHint"));
+                }
+                return;
+            }
+            case RUNNING -> {
+                if (hasKnownProgress(snapshot)) {
+                    updateKnownProgress(snapshot);
+                } else {
+                    progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
+                    progressDetail.setText(UiText.tr("download.progress.planning"));
+                }
+            }
         }
-        if (snapshot.failed()) {
-            progressDetail.setText(UiText.tr("download.progress.failedHint"));
-            return;
-        }
-        if (snapshot.cancelled()) {
-            progressDetail.setText(UiText.tr("download.progress.failedHint"));
-            return;
-        }
+    }
 
+    private static boolean hasKnownProgress(DownloadTelemetry.Snapshot snapshot) {
+        return (snapshot.totalBytes() > 0 && snapshot.currentPlanBytesKnown())
+                || snapshot.totalItems() > 0;
+    }
+
+    private void updateKnownProgress(DownloadTelemetry.Snapshot snapshot) {
         if (snapshot.totalBytes() > 0 && snapshot.currentPlanBytesKnown()) {
             double progress = Math.max(0, Math.min(1,
                     snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
@@ -257,9 +322,6 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
             progressBar.setProgress(progress);
             progressDetail.setText(UiText.tr("download.progress.filesDetail",
                     snapshot.completedItems(), snapshot.totalItems()));
-        } else {
-            progressBar.setProgress(ProgressBar.INDETERMINATE_PROGRESS);
-            progressDetail.setText(UiText.tr("download.progress.planning"));
         }
     }
 
@@ -282,6 +344,7 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
         }
 
         int currentIndex = stages.indexOf(snapshot.currentStage());
+        DownloadTaskState state = snapshot.state();
         for (int index = 0; index < stages.size(); index++) {
             HBox row = stageRows.get(index);
             Label marker = stageMarkers.get(index);
@@ -289,11 +352,12 @@ public final class DownloadProgressView extends VBox implements PageLifecycle {
             title.setText(stages.get(index));
             row.getStyleClass().removeAll(STAGE_STATE_CLASSES);
 
-            boolean done = snapshot.finished() || index < currentIndex;
-            boolean active = !snapshot.finished() && !snapshot.failed()
-                    && !snapshot.cancelled() && index == currentIndex;
-            boolean failed = snapshot.failed() && index == currentIndex;
-            boolean cancelled = snapshot.cancelled() && index == currentIndex;
+            boolean done = state == DownloadTaskState.SUCCEEDED
+                    || (state != DownloadTaskState.QUEUED && index < currentIndex);
+            boolean active = (state == DownloadTaskState.RUNNING
+                    || state == DownloadTaskState.CANCELLING) && index == currentIndex;
+            boolean failed = state == DownloadTaskState.FAILED && index == currentIndex;
+            boolean cancelled = state == DownloadTaskState.CANCELLED && index == currentIndex;
             if (done) {
                 marker.setText("✓");
                 row.getStyleClass().add("app-download-stage-done");

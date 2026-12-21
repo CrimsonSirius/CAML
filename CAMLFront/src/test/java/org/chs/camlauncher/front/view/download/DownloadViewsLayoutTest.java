@@ -2,16 +2,21 @@ package org.chs.camlauncher.front.view.download;
 
 import javafx.scene.Node;
 import javafx.scene.Scene;
+import javafx.scene.control.Button;
 import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.VBox;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.language.contract.LanguageSelectionMode;
 import org.chs.camlauncher.backend.loader.install.InstallRequest;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
+import org.chs.camlauncher.front.task.DownloadTask;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
+import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.text.UiTextTestScope;
 import org.chs.camlauncher.front.view.FxTestSupport;
 import org.chs.camlauncher.ui.theme.CamlTheme;
@@ -157,6 +162,56 @@ class DownloadViewsLayoutTest {
         });
 
         assertTrue(measured[0], "阶段很多时页面应只滚动内容，并保持标题和返回按钮可见");
+    }
+
+    @Test
+    void progressPageWrapsLongCancellingCopyInNarrowLayout() throws Exception {
+        for (String locale : List.of("zh_cn", "en_us")) {
+            uiText.languageService().switchLanguage(LanguageSelectionMode.MANUAL, locale);
+            boolean[] measured = onFxThread(() -> {
+                DownloadTask.Managed managed = DownloadTask.createManaged(
+                        "download.progress.title", new Object[]{"narrow"}, "narrow");
+                assertTrue(managed.control().tryStart());
+                managed.task().telemetry().onSummary(
+                        new DownloadListener.DownloadSummary(40, 100, 1, 3));
+                assertEquals(DownloadTask.CancelResult.SIGNAL_RUNNING,
+                        managed.control().requestCancel());
+                DownloadProgressView view = new DownloadProgressView(managed.task());
+
+                VBox root = new VBox(view);
+                VBox.setVgrow(view, Priority.ALWAYS);
+                root.setPrefSize(420, 520);
+                Scene scene = new Scene(root, 420, 520);
+                CamlTheme.install(scene);
+                addStylesheet(scene, "/themes/coffee.css");
+                addStylesheet(scene, "/styles/app.css");
+                root.applyCss();
+                root.resize(420, 520);
+                root.applyCss();
+                root.layout();
+
+                Label stage = (Label) view.lookup(".app-download-stage-current");
+                Label detail = (Label) view.lookup(".app-download-progress-detail");
+                Button cancel = (Button) view.lookup(".app-pill-button");
+                boolean hintVisible = view.lookupAll(".caml-body-small").stream()
+                        .filter(Label.class::isInstance)
+                        .map(Label.class::cast)
+                        .anyMatch(label -> label.isWrapText() && UiText.tr(
+                                "download.progress.cancellingHint").equals(label.getText()));
+                boolean result = stage != null
+                        && detail != null
+                        && cancel != null
+                        && stage.isWrapText()
+                        && detail.isWrapText()
+                        && hintVisible
+                        && UiText.tr("tasks.status.cancelling").equals(stage.getText())
+                        && !cancel.isVisible()
+                        && !cancel.isManaged();
+                view.dispose();
+                return new boolean[]{result};
+            });
+            assertTrue(measured[0], "窄布局长文案应正确换行且不显示取消按钮: " + locale);
+        }
     }
 
     private static List<VersionManifest.Version> versions(int count) {

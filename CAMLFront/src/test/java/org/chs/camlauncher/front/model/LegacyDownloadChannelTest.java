@@ -354,7 +354,7 @@ class LegacyDownloadChannelTest {
             }
         }, "r8b-legacy-shutdown");
         try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                pausingProvider("download.progress.failedHint", translationEntered,
+                pausingProvider("download.progress.cancelledHint", translationEntered,
                         releaseTranslation, new AtomicBoolean()))) {
             try {
                 shutdownThread.start();
@@ -486,7 +486,7 @@ class LegacyDownloadChannelTest {
         AtomicInteger lateLegacyRuns = new AtomicInteger();
         AtomicInteger lateManagedRuns = new AtomicInteger();
         try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(
-                pausingProvider("download.progress.failedHint", translationEntered,
+                pausingProvider("download.progress.cancelledHint", translationEntered,
                         releaseTranslation, new AtomicBoolean()))) {
             try {
                 shutdownThread.start();

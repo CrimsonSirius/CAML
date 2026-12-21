@@ -284,9 +284,11 @@ final class DEDESharedTexts {
         t.put("tasks.back", "Zurück zu den Aufgaben");
         t.put("tasks.empty", "Noch keine Aufgaben");
         t.put("tasks.open", "Aufgabe %s öffnen · %s");
+        t.put("tasks.status.cancelling", "Wird abgebrochen");
         t.put("tasks.status.cancelled", "Abgebrochen");
         t.put("tasks.status.completed", "Abgeschlossen");
         t.put("tasks.status.failed", "Fehlgeschlagen");
+        t.put("tasks.status.queued", "Wartend");
         t.put("tasks.status.running", "Läuft");
         t.put("tasks.subtitle", "Downloads und Installationen");
         t.put("tasks.title", "Aufgaben");

@@ -47,6 +47,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
@@ -146,7 +147,7 @@ class ModDetailDownloadLifecycleTest {
             });
 
             assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
-            assertEquals(UiText.tr("download.progress.failedHint"), h.statusText());
+            assertEquals(UiText.tr("download.progress.cancelledHint"), h.statusText());
             assertTrue(task.snapshot().cancelled());
             assertListenersCleaned(h.view, task);
         }
@@ -166,7 +167,7 @@ class ModDetailDownloadLifecycleTest {
 
             DownloadTask task = h.downloads.lastTask;
             assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
-            assertEquals(UiText.tr("download.progress.failedHint"), h.statusText());
+            assertEquals(UiText.tr("download.progress.cancelledHint"), h.statusText());
             assertTrue(task.snapshot().cancelled());
             assertEquals(1, h.downloads.downloadTasks().size());
             assertListenersCleaned(h.view, task);
@@ -206,7 +207,7 @@ class ModDetailDownloadLifecycleTest {
 
             assertTrue(task.isTerminal());
             assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
-            assertEquals(UiText.tr("download.progress.failedHint"), h.statusText());
+            assertEquals(UiText.tr("download.progress.cancelledHint"), h.statusText());
             assertListenersCleaned(h.view, task);
         }
     }
@@ -314,7 +315,7 @@ class ModDetailDownloadLifecycleTest {
 
                 DownloadTask task = h.downloads.lastTask;
                 assertFalse(onFxThread(() -> h.downloadButton().isDisabled()), type.name());
-                assertEquals(UiText.tr("download.progress.failedHint"), h.statusText(), type.name());
+                assertEquals(UiText.tr("download.progress.cancelledHint"), h.statusText(), type.name());
                 assertTrue(task.snapshot().cancelled());
                 assertEquals(1, h.downloads.downloadTasks().size(), type.name());
                 assertListenersCleaned(h.view, task);
@@ -445,6 +446,98 @@ class ModDetailDownloadLifecycleTest {
     }
 
     @Test
+    void lateCallbacksFromPreviousOperationDoNotOverwriteCurrentStatus() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("late-callbacks"), ModContentType.MOD)) {
+            h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
+            h.clickDownload();
+            DownloadTask first = h.downloads.lastTask;
+            Consumer<ModDownloadResult> firstSuccess = h.downloads.lastSuccess;
+            Consumer<String> firstError = h.downloads.lastError;
+            assertNotNull(first);
+
+            invokeStartDownload(h, h.file());
+            DownloadTask second = h.downloads.lastTask;
+            assertNotNull(second);
+            assertTrue(first != second);
+            String secondStatus = h.statusText();
+            assertEquals(downloadingStatus(h.type, h.file.name()), secondStatus);
+
+            Path oldPath = tempDirectory.resolve("late-old.jar");
+            onFxThread(() -> {
+                firstSuccess.accept(new DownloadedFile(oldPath, h.file));
+                firstError.accept("late old failure");
+                return null;
+            });
+            assertEquals(secondStatus, h.statusText());
+
+            Path resultPath = tempDirectory.resolve("latest.jar");
+            onFxThread(() -> {
+                first.complete();
+                second.complete();
+                h.downloads.lastSuccess.accept(new DownloadedFile(resultPath, h.file));
+                return null;
+            });
+            assertFalse(onFxThread(() -> h.downloadButton().isDisabled()));
+            assertEquals(successStatus(h.type, resultPath), h.statusText());
+            assertListenersCleaned(h.view, second);
+            assertEquals(0, taskListenerCount(first));
+        }
+    }
+
+    @Test
+    void differentFilesCompleteIndependentlyWithoutOverwritingNewStatus() throws Exception {
+        try (Harness h = new Harness(tempDirectory.resolve("different-files"), ModContentType.MOD)) {
+            AtomicInteger calls = new AtomicInteger();
+            AtomicReference<DownloadTask> firstRef = new AtomicReference<>();
+            AtomicReference<DownloadTask> secondRef = new AtomicReference<>();
+            h.downloads.behavior = (type, file, instance, success, error) -> {
+                DownloadTask task = h.newTask();
+                if (calls.getAndIncrement() == 0) {
+                    firstRef.set(task);
+                } else {
+                    secondRef.set(task);
+                }
+                return task;
+            };
+
+            ModFile firstFile = createFile(ModContentType.MOD, "First Mod", "first-mod.jar");
+            ModFile secondFile = createFile(ModContentType.MOD, "Second Mod", "second-mod.jar");
+            CamlButton[] buttons = onFxThread(() -> new CamlButton[]{
+                    CamlButton.filled("first"), CamlButton.filled("second")});
+            invokeStartDownload(h, firstFile, buttons[0]);
+            invokeStartDownload(h, secondFile, buttons[1]);
+            DownloadTask first = firstRef.get();
+            DownloadTask second = secondRef.get();
+            assertNotNull(first);
+            assertNotNull(second);
+            assertTrue(first != second);
+            assertTrue(onFxThread(buttons[0]::isDisabled));
+            assertTrue(onFxThread(buttons[1]::isDisabled));
+            String secondDownloading = downloadingStatus(ModContentType.MOD, secondFile.name());
+            assertEquals(secondDownloading, h.statusText());
+
+            onFxThread(() -> {
+                first.complete();
+                return null;
+            });
+            assertFalse(onFxThread(buttons[0]::isDisabled));
+            assertTrue(onFxThread(buttons[1]::isDisabled));
+            assertEquals(secondDownloading, h.statusText());
+
+            Path resultPath = tempDirectory.resolve("second.jar");
+            onFxThread(() -> {
+                second.complete();
+                h.downloads.lastSuccess.accept(new DownloadedFile(resultPath, secondFile));
+                return null;
+            });
+            assertFalse(onFxThread(buttons[1]::isDisabled));
+            assertEquals(successStatus(ModContentType.MOD, resultPath), h.statusText());
+            assertTrue(downloadTaskListeners(h.view).isEmpty());
+            assertTrue(activeButtonTasks(h.view).isEmpty());
+        }
+    }
+
+    @Test
     void disposedPageDoesNotUpdateOnLateTaskCallback() throws Exception {
         try (Harness h = new Harness(tempDirectory.resolve("disposed"), ModContentType.MOD)) {
             h.downloads.behavior = (type, file, instance, success, error) -> h.newTask();
@@ -480,12 +573,16 @@ class ModDetailDownloadLifecycleTest {
     }
 
     private static void invokeStartDownload(Harness h, ModFile file) throws Exception {
+        invokeStartDownload(h, file, (CamlButton) h.downloadButton());
+    }
+
+    private static void invokeStartDownload(Harness h, ModFile file, CamlButton button) throws Exception {
         Method method = ModDetailView.class.getDeclaredMethod(
                 "startDownload", ModFile.class, CamlButton.class);
         method.setAccessible(true);
         onFxThread(() -> {
             try {
-                method.invoke(h.view, file, (CamlButton) h.downloadButton());
+                method.invoke(h.view, file, button);
             } catch (InvocationTargetException error) {
                 Throwable cause = error.getCause();
                 if (cause instanceof RuntimeException runtime) {
@@ -544,13 +641,18 @@ class ModDetailDownloadLifecycleTest {
     }
 
     private static ModFile createFile(ModContentType type) {
+        return createFile(type, "Test " + type.directoryName(),
+                "test-" + type.modrinthProjectType() + ".jar");
+    }
+
+    private static ModFile createFile(ModContentType type, String name, String fileName) {
         return new ModFile(
                 ModSource.MODRINTH,
                 "project",
                 "version",
-                "Test " + type.directoryName(),
+                name,
                 "1.0.0",
-                "test-" + type.modrinthProjectType() + ".jar",
+                fileName,
                 List.of(URI.create("https://example.invalid/test.jar")),
                 "hash",
                 "",

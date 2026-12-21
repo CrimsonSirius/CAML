@@ -271,9 +271,11 @@ final class JAJPSharedTexts {
         t.put("tasks.back", "タスク一覧に戻る");
         t.put("tasks.empty", "タスクはまだありません");
         t.put("tasks.open", "タスク %s を開く · %s");
+        t.put("tasks.status.cancelling", "キャンセル中");
         t.put("tasks.status.cancelled", "キャンセル済み");
         t.put("tasks.status.completed", "完了");
         t.put("tasks.status.failed", "失敗");
+        t.put("tasks.status.queued", "待機中");
         t.put("tasks.status.running", "実行中");
         t.put("tasks.subtitle", "ダウンロードとインストール");
         t.put("tasks.title", "タスク");

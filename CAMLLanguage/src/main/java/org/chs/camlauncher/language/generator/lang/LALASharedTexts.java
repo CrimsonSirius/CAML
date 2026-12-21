@@ -278,9 +278,11 @@ final class LALASharedTexts {
         t.put("tasks.back", "Ad munera redire");
         t.put("tasks.empty", "Nulla adhuc munera");
         t.put("tasks.open", "Munus %s aperire · %s");
+        t.put("tasks.status.cancelling", "Abrogatur");
         t.put("tasks.status.cancelled", "Abrogatum");
         t.put("tasks.status.completed", "Perfectum");
         t.put("tasks.status.failed", "Defecit");
+        t.put("tasks.status.queued", "In ordine");
         t.put("tasks.status.running", "Currit");
         t.put("tasks.subtitle", "Depromptiones et institutiones");
         t.put("tasks.title", "Munera");

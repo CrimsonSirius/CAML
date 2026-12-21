@@ -1,5 +1,6 @@
 package org.chs.camlauncher.front.view.tasks;
 
+import javafx.animation.Animation;
 import javafx.animation.KeyFrame;
 import javafx.animation.Timeline;
 import javafx.beans.value.ChangeListener;
@@ -17,6 +18,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.util.Duration;
 import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
 import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.chs.camlauncher.front.text.UiText;
 import org.chs.camlauncher.front.view.common.BackNavigable;
@@ -120,68 +122,66 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
     }
 
     private static String statusText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return UiText.tr("tasks.status.completed");
-        }
-        if (snapshot.failed()) {
-            return UiText.tr("tasks.status.failed");
-        }
-        if (snapshot.cancelled()) {
-            return UiText.tr("tasks.status.cancelled");
-        }
-        return UiText.tr("tasks.status.running");
+        return switch (snapshot.state()) {
+            case QUEUED -> UiText.tr("tasks.status.queued");
+            case RUNNING -> UiText.tr("tasks.status.running");
+            case CANCELLING -> UiText.tr("tasks.status.cancelling");
+            case SUCCEEDED -> UiText.tr("tasks.status.completed");
+            case FAILED -> UiText.tr("tasks.status.failed");
+            case CANCELLED -> UiText.tr("tasks.status.cancelled");
+        };
     }
 
     private static void applyStatusClass(Label status, DownloadTelemetry.Snapshot snapshot) {
         status.getStyleClass().removeAll(STATUS_CLASSES);
-        if (snapshot.finished()) {
-            status.getStyleClass().add("app-task-status-completed");
-        } else if (snapshot.failed()) {
-            status.getStyleClass().add("app-task-status-failed");
-        } else if (snapshot.cancelled()) {
-            status.getStyleClass().add("app-task-status-cancelled");
-        } else {
-            status.getStyleClass().add("app-task-status-running");
-        }
+        status.getStyleClass().add(switch (snapshot.state()) {
+            case QUEUED, RUNNING, CANCELLING -> "app-task-status-running";
+            case SUCCEEDED -> "app-task-status-completed";
+            case FAILED -> "app-task-status-failed";
+            case CANCELLED -> "app-task-status-cancelled";
+        });
     }
 
     private static String iconText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return "✓";
-        }
-        if (snapshot.failed()) {
-            return "!";
-        }
-        if (snapshot.cancelled()) {
-            return "×";
-        }
-        return "▶";
+        return switch (snapshot.state()) {
+            case QUEUED -> "○";
+            case RUNNING -> "▶";
+            case CANCELLING -> "…";
+            case SUCCEEDED -> "✓";
+            case FAILED -> "!";
+            case CANCELLED -> "×";
+        };
     }
 
     private static String detailText(DownloadTelemetry.Snapshot snapshot) {
-        if (snapshot.finished()) {
-            return UiText.tr("download.progress.finishedHint");
-        }
-        if (snapshot.failed()) {
-            return snapshot.failureMessage();
-        }
-        if (snapshot.cancelled()) {
-            return UiText.tr("download.progress.failedHint");
-        }
-        return snapshot.currentFile().isBlank()
-                ? snapshot.currentStage()
-                : snapshot.currentFile();
+        return switch (snapshot.state()) {
+            case QUEUED -> UiText.tr("download.progress.queuedHint");
+            case RUNNING -> snapshot.currentFile().isBlank()
+                    ? snapshot.currentStage()
+                    : snapshot.currentFile();
+            case CANCELLING -> UiText.tr("download.progress.cancellingHint");
+            case SUCCEEDED -> UiText.tr("download.progress.finishedHint");
+            case FAILED -> snapshot.failureMessage().isBlank()
+                    ? snapshot.currentStage()
+                    : snapshot.failureMessage();
+            case CANCELLED -> UiText.tr("download.progress.cancelledHint");
+        };
     }
 
-    private static double progress(DownloadTelemetry.Snapshot snapshot, boolean running) {
-        if (snapshot.finished()) {
+    private static double progress(DownloadTelemetry.Snapshot snapshot) {
+        if (snapshot.state() == DownloadTaskState.SUCCEEDED) {
             return 1;
         }
         if (snapshot.totalBytes() > 0) {
             return Math.max(0, Math.min(1,
                     snapshot.downloadedBytes() / (double) snapshot.totalBytes()));
         }
-        return running ? ProgressBar.INDETERMINATE_PROGRESS : 0;
+        return switch (snapshot.state()) {
+            case QUEUED -> 0;
+            case RUNNING, CANCELLING -> ProgressBar.INDETERMINATE_PROGRESS;
+            case SUCCEEDED -> 1;
+            case FAILED, CANCELLED -> 0;
+        };
     }
 
     public DownloadTask currentTask() {
@@ -341,18 +341,19 @@ public final class TasksView extends VBox implements PageLifecycle, BackNavigabl
             DownloadTask task = entry.getKey();
             TaskRow row = entry.getValue();
             DownloadTelemetry.Snapshot snapshot = task.snapshot();
-            boolean running = task.isRunning();
-            anyActive |= task.isActive();
+            anyActive |= snapshot.isActive();
             row.icon().setText(iconText(snapshot));
             row.title().setText(task.title());
             row.status().setText(statusText(snapshot));
             applyStatusClass(row.status(), snapshot);
             row.subject().setText(task.subject());
             row.detail().setText(detailText(snapshot));
-            row.progress().setProgress(progress(snapshot, running));
+            row.progress().setProgress(progress(snapshot));
         }
         if (shown && anyActive) {
-            refreshTimeline.playFromStart();
+            if (refreshTimeline.getStatus() != Animation.Status.RUNNING) {
+                refreshTimeline.play();
+            }
         } else {
             refreshTimeline.stop();
         }

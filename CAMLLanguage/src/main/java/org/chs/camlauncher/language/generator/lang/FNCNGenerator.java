@@ -199,6 +199,9 @@ public final class FNCNGenerator extends LanguageTranslationGenerator {
         t.put("download.progress.currentFileWithBytes", "当前公文：%s · %s / %s");
         t.put("download.progress.finishedHint", "事例已经打进，可以退回清单。");
         t.put("download.progress.failedHint", "向下装载已经停下，请退回清单后再试。");
+        t.put("download.progress.queuedHint", "等前面那些活儿都收完再说");
+        t.put("download.progress.cancellingHint", "正停下向下装载并收拾临时家伙");
+        t.put("download.progress.cancelledHint", "向下装载已经撂挑子了");
         t.put("download.progress.bytesDetail", "%.1f%% · %s / %s · 公文 %d / %d");
         t.put("download.progress.filesDetail", "公文 %d / %d");
         t.put("download.progress.planning", "正在备马向下装载计谋...");

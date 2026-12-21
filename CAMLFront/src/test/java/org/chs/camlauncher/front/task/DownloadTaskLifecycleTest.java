@@ -306,7 +306,7 @@ class DownloadTaskLifecycleTest {
         assertEquals(3, cancelled.totalItems());
         assertEquals("", cancelled.failureMessage());
         assertTerminalTransferCleared(cancelled);
-        assertEquals(UiText.tr("download.progress.failedHint"), cancelled.currentStage());
+        assertEquals(UiText.tr("download.progress.cancelledHint"), cancelled.currentStage());
     }
 
     @Test
