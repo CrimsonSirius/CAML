@@ -1,18 +1,24 @@
 package org.chs.camlauncher.front;
 
 import com.tngtech.archunit.base.DescribedPredicate;
+import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
-import com.tngtech.archunit.core.domain.JavaMethodCall;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.lang.ArchRule;
+import com.tngtech.archunit.lang.EvaluationResult;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.DownloadPolicyStore;
+import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import java.util.Set;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -168,12 +174,12 @@ class ArchitectureBoundaryTest {
                         "org.chs.camlauncher.front.text..",
                         "java.net..",
                         "java.nio.file..",
-                        "org.chs.camlauncher.backend.download.DownloadPolicyStore",
                         "org.chs.camlauncher.backend.settings..")
                 .because("纯状态规则不得依赖 View、ViewModel、FrontendServices、JavaFX、网络、文件系统、"
-                        + "文本服务或后端策略 Store");
+                        + "文本服务或后端设置服务");
 
         rule.check(classes);
+        policyStoreRule(stateRules).check(classes);
     }
 
     @Test
@@ -182,29 +188,52 @@ class ArchitectureBoundaryTest {
         assertTrue(classes.contain(DOWNLOAD_TASK_CONTROL), "ArchUnit 未导入 DownloadTask.Control");
         assertTrue(classes.contain(DOWNLOAD_TELEMETRY), "ArchUnit 未导入 DownloadTelemetry");
 
-        DescribedPredicate<JavaMethodCall> stateWrites = DescribedPredicate.describe(
-                "写入下载任务状态的方法",
-                call -> {
-                    String owner = call.getTarget().getOwner().getName();
-                    String name = call.getTarget().getName();
-                    if (DOWNLOAD_TASK_CONTROL.equals(owner)) {
-                        return true;
-                    }
-                    if (DOWNLOAD_TASK.equals(owner)) {
-                        return Set.of("attach", "complete", "fail", "markCancelled").contains(name);
-                    }
-                    if (DOWNLOAD_TELEMETRY.equals(owner)) {
-                        return Set.of("markCompleted", "markFailed", "markCancelled",
-                                "tryMarkCompleted", "tryMarkFailed", "tryMarkCancelled").contains(name);
-                    }
-                    return false;
-                });
         ArchRule rule = noClasses()
                 .that().resideInAPackage("org.chs.camlauncher.front.view..")
-                .should().callMethodWhere(stateWrites)
+                .should().accessTargetWhere(taskStateWrites())
                 .because("View 只能读取快照并发起取消请求，状态写操作必须由生命周期或受管执行器完成");
 
         rule.check(classes);
+    }
+
+    @Test
+    void policyStoreRuleCatchesDependencyOutsidePackageMatching() {
+        JavaClasses fixtures = new ClassFileImporter().importClasses(
+                PolicyStoreDependentFixture.class, DownloadPolicyStore.class);
+        EvaluationResult result = policyStoreRule(DescribedPredicate.describe(
+                "策略 Store 违规夹具",
+                type -> type.getName().equals(PolicyStoreDependentFixture.class.getName())))
+                .evaluate(fixtures);
+
+        assertTrue(result.hasViolation(),
+                "精确类名规则必须拦截 DownloadPolicyStore 依赖: " + result.getFailureReport());
+        assertTrue(result.getFailureReport().toString().contains("DownloadPolicyStore"),
+                result.getFailureReport().toString());
+    }
+
+    @Test
+    void viewAccessRuleCatchesCallsMethodReferencesAndTelemetryWrites() {
+        JavaClasses fixtures = new ClassFileImporter().importClasses(
+                ViewCallingComplete.class,
+                ViewReferencingComplete.class,
+                ViewCallingOnStage.class,
+                ViewCallingOnProgress.class,
+                ViewCallingControl.class,
+                ViewReadingAndCancelling.class,
+                UnrelatedSameNames.class,
+                DownloadTask.class,
+                DownloadTask.Control.class,
+                DownloadTelemetry.class,
+                DownloadListener.class,
+                DownloadListener.DownloadProgress.class);
+
+        assertViolation(fixtures, ViewCallingComplete.class, "complete");
+        assertViolation(fixtures, ViewReferencingComplete.class, "complete");
+        assertViolation(fixtures, ViewCallingOnStage.class, "onStage");
+        assertViolation(fixtures, ViewCallingOnProgress.class, "onProgress");
+        assertViolation(fixtures, ViewCallingControl.class, "tryStart");
+        assertNoViolation(fixtures, ViewReadingAndCancelling.class);
+        assertNoViolation(fixtures, UnrelatedSameNames.class);
     }
 
     @Test
@@ -239,6 +268,125 @@ class ArchitectureBoundaryTest {
                     .should().dependOnClassesThat().haveFullyQualifiedName(forbidden)
                     .because("下载执行必须统一由 FrontendServices 的单线程 downloadExecutor 承担")
                     .check(classes);
+        }
+    }
+
+    private static ArchRule policyStoreRule(DescribedPredicate<JavaClass> types) {
+        return noClasses()
+                .that(types)
+                .should().dependOnClassesThat().haveFullyQualifiedName(
+                        "org.chs.camlauncher.backend.download.DownloadPolicyStore")
+                .because("纯状态规则不得依赖后端策略 Store");
+    }
+
+    private static DescribedPredicate<JavaAccess<?>> taskStateWrites() {
+        return DescribedPredicate.describe(
+                "写入下载任务状态或遥测展示的方法/方法引用",
+                access -> {
+                    String owner = access.getTarget().getOwner().getName();
+                    String name = access.getTarget().getName();
+                    if (DOWNLOAD_TASK_CONTROL.equals(owner)) {
+                        return true;
+                    }
+                    if (DOWNLOAD_TASK.equals(owner)) {
+                        return Set.of("attach", "complete", "fail", "markCancelled").contains(name);
+                    }
+                    if (DOWNLOAD_TELEMETRY.equals(owner)) {
+                        return Set.of("markCompleted", "markFailed", "markCancelled",
+                                "tryMarkCompleted", "tryMarkFailed", "tryMarkCancelled",
+                                "onProgress", "onSummary", "onPlanRetry", "onStage").contains(name);
+                    }
+                    return false;
+                });
+    }
+
+    private static void assertViolation(JavaClasses fixtures, Class<?> fixture,
+                                        String expectedTarget) {
+        EvaluationResult result = viewAccessRule(fixture).evaluate(fixtures);
+        assertTrue(result.hasViolation(),
+                "应拦截 " + fixture.getSimpleName() + ": " + result.getFailureReport());
+        assertTrue(result.getFailureReport().toString().contains(expectedTarget),
+                "违规报告应包含 " + expectedTarget + ": " + result.getFailureReport());
+    }
+
+    private static void assertNoViolation(JavaClasses fixtures, Class<?> fixture) {
+        EvaluationResult result = viewAccessRule(fixture).evaluate(fixtures);
+        assertFalse(result.hasViolation(),
+                "不应拦截 " + fixture.getSimpleName() + ": " + result.getFailureReport());
+    }
+
+    private static ArchRule viewAccessRule(Class<?> fixture) {
+        return noClasses()
+                .that().haveFullyQualifiedName(fixture.getName())
+                .should().accessTargetWhere(taskStateWrites())
+                .because("隔离夹具验证 View 不得写入任务状态或遥测阶段");
+    }
+
+    static final class PolicyStoreDependentFixture {
+        @SuppressWarnings("unused")
+        private DownloadPolicyStore store;
+    }
+
+    static final class ViewCallingComplete {
+        void run(DownloadTask task) {
+            task.complete();
+        }
+    }
+
+    static final class ViewReferencingComplete {
+        Runnable run(DownloadTask task) {
+            return task::complete;
+        }
+    }
+
+    static final class ViewCallingOnStage {
+        void run(DownloadTelemetry telemetry) {
+            telemetry.onStage("probe");
+        }
+    }
+
+    static final class ViewCallingOnProgress {
+        void run(DownloadTelemetry telemetry) {
+            telemetry.onProgress(new DownloadListener.DownloadProgress("probe", 0, 1));
+        }
+    }
+
+    static final class ViewCallingControl {
+        void run(DownloadTask.Control control) {
+            control.tryStart();
+        }
+    }
+
+    static final class ViewReadingAndCancelling {
+        void run(DownloadTask task) {
+            DownloadTelemetry.Snapshot snapshot = task.snapshot();
+            if (snapshot.isActive() || task.isRunning()) {
+                task.state();
+            }
+            task.isTerminal();
+            task.canCancel();
+            task.cancel();
+            Runnable listener = () -> {
+            };
+            task.addListener(listener);
+            task.removeListener(listener);
+        }
+    }
+
+    static final class UnrelatedSameNames {
+        void complete() {
+        }
+
+        void onStage(String value) {
+        }
+
+        void onProgress() {
+        }
+
+        void run() {
+            complete();
+            onStage("probe");
+            onProgress();
         }
     }
 
