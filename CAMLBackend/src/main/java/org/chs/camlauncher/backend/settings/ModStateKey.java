@@ -17,7 +17,11 @@ record ModStateKey(
         modsDirectory = Objects.requireNonNull(modsDirectory, "modsDirectory")
                 .toAbsolutePath()
                 .normalize();
-        String normalizedName = Objects.requireNonNull(baseFileName, "baseFileName").trim();
+        Objects.requireNonNull(baseFileName, "baseFileName");
+        if (baseFileName.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("基础文件名不能包含 NUL");
+        }
+        String normalizedName = baseFileName.trim();
         if (normalizedName.isEmpty()) {
             throw new IllegalArgumentException("基础文件名不能为空");
         }
