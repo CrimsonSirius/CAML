@@ -16,7 +16,6 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -29,9 +28,6 @@ import java.util.Properties;
 final class SettingsCodec {
     private static final Logger LOGGER = LogManager.getLogger(SettingsCodec.class);
     private static final Gson GSON = new Gson();
-    private static final Type DISABLED_MODS_TYPE =
-            new TypeToken<Map<String, List<String>>>() {
-            }.getType();
     private static final Type INSTANCE_ACCOUNTS_TYPE =
             new TypeToken<Map<String, String>>() {
             }.getType();
@@ -42,28 +38,14 @@ final class SettingsCodec {
     static void updateModState(Properties properties, Path gameDirectory,
                                String instanceId, String oldFileName,
                                String newFileName, boolean disabled) {
-        Map<String, List<String>> states = parseDisabledMods(
-                properties.getProperty(SettingsSchema.DISABLED_MODS_KEY));
         String key = instanceKey(gameDirectory, instanceId);
-        LinkedHashSet<String> files = new LinkedHashSet<>(
-                states.getOrDefault(key, List.of()));
-        if (oldFileName != null) {
-            files.remove(oldFileName);
-        }
-        if (disabled) {
-            files.add(newFileName);
-        } else {
-            files.remove(newFileName);
-        }
-        if (files.isEmpty()) {
-            states.remove(key);
-        } else {
-            states.put(key, List.copyOf(files));
-        }
-        if (states.isEmpty()) {
+        String updated = LegacyModStateCodec.updateModState(
+                properties.getProperty(SettingsSchema.DISABLED_MODS_KEY),
+                key, oldFileName, newFileName, disabled);
+        if (updated == null) {
             properties.remove(SettingsSchema.DISABLED_MODS_KEY);
         } else {
-            properties.setProperty(SettingsSchema.DISABLED_MODS_KEY, GSON.toJson(states));
+            properties.setProperty(SettingsSchema.DISABLED_MODS_KEY, updated);
         }
     }
 
@@ -104,18 +86,6 @@ final class SettingsCodec {
 
     static String instanceAccountsJson(Map<String, String> states) {
         return GSON.toJson(states);
-    }
-
-    static Map<String, List<String>> parseDisabledMods(String raw) {
-        if (raw == null || raw.isBlank()) {
-            return new LinkedHashMap<>();
-        }
-        try {
-            Map<String, List<String>> parsed = GSON.fromJson(raw, DISABLED_MODS_TYPE);
-            return parsed == null ? new LinkedHashMap<>() : new LinkedHashMap<>(parsed);
-        } catch (RuntimeException ignored) {
-            return new LinkedHashMap<>();
-        }
     }
 
     static String instanceKey(Path gameDirectory, String instanceId) {

@@ -5,10 +5,15 @@ import org.chs.camlauncher.backend.settings.SettingsService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class InstanceModToggleTest {
@@ -56,6 +61,58 @@ class InstanceModToggleTest {
 
             assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
             assertFalse(Files.exists(mods.resolve("demo.jar.DISABLED")));
+        }
+    }
+
+    @Test
+    void corruptDisabledModsRollsBackDisableOperation() throws Exception {
+        Path game = root.resolve("game-corrupt-disable");
+        Path mods = Files.createDirectories(
+                game.resolve("versions").resolve("1.21.4").resolve("mods"));
+        Path enabled = mods.resolve("old.jar");
+        Files.writeString(enabled, "old-mod", StandardCharsets.UTF_8);
+        Path data = root.resolve("data-corrupt-disable");
+        Files.createDirectories(data);
+        Path settings = data.resolve("settings.properties");
+        Files.writeString(settings, "disabledMods={not-json\n", StandardCharsets.UTF_8);
+        byte[] settingsBefore = Files.readAllBytes(settings);
+
+        CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game));
+        try (backend) {
+            assertThrows(IOException.class, () ->
+                    backend.instances().setModDisabled(
+                            game, "1.21.4", "old.jar", true));
+
+            assertTrue(Files.isRegularFile(enabled));
+            assertEquals("old-mod", Files.readString(enabled, StandardCharsets.UTF_8));
+            assertFalse(Files.exists(mods.resolve("old.jar.disabled")));
+            assertArrayEquals(settingsBefore, Files.readAllBytes(settings));
+        }
+    }
+
+    @Test
+    void corruptDisabledModsRollsBackEnableOperation() throws Exception {
+        Path game = root.resolve("game-corrupt-enable");
+        Path mods = Files.createDirectories(
+                game.resolve("versions").resolve("1.21.4").resolve("mods"));
+        Path disabled = mods.resolve("old.jar.disabled");
+        Files.writeString(disabled, "old-disabled", StandardCharsets.UTF_8);
+        Path data = root.resolve("data-corrupt-enable");
+        Files.createDirectories(data);
+        Path settings = data.resolve("settings.properties");
+        Files.writeString(settings, "disabledMods={not-json\n", StandardCharsets.UTF_8);
+        byte[] settingsBefore = Files.readAllBytes(settings);
+
+        CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game));
+        try (backend) {
+            assertThrows(IOException.class, () ->
+                    backend.instances().setModDisabled(
+                            game, "1.21.4", "old.jar", false));
+
+            assertTrue(Files.isRegularFile(disabled));
+            assertEquals("old-disabled", Files.readString(disabled, StandardCharsets.UTF_8));
+            assertFalse(Files.exists(mods.resolve("old.jar")));
+            assertArrayEquals(settingsBefore, Files.readAllBytes(settings));
         }
     }
 }

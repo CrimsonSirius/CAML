@@ -9,11 +9,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -21,8 +24,12 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -573,6 +580,171 @@ class SettingsServiceTest {
     }
 
     @Test
+    void invalidDisabledModsJsonRejectsSetModDisabledWithoutChangingFile() throws Exception {
+        Path game = dataDirectory.resolve("game-corrupt-set");
+        writeRawDisabledMods("{not-json");
+        byte[] before = Files.readAllBytes(settingsFile());
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertTrue(service.disabledMods(game, "A").isEmpty());
+        IOException failure = assertThrows(IOException.class, () ->
+                service.setModDisabled(game, "A", "probe.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals("{not-json", rawDisabledMods());
+    }
+
+    @Test
+    void invalidDisabledModsJsonRejectsReplaceModStateWithoutChangingFile() throws Exception {
+        Path game = dataDirectory.resolve("game-corrupt-replace");
+        writeRawDisabledMods("{not-json");
+        byte[] before = Files.readAllBytes(settingsFile());
+        SettingsService service = new SettingsService(dataDirectory);
+
+        IOException failure = assertThrows(IOException.class, () ->
+                service.replaceModState(game, "A", "old.jar", "new.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals("{not-json", rawDisabledMods());
+    }
+
+    @Test
+    void nullInstanceStateDoesNotThrowOnReadAndRejectsWrite() throws Exception {
+        Path game = dataDirectory.resolve("game-null-value");
+        String key = SettingsCodec.instanceKey(game, "A");
+        String raw = "{\"" + key + "\":null}";
+        writeRawDisabledMods(raw);
+        byte[] before = Files.readAllBytes(settingsFile());
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertTrue(service.disabledMods(game, "A").isEmpty());
+        IOException failure = assertThrows(IOException.class, () ->
+                service.setModDisabled(game, "A", "probe.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals(raw, rawDisabledMods());
+    }
+
+    @Test
+    void nullArrayElementIsReadableButRejectsWrite() throws Exception {
+        Path game = dataDirectory.resolve("game-null-element");
+        String key = SettingsCodec.instanceKey(game, "A");
+        String raw = "{\"" + key + "\":[\"old.jar\",null]}";
+        writeRawDisabledMods(raw);
+        byte[] before = Files.readAllBytes(settingsFile());
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertTrue(service.disabledMods(game, "A").contains("old.jar"));
+        IOException failure = assertThrows(IOException.class, () ->
+                service.setModDisabled(game, "A", "probe.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals(raw, rawDisabledMods());
+    }
+
+    @Test
+    void corruptOtherInstanceRecordIsNotSilentlyDeleted() throws Exception {
+        Path game = dataDirectory.resolve("game-other-corrupt");
+        String keyA = SettingsCodec.instanceKey(game, "A");
+        String keyB = SettingsCodec.instanceKey(game, "B");
+        String raw = "{\"" + keyA + "\":[\"keep-sentinel.jar\"],\""
+                + keyB + "\":null}";
+        writeRawDisabledMods(raw);
+        byte[] before = Files.readAllBytes(settingsFile());
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertEquals(Set.of("keep-sentinel.jar"), service.disabledMods(game, "A"));
+        IOException failure = assertThrows(IOException.class, () ->
+                service.setModDisabled(game, "A", "probe.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals(raw, rawDisabledMods());
+    }
+
+    @Test
+    void unknownValidInstanceKeyIsPreservedOnWrite() throws Exception {
+        Path game = dataDirectory.resolve("game-unknown-key");
+        String key = SettingsCodec.instanceKey(game, "A");
+        String raw = "{\"unknown-key\":[\"foo.jar\"],\"" + key + "\":[\"old.jar\"]}";
+        writeRawDisabledMods(raw);
+        SettingsService service = new SettingsService(dataDirectory);
+
+        service.setModDisabled(game, "A", "probe.jar", true);
+
+        assertEquals(Set.of("old.jar", "probe.jar"), service.disabledMods(game, "A"));
+        assertEquals("{\"unknown-key\":[\"foo.jar\"],\"" + key
+                + "\":[\"old.jar\",\"probe.jar\"]}", rawDisabledMods());
+    }
+
+    @Test
+    void deletingLastRecordRemovesDisabledModsProperty() throws Exception {
+        Path game = dataDirectory.resolve("game-remove-property");
+        SettingsService service = new SettingsService(dataDirectory);
+        service.setModDisabled(game, "A", "probe.jar", true);
+        assertEquals(Set.of("probe.jar"), service.disabledMods(game, "A"));
+        assertNotNull(rawDisabledMods());
+
+        service.setModDisabled(game, "A", "probe.jar", false);
+
+        assertTrue(service.disabledMods(game, "A").isEmpty());
+        assertNull(rawDisabledMods());
+        assertFalse(Files.readString(settingsFile()).contains("disabledMods"));
+    }
+
+    @Test
+    void modStateWritesKeepAccountBindingCompatible() throws Exception {
+        Path game = dataDirectory.resolve("game-account-compat");
+        SettingsService service = new SettingsService(dataDirectory);
+        service.setInstanceAccountId(game, "A", "account-123");
+        String accountsBefore = rawProperty("instanceAccounts");
+        assertEquals("account-123", service.instanceAccountId(game, "A").orElseThrow());
+
+        service.setModDisabled(game, "A", "old.jar", true);
+        assertEquals(Set.of("old.jar"), service.disabledMods(game, "A"));
+        assertEquals(accountsBefore, rawProperty("instanceAccounts"));
+        assertEquals("account-123", service.instanceAccountId(game, "A").orElseThrow());
+
+        writeRawDisabledMods("{not-json");
+        assertTrue(service.disabledMods(game, "A").isEmpty());
+        byte[] before = Files.readAllBytes(settingsFile());
+        IOException failure = assertThrows(IOException.class, () ->
+                service.setModDisabled(game, "A", "probe.jar", true));
+        assertInstanceOf(LegacyModStateCodec.InvalidStateException.class, failure.getCause());
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals(accountsBefore, rawProperty("instanceAccounts"));
+        assertEquals("account-123", service.instanceAccountId(game, "A").orElseThrow());
+        assertTrue(service.instanceAccountBindings().stream().anyMatch(binding ->
+                binding.gameDirectory().equals(game.toAbsolutePath().normalize())
+                        && binding.instanceId().equals("A")
+                        && binding.accountId().equals("account-123")));
+    }
+
+    @Test
+    void readingCorruptDisabledModsHasNoSideEffects() throws Exception {
+        Path game = dataDirectory.resolve("game-read-only");
+        String key = SettingsCodec.instanceKey(game, "A");
+        writeRawDisabledMods("{\"" + key + "\":[\"old.jar\",null]}");
+        byte[] before = Files.readAllBytes(settingsFile());
+        List<String> entriesBefore = directoryEntryNames();
+        SettingsService service = new SettingsService(dataDirectory);
+
+        for (int index = 0; index < 3; index++) {
+            assertTrue(service.disabledMods(game, "A").contains("old.jar"));
+        }
+        assertTrue(new SettingsService(dataDirectory)
+                .disabledMods(game, "A").contains("old.jar"));
+
+        assertArrayEquals(before, Files.readAllBytes(settingsFile()));
+        assertEquals(entriesBefore, directoryEntryNames());
+    }
+
+    @Test
     void generatesOneClientTokenWhenManyThreadsUseItConcurrently() throws Exception {
         SettingsService service = new SettingsService(dataDirectory);
         int threads = 16;
@@ -613,5 +785,50 @@ class SettingsServiceTest {
         assertEquals(token, service.clientToken(), "同一实例重复调用必须返回同一 token");
         assertEquals(token, new SettingsService(dataDirectory).clientToken(),
                 "新实例必须读到已持久化的 token");
+    }
+
+    private Path settingsFile() {
+        return dataDirectory.resolve("settings.properties");
+    }
+
+    private void writeRawDisabledMods(String raw) throws IOException {
+        Path settings = settingsFile();
+        List<String> lines = Files.exists(settings)
+                ? Files.readAllLines(settings, StandardCharsets.UTF_8)
+                : List.of();
+        List<String> updated = new ArrayList<>();
+        boolean replaced = false;
+        for (String line : lines) {
+            if (line.startsWith("disabledMods=")) {
+                if (!replaced) {
+                    updated.add("disabledMods=" + raw);
+                    replaced = true;
+                }
+            } else {
+                updated.add(line);
+            }
+        }
+        if (!replaced) {
+            updated.add("disabledMods=" + raw);
+        }
+        Files.write(settings, updated, StandardCharsets.UTF_8);
+    }
+
+    private String rawDisabledMods() throws IOException {
+        return rawProperty("disabledMods");
+    }
+
+    private String rawProperty(String key) throws IOException {
+        Properties properties = new Properties();
+        try (InputStream input = Files.newInputStream(settingsFile())) {
+            properties.load(input);
+        }
+        return properties.getProperty(key);
+    }
+
+    private List<String> directoryEntryNames() throws IOException {
+        try (var files = Files.list(dataDirectory)) {
+            return files.map(path -> path.getFileName().toString()).sorted().toList();
+        }
     }
 }
