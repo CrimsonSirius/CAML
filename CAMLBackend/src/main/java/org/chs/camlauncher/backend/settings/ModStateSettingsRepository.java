@@ -2,9 +2,6 @@ package org.chs.camlauncher.backend.settings;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashSet;
-import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -19,18 +16,15 @@ final class ModStateSettingsRepository {
     }
 
     Set<String> disabledMods(Path gameDirectory, String instanceId) throws IOException {
-        Map<String, List<String>> states = SettingsCodec.parseDisabledMods(
-                store.load().getProperty(SettingsSchema.DISABLED_MODS_KEY));
-        List<String> files = states.getOrDefault(
-                SettingsCodec.instanceKey(gameDirectory, instanceId), List.of());
-        return Set.copyOf(new LinkedHashSet<>(files.stream().filter(Objects::nonNull).toList()));
+        return LegacyModStateCodec.disabledMods(
+                store.load().getProperty(SettingsSchema.DISABLED_MODS_KEY),
+                SettingsCodec.instanceKey(gameDirectory, instanceId));
     }
 
     void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                         boolean disabled) throws IOException {
         Objects.requireNonNull(fileName, "fileName");
-        store.update(properties -> SettingsCodec.updateModState(
-                properties, gameDirectory, instanceId, null, fileName, disabled));
+        updateModState(gameDirectory, instanceId, null, fileName, disabled);
     }
 
     void replaceModState(Path gameDirectory, String instanceId,
@@ -38,8 +32,19 @@ final class ModStateSettingsRepository {
             throws IOException {
         Objects.requireNonNull(oldFileName, "oldFileName");
         Objects.requireNonNull(newFileName, "newFileName");
-        store.update(properties -> SettingsCodec.updateModState(
-                properties, gameDirectory, instanceId,
-                oldFileName, newFileName, disabled));
+        updateModState(gameDirectory, instanceId, oldFileName, newFileName, disabled);
+    }
+
+    private void updateModState(Path gameDirectory, String instanceId,
+                                String oldFileName, String newFileName, boolean disabled)
+            throws IOException {
+        try {
+            store.update(properties -> SettingsCodec.updateModState(
+                    properties, gameDirectory, instanceId,
+                    oldFileName, newFileName, disabled));
+        } catch (LegacyModStateCodec.InvalidStateException e) {
+            throw new IOException(
+                    "Mod 禁用状态配置损坏，已拒绝覆盖原始记录", e);
+        }
     }
 }
