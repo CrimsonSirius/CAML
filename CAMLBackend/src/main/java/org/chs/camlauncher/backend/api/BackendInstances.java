@@ -24,7 +24,6 @@ import org.chs.camlauncher.backend.system.DirectoryOpener;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
-import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -296,24 +295,23 @@ public final class BackendInstances {
         return identityLink;
     }
 
-    private static boolean isHardLinkUnsupported(FileSystemException failure) {
-        if (failure instanceof FileAlreadyExistsException) {
+    static boolean isHardLinkUnsupported(FileSystemException failure) {
+        if (failure.getClass() != FileSystemException.class) {
             return false;
         }
-        return containsUnsupportedMarker(failure.getReason())
-                || containsUnsupportedMarker(failure.getMessage());
-    }
-
-    private static boolean containsUnsupportedMarker(String text) {
-        if (text == null || text.isBlank()) {
+        String reason = failure.getReason();
+        if (reason == null || reason.isBlank()) {
             return false;
         }
-        String normalized = text.toLowerCase(Locale.ROOT);
-        return normalized.contains("not supported")
-                || normalized.contains("not implemented")
-                || normalized.contains("unsupported")
-                || normalized.contains("incorrect function")
-                || normalized.contains("invalid function");
+        return switch (reason.strip().toLowerCase(Locale.ROOT)) {
+            case "operation not supported",
+                 "not supported",
+                 "function not implemented",
+                 "the request is not supported.",
+                 "incorrect function.",
+                 "invalid function." -> true;
+            default -> false;
+        };
     }
 
     private static void requireHardLinkIdentity(Path identityLink, Path target) throws IOException {

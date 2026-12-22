@@ -24,6 +24,9 @@ import java.io.UncheckedIOException;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
@@ -1524,6 +1527,118 @@ class InstanceModUpdateTest {
             }
         } finally {
             server.stop(0);
+        }
+    }
+
+    @Test
+    void hardLinkClassificationT01NormalPathIoFailureIsNotUnsupported() {
+        FileSystemException failure = new FileSystemException(
+                "/game/mods/download.identity",
+                "/game/mods/download.jar",
+                "Input/output error");
+
+        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void hardLinkClassificationT02UnsupportedDirectoryDoesNotAffectIoFailure() {
+        FileSystemException failure = new FileSystemException(
+                "/unsupported-mods/download.identity",
+                "/unsupported-mods/download.jar",
+                "Input/output error");
+
+        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void hardLinkClassificationT03AccessDeniedIsNotUnsupported() {
+        FileSystemException failure = new AccessDeniedException(
+                "/unsupported-mods/download.identity",
+                null,
+                "Permission denied");
+
+        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void hardLinkClassificationT04NoSpaceIsNotUnsupported() {
+        FileSystemException failure = new FileSystemException(
+                "/unsupported-mods/download.identity",
+                "/unsupported-mods/download.jar",
+                "No space left on device");
+
+        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void hardLinkClassificationT05FileAlreadyExistsIsNotUnsupported() {
+        FileSystemException failure = new FileAlreadyExistsException(
+                "/unsupported-mods/download.identity",
+                null,
+                "File exists");
+
+        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void hardLinkClassificationT06MissingReasonIsNotUnsupported() {
+        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/unsupported-mods/download.identity",
+                "/unsupported-mods/download.jar",
+                null)));
+        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/unsupported-mods/download.identity",
+                "/unsupported-mods/download.jar",
+                "")));
+        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/unsupported-mods/download.identity",
+                "/unsupported-mods/download.jar",
+                "   ")));
+    }
+
+    @Test
+    void hardLinkClassificationT07KnownUnsupportedReasons() {
+        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "Operation not supported")));
+        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "Function not implemented")));
+        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "The request is not supported.")));
+        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "Incorrect function.")));
+    }
+
+    @Test
+    void hardLinkClassificationT08UnknownReasonsAreNotUnsupported() {
+        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "Unsupported directory name")));
+        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                "/game/mods/download.identity", "/game/mods/download.jar",
+                "Unsupported configuration detected")));
+    }
+
+    @Test
+    void hardLinkClassificationT09ClassificationIsPathIndependent() {
+        List<String> directories = List.of(
+                "normal",
+                "unsupported",
+                "not supported",
+                "not implemented",
+                "invalid function",
+                "incorrect function");
+
+        for (String directory : directories) {
+            String identity = "/" + directory + "/mods/download.identity";
+            String download = "/" + directory + "/mods/download.jar";
+            assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                    identity, download, "Input/output error")));
+            assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+                    identity, download, "Operation not supported")));
         }
     }
 
