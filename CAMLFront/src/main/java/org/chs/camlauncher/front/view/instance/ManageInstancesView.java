@@ -182,9 +182,7 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                         return;
                     }
                     detailsTask = null;
-                    if (controller.modUpdateGeneration(gameDirectory, instanceId)
-                            != updateGeneration) {
-                        loadInstance();
+                    if (reloadIfUpdateCompleted(updateGeneration)) {
                         return;
                     }
                     applyDetails(details, generation, updateGeneration);
@@ -194,9 +192,20 @@ public final class ManageInstancesView extends VBox implements PageLifecycle {
                         return;
                     }
                     detailsTask = null;
+                    if (reloadIfUpdateCompleted(updateGeneration)) {
+                        return;
+                    }
                     setStatus(UiText.tr("instances.manage.mods.scanFailed", message), true);
                 });
         scope.track(detailsTask);
+    }
+
+    private boolean reloadIfUpdateCompleted(long updateGeneration) {
+        if (controller.modUpdateGeneration(gameDirectory, instanceId) != updateGeneration) {
+            loadInstance();
+            return true;
+        }
+        return false;
     }
 
     private void applyDetails(InstanceDetails details, int generation,
