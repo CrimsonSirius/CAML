@@ -24,6 +24,8 @@ import org.chs.camlauncher.backend.system.DirectoryOpener;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -103,7 +105,8 @@ public final class BackendInstances {
             Path path,
             Object fileKey,
             long size,
-            String sha256
+            String sha256,
+            Path identityLink
     ) {
     }
 
@@ -267,7 +270,57 @@ public final class BackendInstances {
                 || sourceIdentityChanged(before.fileKey(), after.fileKey())) {
             throw new IOException("Mod 下载结果在读取期间发生变化: " + file);
         }
-        return new PublishedModFile(file, before.fileKey(), before.size(), sha256);
+        Path identityLink = before.fileKey() == null ? createIdentityLink(file) : null;
+        return new PublishedModFile(
+                file, before.fileKey(), before.size(), sha256, identityLink);
+    }
+
+    private static Path createIdentityLink(Path file) throws IOException {
+        Path identityLink = file.resolveSibling("download.identity");
+        try {
+            Files.createLink(identityLink, file);
+        } catch (UnsupportedOperationException e) {
+            LOGGER.warn("文件系统不支持硬链接，Mod 更新回滚将采用保守身份校验: {}", file);
+            return null;
+        } catch (FileSystemException e) {
+            if (isHardLinkUnsupported(e)) {
+                LOGGER.warn("文件系统不支持硬链接，Mod 更新回滚将采用保守身份校验: {}", file, e);
+                return null;
+            }
+            throw e;
+        }
+        requireRegularFileAttributes(identityLink, "Mod 更新身份链接");
+        if (!Files.isSameFile(file, identityLink)) {
+            throw new IOException("Mod 更新身份链接未指向下载结果: " + identityLink);
+        }
+        return identityLink;
+    }
+
+    private static boolean isHardLinkUnsupported(FileSystemException failure) {
+        if (failure instanceof FileAlreadyExistsException) {
+            return false;
+        }
+        return containsUnsupportedMarker(failure.getReason())
+                || containsUnsupportedMarker(failure.getMessage());
+    }
+
+    private static boolean containsUnsupportedMarker(String text) {
+        if (text == null || text.isBlank()) {
+            return false;
+        }
+        String normalized = text.toLowerCase(Locale.ROOT);
+        return normalized.contains("not supported")
+                || normalized.contains("not implemented")
+                || normalized.contains("unsupported")
+                || normalized.contains("incorrect function")
+                || normalized.contains("invalid function");
+    }
+
+    private static void requireHardLinkIdentity(Path identityLink, Path target) throws IOException {
+        requireRegularFileAttributes(identityLink, "Mod 更新身份链接");
+        if (!Files.isSameFile(identityLink, target)) {
+            throw new IOException("Mod 更新发布文件身份与身份链接不一致: " + target);
+        }
     }
 
     private static PublishedModFile confirmPublishedTarget(Path target, PublishedModFile published)
@@ -276,13 +329,17 @@ public final class BackendInstances {
         if (attributes.size() != published.size()) {
             throw new IOException("Mod 更新发布文件大小发生变化: " + target);
         }
-        FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
-        if (identity == FileIdentity.MISMATCH
-                || published.fileKey() != null && identity != FileIdentity.MATCH) {
-            throw new IOException("Mod 更新发布文件身份无法确认: " + target);
+        if (published.fileKey() != null) {
+            FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
+            if (identity != FileIdentity.MATCH) {
+                throw new IOException("Mod 更新发布文件身份无法确认: " + target);
+            }
+        } else if (published.identityLink() != null) {
+            requireHardLinkIdentity(published.identityLink(), target);
         }
         return new PublishedModFile(
-                target, published.fileKey(), attributes.size(), published.sha256());
+                target, published.fileKey(), attributes.size(), published.sha256(),
+                published.identityLink());
     }
 
     private static void requirePublishedFileOwnership(Path file, PublishedModFile published)
@@ -291,11 +348,17 @@ public final class BackendInstances {
         if (attributes.size() != published.size()) {
             throw new IOException("Mod 更新发布文件大小已变化: " + file);
         }
-        FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
-        if (identity == FileIdentity.MISMATCH) {
-            throw new IOException("Mod 更新发布文件身份已变化: " + file);
-        }
-        if (identity == FileIdentity.UNKNOWN) {
+        if (published.fileKey() != null) {
+            FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
+            if (identity == FileIdentity.MISMATCH) {
+                throw new IOException("Mod 更新发布文件身份已变化: " + file);
+            }
+            if (identity == FileIdentity.UNKNOWN) {
+                throw new IOException("无法可靠确认 Mod 更新发布文件身份: " + file);
+            }
+        } else if (published.identityLink() != null) {
+            requireHardLinkIdentity(published.identityLink(), file);
+        } else {
             throw new IOException("无法可靠确认 Mod 更新发布文件身份: " + file);
         }
         if (!HashVerifier.sha256(file).equals(published.sha256())) {
@@ -779,7 +842,8 @@ public final class BackendInstances {
             if (cleanupStaging) {
                 deleteRecursivelyQuietly(staging);
             } else {
-                LOGGER.warn("Mod 更新回滚未完成，保留 staging 以便人工恢复: {}", staging);
+                LOGGER.warn("Mod 更新回滚未完成，保留 staging 以便人工恢复: {}，未恢复目标: {}",
+                        staging, target);
             }
         }
     }
