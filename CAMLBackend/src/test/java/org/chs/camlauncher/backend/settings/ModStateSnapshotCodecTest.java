@@ -1,17 +1,23 @@
 package org.chs.camlauncher.backend.settings;
 
 import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import org.chs.camlauncher.backend.instance.layout.InstanceLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
@@ -637,6 +643,206 @@ class ModStateSnapshotCodecTest {
         assertFalse(Files.exists(directory.getParent()));
     }
 
+    @Test
+    void t49LossyDirectoryIdentityIsRejectedByEncode() {
+        LossyPathFixture fixture = lossyPathFixture();
+        assertNotEquals(fixture.original(), fixture.reparsed());
+        assertEquals(fixture.original().toString(), fixture.reparsed().toString());
+
+        ModStateKey originalKey = key(fixture.original(), "old.jar");
+        ModStateSnapshot snapshot = ModStateSnapshot.empty()
+                .with(originalKey, ModEnabledState.DISABLED);
+
+        assertThrows(IllegalArgumentException.class, () -> encode(snapshot));
+    }
+
+    @Test
+    void t50LossyDirectoryConflictIsRejectedByEncode() {
+        LossyPathFixture fixture = lossyPathFixture();
+        ModStateKey originalKey = key(fixture.original(), "same.jar");
+        ModStateKey reparsedKey = key(fixture.reparsed(), "same.jar");
+        assertNotEquals(originalKey, reparsedKey);
+        ModStateSnapshot snapshot = ModStateSnapshot.empty()
+                .with(originalKey, ModEnabledState.ENABLED)
+                .with(reparsedKey, ModEnabledState.DISABLED);
+        assertEquals(2, snapshot.size());
+
+        assertThrows(IllegalArgumentException.class, () -> encode(snapshot));
+    }
+
+    @Test
+    void t51LegalReplacementCharacterDirectoryRoundTrips() {
+        Path directory = temp.resolve("合法\uFFFD目录").resolve("mods")
+                .toAbsolutePath()
+                .normalize();
+        ModStateKey key = key(directory, "example.jar");
+        ModStateSnapshot snapshot = ModStateSnapshot.empty()
+                .with(key, ModEnabledState.DISABLED);
+
+        ModStateSnapshot decoded = assertValid(decode(encode(snapshot)));
+
+        assertEquals(snapshot, decoded);
+    }
+
+    @Test
+    void t52ChineseAndEmojiPathsRoundTripWithBothStates() {
+        Path directory = temp.resolve("中文目录-🚀").resolve("mods")
+                .toAbsolutePath()
+                .normalize();
+        ModStateKey enabledKey = key(directory, "启用😀.jar");
+        ModStateKey disabledKey = key(directory, "禁用模组.jar");
+        ModStateSnapshot snapshot = ModStateSnapshot.empty()
+                .with(enabledKey, ModEnabledState.ENABLED)
+                .with(disabledKey, ModEnabledState.DISABLED);
+
+        ModStateSnapshot decoded = assertValid(decode(encode(snapshot)));
+
+        assertEquals(snapshot, decoded);
+        assertEquals(Optional.of(ModEnabledState.ENABLED), decoded.find(enabledKey));
+        assertEquals(Optional.of(ModEnabledState.DISABLED), decoded.find(disabledKey));
+    }
+
+    @Test
+    void t53FutureVersionUnknownStringWithRawControlCharactersIsInvalid() {
+        for (char control : rawControlCharacters()) {
+            assertInvalid("{\"version\":2,\"future\":\"a" + control + "b\"}");
+        }
+    }
+
+    @Test
+    void t54NestedFutureVersionValuesAndNamesWithRawControlCharactersAreInvalid() {
+        for (char control : rawControlCharacters()) {
+            assertInvalid(
+                    "{\"future\":[{\"x\":[\"a" + control + "b\"]}],\"version\":2}");
+            assertInvalid(
+                    "{\"future\":[{\"a" + control + "b\":2}],\"version\":2}");
+        }
+    }
+
+    @Test
+    void t55EscapedControlCharactersInFutureVersionRemainUnsupported() {
+        for (String escape : List.of("\\n", "\\r", "\\t", "\\u0000", "\\u001f")) {
+            assertTrue(escape.startsWith("\\"));
+            assertUnsupportedVersion(
+                    "{\"version\":2,\"future\":\"a" + escape + "b\"}");
+        }
+    }
+
+    @Test
+    void t56ComplexFutureVersionWithVersionFirstOrLastIsUnsupported() {
+        String future = "{\"object\":{\"nested\":[1,2,{\"deep\":true}]},"
+                + "\"array\":[null,false,\"text\",1.5],"
+                + "\"flag\":true,\"nothing\":null}";
+
+        assertUnsupportedVersion("{\"version\":2,\"future\":" + future + "}");
+        assertUnsupportedVersion("{\"future\":" + future + ",\"version\":2}");
+    }
+
+    @Test
+    void t57DamagedFutureVersionDocumentsAreInvalid() {
+        List<String> documents = List.of(
+                "{\"version\":2,\"future\":[1,2",
+                "{\"version\":2,\"future\":{\"a\":1",
+                "{\"version\":2,\"future\":\"\\x\"}",
+                "{\"version\":2,\"future\":\"\\u00G1\"}",
+                "{\"version\":2}{\"version\":2}",
+                "{\"version\":2} trailing",
+                "{\"version\":2,\"version\":2}"
+        );
+
+        for (String raw : documents) {
+            assertInvalid(raw);
+        }
+    }
+
+    @Test
+    void t58UnpairedSurrogatesInFutureVersionAreInvalid() {
+        char high = (char) 0xD800;
+        char low = (char) 0xDC00;
+        assertInvalid("{\"version\":2,\"future\":\"a" + high + "b\"}");
+        assertInvalid("{\"version\":2,\"future\":\"a" + low + "b\"}");
+        assertInvalid("{\"version\":2,\"future\":\"a\\uD800b\"}");
+        assertInvalid("{\"version\":2,\"future\":\"a\\uDC00b\"}");
+
+        String pair = new String(new char[] {(char) 0xD83D, (char) 0xDE00});
+        assertUnsupportedVersion("{\"version\":2,\"future\":\"a" + pair + "b\"}");
+        assertUnsupportedVersion(
+                "{\"version\":2,\"future\":\"a\\uD83D\\uDE00b\"}");
+    }
+
+    @Test
+    void t59VersionOneParsingRemainsStrict() {
+        Path directory = mods("version-one-regression");
+        String validEntry = entryJson(directory, "ok.jar", "ENABLED");
+
+        ModStateSnapshot valid = assertValid(decode(documentWithEntry(validEntry)));
+        assertEquals(Optional.of(ModEnabledState.ENABLED),
+                valid.find(key(directory, "ok.jar")));
+        assertValid(decode(VALID_EMPTY));
+
+        assertInvalid(documentWithEntry(entryJson(directory, "bad\0.jar", "ENABLED")));
+        assertInvalid(documentWithEntry(validEntry + "," + validEntry));
+        assertInvalid("{\"version\":1,\"entries\":[],\"extra\":true}");
+
+        String mixed = "{\"version\":1,\"entries\":["
+                + validEntry + ","
+                + entryJson(directory, "broken.jar", "BROKEN")
+                + "]}";
+        ModStateSnapshotCodec.Decoded decoded = decode(mixed);
+        assertEquals(ModStateSnapshotCodec.Status.INVALID, decoded.status());
+        assertTrue(decoded.snapshot().isEmpty());
+        assertFalse(decoded.problems().isEmpty());
+    }
+
+    @Test
+    void t60EncodingUsesDeterministicTwoLevelOrderingAndFieldOrder() {
+        Path directoryA = mods("sort-directory-a");
+        Path directoryB = mods("sort-directory-b");
+        assertTrue(directoryA.toString().compareTo(directoryB.toString()) < 0);
+
+        ModStateKey aZ = key(directoryA, "z.jar");
+        ModStateKey aA = key(directoryA, "a.jar");
+        ModStateKey aB = key(directoryA, "B.jar");
+        ModStateKey bC = key(directoryB, "c.jar");
+        ModStateKey bA = key(directoryB, "a.jar");
+
+        Map<ModStateKey, ModEnabledState> states = new LinkedHashMap<>();
+        states.put(bC, ModEnabledState.ENABLED);
+        states.put(aZ, ModEnabledState.DISABLED);
+        states.put(bA, ModEnabledState.DISABLED);
+        states.put(aA, ModEnabledState.ENABLED);
+        states.put(aB, ModEnabledState.DISABLED);
+        String encoded = encode(ModStateSnapshot.of(states));
+
+        int versionIndex = encoded.indexOf("\"version\"");
+        int entriesIndex = encoded.indexOf("\"entries\"");
+        assertTrue(versionIndex >= 0 && versionIndex < entriesIndex);
+
+        JsonObject root = JsonParser.parseString(encoded).getAsJsonObject();
+        JsonArray entries = root.getAsJsonArray("entries");
+        List<String> actualOrder = new ArrayList<>();
+        for (int index = 0; index < entries.size(); index++) {
+            JsonObject entry = entries.get(index).getAsJsonObject();
+            actualOrder.add(
+                    entry.get("modsDirectory").getAsString()
+                            + "|" + entry.get("baseFileName").getAsString());
+        }
+        assertEquals(List.of(
+                directoryA + "|B.jar",
+                directoryA + "|a.jar",
+                directoryA + "|z.jar",
+                directoryB + "|a.jar",
+                directoryB + "|c.jar"
+        ), actualOrder);
+
+        int directoryIndex = encoded.indexOf("\"modsDirectory\"");
+        int baseNameIndex = encoded.indexOf("\"baseFileName\"");
+        int stateIndex = encoded.indexOf("\"state\"");
+        assertTrue(directoryIndex >= 0
+                && directoryIndex < baseNameIndex
+                && baseNameIndex < stateIndex);
+    }
+
     private Path mods(String name) {
         return temp.resolve("games").resolve(name).resolve("mods")
                 .toAbsolutePath()
@@ -705,5 +911,42 @@ class ModStateSnapshotCodecTest {
                 decoded.status());
         assertTrue(decoded.snapshot().isEmpty());
         assertFalse(decoded.problems().isEmpty());
+    }
+
+    private static char[] rawControlCharacters() {
+        return new char[] {'\0', '\t', '\n', '\r', '\u001f'};
+    }
+
+    private static LossyPathFixture lossyPathFixture() {
+        Path original;
+        Path reparsed;
+        try {
+            original = Path.of(URI.create("file:///tmp/caml-codec-%FF/mods"));
+            reparsed = Path.of(original.toString());
+        } catch (RuntimeException e) {
+            if (isLinux()) {
+                throw new AssertionError(
+                        "Linux 环境应能构造包含非法 UTF-8 字节的路径", e);
+            }
+            Assumptions.assumeTrue(false,
+                    "当前平台不支持构造包含非法 UTF-8 字节的路径: " + e.getMessage());
+            throw new AssertionError(e);
+        }
+        if (!isLinux()
+                && (original.equals(reparsed)
+                        || !original.toString().equals(reparsed.toString()))) {
+            Assumptions.assumeTrue(false,
+                    "当前平台无法复现路径文本往返身份变化");
+        }
+        return new LossyPathFixture(original, reparsed);
+    }
+
+    private static boolean isLinux() {
+        return System.getProperty("os.name", "")
+                .toLowerCase(Locale.ROOT)
+                .contains("linux");
+    }
+
+    private record LossyPathFixture(Path original, Path reparsed) {
     }
 }

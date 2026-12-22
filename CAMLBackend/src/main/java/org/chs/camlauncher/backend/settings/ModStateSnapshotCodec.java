@@ -68,7 +68,7 @@ final class ModStateSnapshotCodec {
                 }
             } else if (snapshot.isPresent() || problems.isEmpty()) {
                 throw new IllegalArgumentException(
-                        "INVALID 和 UNSUPPORTED_VERSION 必须没有问题且包含问题描述");
+                        "INVALID 和 UNSUPPORTED_VERSION 不得包含快照且必须包含问题描述");
             }
         }
     }
@@ -77,6 +77,9 @@ final class ModStateSnapshotCodec {
         Objects.requireNonNull(snapshot, "snapshot");
         List<Map.Entry<ModStateKey, ModEnabledState>> entries =
                 new ArrayList<>(snapshot.states().entrySet());
+        for (Map.Entry<ModStateKey, ModEnabledState> entry : entries) {
+            directoryText(entry.getKey().modsDirectory());
+        }
         entries.sort(Comparator
                 .comparing((Map.Entry<ModStateKey, ModEnabledState> entry) ->
                         entry.getKey().modsDirectory().toString())
@@ -91,7 +94,7 @@ final class ModStateSnapshotCodec {
             for (Map.Entry<ModStateKey, ModEnabledState> entry : entries) {
                 ModStateKey key = entry.getKey();
                 writer.beginObject();
-                writer.name("modsDirectory").value(key.modsDirectory().toString());
+                writer.name("modsDirectory").value(directoryText(key.modsDirectory()));
                 writer.name("baseFileName").value(key.baseFileName());
                 writer.name("state").value(entry.getValue().name());
                 writer.endObject();
@@ -139,17 +142,17 @@ final class ModStateSnapshotCodec {
                 String name = reader.nextName();
                 if (!seenRootFields.add(name)) {
                     duplicateRootField = true;
-                    reader.skipValue();
+                    consumeStrictValue(reader);
                     continue;
                 }
                 if (!"version".equals(name)) {
-                    reader.skipValue();
+                    consumeStrictValue(reader);
                     continue;
                 }
                 versionSeen = true;
                 if (reader.peek() != JsonToken.NUMBER) {
                     versionValid = false;
-                    reader.skipValue();
+                    consumeStrictValue(reader);
                     continue;
                 }
                 String lexeme = reader.nextString();
@@ -178,6 +181,47 @@ final class ModStateSnapshotCodec {
             throw invalidDocument("version 必须为正整数");
         }
         return Integer.toString(CURRENT_VERSION).equals(versionLexeme);
+    }
+
+    private static void consumeStrictValue(JsonReader reader) throws IOException {
+        JsonToken firstToken = reader.peek();
+        if (firstToken == JsonToken.BEGIN_OBJECT
+                || firstToken == JsonToken.BEGIN_ARRAY) {
+            int depth = 0;
+            do {
+                switch (reader.peek()) {
+                    case BEGIN_OBJECT -> {
+                        reader.beginObject();
+                        depth++;
+                    }
+                    case BEGIN_ARRAY -> {
+                        reader.beginArray();
+                        depth++;
+                    }
+                    case END_OBJECT -> {
+                        reader.endObject();
+                        depth--;
+                    }
+                    case END_ARRAY -> {
+                        reader.endArray();
+                        depth--;
+                    }
+                    case NAME -> reader.nextName();
+                    case STRING, NUMBER -> reader.nextString();
+                    case BOOLEAN -> reader.nextBoolean();
+                    case NULL -> reader.nextNull();
+                    case END_DOCUMENT -> throw invalidDocument("未读完 JSON 值");
+                }
+            } while (depth > 0);
+            return;
+        }
+
+        switch (firstToken) {
+            case STRING, NUMBER -> reader.nextString();
+            case BOOLEAN -> reader.nextBoolean();
+            case NULL -> reader.nextNull();
+            default -> throw invalidDocument("缺少 JSON 值");
+        }
     }
 
     private static Decoded parseCurrentDocument(String raw) throws IOException {
@@ -355,6 +399,19 @@ final class ModStateSnapshotCodec {
         JsonReader reader = new JsonReader(new StringReader(raw));
         reader.setStrictness(Strictness.STRICT);
         return reader;
+    }
+
+    private static String directoryText(Path original) {
+        String text = original.toString();
+        Path parsed = Path.of(text);
+
+        if (!parsed.isAbsolute()
+                || !original.equals(parsed)
+                || !parsed.normalize().toString().equals(text)) {
+            throw new IllegalArgumentException("Mod 目录不能无损编码");
+        }
+
+        return text;
     }
 
     private static boolean isIntegerLexeme(String value) {
