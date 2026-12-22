@@ -129,6 +129,30 @@ class ModStateKeyTest {
     }
 
     @Test
+    void rejectsNulBeforeNormalizingFileName() {
+        Path mods = temp.resolve("game/mods");
+        List<String> invalidNames = List.of(
+                "\0old.jar",
+                "old.jar\0",
+                "ol\0d.jar",
+                "old.jar.disabled\0",
+                "\0old.jar.DISABLED\0",
+                " \0old.jar "
+        );
+
+        for (String name : invalidNames) {
+            String label = name.replace("\0", "<NUL>");
+            assertThrows(IllegalArgumentException.class,
+                    () -> ModStateKey.of(mods, name), label + " via of");
+            assertThrows(IllegalArgumentException.class,
+                    () -> new ModStateKey(mods, name), label + " via constructor");
+        }
+        assertEquals(
+                ModStateKey.of(mods, "old.jar"),
+                ModStateKey.of(mods, " old.jar.DISABLED "));
+    }
+
+    @Test
     void t11RejectsNullDirectoryAndFileName() {
         Path mods = temp.resolve("game/mods");
 
