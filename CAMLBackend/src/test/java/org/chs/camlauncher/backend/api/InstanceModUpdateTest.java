@@ -1537,7 +1537,7 @@ class InstanceModUpdateTest {
                 "/game/mods/download.jar",
                 "Input/output error");
 
-        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(failure));
     }
 
     @Test
@@ -1547,7 +1547,7 @@ class InstanceModUpdateTest {
                 "/unsupported-mods/download.jar",
                 "Input/output error");
 
-        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(failure));
     }
 
     @Test
@@ -1557,7 +1557,7 @@ class InstanceModUpdateTest {
                 null,
                 "Permission denied");
 
-        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(failure));
     }
 
     @Test
@@ -1567,7 +1567,7 @@ class InstanceModUpdateTest {
                 "/unsupported-mods/download.jar",
                 "No space left on device");
 
-        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(failure));
     }
 
     @Test
@@ -1577,20 +1577,20 @@ class InstanceModUpdateTest {
                 null,
                 "File exists");
 
-        assertFalse(BackendInstances.isHardLinkUnsupported(failure));
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(failure));
     }
 
     @Test
     void hardLinkClassificationT06MissingReasonIsNotUnsupported() {
-        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/unsupported-mods/download.identity",
                 "/unsupported-mods/download.jar",
                 null)));
-        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/unsupported-mods/download.identity",
                 "/unsupported-mods/download.jar",
                 "")));
-        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/unsupported-mods/download.identity",
                 "/unsupported-mods/download.jar",
                 "   ")));
@@ -1598,26 +1598,26 @@ class InstanceModUpdateTest {
 
     @Test
     void hardLinkClassificationT07KnownUnsupportedReasons() {
-        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertTrue(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "Operation not supported")));
-        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertTrue(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "Function not implemented")));
-        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertTrue(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "The request is not supported.")));
-        assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertTrue(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "Incorrect function.")));
     }
 
     @Test
     void hardLinkClassificationT08UnknownReasonsAreNotUnsupported() {
-        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "Unsupported directory name")));
-        assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+        assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                 "/game/mods/download.identity", "/game/mods/download.jar",
                 "Unsupported configuration detected")));
     }
@@ -1635,9 +1635,9 @@ class InstanceModUpdateTest {
         for (String directory : directories) {
             String identity = "/" + directory + "/mods/download.identity";
             String download = "/" + directory + "/mods/download.jar";
-            assertFalse(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+            assertFalse(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                     identity, download, "Input/output error")));
-            assertTrue(BackendInstances.isHardLinkUnsupported(new FileSystemException(
+            assertTrue(ModUpdateTransaction.isHardLinkUnsupported(new FileSystemException(
                     identity, download, "Operation not supported")));
         }
     }
