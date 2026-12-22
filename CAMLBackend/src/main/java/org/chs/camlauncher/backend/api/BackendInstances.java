@@ -23,9 +23,12 @@ import org.chs.camlauncher.backend.system.DirectoryOpener;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
 import java.util.stream.Stream;
 
@@ -87,53 +90,203 @@ public final class BackendInstances {
         return value;
     }
 
-    private static Map<Path, Path> backupCandidates(List<Path> candidates, Path backupDirectory)
+    private record ModUpdateSource(Path path, boolean disabled, String sha256) {
+    }
+
+    private static boolean matchesModVariant(String fileName, String baseName) {
+        if (fileName.equals(baseName)) {
+            return true;
+        }
+        return ContentFileResolver.isDisabled(fileName)
+                && ContentFileResolver.baseName(fileName).equals(baseName);
+    }
+
+    private static List<Path> findRelatedModEntries(Path modsDirectory, String baseName)
+            throws IOException {
+        if (!Files.exists(modsDirectory, LinkOption.NOFOLLOW_LINKS)) {
+            return List.of();
+        }
+        BasicFileAttributes directoryAttributes = Files.readAttributes(
+                modsDirectory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (directoryAttributes.isSymbolicLink() || !directoryAttributes.isDirectory()) {
+            throw new IOException("Mod 更新目录不是普通目录: " + modsDirectory);
+        }
+        List<Path> matches = new ArrayList<>();
+        try (DirectoryStream<Path> entries = Files.newDirectoryStream(modsDirectory)) {
+            for (Path entry : entries) {
+                if (matchesModVariant(entry.getFileName().toString(), baseName)) {
+                    matches.add(entry);
+                }
+            }
+        }
+        matches.sort(Comparator.comparing(path -> path.getFileName().toString()));
+        return List.copyOf(matches);
+    }
+
+    private static void requireRegularFile(Path path, String label) throws IOException {
+        BasicFileAttributes attributes = Files.readAttributes(
+                path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (attributes.isSymbolicLink()) {
+            throw new IOException(label + "是符号链接: " + path);
+        }
+        if (!attributes.isRegularFile()) {
+            throw new IOException(label + "不是普通文件: " + path);
+        }
+    }
+
+    private static ModUpdateSource resolveUpdateSource(Path modsDirectory, String oldBase)
+            throws IOException {
+        List<Path> matches = findRelatedModEntries(modsDirectory, oldBase);
+        if (matches.isEmpty()) {
+            throw new IOException("Mod 更新源不存在: " + modsDirectory.resolve(oldBase));
+        }
+        if (matches.size() > 1) {
+            throw new IOException("Mod 更新源存在多个冲突文件: " + matches);
+        }
+        Path source = matches.getFirst();
+        requireRegularFile(source, "Mod 更新源");
+        String sha256 = HashVerifier.sha256(source);
+        requireRegularFile(source, "Mod 更新源");
+        boolean disabled = !source.getFileName().toString().equals(oldBase);
+        return new ModUpdateSource(source, disabled, sha256);
+    }
+
+    private static void validateUpdateTarget(Path modsDirectory, String oldBase, String newBase)
+            throws IOException {
+        if (oldBase.equals(newBase)) {
+            return;
+        }
+        List<Path> targetEntries = findRelatedModEntries(modsDirectory, newBase);
+        if (!targetEntries.isEmpty()) {
+            throw new IOException("Mod 更新目标已存在: " + targetEntries.getFirst());
+        }
+    }
+
+    private static void validateTargetPath(ModUpdateSource source, Path target) throws IOException {
+        String sourceName = source.path().getFileName().toString();
+        String targetName = target.getFileName().toString();
+        if (source.path().equals(target) && sourceName.equals(targetName)) {
+            return;
+        }
+        if (source.path().equals(target)) {
+            throw new IOException("Mod 更新目标与源文件存在无法可靠判定的大小写别名: " + target);
+        }
+        if (Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            if (Files.isSameFile(source.path(), target)) {
+                throw new IOException("Mod 更新目标与源文件存在无法可靠判定的大小写别名: " + target);
+            }
+            throw new IOException("Mod 更新目标已存在: " + target);
+        }
+    }
+
+    private static ModUpdateSource verifyUpdateSourceUnchanged(
+            Path modsDirectory, String oldBase, String newBase, Path target,
+            ModUpdateSource expected) throws IOException {
+        ModUpdateSource current = resolveUpdateSource(modsDirectory, oldBase);
+        validateUpdateTarget(modsDirectory, oldBase, newBase);
+        validateTargetPath(current, target);
+        if (!current.path().equals(expected.path())
+                || current.disabled() != expected.disabled()
+                || !current.sha256().equals(expected.sha256())) {
+            throw new IOException("Mod 更新源在更新期间发生变化: " + expected.path());
+        }
+        return current;
+    }
+
+    private static Path backupUpdateSource(ModUpdateSource source, Path backupDirectory)
             throws IOException {
         Files.createDirectories(backupDirectory);
-        Map<Path, Path> backups = new LinkedHashMap<>();
-        int index = 0;
-        for (Path candidate : candidates) {
-            if (!Files.isRegularFile(candidate)) {
-                continue;
-            }
-            Path backup = backupDirectory.resolve(index++ + "-" + candidate.getFileName());
-            Files.copy(candidate, backup, StandardCopyOption.REPLACE_EXISTING);
-            backups.put(candidate, backup);
-        }
-        return backups;
+        Path backup = backupDirectory.resolve(source.path().getFileName().toString());
+        Files.copy(source.path(), backup, LinkOption.NOFOLLOW_LINKS,
+                StandardCopyOption.REPLACE_EXISTING);
+        return backup;
     }
 
-    private static boolean rollbackCandidates(List<Path> candidates, Map<Path, Path> backups,
-                                              Throwable failure) {
-        boolean complete = true;
-        for (Path candidate : candidates) {
-            if (backups.containsKey(candidate)) {
-                continue;
-            }
-            try {
-                Files.deleteIfExists(candidate);
-            } catch (IOException | RuntimeException e) {
-                complete = false;
-                failure.addSuppressed(e);
-            }
+    private static void verifyUpdateBackup(Path backup, ModUpdateSource expected) throws IOException {
+        requireRegularFile(backup, "Mod 更新备份");
+        if (!HashVerifier.sha256(backup).equals(expected.sha256())) {
+            throw new IOException("Mod 更新备份内容与源文件不一致: " + backup);
         }
-        for (Map.Entry<Path, Path> backup : backups.entrySet()) {
-            try {
-                AtomicFiles.replace(backup.getValue(), backup.getKey());
-            } catch (IOException | RuntimeException e) {
-                complete = false;
-                failure.addSuppressed(e);
-            }
-        }
-        return complete;
     }
 
-    private static void deleteOtherCandidates(List<Path> candidates, Path target) throws IOException {
-        for (Path candidate : candidates) {
-            if (candidate.equals(target)) {
-                continue;
+    private static boolean matchesDownloadedMod(Path file, ModFile latestFile) throws IOException {
+        requireRegularFile(file, "Mod 更新发布文件");
+        if (latestFile.sha1() != null && !latestFile.sha1().isBlank()) {
+            return HashVerifier.matches(file, latestFile.sha1());
+        }
+        return latestFile.md5() != null && !latestFile.md5().isBlank()
+                && HashVerifier.matchesMd5(file, latestFile.md5());
+    }
+
+    private static boolean rollbackModUpdate(
+            ModUpdateSource source,
+            Path backup,
+            Path target,
+            boolean inPlaceReplace,
+            boolean targetPublished,
+            boolean sourceDeleted,
+            ModFile latestFile,
+            Throwable failure
+    ) {
+        if (!targetPublished) {
+            return true;
+        }
+        if (inPlaceReplace) {
+            return restoreInPlaceTarget(target, backup, latestFile, failure);
+        }
+        if (sourceDeleted) {
+            if (Files.exists(source.path(), LinkOption.NOFOLLOW_LINKS)) {
+                failure.addSuppressed(new IOException(
+                        "回滚旧源位置已被其他文件占用: " + source.path()));
+                return false;
             }
-            Files.deleteIfExists(candidate);
+            try {
+                AtomicFiles.createOnly(backup, source.path());
+            } catch (IOException | RuntimeException e) {
+                failure.addSuppressed(e);
+                return false;
+            }
+        }
+        return removePublishedTarget(target, latestFile, failure);
+    }
+
+    private static boolean restoreInPlaceTarget(
+            Path target, Path backup, ModFile latestFile, Throwable failure) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            try {
+                AtomicFiles.createOnly(backup, target);
+                return true;
+            } catch (IOException | RuntimeException e) {
+                failure.addSuppressed(e);
+                return false;
+            }
+        }
+        try {
+            if (!matchesDownloadedMod(target, latestFile)) {
+                throw new IOException("发布目标已被其他文件占用，拒绝覆盖: " + target);
+            }
+            AtomicFiles.replace(backup, target);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+            return false;
+        }
+    }
+
+    private static boolean removePublishedTarget(
+            Path target, ModFile latestFile, Throwable failure) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
+            return true;
+        }
+        try {
+            if (!matchesDownloadedMod(target, latestFile)) {
+                throw new IOException("发布目标已被其他文件占用，拒绝删除: " + target);
+            }
+            Files.delete(target);
+            return true;
+        } catch (IOException | RuntimeException e) {
+            failure.addSuppressed(e);
+            return false;
         }
     }
 
@@ -482,33 +635,19 @@ public final class BackendInstances {
         token.throwIfCancelled();
         Path modsDirectory = InstanceInspector.dataDirectory(
                 normalizedGameDirectory, instance, isolationMode).resolve("mods");
-        Path oldEnabled = ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
-        Path oldDisabledCanonical = ContentFileResolver.disabledPath(
-                modsDirectory, oldBase, "disabled mod file");
-        Path oldDisabledExisting = ContentFileResolver.findDisabled(
-                modsDirectory, oldBase, false, "disabled mod file");
-        Path oldDisabled = oldDisabledExisting != null
-                ? oldDisabledExisting
-                : oldDisabledCanonical;
-        Path newEnabled = ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
-        Path newDisabled = ContentFileResolver.disabledPath(
-                modsDirectory, newBase, "disabled mod file");
-        Path newDisabledExisting = ContentFileResolver.findDisabled(
-                modsDirectory, newBase, false, "disabled mod file");
-        List<Path> candidates = List.copyOf(new LinkedHashSet<>(
-                List.of(oldEnabled, oldDisabled, newEnabled, newDisabled,
-                        newDisabledExisting != null ? newDisabledExisting : newDisabled)));
-        for (Path candidate : candidates) {
-            if (Files.exists(candidate) && !Files.isRegularFile(candidate)) {
-                throw new IOException("Mod 更新目标不是普通文件: " + candidate);
-            }
-        }
-
+        ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
+        ContentFileResolver.disabledPath(modsDirectory, oldBase, "disabled mod file");
+        ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+        ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file");
+        ModUpdateSource source = resolveUpdateSource(modsDirectory, oldBase);
+        validateUpdateTarget(modsDirectory, oldBase, newBase);
         boolean wasDisabled = settingsService.disabledMods(normalizedGameDirectory, instance)
-                .contains(oldBase) || oldDisabledExisting != null;
-        Path target = wasDisabled ? newDisabled : newEnabled;
+                .contains(oldBase) || source.disabled();
+        Path target = wasDisabled
+                ? ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file")
+                : ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+        validateTargetPath(source, target);
         token.throwIfCancelled();
-        Files.createDirectories(modsDirectory);
         Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");
         boolean cleanupStaging = true;
         try {
@@ -519,15 +658,34 @@ public final class BackendInstances {
                     token
             );
             token.throwIfCancelled();
-            Map<Path, Path> backups = backupCandidates(candidates, staging.resolve("backup"));
+            ModUpdateSource confirmed = verifyUpdateSourceUnchanged(
+                    modsDirectory, oldBase, newBase, target, source);
+            Path backup = backupUpdateSource(confirmed, staging.resolve("backup"));
             token.throwIfCancelled();
+            confirmed = verifyUpdateSourceUnchanged(
+                    modsDirectory, oldBase, newBase, target, source);
+            verifyUpdateBackup(backup, confirmed);
+            token.throwIfCancelled();
+
+            boolean inPlaceReplace = target.equals(confirmed.path());
+            boolean targetPublished = false;
+            boolean sourceDeleted = false;
             try {
-                AtomicFiles.replace(downloaded.path(), target);
-                deleteOtherCandidates(candidates, target);
+                if (inPlaceReplace) {
+                    AtomicFiles.replace(downloaded.path(), target);
+                    targetPublished = true;
+                } else {
+                    AtomicFiles.createOnly(downloaded.path(), target);
+                    targetPublished = true;
+                    Files.delete(confirmed.path());
+                    sourceDeleted = true;
+                }
                 settingsService.replaceModState(
                         normalizedGameDirectory, instance, oldBase, newBase, wasDisabled);
             } catch (IOException | RuntimeException e) {
-                cleanupStaging = rollbackCandidates(candidates, backups, e);
+                cleanupStaging = rollbackModUpdate(
+                        confirmed, backup, target, inPlaceReplace, targetPublished,
+                        sourceDeleted, latestFile, e);
                 throw e;
             }
 
