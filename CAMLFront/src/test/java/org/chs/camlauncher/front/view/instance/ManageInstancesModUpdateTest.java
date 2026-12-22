@@ -862,6 +862,198 @@ class ManageInstancesModUpdateTest {
     }
 
     @Test
+    void reopenAfterUpdateSuccessBeforeInspectFailureReloadsDetails() throws Exception {
+        byte[] content = "inspect-failure-new".getBytes(StandardCharsets.UTF_8);
+        try (TestServer server = new TestServer()) {
+            server.serve("/new.jar", content);
+            server.start();
+            Path game = tempDirectory.resolve("game-inspect-failure-reload");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "old-inspect-failure-reload");
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            try (TestEnv env = openEnv("inspect-failure-reload", game,
+                    VersionIsolationMode.FULL, "target")) {
+                ManageInstancesView view = onFxThread(() ->
+                        new ManageInstancesView(env.home, game, "target"));
+                assertEquals(1, env.home.inspectRequests.size());
+                long generationBefore = env.home.modUpdateGeneration(game, "target");
+
+                ModUpdateRequest request = request(game, "target",
+                        VersionIsolationMode.FULL, "old.jar", latest);
+                DownloadTask task = onFxThread(() -> env.home.startModUpdate(request));
+                assertNotNull(task);
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                assertEquals(generationBefore + 1,
+                        env.home.modUpdateGeneration(game, "target"));
+
+                onFxThread(() -> {
+                    env.home.completeInspectError(0, "obsolete");
+                    return null;
+                });
+                assertEquals(2, env.home.inspectRequests.size());
+                assertEquals(UiText.tr("instances.manage.mods.scanning"),
+                        statusLabel(view).getText());
+                assertFalse(statusLabel(view).getText().contains("obsolete"));
+
+                InstanceDetails fresh = realDetails(
+                        game, "target", VersionIsolationMode.FULL);
+                completeLatestInspect(env, fresh);
+                completeLatestUpdates(env, List.of());
+                assertEquals(1, modRows(view).size());
+                assertNotNull(modRows(view).get("new.jar"));
+                assertNull(modRows(view).get("old.jar"));
+                assertTrue(updateButton(view, "new.jar").isDisabled());
+                assertEquals(1, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(1, server.count("/new.jar"));
+
+                onFxThread(() -> {
+                    view.dispose();
+                    return null;
+                });
+                assertTrue(updateObservations(view).isEmpty());
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertEquals(0, taskListenerCount(task));
+            }
+        }
+    }
+
+    @Test
+    void inspectFailureWithoutUpdateGenerationChangeShowsErrorOnce() throws Exception {
+        Path game = tempDirectory.resolve("game-inspect-failure");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-inspect-failure");
+        try (TestEnv env = openEnv("inspect-failure", game,
+                VersionIsolationMode.FULL, "target")) {
+            ManageInstancesView view = onFxThread(() ->
+                    new ManageInstancesView(env.home, game, "target"));
+            assertEquals(1, env.home.inspectRequests.size());
+
+            onFxThread(() -> {
+                env.home.completeInspectError(0, "real failure");
+                return null;
+            });
+            assertEquals(1, env.home.inspectRequests.size());
+            assertEquals(UiText.tr("instances.manage.mods.scanFailed", "real failure"),
+                    statusLabel(view).getText());
+            assertTrue(updateObservations(view).isEmpty());
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void lateInspectFailureAfterDisposeDoesNotMutatePage() throws Exception {
+        Path game = tempDirectory.resolve("game-inspect-failure-dispose");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-inspect-failure-dispose");
+        try (TestEnv env = openEnv("inspect-failure-dispose", game,
+                VersionIsolationMode.FULL, "target")) {
+            ManageInstancesView view = onFxThread(() ->
+                    new ManageInstancesView(env.home, game, "target"));
+            String beforeDispose = statusLabel(view).getText();
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+            onFxThread(() -> {
+                env.home.deliverInspectError(0, "late");
+                return null;
+            });
+
+            assertEquals(1, env.home.inspectRequests.size());
+            assertEquals(beforeDispose, statusLabel(view).getText());
+            assertTrue(modRows(view).isEmpty());
+            assertTrue(updateObservations(view).isEmpty());
+        }
+    }
+
+    @Test
+    void staleInspectFailureDoesNotInterruptNewerGeneration() throws Exception {
+        Path game = tempDirectory.resolve("game-inspect-failure-generation");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-inspect-failure-generation");
+        InstanceDetails details = realDetails(game, "target", VersionIsolationMode.FULL);
+        try (TestEnv env = openEnv("inspect-failure-generation", game,
+                VersionIsolationMode.FULL, "target")) {
+            ManageInstancesView view = onFxThread(() ->
+                    new ManageInstancesView(env.home, game, "target"));
+            onFxThread(() -> {
+                invokeLoadInstance(view);
+                return null;
+            });
+            assertEquals(2, env.home.inspectRequests.size());
+            String beforeFailure = statusLabel(view).getText();
+
+            onFxThread(() -> {
+                env.home.deliverInspectError(0, "stale");
+                return null;
+            });
+            assertEquals(2, env.home.inspectRequests.size());
+            assertEquals(beforeFailure, statusLabel(view).getText());
+
+            completeLatestInspect(env, details);
+            completeLatestUpdates(env, List.of());
+            assertEquals(1, modRows(view).size());
+            assertTrue(updateButton(view, "old.jar").isDisabled());
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+        }
+    }
+
+    @Test
+    void failedAndCancelledUpdatesDoNotAdvanceSuccessGeneration() throws Exception {
+        Path game = tempDirectory.resolve("game-unsuccessful-generation");
+        Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+        Files.writeString(mods.resolve("old.jar"), "old-unsuccessful-generation");
+        try (TestEnv env = openEnv("unsuccessful-generation", game,
+                VersionIsolationMode.FULL, "target")) {
+            long baseline = env.home.modUpdateGeneration(game, "target");
+            ModUpdateRequest failedRequest = request(game, "target",
+                    VersionIsolationMode.FULL, "old.jar",
+                    modFileWithoutUri("failed-new.jar"));
+            DownloadTask failed = onFxThread(() ->
+                    env.home.startModUpdate(failedRequest));
+            assertNotNull(failed);
+            awaitTerminal(failed);
+            assertEquals(DownloadTaskState.FAILED, failed.state());
+            assertEquals(baseline, env.home.modUpdateGeneration(game, "target"));
+
+            CountDownLatch blockerEntered = new CountDownLatch(1);
+            CountDownLatch releaseBlocker = new CountDownLatch(1);
+            try {
+                env.services.runDownload("blocker", () -> {
+                    blockerEntered.countDown();
+                    if (!releaseBlocker.await(15, TimeUnit.SECONDS)) {
+                        throw new IOException("blocker timeout");
+                    }
+                    return null;
+                }, null, null);
+                assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+                ModUpdateRequest cancelledRequest = request(game, "target",
+                        VersionIsolationMode.FULL, "old.jar",
+                        modFileWithoutUri("cancelled-new.jar"));
+                DownloadTask cancelled = onFxThread(() ->
+                        env.home.startModUpdate(cancelledRequest));
+                assertNotNull(cancelled);
+                assertEquals(DownloadTaskState.QUEUED, cancelled.state());
+                assertTrue(onFxThread(cancelled::cancel));
+                awaitTerminal(cancelled);
+                assertEquals(DownloadTaskState.CANCELLED, cancelled.state());
+                assertEquals(baseline, env.home.modUpdateGeneration(game, "target"));
+            } finally {
+                releaseBlocker.countDown();
+            }
+            assertTrue(activeModUpdates(env.downloads).isEmpty());
+        }
+    }
+
+    @Test
     void mismatchedInstanceDetailsRejectAllOperations() throws Exception {
         Path gameA = tempDirectory.resolve("game-identity-a");
         Path gameB = tempDirectory.resolve("game-identity-b");
@@ -1550,6 +1742,19 @@ class ManageInstancesModUpdateTest {
             }
             pending.completion.complete(details);
             pending.callback.accept(details);
+        }
+
+        private void completeInspectError(int index, String message) {
+            PendingInspect pending = inspectRequests.get(index);
+            if (pending.handle.isCancelled()) {
+                return;
+            }
+            pending.completion.completeExceptionally(new IOException(message));
+            pending.onError.accept(message);
+        }
+
+        private void deliverInspectError(int index, String message) {
+            inspectRequests.get(index).onError.accept(message);
         }
 
         private void completeUpdates(int index, List<InstanceModUpdate> updates) {
