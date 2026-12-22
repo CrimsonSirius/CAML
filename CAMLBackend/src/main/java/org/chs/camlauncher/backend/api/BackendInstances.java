@@ -90,7 +90,27 @@ public final class BackendInstances {
         return value;
     }
 
-    private record ModUpdateSource(Path path, boolean disabled, String sha256) {
+    private record ModUpdateSource(
+            Path path,
+            Object fileKey,
+            long size,
+            boolean disabled,
+            String sha256
+    ) {
+    }
+
+    private record PublishedModFile(
+            Path path,
+            Object fileKey,
+            long size,
+            String sha256
+    ) {
+    }
+
+    private enum FileIdentity {
+        MATCH,
+        MISMATCH,
+        UNKNOWN
     }
 
     private static boolean matchesModVariant(String fileName, String baseName) {
@@ -123,7 +143,8 @@ public final class BackendInstances {
         return List.copyOf(matches);
     }
 
-    private static void requireRegularFile(Path path, String label) throws IOException {
+    private static BasicFileAttributes requireRegularFileAttributes(Path path, String label)
+            throws IOException {
         BasicFileAttributes attributes = Files.readAttributes(
                 path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (attributes.isSymbolicLink()) {
@@ -132,6 +153,28 @@ public final class BackendInstances {
         if (!attributes.isRegularFile()) {
             throw new IOException(label + "不是普通文件: " + path);
         }
+        return attributes;
+    }
+
+    private static void requireRegularFile(Path path, String label) throws IOException {
+        requireRegularFileAttributes(path, label);
+    }
+
+    private static FileIdentity compareFileIdentity(Object expected, Object actual) {
+        if (expected == null || actual == null) {
+            return FileIdentity.UNKNOWN;
+        }
+        return expected.equals(actual) ? FileIdentity.MATCH : FileIdentity.MISMATCH;
+    }
+
+    private static boolean sourceIdentityChanged(Object expected, Object current) {
+        if (expected == null && current == null) {
+            return false;
+        }
+        if (expected == null || current == null) {
+            return true;
+        }
+        return !expected.equals(current);
     }
 
     private static ModUpdateSource resolveUpdateSource(Path modsDirectory, String oldBase)
@@ -144,11 +187,16 @@ public final class BackendInstances {
             throw new IOException("Mod 更新源存在多个冲突文件: " + matches);
         }
         Path source = matches.getFirst();
-        requireRegularFile(source, "Mod 更新源");
+        BasicFileAttributes before = requireRegularFileAttributes(source, "Mod 更新源");
         String sha256 = HashVerifier.sha256(source);
-        requireRegularFile(source, "Mod 更新源");
+        BasicFileAttributes after = requireRegularFileAttributes(source, "Mod 更新源");
+        if (before.size() != after.size()
+                || sourceIdentityChanged(before.fileKey(), after.fileKey())) {
+            throw new IOException("Mod 更新源在读取期间发生变化: " + source);
+        }
         boolean disabled = !source.getFileName().toString().equals(oldBase);
-        return new ModUpdateSource(source, disabled, sha256);
+        return new ModUpdateSource(
+                source, before.fileKey(), before.size(), disabled, sha256);
     }
 
     private static void validateUpdateTarget(Path modsDirectory, String oldBase, String newBase)
@@ -186,8 +234,10 @@ public final class BackendInstances {
         validateUpdateTarget(modsDirectory, oldBase, newBase);
         validateTargetPath(current, target);
         if (!current.path().equals(expected.path())
+                || current.size() != expected.size()
                 || current.disabled() != expected.disabled()
-                || !current.sha256().equals(expected.sha256())) {
+                || !current.sha256().equals(expected.sha256())
+                || sourceIdentityChanged(expected.fileKey(), current.fileKey())) {
             throw new IOException("Mod 更新源在更新期间发生变化: " + expected.path());
         }
         return current;
@@ -209,13 +259,48 @@ public final class BackendInstances {
         }
     }
 
-    private static boolean matchesDownloadedMod(Path file, ModFile latestFile) throws IOException {
-        requireRegularFile(file, "Mod 更新发布文件");
-        if (latestFile.sha1() != null && !latestFile.sha1().isBlank()) {
-            return HashVerifier.matches(file, latestFile.sha1());
+    private static PublishedModFile capturePublishedModFile(Path file) throws IOException {
+        BasicFileAttributes before = requireRegularFileAttributes(file, "Mod 下载结果");
+        String sha256 = HashVerifier.sha256(file);
+        BasicFileAttributes after = requireRegularFileAttributes(file, "Mod 下载结果");
+        if (before.size() != after.size()
+                || sourceIdentityChanged(before.fileKey(), after.fileKey())) {
+            throw new IOException("Mod 下载结果在读取期间发生变化: " + file);
         }
-        return latestFile.md5() != null && !latestFile.md5().isBlank()
-                && HashVerifier.matchesMd5(file, latestFile.md5());
+        return new PublishedModFile(file, before.fileKey(), before.size(), sha256);
+    }
+
+    private static PublishedModFile confirmPublishedTarget(Path target, PublishedModFile published)
+            throws IOException {
+        BasicFileAttributes attributes = requireRegularFileAttributes(target, "Mod 更新发布文件");
+        if (attributes.size() != published.size()) {
+            throw new IOException("Mod 更新发布文件大小发生变化: " + target);
+        }
+        FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
+        if (identity == FileIdentity.MISMATCH
+                || published.fileKey() != null && identity != FileIdentity.MATCH) {
+            throw new IOException("Mod 更新发布文件身份无法确认: " + target);
+        }
+        return new PublishedModFile(
+                target, published.fileKey(), attributes.size(), published.sha256());
+    }
+
+    private static void requirePublishedFileOwnership(Path file, PublishedModFile published)
+            throws IOException {
+        BasicFileAttributes attributes = requireRegularFileAttributes(file, "Mod 更新发布文件");
+        if (attributes.size() != published.size()) {
+            throw new IOException("Mod 更新发布文件大小已变化: " + file);
+        }
+        FileIdentity identity = compareFileIdentity(published.fileKey(), attributes.fileKey());
+        if (identity == FileIdentity.MISMATCH) {
+            throw new IOException("Mod 更新发布文件身份已变化: " + file);
+        }
+        if (identity == FileIdentity.UNKNOWN) {
+            throw new IOException("无法可靠确认 Mod 更新发布文件身份: " + file);
+        }
+        if (!HashVerifier.sha256(file).equals(published.sha256())) {
+            throw new IOException("Mod 更新发布文件内容已变化: " + file);
+        }
     }
 
     private static boolean rollbackModUpdate(
@@ -225,14 +310,14 @@ public final class BackendInstances {
             boolean inPlaceReplace,
             boolean targetPublished,
             boolean sourceDeleted,
-            ModFile latestFile,
+            PublishedModFile published,
             Throwable failure
     ) {
         if (!targetPublished) {
             return true;
         }
         if (inPlaceReplace) {
-            return restoreInPlaceTarget(target, backup, latestFile, failure);
+            return restoreInPlaceTarget(target, backup, published, failure);
         }
         if (sourceDeleted) {
             if (Files.exists(source.path(), LinkOption.NOFOLLOW_LINKS)) {
@@ -247,11 +332,11 @@ public final class BackendInstances {
                 return false;
             }
         }
-        return removePublishedTarget(target, latestFile, failure);
+        return removePublishedTarget(target, published, failure);
     }
 
     private static boolean restoreInPlaceTarget(
-            Path target, Path backup, ModFile latestFile, Throwable failure) {
+            Path target, Path backup, PublishedModFile published, Throwable failure) {
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             try {
                 AtomicFiles.createOnly(backup, target);
@@ -262,9 +347,7 @@ public final class BackendInstances {
             }
         }
         try {
-            if (!matchesDownloadedMod(target, latestFile)) {
-                throw new IOException("发布目标已被其他文件占用，拒绝覆盖: " + target);
-            }
+            requirePublishedFileOwnership(target, published);
             AtomicFiles.replace(backup, target);
             return true;
         } catch (IOException | RuntimeException e) {
@@ -274,14 +357,12 @@ public final class BackendInstances {
     }
 
     private static boolean removePublishedTarget(
-            Path target, ModFile latestFile, Throwable failure) {
+            Path target, PublishedModFile published, Throwable failure) {
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
             return true;
         }
         try {
-            if (!matchesDownloadedMod(target, latestFile)) {
-                throw new IOException("发布目标已被其他文件占用，拒绝删除: " + target);
-            }
+            requirePublishedFileOwnership(target, published);
             Files.delete(target);
             return true;
         } catch (IOException | RuntimeException e) {
@@ -662,21 +743,25 @@ public final class BackendInstances {
                     modsDirectory, oldBase, newBase, target, source);
             Path backup = backupUpdateSource(confirmed, staging.resolve("backup"));
             token.throwIfCancelled();
+            verifyUpdateBackup(backup, source);
+            PublishedModFile published = capturePublishedModFile(downloaded.path());
+            token.throwIfCancelled();
+            boolean inPlaceReplace = target.equals(confirmed.path());
             confirmed = verifyUpdateSourceUnchanged(
                     modsDirectory, oldBase, newBase, target, source);
-            verifyUpdateBackup(backup, confirmed);
             token.throwIfCancelled();
 
-            boolean inPlaceReplace = target.equals(confirmed.path());
             boolean targetPublished = false;
             boolean sourceDeleted = false;
             try {
                 if (inPlaceReplace) {
                     AtomicFiles.replace(downloaded.path(), target);
                     targetPublished = true;
+                    published = confirmPublishedTarget(target, published);
                 } else {
                     AtomicFiles.createOnly(downloaded.path(), target);
                     targetPublished = true;
+                    published = confirmPublishedTarget(target, published);
                     Files.delete(confirmed.path());
                     sourceDeleted = true;
                 }
@@ -685,7 +770,7 @@ public final class BackendInstances {
             } catch (IOException | RuntimeException e) {
                 cleanupStaging = rollbackModUpdate(
                         confirmed, backup, target, inPlaceReplace, targetPublished,
-                        sourceDeleted, latestFile, e);
+                        sourceDeleted, published, e);
                 throw e;
             }
 

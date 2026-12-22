@@ -1431,6 +1431,150 @@ class InstanceModUpdateTest {
         }
     }
 
+    @Test
+    void settingsFailureRestoresSameNamedModWithPaddedSha1() throws Exception {
+        byte[] content = utf8("new-mod");
+        assertSettingsFailureRestoresOldMod(
+                "padded-sha1-same", "old.jar",
+                "  " + HashVerifier.sha1(content) + "  ", null);
+    }
+
+    @Test
+    void settingsFailureRestoresDifferentNamedModWithPaddedSha1() throws Exception {
+        byte[] content = utf8("new-mod");
+        assertSettingsFailureRestoresOldMod(
+                "padded-sha1-different", "new.jar",
+                "  " + HashVerifier.sha1(content) + "  ", null);
+    }
+
+    @Test
+    void settingsFailureRestoresSameNamedModWithPaddedMd5() throws Exception {
+        byte[] content = utf8("new-mod");
+        assertSettingsFailureRestoresOldMod(
+                "padded-md5-same", "old.jar",
+                null, "  " + HashVerifier.md5(content) + "  ");
+    }
+
+    @Test
+    void settingsFailureRestoresDifferentNamedModWithPaddedMd5() throws Exception {
+        byte[] content = utf8("new-mod");
+        assertSettingsFailureRestoresOldMod(
+                "padded-md5-different", "new.jar",
+                null, "  " + HashVerifier.md5(content) + "  ");
+    }
+
+    @Test
+    void configDisabledDiskEnabledSameNameUpdateKeepsDisabledState() throws Exception {
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try {
+            Path game = root.resolve("game-config-disabled-same");
+            Path mods = Files.createDirectories(
+                    game.resolve("versions").resolve("A").resolve("mods"));
+            writeText(mods.resolve("old.jar"), "old-mod");
+            Path data = root.resolve("data-config-disabled-same");
+            new SettingsService(data).setModDisabled(game, "A", "old.jar", true);
+
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+                var result = backend.instances().updateInstanceMod(
+                        game, "A", "old.jar", latestFile(server, "old.jar", content),
+                        VersionIsolationMode.FULL, DownloadListener.NONE,
+                        new DownloadCancellationToken());
+
+                assertEquals(1, requests.get());
+                assertEquals(mods.resolve("old.jar.disabled"), result.path());
+                assertEntryNames(mods, "old.jar.disabled");
+                assertArrayEquals(content, Files.readAllBytes(mods.resolve("old.jar.disabled")));
+                assertTrue(new SettingsService(data).disabledMods(game, "A").contains("old.jar"));
+                assertNoUpdateStaging(mods);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void configDisabledDiskEnabledDifferentNameUpdateKeepsDisabledState() throws Exception {
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try {
+            Path game = root.resolve("game-config-disabled-different");
+            Path mods = Files.createDirectories(
+                    game.resolve("versions").resolve("A").resolve("mods"));
+            writeText(mods.resolve("old.jar"), "old-mod");
+            Path data = root.resolve("data-config-disabled-different");
+            new SettingsService(data).setModDisabled(game, "A", "old.jar", true);
+
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+                var result = backend.instances().updateInstanceMod(
+                        game, "A", "old.jar", latestFile(server, "new.jar", content),
+                        VersionIsolationMode.FULL, DownloadListener.NONE,
+                        new DownloadCancellationToken());
+
+                assertEquals(1, requests.get());
+                assertEquals(mods.resolve("new.jar.disabled"), result.path());
+                assertEntryNames(mods, "new.jar.disabled");
+                assertArrayEquals(content, Files.readAllBytes(mods.resolve("new.jar.disabled")));
+                Set<String> disabled = new SettingsService(data).disabledMods(game, "A");
+                assertTrue(disabled.contains("new.jar"));
+                assertFalse(disabled.contains("old.jar"));
+                assertNoUpdateStaging(mods);
+            }
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    private void assertSettingsFailureRestoresOldMod(
+            String scenario, String replacementFileName, String sha1, String md5)
+            throws Exception {
+        byte[] content = utf8("new-mod");
+        Path game = root.resolve("game-" + scenario);
+        Path mods = Files.createDirectories(
+                game.resolve("versions").resolve("A").resolve("mods"));
+        writeText(mods.resolve("old.jar"), "old-mod");
+        Path data = root.resolve("data-" + scenario);
+        Files.createDirectories(data);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/download.jar", exchange -> {
+            requests.incrementAndGet();
+            try {
+                Files.createDirectory(data.resolve("settings.properties"));
+                exchange.sendResponseHeaders(200, content.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(content);
+                }
+            } catch (IOException ignored) {
+                exchange.close();
+            }
+        });
+        server.start();
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            ModFile latest = latestFileWithHashes(
+                    server, replacementFileName, "/download.jar", content, sha1, md5);
+
+            IOException failure = assertThrows(IOException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", "old.jar", latest, VersionIsolationMode.FULL,
+                            DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals(1, requests.get());
+            assertEquals(0, failure.getSuppressed().length);
+            assertEquals("old-mod", readText(mods.resolve("old.jar")));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+            assertTrue(Files.isDirectory(data.resolve("settings.properties")));
+            assertEntryNames(mods, "old.jar");
+            assertNoUpdateStaging(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private void assertSettingsFailureAfterDownloadRestoresOldMod(String replacementFileName)
             throws Exception {
         byte[] content = "new-mod".getBytes(StandardCharsets.UTF_8);
@@ -1632,11 +1776,16 @@ class InstanceModUpdateTest {
 
     private static ModFile latestFile(HttpServer server, String fileName, String path,
                                       byte[] content, String sha1) {
+        return latestFileWithHashes(server, fileName, path, content, sha1, null);
+    }
+
+    private static ModFile latestFileWithHashes(HttpServer server, String fileName, String path,
+                                                byte[] content, String sha1, String md5) {
         return new ModFile(
                 ModSource.MODRINTH, "project", "version", "New", "2.0", fileName,
                 List.of(URI.create("http://127.0.0.1:" + server.getAddress().getPort()
                         + path)),
-                sha1, null, content.length,
+                sha1, md5, content.length,
                 List.of("1.21.4"), List.of("fabric"), List.of(), "", 1);
     }
 
