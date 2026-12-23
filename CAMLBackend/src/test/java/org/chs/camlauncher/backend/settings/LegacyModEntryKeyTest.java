@@ -214,6 +214,41 @@ class LegacyModEntryKeyTest {
         assertNotEquals(firstEntry, secondEntry);
     }
 
+    @Test
+    void t31RejectsAllAsciiDriveLetterPrefixes() {
+        for (char c = 'A'; c <= 'Z'; c++) {
+            assertRejected(
+                    "instance-a",
+                    c + ":old.jar");
+
+            assertRejected(
+                    "instance-a",
+                    Character.toLowerCase(c) + ":old.jar");
+        }
+    }
+
+    @Test
+    void t32PreservesNonDrivePrefixesInLegacyNames() {
+        for (String name : new String[]{
+                "中:old.jar",
+                "é:old.jar",
+                "Ω:old.jar",
+                "Ａ:old.jar",
+                "𐐀:old.jar",
+                "1:old.jar",
+                "cc:old.jar"}) {
+
+            LegacyModEntryKey key =
+                    new LegacyModEntryKey(
+                            "instance-a", name);
+
+            assertEquals(name, key.legacyFileName());
+            assertEquals(
+                    "instance-a",
+                    key.legacyInstanceKey());
+        }
+    }
+
     private static void assertRejected(String instanceKey, String fileName) {
         assertThrows(IllegalArgumentException.class,
                 () -> new LegacyModEntryKey(instanceKey, fileName));
