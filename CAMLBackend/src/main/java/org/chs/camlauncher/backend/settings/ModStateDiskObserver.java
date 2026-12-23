@@ -14,6 +14,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -89,6 +90,7 @@ final class ModStateDiskObserver {
         for (String fileName : requestKeys.keySet()) {
             matches.put(fileName, new ArrayList<>(2));
         }
+        Set<String> uncertainNames = new HashSet<>();
         try (DirectoryStream<Path> entries = directoryOpener.openDirectory(directory)) {
             if (entries == null) {
                 throw new IOException("无法打开目录: " + directory);
@@ -99,6 +101,15 @@ final class ModStateDiskObserver {
                 }
                 String entryName = losslessFileName(entry);
                 if (entryName == null) {
+                    Path rawName = entry.getFileName();
+                    if (rawName == null || rawName.toString().isEmpty()) {
+                        throw new IOException("无法识别目录条目");
+                    }
+                    String possibleBaseName =
+                            ContentFileResolver.baseName(rawName.toString());
+                    if (requestKeys.containsKey(possibleBaseName)) {
+                        uncertainNames.add(possibleBaseName);
+                    }
                     continue;
                 }
                 List<String> matched = matches.get(ContentFileResolver.baseName(entryName));
@@ -114,10 +125,12 @@ final class ModStateDiskObserver {
         for (Map.Entry<String, ModStateKey> request : requestKeys.entrySet()) {
             List<String> matchedNames = matches.get(request.getKey());
             DiskState state;
-            if (matchedNames.isEmpty()) {
-                state = DiskState.MISSING;
-            } else if (matchedNames.size() > 1) {
+            if (matchedNames.size() > 1) {
                 state = DiskState.CONFLICT;
+            } else if (uncertainNames.contains(request.getKey())) {
+                state = DiskState.UNAVAILABLE;
+            } else if (matchedNames.isEmpty()) {
+                state = DiskState.MISSING;
             } else {
                 state = inspectSingleEntry(directory, matchedNames.get(0));
             }

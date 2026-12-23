@@ -93,7 +93,8 @@ final class ModStateMigrationCollector {
     ) throws IOException {
         Objects.requireNonNull(legacy, "legacy");
         Objects.requireNonNull(current, "current");
-        List<KnownInstance> knownInstances = distinctInstances(instances);
+        List<KnownInstance> knownInstances = List.copyOf(
+                Objects.requireNonNull(instances, "instances"));
 
         if (isGloballyBlocked(legacy, current)
                 || legacy.status() == LegacyModStateCodec.Status.ABSENT
@@ -102,15 +103,7 @@ final class ModStateMigrationCollector {
             return new ObservationSnapshot(Map.of(), Map.of());
         }
 
-        Map<String, KnownInstance> byInstanceKey = new LinkedHashMap<>();
-        for (KnownInstance instance : knownInstances) {
-            String key = SettingsCodec.instanceKey(
-                    instance.gameDirectory(), instance.instanceId());
-            KnownInstance existing = byInstanceKey.putIfAbsent(key, instance);
-            if (existing != null && !existing.equals(instance)) {
-                throw new IllegalArgumentException("不同实例产生了相同历史实例键");
-            }
-        }
+        Map<String, KnownInstance> byInstanceKey = indexByLegacyKey(knownInstances);
 
         Map<String, MatchedInstance> matchedInstances = new LinkedHashMap<>();
         for (Map.Entry<String, KnownInstance> entry : byInstanceKey.entrySet()) {
@@ -258,13 +251,19 @@ final class ModStateMigrationCollector {
         return attributes;
     }
 
-    private static List<KnownInstance> distinctInstances(List<KnownInstance> instances) {
+    static Map<String, KnownInstance> indexByLegacyKey(List<KnownInstance> instances) {
         Objects.requireNonNull(instances, "instances");
-        Set<KnownInstance> distinct = new LinkedHashSet<>();
+        Map<String, KnownInstance> indexed = new LinkedHashMap<>();
         for (KnownInstance instance : instances) {
-            distinct.add(Objects.requireNonNull(instance, "instance"));
+            Objects.requireNonNull(instance, "instance");
+            String key = SettingsCodec.instanceKey(
+                    instance.gameDirectory(), instance.instanceId());
+            KnownInstance existing = indexed.putIfAbsent(key, instance);
+            if (existing != null && !existing.equals(instance)) {
+                throw new IllegalArgumentException("不同实例产生了相同历史实例键");
+            }
         }
-        return List.copyOf(distinct);
+        return Collections.unmodifiableMap(indexed);
     }
 
     private static boolean isGloballyBlocked(

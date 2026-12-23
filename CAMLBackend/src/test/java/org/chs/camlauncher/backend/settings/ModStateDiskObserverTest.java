@@ -6,10 +6,14 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
@@ -20,6 +24,7 @@ import java.util.Iterator;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -28,6 +33,7 @@ import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -171,20 +177,14 @@ class ModStateDiskObserverTest {
     @Test
     void t13MultipleDisabledCaseVariantsConflict() throws IOException {
         Path mods = temp.resolve("t13/mods");
+        assumeCaseSensitiveFileNames();
         Path lower = mods.resolve("old.jar.disabled");
         Path upper = mods.resolve("old.jar.DISABLED");
         write(lower, "disabled-lower");
-        try {
-            write(upper, "disabled-upper");
-        } catch (IOException e) {
-            Assumptions.assumeTrue(false,
-                    "文件系统无法创建两个不同大小写的禁用后缀条目: " + e.getMessage());
-            return;
-        }
-        if (Files.isSameFile(lower, upper)) {
-            Assumptions.assumeTrue(false, "文件系统不区分禁用后缀大小写");
-            return;
-        }
+        write(upper, "disabled-upper");
+        assertFalse(Files.isSameFile(lower, upper));
+        assertTrue(Files.isRegularFile(lower));
+        assertTrue(Files.isRegularFile(upper));
 
         assertEquals(DiskState.CONFLICT,
                 observeSingle(new ModStateDiskObserver(), mods, "old.jar"));
@@ -635,6 +635,103 @@ class ModStateDiskObserverTest {
                 result.get(ModStateKey.of(mods, "缺失.jar")));
     }
 
+    @Test
+    void t79LossyEnabledFileNameIsUnavailable() throws IOException {
+        Path mods = temp.resolve("t79/mods");
+        Path lossy = lossyPathOrSkip(mods, "bad-%FF.jar", "bad-\uFFFD.jar");
+        Files.writeString(lossy, "enabled", StandardCharsets.UTF_8);
+
+        assertEquals(DiskState.UNAVAILABLE,
+                observeSingle(new ModStateDiskObserver(), mods, "bad-\uFFFD.jar"));
+    }
+
+    @Test
+    void t80LossyDisabledFileNameIsUnavailable() throws IOException {
+        Path mods = temp.resolve("t80/mods");
+        Path lossy = lossyPathOrSkip(
+                mods, "bad-%FF.jar.DISABLED", "bad-\uFFFD.jar.DISABLED");
+        Files.writeString(lossy, "disabled", StandardCharsets.UTF_8);
+
+        assertEquals(DiskState.UNAVAILABLE,
+                observeSingle(new ModStateDiskObserver(), mods, "bad-\uFFFD.jar"));
+    }
+
+    @Test
+    void t81LegalReplacementCharacterFileNameIsObserved() throws IOException {
+        Path mods = temp.resolve("t81/mods");
+        write(mods.resolve("bad-\uFFFD.jar"), "enabled");
+
+        assertEquals(DiskState.ENABLED_FILE,
+                observeSingle(new ModStateDiskObserver(), mods, "bad-\uFFFD.jar"));
+    }
+
+    @Test
+    void t82LegalAndLossyFilesWithSameDisplayNameAreUnavailable() throws IOException {
+        Path mods = temp.resolve("t82/mods");
+        Path lossy = lossyPathOrSkip(mods, "bad-%FF.jar", "bad-\uFFFD.jar");
+        Files.writeString(lossy, "lossy", StandardCharsets.UTF_8);
+        write(mods.resolve("bad-\uFFFD.jar"), "enabled");
+
+        assertEquals(DiskState.UNAVAILABLE,
+                observeSingle(new ModStateDiskObserver(), mods, "bad-\uFFFD.jar"));
+    }
+
+    @Test
+    void t83UnrelatedLossyFileDoesNotAffectTarget() throws IOException {
+        Path presentMods = temp.resolve("t83/present/mods");
+        Path presentLossy = lossyPathOrSkip(
+                presentMods, "other-%FF.jar", "other-\uFFFD.jar");
+        Files.writeString(presentLossy, "other", StandardCharsets.UTF_8);
+        write(presentMods.resolve("normal.jar"), "normal");
+
+        assertEquals(DiskState.ENABLED_FILE,
+                observeSingle(new ModStateDiskObserver(), presentMods, "normal.jar"));
+
+        Path missingMods = temp.resolve("t83/missing/mods");
+        Path missingLossy = lossyPathOrSkip(
+                missingMods, "other-%FF.jar", "other-\uFFFD.jar");
+        Files.writeString(missingLossy, "other", StandardCharsets.UTF_8);
+
+        assertEquals(DiskState.MISSING,
+                observeSingle(new ModStateDiskObserver(), missingMods, "normal.jar"));
+    }
+
+    @Test
+    void t84ExplicitConflictKeepsPriorityOverLossyEntry() throws IOException {
+        Path mods = temp.resolve("t84/mods");
+        Path lossy = lossyPathOrSkip(mods, "bad-%FF.jar", "bad-\uFFFD.jar");
+        Files.writeString(lossy, "lossy", StandardCharsets.UTF_8);
+        write(mods.resolve("bad-\uFFFD.jar"), "enabled");
+        write(mods.resolve("bad-\uFFFD.jar.disabled"), "disabled");
+
+        assertEquals(DiskState.CONFLICT,
+                observeSingle(new ModStateDiskObserver(), mods, "bad-\uFFFD.jar"));
+    }
+
+    @Test
+    void t92ExistingSymlinkTargetPathFailsWithoutSkip() throws IOException {
+        Path root = temp.resolve("t92");
+        Path existing = root.resolve("existing.jar");
+        write(existing, "existing");
+        Path target = root.resolve("target.jar");
+        write(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createSymbolicLinkOrSkip(existing, target));
+    }
+
+    @Test
+    void t93SymlinkParentRegularFileFailsWithoutSkip() throws IOException {
+        Path root = temp.resolve("t93");
+        Path parentFile = root.resolve("parent-file");
+        write(parentFile, "not-a-directory");
+        Path target = root.resolve("target.jar");
+        write(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createSymbolicLinkOrSkip(parentFile.resolve("link.jar"), target));
+    }
+
     private static Map<ModStateKey, DiskState> observe(
             ModStateDiskObserver observer,
             Path modsDirectory,
@@ -661,12 +758,100 @@ class ModStateDiskObserverTest {
                 path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     }
 
-    private static void createSymbolicLinkOrSkip(Path link, Path target) {
+    private static Path lossyPathOrSkip(
+            Path directory,
+            String rawFileName,
+            String expectedDisplayName
+    ) throws IOException {
+        Files.createDirectories(directory);
+        Path path;
         try {
-            Files.createDirectories(link.getParent());
-            Files.createSymbolicLink(link, target.toAbsolutePath());
-        } catch (UnsupportedOperationException | IOException | SecurityException e) {
-            Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
+            path = Path.of(URI.create(directory.toUri().toASCIIString() + rawFileName));
+        } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException e) {
+            Assumptions.assumeTrue(false,
+                    "当前平台无法构造不可无损表示的路径: " + e.getMessage());
+            return null;
+        }
+        Path fileName = Objects.requireNonNull(path.getFileName(), "fileName");
+        String displayName = fileName.toString();
+        if (fileName.equals(Path.of(displayName))) {
+            Assumptions.assumeTrue(false,
+                    "当前平台将目录条目无损表示为字符串，无法复现不可无损文件名");
+        }
+        assertNotEquals(fileName, Path.of(displayName));
+        assertEquals(expectedDisplayName, displayName);
+        return path;
+    }
+
+    private static void createSymbolicLinkOrSkip(Path link, Path target) throws IOException {
+        Files.createDirectories(link.getParent());
+        ensureSymbolicLinkSupport(link.getParent());
+        Files.createSymbolicLink(link, target.toAbsolutePath());
+    }
+
+    private static void ensureSymbolicLinkSupport(Path parent) throws IOException {
+        Path probeDirectory = Files.createTempDirectory(parent, ".symlink-probe-");
+        Path probeTarget = probeDirectory.resolve("target");
+        Path probeLink = probeDirectory.resolve("link");
+        try {
+            Files.writeString(probeTarget, "probe", StandardCharsets.UTF_8);
+            try {
+                Files.createSymbolicLink(probeLink, probeTarget);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
+                return;
+            } catch (AccessDeniedException e) {
+                Assumptions.assumeTrue(false, "当前平台不允许创建符号链接: " + e.getMessage());
+                return;
+            } catch (SecurityException e) {
+                Assumptions.assumeTrue(false,
+                        "平台安全策略禁止创建符号链接: " + e.getMessage());
+                return;
+            } catch (FileSystemException e) {
+                if (isKnownSymlinkUnsupportedReason(e.getReason())) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台或文件系统不支持符号链接: " + e.getReason());
+                    return;
+                }
+                throw e;
+            }
+        } finally {
+            Files.deleteIfExists(probeLink);
+            Files.deleteIfExists(probeTarget);
+            Files.deleteIfExists(probeDirectory);
+        }
+    }
+
+    private static boolean isKnownSymlinkUnsupportedReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return switch (reason) {
+            case "Operation not permitted",
+                    "Operation not supported",
+                    "Function not implemented",
+                    "A required privilege is not held by the client",
+                    "The request is not supported" -> true;
+            default -> false;
+        };
+    }
+
+    private void assumeCaseSensitiveFileNames() throws IOException {
+        Path probeDirectory = Files.createTempDirectory(temp, "case-probe-");
+        Path lower = probeDirectory.resolve("probe.txt");
+        Path upper = probeDirectory.resolve("PROBE.TXT");
+        Files.createFile(lower);
+        if (Files.exists(upper)) {
+            if (Files.isSameFile(lower, upper)) {
+                Assumptions.assumeTrue(false,
+                        "文件系统不区分文件名大小写，无法创建大小写变体");
+            }
+            throw new IOException("大小写探针出现意外的独立文件: " + upper);
+        }
+        Files.createFile(upper);
+        if (Files.isSameFile(lower, upper)) {
+            Assumptions.assumeTrue(false,
+                    "文件系统不区分文件名大小写，无法创建大小写变体");
         }
     }
 
