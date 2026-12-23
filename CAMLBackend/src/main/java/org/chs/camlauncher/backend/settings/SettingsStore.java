@@ -35,6 +35,7 @@ final class SettingsStore {
 
     private final Path settingsFile;
     private final Object writeLock = new Object();
+    private boolean strictOperationActive;
     private final TemporaryFileWriter temporaryFileWriter;
     private final StrictPublisher strictPublisher;
     private final BackupTargetProvider backupTargetProvider;
@@ -74,6 +75,7 @@ final class SettingsStore {
 
     void update(Consumer<Properties> change) throws IOException {
         synchronized (writeLock) {
+            ensureNoStrictOperationActive();
             Properties properties = loadLocked();
             change.accept(properties);
             storeLocked(properties);
@@ -82,6 +84,7 @@ final class SettingsStore {
 
     <T> T compute(Function<Properties, Computed<T>> change) throws IOException {
         synchronized (writeLock) {
+            ensureNoStrictOperationActive();
             Properties properties = loadLocked();
             Computed<T> result = change.apply(properties);
             if (result.writeBack()) {
@@ -99,28 +102,42 @@ final class SettingsStore {
 
     <T> T computeStrict(StrictChange<T> change) throws IOException {
         Objects.requireNonNull(change, "change");
+        if (Thread.holdsLock(writeLock)) {
+            throw new IllegalStateException("不允许嵌套严格配置写事务");
+        }
         synchronized (writeLock) {
-            StrictDocument document = loadStrictLocked();
-            Properties working = copyProperties(document.properties());
-            StrictComputed<T> result = Objects.requireNonNull(
-                    change.apply(working), "result");
-            if (!result.writeBack()) {
+            strictOperationActive = true;
+            try {
+                StrictDocument document = loadStrictLocked();
+                Properties working = copyProperties(document.properties());
+                StrictComputed<T> result = Objects.requireNonNull(
+                        change.apply(working), "result");
+                if (!result.writeBack()) {
+                    return result.value();
+                }
+                validateStrictEntries(working);
+                byte[] serialized = serializeStrict(working);
+                Properties reparsed = parseStrictProperties(serialized);
+                if (!sameProperties(working, reparsed)) {
+                    throw new IOException("设置序列化结果校验失败");
+                }
+                if (sameProperties(document.properties(), working)) {
+                    return result.value();
+                }
+                if (result.backupBeforeWrite() && document.existed()) {
+                    createBackupLocked(document.originalBytes());
+                }
+                publishStrictLocked(serialized);
                 return result.value();
+            } finally {
+                strictOperationActive = false;
             }
-            validateStrictEntries(working);
-            byte[] serialized = serializeStrict(working);
-            Properties reparsed = parseStrictProperties(serialized);
-            if (!sameProperties(working, reparsed)) {
-                throw new IOException("设置序列化结果校验失败");
-            }
-            if (sameProperties(document.properties(), working)) {
-                return result.value();
-            }
-            if (result.backupBeforeWrite() && document.existed()) {
-                createBackupLocked(document.originalBytes());
-            }
-            publishStrictLocked(serialized);
-            return result.value();
+        }
+    }
+
+    private void ensureNoStrictOperationActive() {
+        if (strictOperationActive) {
+            throw new IllegalStateException("严格配置事务期间禁止嵌套写入");
         }
     }
 
@@ -247,7 +264,7 @@ final class SettingsStore {
             restrictOwnerOnly(temporary);
             temporaryFileWriter.write(temporary, originalBytes);
             AtomicFiles.createOnly(temporary, backupTarget);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             deleteTemporarySuppressing(temporary, e);
             throw e;
         }
@@ -266,7 +283,7 @@ final class SettingsStore {
             restrictOwnerOnly(temporary);
             temporaryFileWriter.write(temporary, content);
             strictPublisher.publish(temporary, settingsFile);
-        } catch (IOException | RuntimeException e) {
+        } catch (IOException | RuntimeException | Error e) {
             deleteTemporarySuppressing(temporary, e);
             throw e;
         }
@@ -293,7 +310,7 @@ final class SettingsStore {
     private static void deleteTemporarySuppressing(Path temporary, Throwable primary) {
         try {
             Files.deleteIfExists(temporary);
-        } catch (IOException | RuntimeException cleanupFailure) {
+        } catch (IOException | RuntimeException | Error cleanupFailure) {
             if (cleanupFailure != primary) {
                 primary.addSuppressed(cleanupFailure);
             }

@@ -2,9 +2,11 @@ package org.chs.camlauncher.backend.settings;
 
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -24,8 +26,10 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1056,6 +1060,568 @@ class SettingsStoreStrictTest {
         assertTrue(temporaryFiles().isEmpty());
     }
 
+    @Test
+    void t65ComputeStrictNestedUpdateIsRejected() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        Throwable thrown = catchThrowable(() -> store.computeStrict(properties -> {
+            properties.setProperty("outer", "new");
+            store.update(inner -> {
+                innerCalls.incrementAndGet();
+                inner.setProperty("inner", "new");
+            });
+            return writeBackWithBackup();
+        }));
+
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, thrown),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertArrayEquals(before, readSettings()),
+                () -> assertTrue(backupFiles().isEmpty()),
+                () -> assertTrue(temporaryFiles().isEmpty())
+        );
+    }
+
+    @Test
+    void t66ComputeStrictNestedComputeIsRejected() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        Throwable thrown = catchThrowable(() -> store.computeStrict(properties -> {
+            properties.setProperty("outer", "new");
+            store.compute(inner -> {
+                innerCalls.incrementAndGet();
+                inner.setProperty("inner", "new");
+                return new SettingsStore.Computed<>(null, true);
+            });
+            return writeBackWithBackup();
+        }));
+
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, thrown),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertArrayEquals(before, readSettings()),
+                () -> assertTrue(backupFiles().isEmpty()),
+                () -> assertTrue(temporaryFiles().isEmpty())
+        );
+    }
+
+    @Test
+    void t67ComputeStrictNestedComputeStrictIsRejected() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        Throwable thrown = catchThrowable(() -> store.computeStrict(outer -> {
+            outer.setProperty("outer", "new");
+            store.computeStrict(inner -> {
+                innerCalls.incrementAndGet();
+                inner.setProperty("inner", "new");
+                return writeBack();
+            });
+            return writeBackWithBackup();
+        }));
+
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, thrown),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertArrayEquals(before, readSettings()),
+                () -> assertTrue(backupFiles().isEmpty()),
+                () -> assertTrue(temporaryFiles().isEmpty())
+        );
+    }
+
+    @Test
+    void t68UpdateNestedComputeStrictIsRejected() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        Throwable thrown = catchThrowable(() -> store.update(outer -> {
+            outer.setProperty("outer", "new");
+            try {
+                store.computeStrict(inner -> {
+                    innerCalls.incrementAndGet();
+                    inner.setProperty("inner", "new");
+                    return writeBackWithBackup();
+                });
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+        }));
+
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, thrown),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertArrayEquals(before, readSettings()),
+                () -> assertTrue(backupFiles().isEmpty()),
+                () -> assertTrue(temporaryFiles().isEmpty())
+        );
+    }
+
+    @Test
+    void t69ComputeNestedComputeStrictIsRejected() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        Throwable thrown = catchThrowable(() -> store.compute(outer -> {
+            outer.setProperty("outer", "new");
+            try {
+                store.computeStrict(inner -> {
+                    innerCalls.incrementAndGet();
+                    inner.setProperty("inner", "new");
+                    return writeBackWithBackup();
+                });
+            } catch (IOException e) {
+                throw new UncheckedIOException(e);
+            }
+            return new SettingsStore.Computed<>(null, true);
+        }));
+
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, thrown),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertArrayEquals(before, readSettings()),
+                () -> assertTrue(backupFiles().isEmpty()),
+                () -> assertTrue(temporaryFiles().isEmpty())
+        );
+    }
+
+    @Test
+    void t70OuterStrictTransactionContinuesAfterCaughtReentry() throws IOException {
+        writeRaw("existing=keep\n");
+        byte[] before = readSettings();
+        AtomicReference<Throwable> innerFailure = new AtomicReference<>();
+        AtomicInteger innerCalls = new AtomicInteger();
+        SettingsStore store = store();
+
+        store.computeStrict(outer -> {
+            outer.setProperty("outer", "new");
+            try {
+                store.update(inner -> {
+                    innerCalls.incrementAndGet();
+                    inner.setProperty("inner", "new");
+                });
+            } catch (IllegalStateException e) {
+                innerFailure.set(e);
+            }
+            return writeBackWithBackup();
+        });
+
+        Properties loaded = store.loadStrict();
+        List<Path> backups = backupFiles();
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, innerFailure.get()),
+                () -> assertEquals(0, innerCalls.get()),
+                () -> assertEquals("keep", loaded.getProperty("existing")),
+                () -> assertEquals("new", loaded.getProperty("outer")),
+                () -> assertNull(loaded.getProperty("inner")),
+                () -> assertEquals(1, backups.size()),
+                () -> assertArrayEquals(before, Files.readAllBytes(backups.get(0)))
+        );
+    }
+
+    @Test
+    void t71StrictMarkerIsClearedAfterReentryRejection() throws IOException {
+        writeRaw("existing=keep\n");
+        AtomicReference<Throwable> innerFailure = new AtomicReference<>();
+        SettingsStore store = store();
+
+        store.computeStrict(outer -> {
+            try {
+                store.computeStrict(inner -> {
+                    inner.setProperty("inner", "new");
+                    return writeBack();
+                });
+            } catch (IllegalStateException e) {
+                innerFailure.set(e);
+            }
+            outer.setProperty("outer", "new");
+            return writeBack();
+        });
+        store.update(properties -> properties.setProperty("afterUpdate", "1"));
+        store.computeStrict(properties -> {
+            properties.setProperty("afterStrict", "2");
+            return writeBack();
+        });
+
+        Properties loaded = store.loadStrict();
+        assertAll(
+                () -> assertInstanceOf(IllegalStateException.class, innerFailure.get()),
+                () -> assertNull(loaded.getProperty("inner")),
+                () -> assertEquals("1", loaded.getProperty("afterUpdate")),
+                () -> assertEquals("2", loaded.getProperty("afterStrict"))
+        );
+    }
+
+    @Test
+    void t72StrictMarkerIsReleasedOnEveryExitPath() throws IOException {
+        Path writeBackFalseDirectory = subDir("t72-writeback-false");
+        SettingsStore writeBackFalse = new SettingsStore(writeBackFalseDirectory);
+        writeRaw(writeBackFalseDirectory, "base=0\n");
+        writeBackFalse.computeStrict(properties -> noWriteBack());
+        assertStrictWriteSucceeds(writeBackFalse, "afterWriteBackFalse");
+
+        Path sameDirectory = subDir("t72-same");
+        SettingsStore same = new SettingsStore(sameDirectory);
+        writeRaw(sameDirectory, "base=0\n");
+        same.computeStrict(properties -> writeBack());
+        assertStrictWriteSucceeds(same, "afterSame");
+
+        Path readFailureDirectory = subDir("t72-read-failure");
+        SettingsStore readFailure = new SettingsStore(readFailureDirectory);
+        writeRaw(readFailureDirectory, "broken=\\uZZZZ\n");
+        assertThrows(IOException.class, () -> readFailure.computeStrict(properties -> {
+            properties.setProperty("x", "1");
+            return writeBack();
+        }));
+        writeRaw(readFailureDirectory, "base=0\n");
+        assertStrictWriteSucceeds(readFailure, "afterReadFailure");
+
+        Path ioDirectory = subDir("t72-io");
+        SettingsStore ioFailure = new SettingsStore(ioDirectory);
+        writeRaw(ioDirectory, "base=0\n");
+        assertThrows(IOException.class, () -> ioFailure.computeStrict(properties -> {
+            throw new IOException("io-change");
+        }));
+        assertStrictWriteSucceeds(ioFailure, "afterIo");
+
+        Path runtimeDirectory = subDir("t72-runtime");
+        SettingsStore runtimeFailure = new SettingsStore(runtimeDirectory);
+        writeRaw(runtimeDirectory, "base=0\n");
+        assertThrows(IllegalStateException.class,
+                () -> runtimeFailure.computeStrict(properties -> {
+                    throw new IllegalStateException("runtime-change");
+                }));
+        assertStrictWriteSucceeds(runtimeFailure, "afterRuntime");
+
+        Path errorDirectory = subDir("t72-error");
+        SettingsStore errorFailure = new SettingsStore(errorDirectory);
+        writeRaw(errorDirectory, "base=0\n");
+        assertThrows(AssertionError.class, () -> errorFailure.computeStrict(properties -> {
+            throw new AssertionError("error-change");
+        }));
+        assertStrictWriteSucceeds(errorFailure, "afterError");
+
+        Path publishDirectory = subDir("t72-publish");
+        writeRaw(publishDirectory, "base=0\n");
+        AtomicInteger publishAttempts = new AtomicInteger();
+        SettingsStore publishFailure = new SettingsStore(
+                publishDirectory,
+                REAL_WRITER,
+                (source, target) -> {
+                    if (publishAttempts.getAndIncrement() == 0) {
+                        throw new IOException("publish-error");
+                    }
+                    Files.move(
+                            source,
+                            target,
+                            StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                },
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+        assertThrows(IOException.class, () -> publishFailure.computeStrict(properties -> {
+            properties.setProperty("x", "1");
+            return writeBack();
+        }));
+        assertStrictWriteSucceeds(publishFailure, "afterPublishFailure");
+    }
+
+    @Test
+    void t73StrictTransactionReadsCommittedDiskContentOnly() throws IOException {
+        writeRaw("existing=keep\n");
+        SettingsStore store = store();
+        AtomicReference<Properties> observed = new AtomicReference<>();
+
+        store.computeStrict(outer -> {
+            outer.setProperty("outer", "uncommitted");
+            observed.set(store.loadStrict());
+            return noWriteBack();
+        });
+
+        Properties readInside = observed.get();
+        assertNotNull(readInside);
+        assertEquals("keep", readInside.getProperty("existing"));
+        assertNull(readInside.getProperty("outer"));
+        assertNull(store.loadStrict().getProperty("outer"));
+    }
+
+    @Test
+    void t74IndependentStoreIsNotBlockedByStrictTransaction() throws IOException {
+        Path outerDirectory = subDir("t74-outer");
+        Path otherDirectory = subDir("t74-other");
+        writeRaw(outerDirectory, "outerExisting=keep\n");
+        writeRaw(otherDirectory, "otherExisting=keep\n");
+        SettingsStore outerStore = new SettingsStore(outerDirectory);
+        SettingsStore otherStore = new SettingsStore(otherDirectory);
+
+        outerStore.computeStrict(outer -> {
+            otherStore.computeStrict(other -> {
+                other.setProperty("other", "1");
+                return writeBack();
+            });
+            outer.setProperty("outer", "1");
+            return writeBack();
+        });
+
+        assertEquals("1", outerStore.loadStrict().getProperty("outer"));
+        assertEquals("1", otherStore.loadStrict().getProperty("other"));
+    }
+
+    @Test
+    void t75OtherThreadNormalUpdateWaitsForStrictTransaction() throws Exception {
+        writeRaw("base=0\n");
+        SettingsStore store = store();
+        CountDownLatch strictEntered = new CountDownLatch(1);
+        CountDownLatch releaseStrict = new CountDownLatch(1);
+        CountDownLatch updateAttempted = new CountDownLatch(1);
+        CountDownLatch updateAcquired = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> strict = executor.submit(() -> store.computeStrict(properties -> {
+                strictEntered.countDown();
+                awaitLatch(releaseStrict);
+                properties.setProperty("strict", "1");
+                return writeBack();
+            }));
+            assertTrue(strictEntered.await(10, TimeUnit.SECONDS));
+
+            Future<?> normal = executor.submit(() -> {
+                updateAttempted.countDown();
+                store.update(properties -> {
+                    properties.setProperty("normal", "1");
+                    updateAcquired.countDown();
+                });
+                return null;
+            });
+            assertTrue(updateAttempted.await(10, TimeUnit.SECONDS));
+            assertFalse(updateAcquired.await(200, TimeUnit.MILLISECONDS));
+
+            releaseStrict.countDown();
+            strict.get(10, TimeUnit.SECONDS);
+            normal.get(10, TimeUnit.SECONDS);
+        } finally {
+            releaseStrict.countDown();
+            executor.shutdownNow();
+        }
+
+        Properties loaded = store.loadStrict();
+        assertEquals("1", loaded.getProperty("strict"));
+        assertEquals("1", loaded.getProperty("normal"));
+    }
+
+    @Test
+    void t76OtherThreadStrictTransactionWaitsAndSucceeds() throws Exception {
+        writeRaw("base=0\n");
+        SettingsStore store = store();
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        CountDownLatch secondAttempted = new CountDownLatch(1);
+        CountDownLatch secondAcquired = new CountDownLatch(1);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        try {
+            Future<Void> first = executor.submit(() -> store.computeStrict(properties -> {
+                firstEntered.countDown();
+                awaitLatch(releaseFirst);
+                properties.setProperty("first", "1");
+                return writeBack();
+            }));
+            assertTrue(firstEntered.await(10, TimeUnit.SECONDS));
+
+            Future<Void> second = executor.submit(() -> {
+                secondAttempted.countDown();
+                return store.computeStrict(properties -> {
+                    properties.setProperty("second", "1");
+                    secondAcquired.countDown();
+                    return writeBack();
+                });
+            });
+            assertTrue(secondAttempted.await(10, TimeUnit.SECONDS));
+            assertFalse(secondAcquired.await(200, TimeUnit.MILLISECONDS));
+
+            releaseFirst.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+        } finally {
+            releaseFirst.countDown();
+            executor.shutdownNow();
+        }
+
+        Properties loaded = store.loadStrict();
+        assertEquals("1", loaded.getProperty("first"));
+        assertEquals("1", loaded.getProperty("second"));
+    }
+
+    @Test
+    void t77AssertionErrorAfterBackupTempWriteCleansTemporaryFile() throws IOException {
+        writeRaw("alpha=old\n");
+        byte[] before = readSettings();
+        AssertionError injected = new AssertionError("backup-write-error");
+        SettingsStore store = customStore(
+                (file, content) -> {
+                    Files.write(file, content);
+                    throw injected;
+                },
+                REAL_PUBLISHER,
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> store.computeStrict(properties -> {
+                    properties.setProperty("alpha", "new");
+                    return writeBackWithBackup();
+                }));
+
+        assertSame(injected, thrown);
+        assertArrayEquals(before, readSettings());
+        assertTrue(backupFiles().isEmpty());
+        List<Path> remainingTemporaryFiles = temporaryFiles();
+        assertTrue(remainingTemporaryFiles.isEmpty(),
+                () -> "残留临时文件: " + remainingTemporaryFiles);
+    }
+
+    @Test
+    void t78AssertionErrorAfterStrictTempWriteKeepsBackupAndCleansTemporaryFile()
+            throws IOException {
+        writeRaw("alpha=old\n");
+        byte[] before = readSettings();
+        AssertionError injected = new AssertionError("strict-write-error");
+        SettingsStore store = customStore(
+                (file, content) -> {
+                    Files.write(file, content);
+                    if (!file.getFileName().toString().startsWith(".caml-settings-backup-")) {
+                        throw injected;
+                    }
+                },
+                REAL_PUBLISHER,
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> store.computeStrict(properties -> {
+                    properties.setProperty("alpha", "new");
+                    return writeBackWithBackup();
+                }));
+
+        List<Path> backups = backupFiles();
+        assertSame(injected, thrown);
+        assertArrayEquals(before, readSettings());
+        assertEquals(1, backups.size());
+        assertArrayEquals(before, Files.readAllBytes(backups.get(0)));
+        List<Path> remainingTemporaryFiles = temporaryFiles();
+        assertTrue(remainingTemporaryFiles.isEmpty(),
+                () -> "残留临时文件: " + remainingTemporaryFiles);
+    }
+
+    @Test
+    void t79AssertionErrorFromPublisherKeepsBackupAndCleansTemporaryFile() throws IOException {
+        writeRaw("alpha=old\n");
+        byte[] before = readSettings();
+        AssertionError injected = new AssertionError("publish-error");
+        SettingsStore store = customStore(
+                REAL_WRITER,
+                (source, target) -> {
+                    throw injected;
+                },
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> store.computeStrict(properties -> {
+                    properties.setProperty("alpha", "new");
+                    return writeBackWithBackup();
+                }));
+
+        List<Path> backups = backupFiles();
+        assertSame(injected, thrown);
+        assertArrayEquals(before, readSettings());
+        assertEquals(1, backups.size());
+        assertArrayEquals(before, Files.readAllBytes(backups.get(0)));
+        List<Path> remainingTemporaryFiles = temporaryFiles();
+        assertTrue(remainingTemporaryFiles.isEmpty(),
+                () -> "残留临时文件: " + remainingTemporaryFiles);
+    }
+
+    @Test
+    void t80AssertionErrorWithCleanupFailureKeepsPrimaryAndSuppressed() throws IOException {
+        writeRaw("alpha=old\n");
+        byte[] before = readSettings();
+        AssertionError primary = new AssertionError("primary-error");
+        SettingsStore store = customStore(
+                REAL_WRITER,
+                (source, target) -> {
+                    Files.delete(source);
+                    Files.createDirectory(source);
+                    Files.writeString(source.resolve("blocker"), "x");
+                    throw primary;
+                },
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> store.computeStrict(properties -> {
+                    properties.setProperty("alpha", "new");
+                    return writeBack();
+                }));
+
+        assertSame(primary, thrown);
+        assertEquals(1, thrown.getSuppressed().length,
+                () -> "suppressed 数量: " + thrown.getSuppressed().length);
+        assertInstanceOf(IOException.class, thrown.getSuppressed()[0]);
+        assertNotSame(primary, thrown.getSuppressed()[0]);
+        assertArrayEquals(before, readSettings());
+    }
+
+    @Test
+    void t81StrictUpdateSucceedsAfterAssertionErrorPublishFailure() throws IOException {
+        writeRaw("alpha=old\n");
+        byte[] before = readSettings();
+        AssertionError injected = new AssertionError("one-shot-error");
+        AtomicInteger attempts = new AtomicInteger();
+        SettingsStore store = customStore(
+                REAL_WRITER,
+                (source, target) -> {
+                    if (attempts.getAndIncrement() == 0) {
+                        throw injected;
+                    }
+                    Files.move(
+                            source,
+                            target,
+                            StandardCopyOption.ATOMIC_MOVE,
+                            StandardCopyOption.REPLACE_EXISTING);
+                },
+                SettingsStoreStrictTest::uuidBackupTarget
+        );
+
+        AssertionError thrown = assertThrows(AssertionError.class,
+                () -> store.computeStrict(properties -> {
+                    properties.setProperty("alpha", "first");
+                    return writeBack();
+                }));
+        assertSame(injected, thrown);
+        assertArrayEquals(before, readSettings());
+
+        store.computeStrict(properties -> {
+            properties.setProperty("alpha", "second");
+            return writeBack();
+        });
+
+        assertEquals("second", store.loadStrict().getProperty("alpha"));
+        List<Path> remainingTemporaryFiles = temporaryFiles();
+        assertTrue(remainingTemporaryFiles.isEmpty(),
+                () -> "残留临时文件: " + remainingTemporaryFiles);
+    }
+
     private Path settingsFile() {
         return dataDirectory.resolve("settings.properties");
     }
@@ -1070,6 +1636,12 @@ class SettingsStoreStrictTest {
             SettingsStore.BackupTargetProvider backupTargetProvider
     ) {
         return new SettingsStore(dataDirectory, writer, publisher, backupTargetProvider);
+    }
+
+    private Path subDir(String name) throws IOException {
+        Path directory = dataDirectory.resolve(name);
+        Files.createDirectories(directory);
+        return directory;
     }
 
     private static SettingsStore.StrictComputed<Void> writeBack() {
@@ -1092,6 +1664,43 @@ class SettingsStoreStrictTest {
     private void writeRaw(String content) throws IOException {
         Files.createDirectories(settingsFile().getParent());
         Files.write(settingsFile(), content.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private static void writeRaw(Path directory, String content) throws IOException {
+        Files.createDirectories(directory);
+        Files.write(directory.resolve("settings.properties"),
+                content.getBytes(StandardCharsets.ISO_8859_1));
+    }
+
+    private static void assertStrictWriteSucceeds(
+            SettingsStore store,
+            String propertyName
+    ) throws IOException {
+        store.computeStrict(properties -> {
+            properties.setProperty(propertyName, "1");
+            return writeBack();
+        });
+        assertEquals("1", store.loadStrict().getProperty(propertyName));
+    }
+
+    private static void awaitLatch(CountDownLatch latch) throws IOException {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IOException("等待超时");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("等待被中断", e);
+        }
+    }
+
+    private static Throwable catchThrowable(Executable executable) {
+        try {
+            executable.execute();
+            return null;
+        } catch (Throwable thrown) {
+            return thrown;
+        }
     }
 
     private byte[] readSettings() throws IOException {
