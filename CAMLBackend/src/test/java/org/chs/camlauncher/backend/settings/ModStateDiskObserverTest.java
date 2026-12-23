@@ -716,8 +716,9 @@ class ModStateDiskObserverTest {
         Path target = root.resolve("target.jar");
         write(target, "target");
 
+        ensureSymbolicLinkSupport(root);
         assertThrows(FileAlreadyExistsException.class,
-                () -> createSymbolicLinkOrSkip(existing, target));
+                () -> createVerifiedSymbolicLink(existing, target));
     }
 
     @Test
@@ -786,6 +787,10 @@ class ModStateDiskObserverTest {
     private static void createSymbolicLinkOrSkip(Path link, Path target) throws IOException {
         Files.createDirectories(link.getParent());
         ensureSymbolicLinkSupport(link.getParent());
+        createVerifiedSymbolicLink(link, target);
+    }
+
+    private static void createVerifiedSymbolicLink(Path link, Path target) throws IOException {
         Files.createSymbolicLink(link, target.toAbsolutePath());
     }
 
