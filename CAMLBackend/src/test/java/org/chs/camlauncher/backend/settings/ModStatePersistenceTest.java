@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
@@ -31,6 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -100,8 +102,8 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t04/mods"), "old.jar"),
                 ModEnabledState.ENABLED);
         String encoded = ModStateSnapshotCodec.encode(next);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + encoded + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded));
 
         StateInputs inputs = repository().readStateInputs();
 
@@ -121,9 +123,9 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t05/mods"), "old.jar"),
                 ModEnabledState.DISABLED);
         String encoded = ModStateSnapshotCodec.encode(next);
-        writeRaw(dataDirectory,
-                SettingsSchema.DISABLED_MODS_KEY + "=" + legacyRaw + "\n"
-                        + SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + encoded + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.DISABLED_MODS_KEY, legacyRaw,
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded));
 
         StateInputs inputs = repository().readStateInputs();
 
@@ -251,9 +253,9 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t15/mods"), "old.jar"),
                 ModEnabledState.ENABLED);
         String currentRaw = nonCanonicalJson(next);
-        writeRaw(dataDirectory,
-                SettingsSchema.DISABLED_MODS_KEY + "=" + legacyRaw + "\n"
-                        + SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + currentRaw + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.DISABLED_MODS_KEY, legacyRaw,
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, currentRaw));
 
         StateInputs inputs = repository().readStateInputs();
 
@@ -544,9 +546,9 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t31/mods"), "a.jar"),
                 ModEnabledState.ENABLED);
         String encoded = ModStateSnapshotCodec.encode(next);
-        writeRaw(dataDirectory,
-                "maxMemoryMb=4096\n"
-                        + SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + encoded + "\n");
+        writeProperties(dataDirectory, Map.of(
+                "maxMemoryMb", "4096",
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded));
         byte[] before = readSettings(dataDirectory);
         ModStateSettingsRepository repository = repository();
 
@@ -565,7 +567,8 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t32/mods"), "a.jar"),
                 ModEnabledState.DISABLED);
         String raw = nonCanonicalJson(next);
-        writeRaw(dataDirectory, SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + raw + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, raw));
         byte[] before = readSettings(dataDirectory);
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
@@ -632,11 +635,13 @@ class ModStatePersistenceTest {
         ModStateSnapshot modified = snapshot(
                 ModStateKey.of(dataDirectory.resolve("t35/b/mods"), "b.jar"),
                 ModEnabledState.DISABLED);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "="
-                        + ModStateSnapshotCodec.encode(first) + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                ModStateSnapshotCodec.encode(first)));
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
+        assertEquals(ModStateSnapshotCodec.Status.VALID, expected.current().status());
+        assertEquals(first, expected.current().snapshot().orElseThrow());
         storeAt(dataDirectory).update(properties -> properties.setProperty(
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
                 ModStateSnapshotCodec.encode(modified)));
@@ -658,11 +663,14 @@ class ModStatePersistenceTest {
         ModStateSnapshot first = snapshot(
                 ModStateKey.of(dataDirectory.resolve("t36/mod1"), "a.jar"),
                 ModEnabledState.ENABLED);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "="
-                        + ModStateSnapshotCodec.encode(first) + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                ModStateSnapshotCodec.encode(first)));
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
+        assertEquals(LegacyModStateCodec.Status.ABSENT, expected.legacy().status());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, expected.current().status());
+        assertEquals(first, expected.current().snapshot().orElseThrow());
         Path game = dataDirectory.resolve("t36/game");
         storeAt(dataDirectory).update(properties -> {
             properties.setProperty(
@@ -686,11 +694,14 @@ class ModStatePersistenceTest {
         ModStateSnapshot current = snapshot(
                 ModStateKey.of(dataDirectory.resolve("t37/mods"), "a.jar"),
                 ModEnabledState.ENABLED);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "="
-                        + ModStateSnapshotCodec.encode(current) + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                ModStateSnapshotCodec.encode(current)));
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
+        assertEquals(LegacyModStateCodec.Status.ABSENT, expected.legacy().status());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, expected.current().status());
+        assertEquals(current, expected.current().snapshot().orElseThrow());
         Path game = dataDirectory.resolve("t37/game");
         storeAt(dataDirectory).update(properties -> properties.setProperty(
                 SettingsSchema.DISABLED_MODS_KEY,
@@ -705,11 +716,13 @@ class ModStatePersistenceTest {
         ModStateSnapshot current = snapshot(
                 ModStateKey.of(dataDirectory.resolve("t38/mods"), "a.jar"),
                 ModEnabledState.ENABLED);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "="
-                        + ModStateSnapshotCodec.encode(current) + "\n");
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                ModStateSnapshotCodec.encode(current)));
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
+        assertEquals(ModStateSnapshotCodec.Status.VALID, expected.current().status());
+        assertEquals(current, expected.current().snapshot().orElseThrow());
         storeAt(dataDirectory).update(properties ->
                 properties.remove(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
 
@@ -723,11 +736,21 @@ class ModStatePersistenceTest {
                 ModStateKey.of(dataDirectory.resolve("t39/mods"), "a.jar"),
                 ModEnabledState.ENABLED);
         String canonical = ModStateSnapshotCodec.encode(next);
-        writeRaw(dataDirectory,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + canonical + "\n");
+        String reformatted = nonCanonicalJson(next);
+        ModStateSnapshotCodec.Decoded canonicalDecoded =
+                ModStateSnapshotCodec.decode(canonical);
+        ModStateSnapshotCodec.Decoded reformattedDecoded =
+                ModStateSnapshotCodec.decode(reformatted);
+        assertEquals(ModStateSnapshotCodec.Status.VALID, canonicalDecoded.status());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, reformattedDecoded.status());
+        assertEquals(canonicalDecoded.snapshot().orElseThrow(),
+                reformattedDecoded.snapshot().orElseThrow());
+        assertNotEquals(canonical, reformatted);
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, canonical));
         ModStateSettingsRepository repository = repository();
         StateInputs expected = repository.readStateInputs();
-        String reformatted = nonCanonicalJson(next);
+        assertEquals(canonical, expected.currentRaw());
         storeAt(dataDirectory).update(properties -> properties.setProperty(
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY, reformatted));
         byte[] afterMutation = readSettings(dataDirectory);
@@ -738,6 +761,8 @@ class ModStatePersistenceTest {
         assertArrayEquals(afterMutation, readSettings(dataDirectory));
         assertEquals(reformatted, storeAt(dataDirectory).loadStrict()
                 .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertTrue(backupFiles(dataDirectory).isEmpty());
+        assertTrue(temporaryFiles(dataDirectory).isEmpty());
     }
 
     @Test
@@ -936,16 +961,28 @@ class ModStatePersistenceTest {
     void t51DuplicateStateKeyInSnapshotJsonRejectsCommit() throws IOException {
         Path dir = dataDirectory;
         ModStateKey key = ModStateKey.of(dataDirectory.resolve("t51/mods"), "dup.jar");
-        String path = jsonString(key.modsDirectory().toString());
+        String enabledRaw = ModStateSnapshotCodec.encode(
+                snapshot(key, ModEnabledState.ENABLED));
+        String disabledRaw = ModStateSnapshotCodec.encode(
+                snapshot(key, ModEnabledState.DISABLED));
+        ModStateSnapshotCodec.Decoded singleDecoded =
+                ModStateSnapshotCodec.decode(enabledRaw);
+        assertEquals(ModStateSnapshotCodec.Status.VALID, singleDecoded.status());
+        assertEquals(snapshot(key, ModEnabledState.ENABLED),
+                singleDecoded.snapshot().orElseThrow());
+        String enabledEntry = enabledRaw.substring(
+                enabledRaw.indexOf('[') + 1, enabledRaw.lastIndexOf(']'));
+        String disabledEntry = disabledRaw.substring(
+                disabledRaw.indexOf('[') + 1, disabledRaw.lastIndexOf(']'));
         String raw = "{\"version\":1,\"entries\":["
-                + "{\"modsDirectory\":" + path
-                + ",\"baseFileName\":\"dup.jar\",\"state\":\"ENABLED\"},"
-                + "{\"modsDirectory\":" + path
-                + ",\"baseFileName\":\"dup.jar\",\"state\":\"DISABLED\"}"
-                + "]}";
-        writeRaw(dir, SettingsSchema.MOD_STATE_SNAPSHOT_KEY + "=" + raw + "\n");
+                + enabledEntry + "," + disabledEntry + "]}";
+        writeProperties(dir, Map.of(SettingsSchema.MOD_STATE_SNAPSHOT_KEY, raw));
         byte[] before = readSettings(dir);
         StateInputs expected = repositoryAt(dir).readStateInputs();
+        assertEquals(raw, expected.currentRaw());
+        assertEquals(ModStateSnapshotCodec.Status.INVALID, expected.current().status());
+        assertTrue(expected.current().problems().stream()
+                .anyMatch(problem -> problem.contains("重复状态键")));
 
         assertCommitRejectedWithoutSideEffects(
                 dir, before, expected, nonEmptySnapshot("t51/mods"), "新 Mod 状态配置损坏");
@@ -1497,6 +1534,132 @@ class ModStatePersistenceTest {
                 .noneMatch(name -> name.toLowerCase().contains("migrat")));
     }
 
+    @Test
+    void t73UnicodeDirectoryAndFileNamesRoundTrip() throws IOException {
+        Path mods = dataDirectory.resolve("t73/中文目录/😀目录/mods");
+        ModStateKey chineseKey = ModStateKey.of(mods, "中文.jar");
+        ModStateKey emojiKey = ModStateKey.of(mods, "😀.jar");
+        ModStateSnapshot next = ModStateSnapshot.empty()
+                .with(chineseKey, ModEnabledState.ENABLED)
+                .with(emojiKey, ModEnabledState.DISABLED);
+        String encoded = ModStateSnapshotCodec.encode(next);
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded));
+
+        ModStateSettingsRepository repository = repository();
+        StateInputs inputs = repository.readStateInputs();
+
+        assertEquals(encoded, inputs.currentRaw());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, inputs.current().status());
+        assertEquals(next, inputs.current().snapshot().orElseThrow());
+        assertEquals(CommitResult.UNCHANGED,
+                repository.commitSnapshotIfUnchanged(inputs, next));
+        assertTrue(backupFiles(dataDirectory).isEmpty());
+        assertTrue(temporaryFiles(dataDirectory).isEmpty());
+    }
+
+    @Test
+    void t74PropertiesRoundTripsBackslashJsonString() throws IOException {
+        String fixtureRaw = "{\"modsDirectory\":\"C:\\\\Users\\\\测试\\\\mods\"}";
+        writeProperties(dataDirectory, Map.of("fixtureJson", fixtureRaw));
+
+        Properties loaded = storeAt(dataDirectory).loadStrict();
+
+        assertEquals(fixtureRaw, loaded.getProperty("fixtureJson"));
+    }
+
+    @Test
+    void t75PathWithLiteralBackslashRoundTrips() throws IOException {
+        Path mods = dataDirectory.resolve("game\\mods");
+        ModStateKey key = ModStateKey.of(mods, "mod.jar");
+        ModStateSnapshot next = snapshot(key, ModEnabledState.ENABLED);
+        String encoded = ModStateSnapshotCodec.encode(next);
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded));
+
+        ModStateSettingsRepository repository = repository();
+        StateInputs expected = repository.readStateInputs();
+
+        assertEquals(encoded, expected.currentRaw());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, expected.current().status());
+        ModStateSnapshot reloaded = expected.current().snapshot().orElseThrow();
+        assertEquals(next, reloaded);
+        assertTrue(reloaded.contains(key));
+        assertEquals(CommitResult.UNCHANGED,
+                repository.commitSnapshotIfUnchanged(expected, next));
+        assertTrue(backupFiles(dataDirectory).isEmpty());
+        assertTrue(temporaryFiles(dataDirectory).isEmpty());
+    }
+
+    @Test
+    void t76SpecialPathCanonicalAndNonCanonicalJsonIsStale() throws IOException {
+        Path mods = dataDirectory.resolve("t76/中文-😀/game\\mods");
+        ModStateKey key = ModStateKey.of(mods, "中文-😀.jar");
+        ModStateSnapshot next = snapshot(key, ModEnabledState.DISABLED);
+        String canonical = ModStateSnapshotCodec.encode(next);
+        String nonCanonical = nonCanonicalJson(next);
+        ModStateSnapshotCodec.Decoded canonicalDecoded =
+                ModStateSnapshotCodec.decode(canonical);
+        ModStateSnapshotCodec.Decoded nonCanonicalDecoded =
+                ModStateSnapshotCodec.decode(nonCanonical);
+        assertEquals(ModStateSnapshotCodec.Status.VALID, canonicalDecoded.status());
+        assertEquals(ModStateSnapshotCodec.Status.VALID, nonCanonicalDecoded.status());
+        assertEquals(canonicalDecoded.snapshot().orElseThrow(),
+                nonCanonicalDecoded.snapshot().orElseThrow());
+        assertNotEquals(canonical, nonCanonical);
+        writeProperties(dataDirectory, Map.of(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, canonical));
+
+        ModStateSettingsRepository repository = repository();
+        StateInputs expected = repository.readStateInputs();
+        assertEquals(canonical, expected.currentRaw());
+        storeAt(dataDirectory).update(properties -> properties.setProperty(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, nonCanonical));
+        byte[] afterMutation = readSettings(dataDirectory);
+
+        assertEquals(CommitResult.STALE,
+                repository.commitSnapshotIfUnchanged(expected, next));
+        assertArrayEquals(afterMutation, readSettings(dataDirectory));
+        assertTrue(backupFiles(dataDirectory).isEmpty());
+        assertTrue(temporaryFiles(dataDirectory).isEmpty());
+    }
+
+    @Test
+    void t77SpecialPathDuplicateStateKeyIsRejected() throws IOException {
+        Path dir = dataDirectory;
+        Path mods = dataDirectory.resolve("t77/中文-😀/game\\mods");
+        ModStateKey key = ModStateKey.of(mods, "重复-😀.jar");
+        String enabledRaw = ModStateSnapshotCodec.encode(
+                snapshot(key, ModEnabledState.ENABLED));
+        String disabledRaw = ModStateSnapshotCodec.encode(
+                snapshot(key, ModEnabledState.DISABLED));
+        ModStateSnapshotCodec.Decoded singleDecoded =
+                ModStateSnapshotCodec.decode(enabledRaw);
+        assertEquals(ModStateSnapshotCodec.Status.VALID, singleDecoded.status());
+        assertEquals(snapshot(key, ModEnabledState.ENABLED),
+                singleDecoded.snapshot().orElseThrow());
+        String enabledEntry = enabledRaw.substring(
+                enabledRaw.indexOf('[') + 1, enabledRaw.lastIndexOf(']'));
+        String disabledEntry = disabledRaw.substring(
+                disabledRaw.indexOf('[') + 1, disabledRaw.lastIndexOf(']'));
+        String raw = "{\"version\":1,\"entries\":["
+                + enabledEntry + "," + disabledEntry + "]}";
+        writeProperties(dir, Map.of(SettingsSchema.MOD_STATE_SNAPSHOT_KEY, raw));
+        byte[] before = readSettings(dir);
+        StateInputs expected = repositoryAt(dir).readStateInputs();
+
+        assertEquals(raw, expected.currentRaw());
+        assertEquals(ModStateSnapshotCodec.Status.INVALID, expected.current().status());
+        assertTrue(expected.current().problems().stream()
+                .anyMatch(problem -> problem.contains("重复状态键")));
+
+        assertCommitRejectedWithoutSideEffects(
+                dir, before, expected,
+                snapshot(ModStateKey.of(dataDirectory.resolve("t77/other/mods"), "other.jar"),
+                        ModEnabledState.ENABLED),
+                "新 Mod 状态配置损坏");
+    }
+
     private Path settingsFile(Path directory) {
         return directory.resolve("settings.properties");
     }
@@ -1557,13 +1720,33 @@ class ModStatePersistenceTest {
         return "{ \"entries\" : " + entries + ", \"version\" : 1 }";
     }
 
-    private static String jsonString(String value) {
-        return "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
-    }
-
     private static Path uuidBackupTarget(Path settingsFile) {
         return settingsFile.resolveSibling(
                 "settings.properties.pre-update-" + UUID.randomUUID() + ".bak");
+    }
+
+    private void writeProperties(
+            Path directory,
+            Map<String, String> values
+    ) throws IOException {
+        Files.createDirectories(directory);
+
+        Properties properties = new Properties();
+        values.forEach(properties::setProperty);
+
+        try (var output =
+                     Files.newOutputStream(settingsFile(directory))) {
+            properties.store(output, null);
+        }
+
+        Properties loaded = new Properties();
+
+        try (var input =
+                     Files.newInputStream(settingsFile(directory))) {
+            loaded.load(input);
+        }
+
+        assertEquals(properties, loaded);
     }
 
     private void writeRaw(Path directory, String content) throws IOException {
