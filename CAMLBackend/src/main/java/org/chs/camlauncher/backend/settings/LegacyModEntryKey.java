@@ -45,7 +45,7 @@ record LegacyModEntryKey(
         }
         if (value.length() >= 2
                 && value.charAt(1) == ':'
-                && Character.isLetter(value.charAt(0))) {
+                && isAsciiDriveLetter(value.charAt(0))) {
             throw new IllegalArgumentException("历史文件名不能是 Windows 盘符路径");
         }
         for (int index = 0; index < value.length(); index++) {
@@ -59,6 +59,11 @@ record LegacyModEntryKey(
         if (!value.toLowerCase(Locale.ROOT).endsWith(".jar")) {
             throw new IllegalArgumentException("历史文件名不是有效的 Mod jar");
         }
+    }
+
+    private static boolean isAsciiDriveLetter(char c) {
+        return (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z');
     }
 
     private static void requirePairedSurrogates(String value, String label) {
