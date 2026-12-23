@@ -14,8 +14,12 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
+import java.nio.file.FileSystemNotFoundException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -26,6 +30,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.stream.Stream;
@@ -953,6 +958,245 @@ class ModStateMigrationCollectorTest {
     }
 
     @Test
+    void t85LossySharedFileAndValidIsolatedFileIsUnresolvedUnavailable() throws IOException {
+        Path game = createInstance("t85", "A");
+        Path shared = sharedMods(game);
+        Path lossy = lossyPathOrSkip(shared, "bad-%FF.jar", "bad-\uFFFD.jar");
+        Files.writeString(lossy, "lossy", StandardCharsets.UTF_8);
+        write(isolatedMods(game, "A").resolve("bad-\uFFFD.jar"), "enabled");
+        String legacyKey = key(game, "A");
+        LegacyModStateCodec.Decoded legacy = legacyStates(
+                Map.of(legacyKey, List.of("bad-\uFFFD.jar")));
+        ModStateMigrationCollector collector = collector();
+
+        ObservationSnapshot snapshot = collector.collect(
+                legacy, currentAbsent(), List.of(new KnownInstance(game, "A")));
+        assertEquals(DiskState.UNAVAILABLE,
+                snapshot.observations().get(ModStateKey.of(shared, "bad-\uFFFD.jar")));
+        assertEquals(DiskState.ENABLED_FILE,
+                snapshot.observations().get(
+                        ModStateKey.of(isolatedMods(game, "A"), "bad-\uFFFD.jar")));
+
+        MigrationPlan plan = collector.plan(
+                legacy, currentAbsent(), List.of(new KnownInstance(game, "A")));
+        Decision decision = onlyDecision(plan);
+        assertUnresolved(decision, Outcome.UNRESOLVED_UNAVAILABLE);
+        assertTrue(decision.target().isEmpty());
+        assertTrue(plan.candidates().isEmpty());
+    }
+
+    @Test
+    void t86LossyEntryDoesNotAffectOtherNormalMod() throws IOException {
+        Path game = createInstance("t86", "A");
+        Path shared = sharedMods(game);
+        Path lossy = lossyPathOrSkip(shared, "bad-%FF.jar", "bad-\uFFFD.jar");
+        Files.writeString(lossy, "lossy", StandardCharsets.UTF_8);
+        write(shared.resolve("normal.jar"), "normal");
+        write(isolatedMods(game, "A").resolve("bad-\uFFFD.jar"), "enabled");
+        String legacyKey = key(game, "A");
+        LegacyModStateCodec.Decoded legacy = legacyStates(Map.of(
+                legacyKey, List.of("bad-\uFFFD.jar", "normal.jar")));
+
+        MigrationPlan plan = collector().plan(
+                legacy, currentAbsent(), List.of(new KnownInstance(game, "A")));
+
+        assertUnresolved(
+                decisionFor(plan, legacyKey, "bad-\uFFFD.jar"),
+                Outcome.UNRESOLVED_UNAVAILABLE);
+        assertCandidate(
+                decisionFor(plan, legacyKey, "normal.jar"),
+                Outcome.CANDIDATE_ENABLED_FILE,
+                shared,
+                "normal.jar");
+    }
+
+    @Test
+    void t87ExactDuplicateKnownInstanceUsesSingleHistoricalKey() throws IOException {
+        Path game = createInstance("t87", "A");
+        write(sharedMods(game).resolve("old.jar"), "enabled");
+        KnownInstance instance = new KnownInstance(game, "A");
+        String legacyKey = key(game, "A");
+        RecordingObserver observer = new RecordingObserver();
+        ModStateMigrationCollector collector = new ModStateMigrationCollector(observer);
+
+        ObservationSnapshot snapshot = collector.collect(
+                legacyStates(Map.of(legacyKey, List.of("old.jar"))),
+                currentAbsent(),
+                List.of(instance, instance)
+        );
+
+        assertEquals(Set.of(legacyKey), snapshot.knownInstances().keySet());
+        assertEquals(1, observer.callCount(sharedMods(game)));
+        assertEquals(1, observer.callCount(isolatedMods(game, "A")));
+    }
+
+    @Test
+    void t88TwoDifferentGameDirectoriesProduceIndependentHistoryKeys() throws IOException {
+        Path gameOne = createInstance("t88/one", "A");
+        Path gameTwo = createInstance("t88/two", "A");
+        write(sharedMods(gameOne).resolve("one.jar"), "one");
+        write(sharedMods(gameTwo).resolve("two.jar"), "two");
+        String keyOne = key(gameOne, "A");
+        String keyTwo = key(gameTwo, "A");
+        assertNotEquals(keyOne, keyTwo);
+
+        MigrationPlan plan = collector().plan(
+                legacyStates(Map.of(
+                        keyOne, List.of("one.jar"),
+                        keyTwo, List.of("two.jar"))),
+                currentAbsent(),
+                List.of(new KnownInstance(gameOne, "A"), new KnownInstance(gameTwo, "A"))
+        );
+
+        assertEquals(2, plan.decisions().size());
+        assertCandidate(
+                decisionFor(plan, keyOne, "one.jar"),
+                Outcome.CANDIDATE_ENABLED_FILE,
+                sharedMods(gameOne),
+                "one.jar");
+        assertCandidate(
+                decisionFor(plan, keyTwo, "two.jar"),
+                Outcome.CANDIDATE_ENABLED_FILE,
+                sharedMods(gameTwo),
+                "two.jar");
+    }
+
+    @Test
+    void t89CaseVariantPathsMatchHistoryRegardlessOfOrder() throws IOException {
+        Path base = temp.resolve("t89");
+        Path first = base.resolve("Game");
+        Path second = base.resolve("game");
+        Assumptions.assumeTrue(
+                first.equals(second) && !first.toString().equals(second.toString()),
+                "当前平台不具备大小写不敏感 Path 相等语义，无法验证 Windows 历史键回归");
+        addInstance(first, "A");
+        write(first.resolve("mods").resolve("old.jar"), "enabled");
+        String firstKey = key(first, "A");
+        String secondKey = key(second, "A");
+        assertNotEquals(firstKey, secondKey);
+        LegacyModStateCodec.Decoded legacy = legacyStates(
+                Map.of(secondKey, List.of("old.jar")));
+        List<KnownInstance> forward = List.of(
+                new KnownInstance(first, "A"), new KnownInstance(second, "A"));
+        List<KnownInstance> reversed = List.of(
+                new KnownInstance(second, "A"), new KnownInstance(first, "A"));
+
+        MigrationPlan forwardPlan = collector().plan(legacy, currentAbsent(), forward);
+        MigrationPlan reversedPlan = collector().plan(legacy, currentAbsent(), reversed);
+
+        assertEquals(forwardPlan, reversedPlan);
+        assertCandidate(
+                onlyDecision(forwardPlan),
+                Outcome.CANDIDATE_ENABLED_FILE,
+                second.resolve("mods"),
+                "old.jar");
+        assertCandidate(
+                onlyDecision(reversedPlan),
+                Outcome.CANDIDATE_ENABLED_FILE,
+                second.resolve("mods"),
+                "old.jar");
+    }
+
+    @Test
+    void t90BothCaseVariantHistoryKeysKeepDecisionsAndSingleDirectoryObservation()
+            throws IOException {
+        Path base = temp.resolve("t90");
+        Path first = base.resolve("Game");
+        Path second = base.resolve("game");
+        Assumptions.assumeTrue(
+                first.equals(second) && !first.toString().equals(second.toString()),
+                "当前平台不具备大小写不敏感 Path 相等语义，无法验证 Windows 历史键回归");
+        addInstance(first, "A");
+        write(first.resolve("mods").resolve("old.jar"), "enabled");
+        String firstKey = key(first, "A");
+        String secondKey = key(second, "A");
+        assertNotEquals(firstKey, secondKey);
+        RecordingObserver observer = new RecordingObserver();
+        ModStateMigrationCollector collector = new ModStateMigrationCollector(observer);
+
+        MigrationPlan plan = collector.plan(
+                legacyStates(Map.of(
+                        firstKey, List.of("old.jar"),
+                        secondKey, List.of("old.jar"))),
+                currentAbsent(),
+                List.of(new KnownInstance(first, "A"), new KnownInstance(second, "A"))
+        );
+
+        assertEquals(2, plan.decisions().size());
+        Decision firstDecision = decisionFor(plan, firstKey, "old.jar");
+        Decision secondDecision = decisionFor(plan, secondKey, "old.jar");
+        assertCandidate(
+                firstDecision,
+                Outcome.CANDIDATE_ENABLED_FILE,
+                first.resolve("mods"),
+                "old.jar");
+        assertCandidate(
+                secondDecision,
+                Outcome.CANDIDATE_ENABLED_FILE,
+                second.resolve("mods"),
+                "old.jar");
+        assertEquals(firstDecision.target(), secondDecision.target());
+        assertEquals(1, observer.callCount(first.resolve("mods")));
+        assertEquals(1, observer.callCount(first.resolve("versions/A/mods")));
+        assertEquals(2, observer.totalCalls());
+    }
+
+    @Test
+    void t91IndexByLegacyKeyUsesExactHistoryKeysAndPreservesOrder() {
+        Path base = temp.resolve("t91");
+        KnownInstance first = new KnownInstance(base.resolve("Game"), "A");
+        KnownInstance second = new KnownInstance(base.resolve("game"), "A");
+        KnownInstance otherName = new KnownInstance(base.resolve("Game"), "B");
+        List<KnownInstance> forward = List.of(first, second, otherName, first);
+        List<KnownInstance> reversed = List.of(otherName, second, first);
+
+        Map<String, KnownInstance> forwardIndex =
+                ModStateMigrationCollector.indexByLegacyKey(forward);
+        Map<String, KnownInstance> reversedIndex =
+                ModStateMigrationCollector.indexByLegacyKey(reversed);
+
+        assertEquals(Set.of(
+                key(first.gameDirectory(), first.instanceId()),
+                key(second.gameDirectory(), second.instanceId()),
+                key(otherName.gameDirectory(), otherName.instanceId())
+        ), forwardIndex.keySet());
+        assertEquals(forwardIndex, reversedIndex);
+        assertEquals(first,
+                forwardIndex.get(key(first.gameDirectory(), first.instanceId())));
+        assertEquals(second,
+                forwardIndex.get(key(second.gameDirectory(), second.instanceId())));
+        assertEquals(otherName,
+                forwardIndex.get(key(otherName.gameDirectory(), otherName.instanceId())));
+        assertEquals(1,
+                ModStateMigrationCollector.indexByLegacyKey(List.of(first, first)).size());
+        assertTrue(ModStateMigrationCollector.indexByLegacyKey(List.of()).isEmpty());
+    }
+
+    @Test
+    void extraCollectorSymlinkExistingTargetFailsWithoutSkip() throws IOException {
+        Path root = temp.resolve("extra-collector-symlink-existing");
+        Path existing = root.resolve("existing.jar");
+        write(existing, "existing");
+        Path target = root.resolve("target.jar");
+        write(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createSymbolicLinkOrSkip(existing, target));
+    }
+
+    @Test
+    void extraCollectorSymlinkParentFileFailsWithoutSkip() throws IOException {
+        Path root = temp.resolve("extra-collector-symlink-parent");
+        Path parentFile = root.resolve("parent-file");
+        write(parentFile, "not-a-directory");
+        Path target = root.resolve("target.jar");
+        write(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createSymbolicLinkOrSkip(parentFile.resolve("link.jar"), target));
+    }
+
+    @Test
     void extraModpackMarkerSymlinkStopsCollection() throws IOException {
         Path game = createInstance("extra-marker-symlink", "A");
         Path external = temp.resolve("extra-marker-symlink/external-marker.json");
@@ -1101,6 +1345,31 @@ class ModStateMigrationCollectorTest {
                 path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     }
 
+    private static Path lossyPathOrSkip(
+            Path directory,
+            String rawFileName,
+            String expectedDisplayName
+    ) throws IOException {
+        Files.createDirectories(directory);
+        Path path;
+        try {
+            path = Path.of(URI.create(directory.toUri().toASCIIString() + rawFileName));
+        } catch (IllegalArgumentException | FileSystemNotFoundException | SecurityException e) {
+            Assumptions.assumeTrue(false,
+                    "当前平台无法构造不可无损表示的路径: " + e.getMessage());
+            return null;
+        }
+        Path fileName = Objects.requireNonNull(path.getFileName(), "fileName");
+        String displayName = fileName.toString();
+        if (fileName.equals(Path.of(displayName))) {
+            Assumptions.assumeTrue(false,
+                    "当前平台将目录条目无损表示为字符串，无法复现不可无损文件名");
+        }
+        assertNotEquals(fileName, Path.of(displayName));
+        assertEquals(expectedDisplayName, displayName);
+        return path;
+    }
+
     private static void assertSymlinkFailure(Path game, String instanceId) {
         NoDiskObserver observer = new NoDiskObserver();
         ModStateMigrationCollector collector = new ModStateMigrationCollector(observer);
@@ -1113,13 +1382,57 @@ class ModStateMigrationCollectorTest {
         assertEquals(0, observer.calls);
     }
 
-    private static void createSymbolicLinkOrSkip(Path link, Path target) {
+    private static void createSymbolicLinkOrSkip(Path link, Path target) throws IOException {
+        Files.createDirectories(link.getParent());
+        ensureSymbolicLinkSupport(link.getParent());
+        Files.createSymbolicLink(link, target.toAbsolutePath());
+    }
+
+    private static void ensureSymbolicLinkSupport(Path parent) throws IOException {
+        Path probeDirectory = Files.createTempDirectory(parent, ".symlink-probe-");
+        Path probeTarget = probeDirectory.resolve("target");
+        Path probeLink = probeDirectory.resolve("link");
         try {
-            Files.createDirectories(link.getParent());
-            Files.createSymbolicLink(link, target.toAbsolutePath());
-        } catch (UnsupportedOperationException | IOException | SecurityException e) {
-            Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
+            Files.writeString(probeTarget, "probe", StandardCharsets.UTF_8);
+            try {
+                Files.createSymbolicLink(probeLink, probeTarget);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
+                return;
+            } catch (AccessDeniedException e) {
+                Assumptions.assumeTrue(false, "当前平台不允许创建符号链接: " + e.getMessage());
+                return;
+            } catch (SecurityException e) {
+                Assumptions.assumeTrue(false,
+                        "平台安全策略禁止创建符号链接: " + e.getMessage());
+                return;
+            } catch (FileSystemException e) {
+                if (isKnownSymlinkUnsupportedReason(e.getReason())) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台或文件系统不支持符号链接: " + e.getReason());
+                    return;
+                }
+                throw e;
+            }
+        } finally {
+            Files.deleteIfExists(probeLink);
+            Files.deleteIfExists(probeTarget);
+            Files.deleteIfExists(probeDirectory);
         }
+    }
+
+    private static boolean isKnownSymlinkUnsupportedReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return switch (reason) {
+            case "Operation not permitted",
+                    "Operation not supported",
+                    "Function not implemented",
+                    "A required privilege is not held by the client",
+                    "The request is not supported" -> true;
+            default -> false;
+        };
     }
 
     private static boolean hasCause(Throwable error, Class<? extends Throwable> type) {
@@ -1223,12 +1536,14 @@ class ModStateMigrationCollectorTest {
         private final ModStateDiskObserver delegate = new ModStateDiskObserver();
         private final Map<Path, Integer> callCounts = new LinkedHashMap<>();
         private final Map<Path, Set<String>> requestedNames = new LinkedHashMap<>();
+        private int totalCalls;
 
         @Override
         public Map<ModStateKey, DiskState> observe(
                 Path modsDirectory,
                 Set<String> baseFileNames
         ) {
+            totalCalls++;
             callCounts.merge(modsDirectory, 1, Integer::sum);
             requestedNames.put(modsDirectory, Set.copyOf(baseFileNames));
             return delegate.observe(modsDirectory, baseFileNames);
@@ -1236,6 +1551,10 @@ class ModStateMigrationCollectorTest {
 
         private int callCount(Path directory) {
             return callCounts.getOrDefault(directory, 0);
+        }
+
+        private int totalCalls() {
+            return totalCalls;
         }
     }
 
