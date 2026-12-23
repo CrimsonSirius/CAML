@@ -1676,6 +1676,8 @@ class SettingsStoreStrictTest {
             SettingsStore store,
             String propertyName
     ) throws IOException {
+        store.update(properties -> properties.setProperty("afterNormal", "1"));
+        assertEquals("1", store.loadStrict().getProperty("afterNormal"));
         store.computeStrict(properties -> {
             properties.setProperty(propertyName, "1");
             return writeBack();
