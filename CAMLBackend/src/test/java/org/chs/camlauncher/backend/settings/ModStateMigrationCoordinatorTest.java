@@ -21,6 +21,7 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -1281,27 +1282,75 @@ class ModStateMigrationCoordinatorTest {
     }
 
     @Test
+    void t80bInputsFrozenBeforeReadingProperties() throws IOException {
+        Path data = dataDir();
+        MigrationSetup setup = prepareDisabledCandidate(data, "t80b");
+        SettingsStore store = new SettingsStore(data);
+        ModStateSettingsRepository repository = new ModStateSettingsRepository(store);
+        RecordingObserver observer = new RecordingObserver();
+        AtomicBoolean visited = new AtomicBoolean();
+        AbstractList<KnownInstance> instances = new AbstractList<>() {
+            @Override
+            public KnownInstance get(int index) {
+                if (index != 0) {
+                    throw new IndexOutOfBoundsException("index: " + index);
+                }
+                if (visited.compareAndSet(false, true)) {
+                    runIoUnchecked(() -> store.update(properties ->
+                            properties.remove(SettingsSchema.DISABLED_MODS_KEY)));
+                }
+                return setup.instance();
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+        ModStateMigrationCoordinator coordinator = new ModStateMigrationCoordinator(
+                repository, new ModStateMigrationCollector(observer));
+
+        Result result = coordinator.migrate(instances);
+
+        assertTrue(visited.get());
+        assertEquals(Status.UNCHANGED, result.status());
+        assertFalse(result.plan().isBlocked());
+        assertTrue(result.plan().decisions().isEmpty());
+        assertTrue(result.writtenKeys().isEmpty());
+        assertEquals(0, observer.totalCalls());
+        assertTrue(backupFiles(data).isEmpty());
+        assertNull(store.loadStrict().getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertNull(store.loadStrict().getProperty(SettingsSchema.DISABLED_MODS_KEY));
+    }
+
+    @Test
     void t81ResultCollectionsAreDefensivelyCopiedAndUnmodifiable() {
-        ModStateKey key = ModStateKey.of(temp.resolve("t81/mods"), "a.jar");
-        Decision decision = new Decision(
-                "legacy-a", "a.jar", Outcome.CANDIDATE_DISABLED_FILE, Optional.of(key));
-        MigrationPlan plan = new MigrationPlan(PlanStatus.READY, List.of(decision));
+        ModStateKey writtenKey = ModStateKey.of(temp.resolve("t81/mods"), "a.jar");
+        ModStateKey deferredKey = ModStateKey.of(temp.resolve("t81/mods"), "b.jar");
+        Decision writtenDecision = new Decision(
+                "legacy-a", "a.jar", Outcome.CANDIDATE_DISABLED_FILE,
+                Optional.of(writtenKey));
+        Decision deferredDecision = new Decision(
+                "legacy-b", "b.jar", Outcome.CANDIDATE_ENABLED_FILE,
+                Optional.of(deferredKey));
+        MigrationPlan plan = new MigrationPlan(
+                PlanStatus.READY, List.of(writtenDecision, deferredDecision));
         Set<ModStateKey> writtenInput = new LinkedHashSet<>();
-        writtenInput.add(key);
+        writtenInput.add(writtenKey);
         List<Decision> deferredInput = new ArrayList<>();
-        deferredInput.add(decision);
+        deferredInput.add(deferredDecision);
 
         Result result = new Result(Status.WRITTEN, plan, writtenInput, deferredInput);
-        writtenInput.add(ModStateKey.of(temp.resolve("t81/mods"), "b.jar"));
+        writtenInput.add(deferredKey);
         deferredInput.clear();
 
-        assertEquals(Set.of(key), result.writtenKeys());
-        assertEquals(List.of(decision), result.deferred());
+        assertEquals(Set.of(writtenKey), result.writtenKeys());
+        assertEquals(List.of(deferredDecision), result.deferred());
         assertTrue(result.hasDeferred());
         assertThrows(UnsupportedOperationException.class,
-                () -> result.writtenKeys().add(key));
+                () -> result.writtenKeys().add(writtenKey));
         assertThrows(UnsupportedOperationException.class,
-                () -> result.deferred().add(decision));
+                () -> result.deferred().add(deferredDecision));
     }
 
     @Test
