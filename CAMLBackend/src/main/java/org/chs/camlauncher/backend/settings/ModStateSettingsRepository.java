@@ -2,6 +2,10 @@ package org.chs.camlauncher.backend.settings;
 
 import java.io.IOException;
 import java.nio.file.Path;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
@@ -48,6 +52,41 @@ final class ModStateSettingsRepository {
         return LegacyModStateCodec.disabledMods(
                 store.load().getProperty(SettingsSchema.DISABLED_MODS_KEY),
                 SettingsCodec.instanceKey(gameDirectory, instanceId));
+    }
+
+    Set<String> configuredDisabledModsForDirectory(
+            Path gameDirectory,
+            String instanceId,
+            Path modsDirectory
+    ) throws IOException {
+        Objects.requireNonNull(gameDirectory, "gameDirectory");
+        Objects.requireNonNull(instanceId, "instanceId");
+        Objects.requireNonNull(modsDirectory, "modsDirectory");
+        StateInputs inputs = readStateInputs();
+        LegacyModStateCodec.Decoded legacy = inputs.legacy();
+        validateLegacy(legacy);
+        ModStateSnapshot snapshot = requireSnapshot(inputs.current());
+        ModStateMigrationHistory history = requireHistory(inputs.history());
+
+        String instanceKey = SettingsCodec.instanceKey(gameDirectory, instanceId);
+        Set<String> disabled = new LinkedHashSet<>();
+        List<String> legacyFiles = legacy.states().get(instanceKey);
+        if (legacyFiles != null) {
+            disabled.addAll(legacyFiles);
+        }
+        for (LegacyModEntryKey processed : history.processed()) {
+            if (processed.legacyInstanceKey().equals(instanceKey)) {
+                disabled.remove(processed.legacyFileName());
+            }
+        }
+        for (Map.Entry<String, ModEnabledState> entry
+                : snapshot.statesForDirectory(modsDirectory).entrySet()) {
+            switch (entry.getValue()) {
+                case DISABLED -> disabled.add(entry.getKey());
+                case ENABLED -> disabled.remove(entry.getKey());
+            }
+        }
+        return Collections.unmodifiableSet(disabled);
     }
 
     void setModDisabled(Path gameDirectory, String instanceId, String fileName,

@@ -238,6 +238,15 @@ public final class SettingsService {
         return modState.disabledMods(gameDirectory, instanceId);
     }
 
+    public Set<String> configuredDisabledModsForDirectory(
+            Path gameDirectory,
+            String instanceId,
+            Path modsDirectory
+    ) throws IOException {
+        return modState.configuredDisabledModsForDirectory(
+                gameDirectory, instanceId, modsDirectory);
+    }
+
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                                boolean disabled) throws IOException {
         modState.setModDisabled(gameDirectory, instanceId, fileName, disabled);
