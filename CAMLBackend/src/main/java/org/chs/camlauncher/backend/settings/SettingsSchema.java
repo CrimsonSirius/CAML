@@ -57,6 +57,8 @@ final class SettingsSchema {
     static final String WINDOW_MAXIMIZED_KEY = "windowMaximized";
     static final String DISABLED_MODS_KEY = "disabledMods";
     static final String MOD_STATE_SNAPSHOT_KEY = "modStateSnapshot";
+    static final String MOD_STATE_MIGRATION_HISTORY_KEY =
+            "modStateMigrationHistory";
     static final String DEFAULT_ACCOUNT_KEY = "defaultAccountId";
     static final String INSTANCE_ACCOUNTS_KEY = "instanceAccounts";
     static final String CLIENT_TOKEN_KEY = "clientToken";
