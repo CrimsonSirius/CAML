@@ -4,6 +4,7 @@ import org.chs.camlauncher.backend.settings.ModStateMigrationCollector.KnownInst
 import org.chs.camlauncher.backend.settings.ModStateMigrationMerger.MergeResult;
 import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.Decision;
 import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.MigrationPlan;
+import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.PlanStatus;
 import org.chs.camlauncher.backend.settings.ModStateSettingsRepository.CommitResult;
 import org.chs.camlauncher.backend.settings.ModStateSettingsRepository.StateInputs;
 
@@ -44,18 +45,26 @@ final class ModStateMigrationCoordinator {
             Status status,
             MigrationPlan plan,
             Set<ModStateKey> writtenKeys,
+            Set<LegacyModEntryKey> recordedEntries,
             List<Decision> deferred
     ) {
         Result {
             Objects.requireNonNull(status, "status");
             Objects.requireNonNull(plan, "plan");
             Objects.requireNonNull(writtenKeys, "writtenKeys");
+            Objects.requireNonNull(recordedEntries, "recordedEntries");
             Objects.requireNonNull(deferred, "deferred");
             Set<ModStateKey> copiedWrittenKeys = new LinkedHashSet<>();
             for (ModStateKey key : writtenKeys) {
                 copiedWrittenKeys.add(Objects.requireNonNull(key, "written key"));
             }
             writtenKeys = Collections.unmodifiableSet(copiedWrittenKeys);
+            Set<LegacyModEntryKey> copiedRecordedEntries = new LinkedHashSet<>();
+            for (LegacyModEntryKey entry : recordedEntries) {
+                copiedRecordedEntries.add(
+                        Objects.requireNonNull(entry, "recorded entry"));
+            }
+            recordedEntries = Collections.unmodifiableSet(copiedRecordedEntries);
             deferred = List.copyOf(deferred);
             switch (status) {
                 case BLOCKED -> {
@@ -67,6 +76,10 @@ final class ModStateMigrationCoordinator {
                         throw new IllegalArgumentException(
                                 "BLOCKED 不能报告已写入目标");
                     }
+                    if (!recordedEntries.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "BLOCKED 不能报告新增历史凭据");
+                    }
                     if (!deferred.isEmpty()) {
                         throw new IllegalArgumentException(
                                 "BLOCKED 不能包含暂缓决策");
@@ -77,9 +90,9 @@ final class ModStateMigrationCoordinator {
                         throw new IllegalArgumentException(
                                 "WRITTEN 不能对应被阻止的迁移计划");
                     }
-                    if (writtenKeys.isEmpty()) {
+                    if (writtenKeys.isEmpty() && recordedEntries.isEmpty()) {
                         throw new IllegalArgumentException(
-                                "WRITTEN 必须包含已写入目标");
+                                "WRITTEN 必须包含已写入目标或新增历史凭据");
                     }
                 }
                 case UNCHANGED, STALE -> {
@@ -90,6 +103,10 @@ final class ModStateMigrationCoordinator {
                     if (!writtenKeys.isEmpty()) {
                         throw new IllegalArgumentException(
                                 "未写入状态不能报告已写入目标");
+                    }
+                    if (!recordedEntries.isEmpty()) {
+                        throw new IllegalArgumentException(
+                                "未写入状态不能报告新增历史凭据");
                     }
                 }
             }
@@ -106,10 +123,32 @@ final class ModStateMigrationCoordinator {
         StateInputs inputs = repository.readStateInputs();
         LegacyModStateCodec.Decoded legacy = inputs.legacy();
         ModStateSnapshotCodec.Decoded current = inputs.current();
-        MigrationPlan plan = collector.plan(legacy, current, knownInstances);
-        if (plan.isBlocked()) {
-            return new Result(Status.BLOCKED, plan, Set.of(), List.of());
+        ModStateMigrationHistoryCodec.Decoded history = inputs.history();
+        PlanStatus status = ModStateMigrationPlanner.resolveStatus(
+                legacy, current, history);
+        if (status != PlanStatus.READY) {
+            return new Result(
+                    Status.BLOCKED,
+                    new MigrationPlan(status, List.of()),
+                    Set.of(),
+                    Set.of(),
+                    List.of());
         }
+
+        ModStateMigrationHistory currentHistory = switch (history.status()) {
+            case ABSENT -> ModStateMigrationHistory.empty();
+            case VALID -> history.history().orElseThrow();
+            case INVALID, UNSUPPORTED_VERSION ->
+                    throw new IllegalStateException(
+                            "全局阻止未拦截非法历史配置");
+        };
+        ModStateMigrationHistoryPolicy.PendingLegacy selection =
+                ModStateMigrationHistoryPolicy.selectPending(
+                        legacy, currentHistory);
+        MigrationPlan observedPlan = collector.plan(
+                selection.pending(), current, knownInstances);
+        MigrationPlan plan = ModStateMigrationHistoryPolicy.includeInvalid(
+                observedPlan, selection.invalid());
 
         ModStateSnapshot currentSnapshot = switch (current.status()) {
             case VALID -> current.snapshot().orElseThrow();
@@ -119,16 +158,30 @@ final class ModStateMigrationCoordinator {
                             "迁移计划未阻止非法的新 Mod 状态配置");
         };
         MergeResult merged = ModStateMigrationMerger.merge(currentSnapshot, plan);
-        CommitResult commit = repository.commitSnapshotIfUnchanged(
-                inputs, merged.snapshot());
+        ModStateMigrationHistory additions =
+                ModStateMigrationHistoryPolicy.additionsFor(plan);
+        CommitResult commit = repository.commitMigrationIfUnchanged(
+                inputs, merged.snapshot(), additions);
 
         return switch (commit) {
             case WRITTEN -> new Result(
-                    Status.WRITTEN, plan, merged.addedKeys(), merged.deferred());
+                    Status.WRITTEN,
+                    plan,
+                    merged.addedKeys(),
+                    additions.processed(),
+                    merged.deferred());
             case UNCHANGED -> new Result(
-                    Status.UNCHANGED, plan, Set.of(), merged.deferred());
+                    Status.UNCHANGED,
+                    plan,
+                    Set.of(),
+                    Set.of(),
+                    merged.deferred());
             case STALE -> new Result(
-                    Status.STALE, plan, Set.of(), merged.deferred());
+                    Status.STALE,
+                    plan,
+                    Set.of(),
+                    Set.of(),
+                    merged.deferred());
         };
     }
 }

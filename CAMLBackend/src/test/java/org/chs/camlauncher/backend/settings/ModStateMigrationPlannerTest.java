@@ -1184,7 +1184,9 @@ class ModStateMigrationPlannerTest {
                 PlanStatus.BLOCKED_LEGACY_PARTIAL,
                 PlanStatus.BLOCKED_LEGACY_INVALID,
                 PlanStatus.BLOCKED_CURRENT_INVALID,
-                PlanStatus.BLOCKED_CURRENT_UNSUPPORTED)) {
+                PlanStatus.BLOCKED_CURRENT_UNSUPPORTED,
+                PlanStatus.BLOCKED_HISTORY_INVALID,
+                PlanStatus.BLOCKED_HISTORY_UNSUPPORTED)) {
             assertThrows(IllegalArgumentException.class,
                     () -> new MigrationPlan(status, List.of(decision)));
         }
@@ -1483,6 +1485,56 @@ class ModStateMigrationPlannerTest {
                 PlanStatus.BLOCKED_LEGACY_PARTIAL);
     }
 
+    @Test
+    void t67HistoryInvalidBlocksValidLegacyAndCurrent() {
+        LegacyModStateCodec.Decoded legacy = legacyStates(
+                Map.of("instance-a", List.of("old.jar")));
+        ModStateSnapshotCodec.Decoded current =
+                currentValid(ModStateSnapshot.empty());
+
+        assertEquals(PlanStatus.READY, ModStateMigrationPlanner.resolveStatus(
+                legacy, current, historyAbsent()));
+        assertEquals(PlanStatus.READY, ModStateMigrationPlanner.resolveStatus(
+                legacy, current, historyValid()));
+        assertEquals(PlanStatus.BLOCKED_HISTORY_INVALID,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacy, current, historyInvalid()));
+    }
+
+    @Test
+    void t68HistoryUnsupportedBlocksValidLegacyAndCurrent() {
+        LegacyModStateCodec.Decoded legacy = legacyAbsent();
+        ModStateSnapshotCodec.Decoded current = currentAbsent();
+
+        assertEquals(PlanStatus.BLOCKED_HISTORY_UNSUPPORTED,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacy, current, historyUnsupported()));
+    }
+
+    @Test
+    void t69CurrentInvalidTakesPriorityOverHistoryInvalid() {
+        assertEquals(PlanStatus.BLOCKED_CURRENT_INVALID,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacyAbsent(), currentInvalid(), historyInvalid()));
+        assertEquals(PlanStatus.BLOCKED_CURRENT_UNSUPPORTED,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacyAbsent(), currentUnsupported(), historyInvalid()));
+    }
+
+    @Test
+    void t70LegacyPartialTakesPriorityOverHistoryInvalid() {
+        LegacyModStateCodec.Decoded legacy = legacyPartial(
+                Map.of("instance-a", List.of("old.jar")));
+
+        assertEquals(PlanStatus.BLOCKED_LEGACY_PARTIAL,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacy, currentValid(ModStateSnapshot.empty()),
+                        historyInvalid()));
+        assertEquals(PlanStatus.BLOCKED_LEGACY_INVALID,
+                ModStateMigrationPlanner.resolveStatus(
+                        legacyInvalid(), currentAbsent(), historyInvalid()));
+    }
+
     private Path dir(String relative) {
         return temp.resolve(relative).toAbsolutePath().normalize();
     }
@@ -1610,6 +1662,34 @@ class ModStateMigrationPlannerTest {
                 ModStateSnapshotCodec.Status.UNSUPPORTED_VERSION,
                 Optional.empty(),
                 List.of("新配置版本不支持"));
+    }
+
+    private static ModStateMigrationHistoryCodec.Decoded historyAbsent() {
+        return new ModStateMigrationHistoryCodec.Decoded(
+                ModStateMigrationHistoryCodec.Status.ABSENT,
+                Optional.empty(),
+                List.of());
+    }
+
+    private static ModStateMigrationHistoryCodec.Decoded historyValid() {
+        return new ModStateMigrationHistoryCodec.Decoded(
+                ModStateMigrationHistoryCodec.Status.VALID,
+                Optional.of(ModStateMigrationHistory.empty()),
+                List.of());
+    }
+
+    private static ModStateMigrationHistoryCodec.Decoded historyInvalid() {
+        return new ModStateMigrationHistoryCodec.Decoded(
+                ModStateMigrationHistoryCodec.Status.INVALID,
+                Optional.empty(),
+                List.of("迁移历史损坏"));
+    }
+
+    private static ModStateMigrationHistoryCodec.Decoded historyUnsupported() {
+        return new ModStateMigrationHistoryCodec.Decoded(
+                ModStateMigrationHistoryCodec.Status.UNSUPPORTED_VERSION,
+                Optional.empty(),
+                List.of("迁移历史版本不支持"));
     }
 
     private static Map<ModStateKey, DiskState> observations(

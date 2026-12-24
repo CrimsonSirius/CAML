@@ -26,7 +26,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Properties;
@@ -383,22 +382,41 @@ class ModStateMigrationCoordinatorTest {
         writeFile(sharedMods(game).resolve("old.jar.disabled"), "disabled");
         ModStateKey target = ModStateKey.of(sharedMods(game), "old.jar");
         ModStateSnapshot current = snapshot(target, ModEnabledState.ENABLED);
+        String snapshotRaw = ModStateSnapshotCodec.encode(current);
         String legacyRaw = legacyJson(Map.of(key(game, "A"), List.of("old.jar")));
         writeProperties(data, Map.of(
                 SettingsSchema.DISABLED_MODS_KEY, legacyRaw,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
-                ModStateSnapshotCodec.encode(current)));
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, snapshotRaw));
+        byte[] before = readSettings(data);
+        LegacyModEntryKey historyEntry = new LegacyModEntryKey(
+                key(game, "A"), "old.jar");
+        ModStateMigrationCoordinator coordinator = coordinator(data);
+        List<KnownInstance> instances = List.of(new KnownInstance(game, "A"));
 
-        Result result = coordinator(data).migrate(
-                List.of(new KnownInstance(game, "A")));
+        Result result = coordinator.migrate(instances);
 
-        assertEquals(Status.UNCHANGED, result.status());
+        assertEquals(Status.WRITTEN, result.status());
         Decision decision = onlyDecision(result);
         assertEquals(Outcome.KEEP_EXPLICIT_ENABLED, decision.outcome());
         assertTrue(result.writtenKeys().isEmpty());
+        assertEquals(Set.of(historyEntry), result.recordedEntries());
         assertTrue(result.deferred().isEmpty());
+        assertEquals(snapshotRaw, loadStrict(data)
+                .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
         assertModState(target, ModEnabledState.ENABLED, data);
-        assertTrue(backupFiles(data).isEmpty());
+        assertEquals(1, backupFiles(data).size());
+        assertArrayEquals(before,
+                Files.readAllBytes(backupFiles(data).get(0)));
+
+        Result second = coordinator.migrate(instances);
+
+        assertEquals(Status.UNCHANGED, second.status());
+        assertTrue(second.plan().decisions().isEmpty());
+        assertTrue(second.writtenKeys().isEmpty());
+        assertTrue(second.recordedEntries().isEmpty());
+        assertEquals(1, backupFiles(data).size());
+        assertEquals(snapshotRaw, loadStrict(data)
+                .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
     }
 
     @Test
@@ -408,22 +426,41 @@ class ModStateMigrationCoordinatorTest {
         writeFile(sharedMods(game).resolve("old.jar"), "enabled");
         ModStateKey target = ModStateKey.of(sharedMods(game), "old.jar");
         ModStateSnapshot current = snapshot(target, ModEnabledState.DISABLED);
+        String snapshotRaw = ModStateSnapshotCodec.encode(current);
         String legacyRaw = legacyJson(Map.of(key(game, "A"), List.of("old.jar")));
         writeProperties(data, Map.of(
                 SettingsSchema.DISABLED_MODS_KEY, legacyRaw,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
-                ModStateSnapshotCodec.encode(current)));
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY, snapshotRaw));
+        byte[] before = readSettings(data);
+        LegacyModEntryKey historyEntry = new LegacyModEntryKey(
+                key(game, "A"), "old.jar");
+        ModStateMigrationCoordinator coordinator = coordinator(data);
+        List<KnownInstance> instances = List.of(new KnownInstance(game, "A"));
 
-        Result result = coordinator(data).migrate(
-                List.of(new KnownInstance(game, "A")));
+        Result result = coordinator.migrate(instances);
 
-        assertEquals(Status.UNCHANGED, result.status());
+        assertEquals(Status.WRITTEN, result.status());
         Decision decision = onlyDecision(result);
         assertEquals(Outcome.KEEP_EXPLICIT_DISABLED, decision.outcome());
         assertTrue(result.writtenKeys().isEmpty());
+        assertEquals(Set.of(historyEntry), result.recordedEntries());
         assertTrue(result.deferred().isEmpty());
+        assertEquals(snapshotRaw, loadStrict(data)
+                .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
         assertModState(target, ModEnabledState.DISABLED, data);
-        assertTrue(backupFiles(data).isEmpty());
+        assertEquals(1, backupFiles(data).size());
+        assertArrayEquals(before,
+                Files.readAllBytes(backupFiles(data).get(0)));
+
+        Result second = coordinator.migrate(instances);
+
+        assertEquals(Status.UNCHANGED, second.status());
+        assertTrue(second.plan().decisions().isEmpty());
+        assertTrue(second.writtenKeys().isEmpty());
+        assertTrue(second.recordedEntries().isEmpty());
+        assertEquals(1, backupFiles(data).size());
+        assertEquals(snapshotRaw, loadStrict(data)
+                .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
     }
 
     @Test
@@ -449,9 +486,15 @@ class ModStateMigrationCoordinatorTest {
         assertEquals(2, result.plan().candidates().size());
         assertEquals(1, result.writtenKeys().size());
         assertEquals(Set.of(target), result.writtenKeys());
+        Set<LegacyModEntryKey> expectedHistory = Set.of(
+                new LegacyModEntryKey(key(game, "A"), "old.jar"),
+                new LegacyModEntryKey(key(game, "B"), "old.jar"));
+        assertEquals(expectedHistory, result.recordedEntries());
         ModStateSnapshot snapshot = currentSnapshot(data);
         assertEquals(1, snapshot.size());
         assertEquals(Optional.of(ModEnabledState.DISABLED), snapshot.find(target));
+        assertEquals(expectedHistory, repository(data).readStateInputs()
+                .history().history().orElseThrow().processed());
         assertEquals(1, backupFiles(data).size());
         assertArrayEquals(before, Files.readAllBytes(backupFiles(data).get(0)));
         String legacyAfter = loadStrict(data).getProperty(SettingsSchema.DISABLED_MODS_KEY);
@@ -576,6 +619,10 @@ class ModStateMigrationCoordinatorTest {
         assertEquals(Status.WRITTEN, result.status());
         ModStateKey added = ModStateKey.of(sharedMods(game), "a-disabled.jar");
         assertEquals(Set.of(added), result.writtenKeys());
+        Set<LegacyModEntryKey> expectedHistory = Set.of(
+                new LegacyModEntryKey(key(game, "A"), "a-disabled.jar"),
+                new LegacyModEntryKey(key(game, "C"), "c-explicit.jar"));
+        assertEquals(expectedHistory, result.recordedEntries());
         assertEquals(5, result.plan().decisions().size());
         assertTrue(result.hasDeferred());
         assertTrue(result.deferred().stream()
@@ -615,14 +662,20 @@ class ModStateMigrationCoordinatorTest {
         assertEquals(Status.WRITTEN, first.status());
         assertEquals(Set.of(ModStateKey.of(sharedMods(game), "a.jar")),
                 first.writtenKeys());
+        assertEquals(Set.of(new LegacyModEntryKey(key(game, "A"), "a.jar")),
+                first.recordedEntries());
         assertEquals(1, backupFiles(data).size());
         ModStateSnapshot afterFirst = currentSnapshot(data);
 
         Result second = coordinator.migrate(instances);
         assertEquals(Status.UNCHANGED, second.status());
         assertTrue(second.writtenKeys().isEmpty());
+        assertTrue(second.recordedEntries().isEmpty());
         assertEquals(1, backupFiles(data).size());
         assertTrue(second.hasDeferred());
+        assertEquals(1, second.plan().decisions().size());
+        assertEquals(Outcome.CANDIDATE_ENABLED_FILE,
+                second.plan().decisions().get(0).outcome());
         assertTrue(second.deferred().stream()
                 .anyMatch(d -> d.outcome() == Outcome.CANDIDATE_ENABLED_FILE));
         assertEquals(afterFirst, currentSnapshot(data));
@@ -1246,13 +1299,21 @@ class ModStateMigrationCoordinatorTest {
             Result stale = firstResult.status() == Status.STALE
                     ? firstResult : secondResult;
             assertEquals(Set.of(setup.target()), written.writtenKeys());
+            LegacyModEntryKey historyEntry = new LegacyModEntryKey(
+                    key(setup.game(), "A"), "old.jar");
+            assertEquals(Set.of(historyEntry), written.recordedEntries());
             assertTrue(stale.writtenKeys().isEmpty());
+            assertTrue(stale.recordedEntries().isEmpty());
             assertEquals(1, backupFiles(data).size());
-            ModStateSnapshot snapshot = repository.readStateInputs()
-                    .current().snapshot().orElseThrow();
+            ModStateSettingsRepository.StateInputs inputs =
+                    repository.readStateInputs();
+            ModStateSnapshot snapshot = inputs.current()
+                    .snapshot().orElseThrow();
             assertEquals(1, snapshot.size());
             assertEquals(Optional.of(ModEnabledState.DISABLED),
                     snapshot.find(setup.target()));
+            assertTrue(inputs.history().history().orElseThrow()
+                    .contains(historyEntry));
         } finally {
             executor.shutdownNow();
         }
@@ -1335,20 +1396,31 @@ class ModStateMigrationCoordinatorTest {
                 Optional.of(deferredKey));
         MigrationPlan plan = new MigrationPlan(
                 PlanStatus.READY, List.of(writtenDecision, deferredDecision));
+        LegacyModEntryKey recordedKey = new LegacyModEntryKey(
+                "legacy-a", "a.jar");
+        LegacyModEntryKey extraRecordedKey = new LegacyModEntryKey(
+                "legacy-b", "b.jar");
         Set<ModStateKey> writtenInput = new LinkedHashSet<>();
         writtenInput.add(writtenKey);
+        Set<LegacyModEntryKey> recordedInput = new LinkedHashSet<>();
+        recordedInput.add(recordedKey);
         List<Decision> deferredInput = new ArrayList<>();
         deferredInput.add(deferredDecision);
 
-        Result result = new Result(Status.WRITTEN, plan, writtenInput, deferredInput);
+        Result result = new Result(
+                Status.WRITTEN, plan, writtenInput, recordedInput, deferredInput);
         writtenInput.add(deferredKey);
+        recordedInput.add(extraRecordedKey);
         deferredInput.clear();
 
         assertEquals(Set.of(writtenKey), result.writtenKeys());
+        assertEquals(Set.of(recordedKey), result.recordedEntries());
         assertEquals(List.of(deferredDecision), result.deferred());
         assertTrue(result.hasDeferred());
         assertThrows(UnsupportedOperationException.class,
                 () -> result.writtenKeys().add(writtenKey));
+        assertThrows(UnsupportedOperationException.class,
+                () -> result.recordedEntries().add(recordedKey));
         assertThrows(UnsupportedOperationException.class,
                 () -> result.deferred().add(deferredDecision));
     }
@@ -1361,23 +1433,43 @@ class ModStateMigrationCoordinatorTest {
         MigrationPlan ready = new MigrationPlan(PlanStatus.READY, List.of(decision));
         MigrationPlan blocked = new MigrationPlan(
                 PlanStatus.BLOCKED_LEGACY_INVALID, List.of());
+        LegacyModEntryKey recordedKey = new LegacyModEntryKey(
+                "legacy-a", "a.jar");
 
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.BLOCKED, ready, Set.of(), List.of()));
+                () -> new Result(Status.BLOCKED, ready, Set.of(), Set.of(), List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.UNCHANGED, blocked, Set.of(), List.of()));
+                () -> new Result(Status.UNCHANGED, blocked, Set.of(), Set.of(), List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.BLOCKED, blocked, Set.of(key), List.of()));
+                () -> new Result(Status.BLOCKED, blocked, Set.of(key), Set.of(), List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.BLOCKED, blocked, Set.of(), List.of(decision)));
+                () -> new Result(Status.BLOCKED, blocked, Set.of(),
+                        Set.of(recordedKey), List.of()));
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.STALE, ready, Set.of(key), List.of()));
+                () -> new Result(Status.BLOCKED, blocked, Set.of(), Set.of(), List.of(decision)));
         assertThrows(IllegalArgumentException.class,
-                () -> new Result(Status.WRITTEN, ready, Set.of(), List.of()));
+                () -> new Result(Status.STALE, ready, Set.of(key), Set.of(), List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Result(Status.STALE, ready, Set.of(),
+                        Set.of(recordedKey), List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Result(Status.UNCHANGED, ready, Set.of(),
+                        Set.of(recordedKey), List.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> new Result(Status.WRITTEN, ready, Set.of(), Set.of(), List.of()));
+        Set<LegacyModEntryKey> nullRecordedEntries = new LinkedHashSet<>();
+        nullRecordedEntries.add(null);
+        assertThrows(NullPointerException.class,
+                () -> new Result(Status.WRITTEN, ready, Set.of(key),
+                        nullRecordedEntries, List.of()));
 
-        Result valid = new Result(Status.WRITTEN, ready, Set.of(key), List.of());
+        Result valid = new Result(
+                Status.WRITTEN, ready, Set.of(key), Set.of(), List.of());
         assertEquals(Status.WRITTEN, valid.status());
         assertEquals(Set.of(key), valid.writtenKeys());
+        Result historyOnly = new Result(Status.WRITTEN, ready, Set.of(),
+                Set.of(recordedKey), List.of());
+        assertEquals(Set.of(recordedKey), historyOnly.recordedEntries());
     }
 
     @Test
@@ -1390,13 +1482,21 @@ class ModStateMigrationCoordinatorTest {
                 List.of(new KnownInstance(game, "A")));
 
         assertEquals(Status.WRITTEN, result.status());
+        assertEquals(Set.of(
+                new LegacyModEntryKey(key(game, "A"), "old.jar")),
+                result.recordedEntries());
         Properties loaded = loadStrict(data);
         Set<String> names = loaded.stringPropertyNames();
         assertEquals(Set.of(
                 SettingsSchema.DISABLED_MODS_KEY,
-                SettingsSchema.MOD_STATE_SNAPSHOT_KEY), names);
-        assertTrue(names.stream().noneMatch(
-                name -> name.toLowerCase(Locale.ROOT).contains("migrat")));
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY), names);
+        ModStateMigrationHistoryCodec.Decoded history =
+                repository(data).readStateInputs().history();
+        assertEquals(ModStateMigrationHistoryCodec.Status.VALID,
+                history.status());
+        assertTrue(history.history().orElseThrow().contains(
+                new LegacyModEntryKey(key(game, "A"), "old.jar")));
     }
 
     @Test
