@@ -272,7 +272,9 @@ class ModStateMigrationMergerTest {
                 PlanStatus.BLOCKED_LEGACY_PARTIAL,
                 PlanStatus.BLOCKED_LEGACY_INVALID,
                 PlanStatus.BLOCKED_CURRENT_INVALID,
-                PlanStatus.BLOCKED_CURRENT_UNSUPPORTED)) {
+                PlanStatus.BLOCKED_CURRENT_UNSUPPORTED,
+                PlanStatus.BLOCKED_HISTORY_INVALID,
+                PlanStatus.BLOCKED_HISTORY_UNSUPPORTED)) {
             MigrationPlan plan = new MigrationPlan(status, List.of());
             IllegalArgumentException failure = assertThrows(
                     IllegalArgumentException.class,

@@ -51,7 +51,9 @@ final class ModStateMigrationPlanner {
         BLOCKED_LEGACY_PARTIAL,
         BLOCKED_LEGACY_INVALID,
         BLOCKED_CURRENT_INVALID,
-        BLOCKED_CURRENT_UNSUPPORTED
+        BLOCKED_CURRENT_UNSUPPORTED,
+        BLOCKED_HISTORY_INVALID,
+        BLOCKED_HISTORY_UNSUPPORTED
     }
 
     enum Outcome {
@@ -204,7 +206,7 @@ final class ModStateMigrationPlanner {
         return new MigrationPlan(PlanStatus.READY, decisions);
     }
 
-    private static PlanStatus resolveStatus(
+    static PlanStatus resolveStatus(
             LegacyModStateCodec.Decoded legacy,
             ModStateSnapshotCodec.Decoded current
     ) {
@@ -216,6 +218,25 @@ final class ModStateMigrationPlanner {
                 case PARTIAL -> PlanStatus.BLOCKED_LEGACY_PARTIAL;
                 case ABSENT, VALID -> PlanStatus.READY;
             };
+        };
+    }
+
+    static PlanStatus resolveStatus(
+            LegacyModStateCodec.Decoded legacy,
+            ModStateSnapshotCodec.Decoded current,
+            ModStateMigrationHistoryCodec.Decoded history
+    ) {
+        Objects.requireNonNull(legacy, "legacy");
+        Objects.requireNonNull(current, "current");
+        Objects.requireNonNull(history, "history");
+        PlanStatus base = resolveStatus(legacy, current);
+        if (base != PlanStatus.READY) {
+            return base;
+        }
+        return switch (history.status()) {
+            case ABSENT, VALID -> PlanStatus.READY;
+            case INVALID -> PlanStatus.BLOCKED_HISTORY_INVALID;
+            case UNSUPPORTED_VERSION -> PlanStatus.BLOCKED_HISTORY_UNSUPPORTED;
         };
     }
 
