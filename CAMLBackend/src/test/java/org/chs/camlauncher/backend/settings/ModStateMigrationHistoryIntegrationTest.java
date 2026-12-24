@@ -9,7 +9,6 @@ import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.DiskState;
 import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.MigrationPlan;
 import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.Outcome;
 import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.PlanStatus;
-import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -17,7 +16,6 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -410,7 +408,7 @@ class ModStateMigrationHistoryIntegrationTest {
         writeFile(sharedMods(game).resolve("shared.jar.disabled"), "disabled");
         ModStateKey target = ModStateKey.of(sharedMods(game), "shared.jar");
         ModStateSnapshot current = snapshot(target, ModEnabledState.DISABLED);
-        String snapshotRaw = ModStateSnapshotCodec.encode(current);
+        String snapshotRaw = nonCanonicalSnapshot(current);
         Map<String, List<String>> legacy = new LinkedHashMap<>();
         legacy.put(key(game, "A"), List.of("shared.jar"));
         legacy.put(key(game, "B"), List.of("shared.jar"));
@@ -420,6 +418,8 @@ class ModStateMigrationHistoryIntegrationTest {
                 SettingsSchema.DISABLED_MODS_KEY, legacyJson(legacy),
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY, snapshotRaw,
                 SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY, historyRaw));
+        assertEquals(snapshotRaw, loadStrict(data).getProperty(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
 
         Result result = coordinator(data).migrate(List.of(
                 new KnownInstance(game, "A"),
@@ -470,7 +470,7 @@ class ModStateMigrationHistoryIntegrationTest {
         writeFile(sharedMods(game).resolve("old.jar.disabled"), "disabled");
         ModStateKey target = ModStateKey.of(sharedMods(game), "old.jar");
         ModStateSnapshot current = snapshot(target, ModEnabledState.ENABLED);
-        String snapshotRaw = ModStateSnapshotCodec.encode(current);
+        String snapshotRaw = nonCanonicalSnapshot(current);
         writeProperties(data, Map.of(
                 SettingsSchema.DISABLED_MODS_KEY,
                 legacyJson(Map.of(instanceKey, List.of("old.jar"))),
@@ -505,14 +505,15 @@ class ModStateMigrationHistoryIntegrationTest {
         writeFile(sharedMods(game).resolve("old.jar"), "enabled");
         ModStateKey target = ModStateKey.of(sharedMods(game), "old.jar");
         ModStateSnapshot current = snapshot(target, ModEnabledState.DISABLED);
-        String snapshotRaw = ModStateSnapshotCodec.encode(current);
+        String snapshotRaw = nonCanonicalSnapshot(current);
         writeProperties(data, Map.of(
                 SettingsSchema.DISABLED_MODS_KEY,
                 legacyJson(Map.of(instanceKey, List.of("old.jar"))),
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY, snapshotRaw));
+        ModStateMigrationCoordinator coordinator = coordinator(data);
+        List<KnownInstance> instances = List.of(new KnownInstance(game, "A"));
 
-        Result result = coordinator(data).migrate(
-                List.of(new KnownInstance(game, "A")));
+        Result result = coordinator.migrate(instances);
 
         assertEquals(Status.WRITTEN, result.status());
         assertTrue(result.writtenKeys().isEmpty());
@@ -520,6 +521,22 @@ class ModStateMigrationHistoryIntegrationTest {
                 result.recordedEntries());
         assertEquals(snapshotRaw, loadStrict(data).getProperty(
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertEquals(Set.of(entry(instanceKey, "old.jar")),
+                storedHistory(data).history().orElseThrow().processed());
+        assertEquals(1, backupFiles(data).size());
+        byte[] afterFirst = readSettings(data);
+
+        Result second = coordinator.migrate(instances);
+
+        assertEquals(Status.UNCHANGED, second.status());
+        assertTrue(second.writtenKeys().isEmpty());
+        assertTrue(second.recordedEntries().isEmpty());
+        assertTrue(second.plan().decisions().isEmpty());
+        assertTrue(second.deferred().isEmpty());
+        assertEquals(1, backupFiles(data).size());
+        assertEquals(snapshotRaw, loadStrict(data).getProperty(
+                SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertArrayEquals(afterFirst, readSettings(data));
     }
 
     @Test
@@ -708,18 +725,18 @@ class ModStateMigrationHistoryIntegrationTest {
     @Test
     void t63MixedLegalAndIllegalRecordsOnlyMigrateLegalOnes()
             throws IOException {
-        assumeColonFileNamesSupported();
         Path data = dataDir();
         Path game = createInstance("t63/game", "A");
         String instanceKey = key(game, "A");
-        Path illegalFile = sharedMods(game).resolve("C:old.jar.disabled");
+        String invalidName = "\u3000old.jar";
+        Path illegalFile = sharedMods(game).resolve(invalidName + ".disabled");
         Path legalFile = sharedMods(game).resolve("ok.jar.disabled");
         writeFile(illegalFile, "illegal");
         writeFile(legalFile, "legal");
+        String legacyRaw = legacyJson(Map.of(instanceKey,
+                List.of("C:old.jar", invalidName, "ok.jar")));
         writeProperties(data, Map.of(
-                SettingsSchema.DISABLED_MODS_KEY,
-                legacyJson(Map.of(instanceKey,
-                        List.of("C:old.jar", "ok.jar")))));
+                SettingsSchema.DISABLED_MODS_KEY, legacyRaw));
 
         Result result = coordinator(data).migrate(
                 List.of(new KnownInstance(game, "A")));
@@ -730,17 +747,27 @@ class ModStateMigrationHistoryIntegrationTest {
         assertEquals(Set.of(entry(instanceKey, "ok.jar")),
                 result.recordedEntries());
         ModStateSnapshot stored = currentSnapshot(data);
+        assertEquals(1, stored.size());
         assertFalse(stored.find(ModStateKey.of(
-                sharedMods(game), "C:old.jar")).isPresent());
+                sharedMods(game), invalidName)).isPresent());
         assertEquals(Optional.of(ModEnabledState.DISABLED),
                 stored.find(ModStateKey.of(sharedMods(game), "ok.jar")));
+        assertEquals(3, result.plan().decisions().size());
+        assertEquals(2, result.deferred().size());
         assertTrue(result.deferred().stream().anyMatch(decision ->
                 decision.outcome() == Outcome.UNRESOLVED_INVALID_NAME
-                        && decision.legacyFileName().equals("C:old.jar")));
-        assertEquals(2, result.plan().decisions().size());
+                        && decision.legacyFileName().equals("C:old.jar")
+                        && decision.target().isEmpty()));
+        assertTrue(result.deferred().stream().anyMatch(decision ->
+                decision.outcome() == Outcome.UNRESOLVED_INVALID_NAME
+                        && decision.legacyFileName().equals(invalidName)
+                        && decision.target().isEmpty()));
         assertEquals(Set.of(entry(instanceKey, "ok.jar")),
                 storedHistory(data).history().orElseThrow().processed());
         assertEquals("illegal", Files.readString(illegalFile));
+        assertEquals("legal", Files.readString(legalFile));
+        assertEquals(legacyRaw, loadStrict(data).getProperty(
+                SettingsSchema.DISABLED_MODS_KEY));
     }
 
     @Test
@@ -1386,15 +1413,15 @@ class ModStateMigrationHistoryIntegrationTest {
         }
     }
 
-    private void assumeColonFileNamesSupported() {
-        Path probe = temp.resolve("probe-C:old.jar.disabled");
-        try {
-            Files.writeString(probe, "probe", StandardCharsets.UTF_8);
-            Files.delete(probe);
-        } catch (IOException | InvalidPathException | UnsupportedOperationException e) {
-            Assumptions.assumeTrue(false,
-                    "当前平台不支持包含冒号的文件名: " + e.getMessage());
-        }
+    private static String nonCanonicalSnapshot(ModStateSnapshot snapshot) {
+        String canonical = ModStateSnapshotCodec.encode(snapshot);
+        String raw = "{ " + canonical.substring(1);
+        assertNotEquals(canonical, raw);
+        ModStateSnapshotCodec.Decoded decoded =
+                ModStateSnapshotCodec.decode(raw);
+        assertEquals(ModStateSnapshotCodec.Status.VALID, decoded.status());
+        assertEquals(snapshot, decoded.snapshot().orElseThrow());
+        return raw;
     }
 
     private Path dataDir() {
