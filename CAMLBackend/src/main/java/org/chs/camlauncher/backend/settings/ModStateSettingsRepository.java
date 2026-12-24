@@ -18,14 +18,23 @@ final class ModStateSettingsRepository {
 
     record StateInputs(
             String legacyRaw,
-            String currentRaw
+            String currentRaw,
+            String historyRaw
     ) {
+        StateInputs(String legacyRaw, String currentRaw) {
+            this(legacyRaw, currentRaw, null);
+        }
+
         LegacyModStateCodec.Decoded legacy() {
             return LegacyModStateCodec.decode(legacyRaw);
         }
 
         ModStateSnapshotCodec.Decoded current() {
             return ModStateSnapshotCodec.decode(currentRaw);
+        }
+
+        ModStateMigrationHistoryCodec.Decoded history() {
+            return ModStateMigrationHistoryCodec.decode(historyRaw);
         }
     }
 
@@ -65,52 +74,122 @@ final class ModStateSettingsRepository {
     ) throws IOException {
         Objects.requireNonNull(expected, "expected");
         Objects.requireNonNull(next, "next");
+        return commitMigrationIfUnchanged(
+                expected, next, ModStateMigrationHistory.empty());
+    }
+
+    CommitResult commitMigrationIfUnchanged(
+            StateInputs expected,
+            ModStateSnapshot nextSnapshot,
+            ModStateMigrationHistory additions
+    ) throws IOException {
+        Objects.requireNonNull(expected, "expected");
+        Objects.requireNonNull(nextSnapshot, "nextSnapshot");
+        Objects.requireNonNull(additions, "additions");
         return store.computeStrict(properties -> {
             StateInputs actual = inputsFrom(properties);
             if (!Objects.equals(expected.legacyRaw(), actual.legacyRaw())
-                    || !Objects.equals(expected.currentRaw(), actual.currentRaw())) {
+                    || !Objects.equals(expected.currentRaw(), actual.currentRaw())
+                    || !Objects.equals(expected.historyRaw(), actual.historyRaw())) {
                 return new SettingsStore.StrictComputed<>(
                         CommitResult.STALE, false, false);
             }
 
-            LegacyModStateCodec.Decoded legacy = actual.legacy();
-            switch (legacy.status()) {
-                case PARTIAL -> throw new IOException("旧 Mod 状态配置部分损坏，拒绝覆盖");
-                case INVALID -> throw new IOException("旧 Mod 状态配置损坏，拒绝覆盖");
-                case ABSENT, VALID -> {
-                }
-            }
+            validateLegacy(actual.legacy());
+            ModStateSnapshot currentSnapshot = requireSnapshot(actual.current());
+            ModStateMigrationHistory currentHistory = requireHistory(actual.history());
+            ModStateMigrationHistory nextHistory =
+                    currentHistory.withAll(additions.processed());
 
-            ModStateSnapshotCodec.Decoded current = actual.current();
-            ModStateSnapshot currentSnapshot = switch (current.status()) {
-                case ABSENT -> ModStateSnapshot.empty();
-                case VALID -> current.snapshot().orElseThrow();
-                case INVALID -> throw new IOException("新 Mod 状态配置损坏，拒绝覆盖");
-                case UNSUPPORTED_VERSION -> throw new IOException(
-                        "新 Mod 状态配置版本不受支持，拒绝覆盖");
-            };
-            if (currentSnapshot.equals(next)) {
+            boolean snapshotChanged = !currentSnapshot.equals(nextSnapshot);
+            boolean historyChanged = !currentHistory.equals(nextHistory);
+            if (!snapshotChanged && !historyChanged) {
                 return new SettingsStore.StrictComputed<>(
                         CommitResult.UNCHANGED, false, false);
             }
 
-            String encoded;
-            try {
-                encoded = ModStateSnapshotCodec.encode(next);
-            } catch (IllegalArgumentException e) {
-                throw new IOException("Mod 状态快照包含无法无损编码的路径", e);
-            }
-            ModStateSnapshotCodec.Decoded roundTrip =
-                    ModStateSnapshotCodec.decode(encoded);
-            if (roundTrip.status() != ModStateSnapshotCodec.Status.VALID
-                    || !roundTrip.snapshot().orElseThrow().equals(next)) {
-                throw new IOException("Mod 状态快照编码回读校验失败");
-            }
+            String encodedSnapshot = snapshotChanged
+                    ? encodeSnapshotChecked(nextSnapshot)
+                    : null;
+            String encodedHistory = historyChanged
+                    ? encodeHistoryChecked(nextHistory)
+                    : null;
 
-            properties.setProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encoded);
+            if (snapshotChanged) {
+                properties.setProperty(
+                        SettingsSchema.MOD_STATE_SNAPSHOT_KEY, encodedSnapshot);
+            }
+            if (historyChanged) {
+                properties.setProperty(
+                        SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY,
+                        encodedHistory);
+            }
             return new SettingsStore.StrictComputed<>(
                     CommitResult.WRITTEN, true, true);
         });
+    }
+
+    private static void validateLegacy(LegacyModStateCodec.Decoded legacy)
+            throws IOException {
+        switch (legacy.status()) {
+            case PARTIAL -> throw new IOException("旧 Mod 状态配置部分损坏，拒绝覆盖");
+            case INVALID -> throw new IOException("旧 Mod 状态配置损坏，拒绝覆盖");
+            case ABSENT, VALID -> {
+            }
+        }
+    }
+
+    private static ModStateSnapshot requireSnapshot(
+            ModStateSnapshotCodec.Decoded current
+    ) throws IOException {
+        return switch (current.status()) {
+            case ABSENT -> ModStateSnapshot.empty();
+            case VALID -> current.snapshot().orElseThrow();
+            case INVALID -> throw new IOException("新 Mod 状态配置损坏，拒绝覆盖");
+            case UNSUPPORTED_VERSION -> throw new IOException(
+                    "新 Mod 状态配置版本不受支持，拒绝覆盖");
+        };
+    }
+
+    private static ModStateMigrationHistory requireHistory(
+            ModStateMigrationHistoryCodec.Decoded history
+    ) throws IOException {
+        return switch (history.status()) {
+            case ABSENT -> ModStateMigrationHistory.empty();
+            case VALID -> history.history().orElseThrow();
+            case INVALID -> throw new IOException("Mod 迁移历史配置损坏，拒绝覆盖");
+            case UNSUPPORTED_VERSION -> throw new IOException(
+                    "Mod 迁移历史配置版本不受支持，拒绝覆盖");
+        };
+    }
+
+    private static String encodeSnapshotChecked(ModStateSnapshot snapshot)
+            throws IOException {
+        String encoded;
+        try {
+            encoded = ModStateSnapshotCodec.encode(snapshot);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("Mod 状态快照包含无法无损编码的路径", e);
+        }
+        ModStateSnapshotCodec.Decoded roundTrip =
+                ModStateSnapshotCodec.decode(encoded);
+        if (roundTrip.status() != ModStateSnapshotCodec.Status.VALID
+                || !roundTrip.snapshot().orElseThrow().equals(snapshot)) {
+            throw new IOException("Mod 状态快照编码回读校验失败");
+        }
+        return encoded;
+    }
+
+    private static String encodeHistoryChecked(ModStateMigrationHistory history)
+            throws IOException {
+        String encoded = ModStateMigrationHistoryCodec.encode(history);
+        ModStateMigrationHistoryCodec.Decoded roundTrip =
+                ModStateMigrationHistoryCodec.decode(encoded);
+        if (roundTrip.status() != ModStateMigrationHistoryCodec.Status.VALID
+                || !roundTrip.history().orElseThrow().equals(history)) {
+            throw new IOException("Mod 迁移历史编码回读校验失败");
+        }
+        return encoded;
     }
 
     private void updateModState(Path gameDirectory, String instanceId,
@@ -130,6 +209,7 @@ final class ModStateSettingsRepository {
         Objects.requireNonNull(properties, "properties");
         return new StateInputs(
                 properties.getProperty(SettingsSchema.DISABLED_MODS_KEY),
-                properties.getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+                properties.getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY),
+                properties.getProperty(SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY));
     }
 }
