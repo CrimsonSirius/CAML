@@ -24,6 +24,11 @@ public final class InstanceInspector {
     private InstanceInspector() {
     }
 
+    @FunctionalInterface
+    public interface DisabledModsLookup {
+        Set<String> forDirectory(Path modsDirectory) throws IOException;
+    }
+
     public static InstanceDetails inspect(Path gameDirectory, String instanceId,
                                           VersionIsolationMode isolationMode,
                                           Set<String> configuredDisabled) throws IOException {
@@ -32,12 +37,32 @@ public final class InstanceInspector {
                 .normalize();
         Objects.requireNonNull(isolationMode, "isolationMode");
         Objects.requireNonNull(configuredDisabled, "configuredDisabled");
+        return inspectWithModState(
+                normalizedGameDirectory,
+                instanceId,
+                isolationMode,
+                ignored -> configuredDisabled);
+    }
+
+    public static InstanceDetails inspectWithModState(
+            Path gameDirectory,
+            String instanceId,
+            VersionIsolationMode isolationMode,
+            DisabledModsLookup lookup
+    ) throws IOException {
+        Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
+                .toAbsolutePath()
+                .normalize();
+        Objects.requireNonNull(isolationMode, "isolationMode");
+        Objects.requireNonNull(lookup, "lookup");
         InstanceLayout layout = InstanceLayout.of(normalizedGameDirectory, instanceId);
         Path versionDirectory = layout.versionDirectory();
         Path dataDirectory = layout.gameDataDirectory(isolationMode);
         Path modsDirectory = dataDirectory.resolve("mods");
         Path resourcePacksDirectory = dataDirectory.resolve("resourcepacks");
         Path savesDirectory = dataDirectory.resolve("saves");
+        Set<String> configuredDisabled = Objects.requireNonNull(
+                lookup.forDirectory(modsDirectory), "configuredDisabled");
 
         return new InstanceDetails(
                 layout.instanceId().value(),
