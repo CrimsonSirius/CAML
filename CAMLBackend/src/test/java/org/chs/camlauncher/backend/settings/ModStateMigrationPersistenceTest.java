@@ -23,7 +23,7 @@ import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
 import java.util.UUID;
-import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -305,7 +305,16 @@ class ModStateMigrationPersistenceTest {
         ModStateSnapshot oldSnapshot = nonEmptySnapshot("t15/old/mods");
         ModStateMigrationHistory oldHistory = history(
                 entry("instance-a", "old.jar"));
-        String oldHistoryRaw = ModStateMigrationHistoryCodec.encode(oldHistory);
+        String canonical =
+                ModStateMigrationHistoryCodec.encode(oldHistory);
+        String oldHistoryRaw = "{ " + canonical.substring(1);
+        assertNotEquals(canonical, oldHistoryRaw);
+        ModStateMigrationHistoryCodec.Decoded decoded =
+                ModStateMigrationHistoryCodec.decode(oldHistoryRaw);
+        assertEquals(
+                ModStateMigrationHistoryCodec.Status.VALID,
+                decoded.status());
+        assertEquals(oldHistory, decoded.history().orElseThrow());
         writeProperties(dataDirectory, Map.of(
                 SettingsSchema.MAX_MEMORY_KEY, "4096",
                 SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
@@ -313,6 +322,7 @@ class ModStateMigrationPersistenceTest {
                 SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY, oldHistoryRaw));
         byte[] before = readSettings(dataDirectory);
         StateInputs expected = repository().readStateInputs();
+        assertEquals(oldHistoryRaw, expected.historyRaw());
         ModStateSnapshot next = snapshot(
                 key("t15/new/mods", "new.jar"), ModEnabledState.DISABLED);
 
@@ -323,6 +333,8 @@ class ModStateMigrationPersistenceTest {
         assertEquals(next, currentOrDefault(dataDirectory));
         assertEquals(oldHistoryRaw, loadStrict(dataDirectory)
                 .getProperty(SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY));
+        assertNotEquals(canonical, loadStrict(dataDirectory)
+                .getProperty(SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY));
         assertEquals(1, backupFiles(dataDirectory).size());
         assertArrayEquals(before,
                 Files.readAllBytes(backupFiles(dataDirectory).get(0)));
@@ -331,7 +343,15 @@ class ModStateMigrationPersistenceTest {
     @Test
     void t16ExistingConfigHistoryOnlyChangeKeepsSnapshotRaw() throws IOException {
         ModStateSnapshot oldSnapshot = nonEmptySnapshot("t16/mods");
-        String oldSnapshotRaw = ModStateSnapshotCodec.encode(oldSnapshot);
+        String canonical = ModStateSnapshotCodec.encode(oldSnapshot);
+        String oldSnapshotRaw = "{ " + canonical.substring(1);
+        assertNotEquals(canonical, oldSnapshotRaw);
+        ModStateSnapshotCodec.Decoded decoded =
+                ModStateSnapshotCodec.decode(oldSnapshotRaw);
+        assertEquals(
+                ModStateSnapshotCodec.Status.VALID,
+                decoded.status());
+        assertEquals(oldSnapshot, decoded.snapshot().orElseThrow());
         ModStateMigrationHistory oldHistory = history(
                 entry("instance-a", "old.jar"));
         writeProperties(dataDirectory, Map.of(
@@ -341,6 +361,7 @@ class ModStateMigrationPersistenceTest {
                 ModStateMigrationHistoryCodec.encode(oldHistory)));
         byte[] before = readSettings(dataDirectory);
         StateInputs expected = repository().readStateInputs();
+        assertEquals(oldSnapshotRaw, expected.currentRaw());
         ModStateMigrationHistory additions = history(
                 entry("instance-b", "new.jar"));
 
@@ -349,6 +370,8 @@ class ModStateMigrationPersistenceTest {
 
         assertEquals(CommitResult.WRITTEN, result);
         assertEquals(oldSnapshotRaw, loadStrict(dataDirectory)
+                .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertNotEquals(canonical, loadStrict(dataDirectory)
                 .getProperty(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
         assertEquals(oldHistory.withAll(additions.processed()),
                 historyOrDefault(dataDirectory));
@@ -1504,20 +1527,19 @@ class ModStateMigrationPersistenceTest {
                 entry("instance-a", "a.jar"));
         ModStateMigrationHistory secondHistory = history(
                 entry("instance-b", "b.jar"));
-        CountDownLatch start = new CountDownLatch(1);
+        CyclicBarrier barrier = new CyclicBarrier(2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<CommitResult> first = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return repository.commitMigrationIfUnchanged(
                         expected, firstSnapshot, firstHistory);
             });
             Future<CommitResult> second = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return repository.commitMigrationIfUnchanged(
                         expected, secondSnapshot, secondHistory);
             });
-            start.countDown();
             CommitResult firstResult = first.get(10, TimeUnit.SECONDS);
             CommitResult secondResult = second.get(10, TimeUnit.SECONDS);
             assertEquals(1, List.of(firstResult, secondResult).stream()
@@ -1555,20 +1577,19 @@ class ModStateMigrationPersistenceTest {
                 entry("instance-a", "a.jar"));
         ModStateMigrationHistory secondHistory = history(
                 entry("instance-b", "b.jar"));
-        CountDownLatch start = new CountDownLatch(1);
+        CyclicBarrier barrier = new CyclicBarrier(2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<CommitResult> first = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return firstRepository.commitMigrationIfUnchanged(
                         expected, firstSnapshot, firstHistory);
             });
             Future<CommitResult> second = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return secondRepository.commitMigrationIfUnchanged(
                         expected, secondSnapshot, secondHistory);
             });
-            start.countDown();
             CommitResult firstResult = first.get(10, TimeUnit.SECONDS);
             CommitResult secondResult = second.get(10, TimeUnit.SECONDS);
             assertEquals(1, List.of(firstResult, secondResult).stream()
@@ -1599,21 +1620,20 @@ class ModStateMigrationPersistenceTest {
         ModStateSnapshot next = nonEmptySnapshot("t72/mods");
         ModStateMigrationHistory additions = history(
                 entry("instance-a", "old.jar"));
-        CountDownLatch start = new CountDownLatch(1);
+        CyclicBarrier barrier = new CyclicBarrier(2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<CommitResult> commit = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return repository.commitMigrationIfUnchanged(
                         expected, next, additions);
             });
             Future<?> update = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 store.update(properties -> properties.setProperty(
                         SettingsSchema.MAX_MEMORY_KEY, "8192"));
                 return null;
             });
-            start.countDown();
             CommitResult result = commit.get(10, TimeUnit.SECONDS);
             update.get(10, TimeUnit.SECONDS);
             assertEquals(CommitResult.WRITTEN, result);
@@ -1637,19 +1657,18 @@ class ModStateMigrationPersistenceTest {
         ModStateSnapshot nextSnapshot = nonEmptySnapshot("t73/mods");
         ModStateMigrationHistory nextHistory = history(
                 entry("instance-a", "old.jar"));
-        CountDownLatch start = new CountDownLatch(1);
+        CyclicBarrier barrier = new CyclicBarrier(2);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         try {
             Future<CommitResult> snapshotCommit = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return repository.commitSnapshotIfUnchanged(expected, nextSnapshot);
             });
             Future<CommitResult> historyCommit = executor.submit(() -> {
-                start.await(5, TimeUnit.SECONDS);
+                barrier.await(5, TimeUnit.SECONDS);
                 return repository.commitMigrationIfUnchanged(
                         expected, ModStateSnapshot.empty(), nextHistory);
             });
-            start.countDown();
             CommitResult snapshotResult = snapshotCommit.get(10, TimeUnit.SECONDS);
             CommitResult historyResult = historyCommit.get(10, TimeUnit.SECONDS);
             assertEquals(1, List.of(snapshotResult, historyResult).stream()
