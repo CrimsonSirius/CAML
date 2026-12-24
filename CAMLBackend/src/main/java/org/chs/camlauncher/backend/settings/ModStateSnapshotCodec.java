@@ -6,7 +6,6 @@ import com.google.gson.stream.JsonToken;
 import com.google.gson.stream.JsonWriter;
 
 import java.io.IOException;
-import java.io.StringReader;
 import java.io.StringWriter;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
@@ -115,118 +114,21 @@ final class ModStateSnapshotCodec {
             return invalid("文档为空或仅包含空白");
         }
         try {
-            if (!isCurrentVersionDocument(raw)) {
+            String version = VersionedSettingsJson.readPositiveVersion(raw);
+            if (!Integer.toString(CURRENT_VERSION).equals(version)) {
                 return unsupportedVersion("不支持的 Mod 状态版本");
             }
             return parseCurrentDocument(raw);
         } catch (IOException e) {
             return invalid("JSON 语法错误");
-        } catch (InvalidDocumentException e) {
+        } catch (VersionedSettingsJson.InvalidDocumentException e) {
             return invalid(e.getMessage());
-        }
-    }
-
-    private static boolean isCurrentVersionDocument(String raw) throws IOException {
-        Set<String> seenRootFields = new HashSet<>();
-        boolean duplicateRootField = false;
-        boolean versionSeen = false;
-        boolean versionValid = true;
-        String versionLexeme = null;
-
-        try (JsonReader reader = createReader(raw)) {
-            if (reader.peek() != JsonToken.BEGIN_OBJECT) {
-                throw invalidDocument("根必须是 JSON 对象");
-            }
-            reader.beginObject();
-            while (reader.hasNext()) {
-                String name = reader.nextName();
-                if (!seenRootFields.add(name)) {
-                    duplicateRootField = true;
-                    consumeStrictValue(reader);
-                    continue;
-                }
-                if (!"version".equals(name)) {
-                    consumeStrictValue(reader);
-                    continue;
-                }
-                versionSeen = true;
-                if (reader.peek() != JsonToken.NUMBER) {
-                    versionValid = false;
-                    consumeStrictValue(reader);
-                    continue;
-                }
-                String lexeme = reader.nextString();
-                if (!isIntegerLexeme(lexeme)) {
-                    versionValid = false;
-                } else {
-                    versionLexeme = lexeme;
-                }
-            }
-            reader.endObject();
-            if (reader.peek() != JsonToken.END_DOCUMENT) {
-                throw invalidDocument("文档包含尾随内容");
-            }
-        }
-
-        if (duplicateRootField) {
-            throw invalidDocument("根对象包含重复字段");
-        }
-        if (!versionSeen) {
-            throw invalidDocument("缺少 version 字段");
-        }
-        if (!versionValid || versionLexeme == null) {
-            throw invalidDocument("version 必须是 JSON 整数");
-        }
-        if (versionLexeme.startsWith("-") || "0".equals(versionLexeme)) {
-            throw invalidDocument("version 必须为正整数");
-        }
-        return Integer.toString(CURRENT_VERSION).equals(versionLexeme);
-    }
-
-    private static void consumeStrictValue(JsonReader reader) throws IOException {
-        JsonToken firstToken = reader.peek();
-        if (firstToken == JsonToken.BEGIN_OBJECT
-                || firstToken == JsonToken.BEGIN_ARRAY) {
-            int depth = 0;
-            do {
-                switch (reader.peek()) {
-                    case BEGIN_OBJECT -> {
-                        reader.beginObject();
-                        depth++;
-                    }
-                    case BEGIN_ARRAY -> {
-                        reader.beginArray();
-                        depth++;
-                    }
-                    case END_OBJECT -> {
-                        reader.endObject();
-                        depth--;
-                    }
-                    case END_ARRAY -> {
-                        reader.endArray();
-                        depth--;
-                    }
-                    case NAME -> reader.nextName();
-                    case STRING, NUMBER -> reader.nextString();
-                    case BOOLEAN -> reader.nextBoolean();
-                    case NULL -> reader.nextNull();
-                    case END_DOCUMENT -> throw invalidDocument("未读完 JSON 值");
-                }
-            } while (depth > 0);
-            return;
-        }
-
-        switch (firstToken) {
-            case STRING, NUMBER -> reader.nextString();
-            case BOOLEAN -> reader.nextBoolean();
-            case NULL -> reader.nextNull();
-            default -> throw invalidDocument("缺少 JSON 值");
         }
     }
 
     private static Decoded parseCurrentDocument(String raw) throws IOException {
         Map<ModStateKey, ModEnabledState> states = new LinkedHashMap<>();
-        try (JsonReader reader = createReader(raw)) {
+        try (JsonReader reader = VersionedSettingsJson.createReader(raw)) {
             if (reader.peek() != JsonToken.BEGIN_OBJECT) {
                 throw invalidDocument("根必须是 JSON 对象");
             }
@@ -349,7 +251,7 @@ final class ModStateSnapshotCodec {
         try {
             path = Path.of(rawDirectory);
         } catch (InvalidPathException e) {
-            throw new InvalidDocumentException(
+            throw new VersionedSettingsJson.InvalidDocumentException(
                     "条目 " + index + " 的 modsDirectory 非法", e);
         }
         if (!path.isAbsolute()) {
@@ -376,7 +278,7 @@ final class ModStateSnapshotCodec {
         try {
             key = ModStateKey.of(directory, rawBaseFileName);
         } catch (IllegalArgumentException e) {
-            throw new InvalidDocumentException(
+            throw new VersionedSettingsJson.InvalidDocumentException(
                     "条目 " + index + " 的 baseFileName 非法", e);
         }
         if (!key.baseFileName().equals(rawBaseFileName)) {
@@ -395,12 +297,6 @@ final class ModStateSnapshotCodec {
         };
     }
 
-    private static JsonReader createReader(String raw) {
-        JsonReader reader = new JsonReader(new StringReader(raw));
-        reader.setStrictness(Strictness.STRICT);
-        return reader;
-    }
-
     private static String directoryText(Path original) {
         String text = original.toString();
         Path parsed = Path.of(text);
@@ -412,26 +308,6 @@ final class ModStateSnapshotCodec {
         }
 
         return text;
-    }
-
-    private static boolean isIntegerLexeme(String value) {
-        if (value == null || value.isEmpty()) {
-            return false;
-        }
-        int start = value.charAt(0) == '-' ? 1 : 0;
-        if (start == value.length()) {
-            return false;
-        }
-        if (value.length() - start > 1 && value.charAt(start) == '0') {
-            return false;
-        }
-        for (int index = start; index < value.length(); index++) {
-            char character = value.charAt(index);
-            if (character < '0' || character > '9') {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static Decoded valid(ModStateSnapshot snapshot) {
@@ -451,19 +327,9 @@ final class ModStateSnapshotCodec {
                 Status.UNSUPPORTED_VERSION, Optional.empty(), List.of(problem));
     }
 
-    private static InvalidDocumentException invalidDocument(String message) {
-        return new InvalidDocumentException(message);
-    }
-
-    private static final class InvalidDocumentException extends RuntimeException {
-        private static final long serialVersionUID = 1L;
-
-        InvalidDocumentException(String message) {
-            super(message);
-        }
-
-        InvalidDocumentException(String message, Throwable cause) {
-            super(message, cause);
-        }
+    private static VersionedSettingsJson.InvalidDocumentException invalidDocument(
+            String message
+    ) {
+        return new VersionedSettingsJson.InvalidDocumentException(message);
     }
 }
