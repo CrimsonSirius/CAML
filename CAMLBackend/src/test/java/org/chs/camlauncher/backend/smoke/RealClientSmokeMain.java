@@ -66,10 +66,9 @@ public final class RealClientSmokeMain {
             "lwjgl version",
             "opengl initialized"
     );
-    private static final List<String> CLIENT_READY_MARKERS = List.of(
+    private static final List<String> AUDIO_READY_MARKERS = List.of(
             "sound engine started",
-            "openal initialized",
-            "narrator library"
+            "openal initialized"
     );
     private static final List<String> FATAL_STARTUP_MARKERS = List.of(
             "failed to create window",
@@ -704,10 +703,8 @@ public final class RealClientSmokeMain {
             boolean atlasCreated = output.contains("created")
                     && output.contains("textures")
                     && output.contains("-atlas");
-            boolean completion = containsAny(output, CLIENT_READY_MARKERS) || atlasCreated;
-            graphicsStarted |= containsAny(output, GRAPHICS_START_MARKERS)
-                    || completion;
-            clientReady |= completion;
+            graphicsStarted |= containsAny(output, GRAPHICS_START_MARKERS) || atlasCreated;
+            clientReady |= containsAny(output, AUDIO_READY_MARKERS) || atlasCreated;
             optiFine |= containsAny(output, OPTIFINE_RUNTIME_MARKERS);
         }
 
