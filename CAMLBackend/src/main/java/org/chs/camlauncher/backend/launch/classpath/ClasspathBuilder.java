@@ -36,6 +36,18 @@ public final class ClasspathBuilder {
                 && "OptiFine".equals(parts[1]);
     }
 
+    private static boolean hasForge(LaunchPlan plan) {
+        for (Library library : plan.manifest().libraries()) {
+            String[] parts = library.name().split(":");
+            if (parts.length >= 2
+                    && "net.minecraftforge".equals(parts[0])
+                    && "forge".equals(parts[1])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     public List<Path> build(LaunchPlan plan) {
         Objects.requireNonNull(plan, "plan");
 
@@ -46,6 +58,7 @@ public final class ClasspathBuilder {
         Path deferredOptiFine = null;
         boolean legacyLaunchWrapper = "net.minecraft.launchwrapper.Launch"
                 .equals(plan.manifest().mainClass());
+        boolean deferOptiFineForForge = legacyLaunchWrapper && hasForge(plan);
 
         for (Library library : plan.manifest().libraries()) {
             if (!ruleEvaluator.isAllowed(library.rules())
@@ -64,7 +77,7 @@ public final class ClasspathBuilder {
             }
             Path artifact = SafePaths.resolveUnder(librariesDirectory, relativePath, "library");
             if (paths.add(artifact)) {
-                if (legacyLaunchWrapper && isOptiFinePatch(library)) {
+                if (deferOptiFineForForge && isOptiFinePatch(library)) {
                     deferredOptiFine = artifact;
                 } else {
                     classpath.add(artifact);
@@ -77,7 +90,8 @@ public final class ClasspathBuilder {
         }
         // OptiFine 补丁 jar 自带一个 anb.class。LaunchWrapper 会先按 classpath
         // 找到它，Forge 再拿这个类去比对原版 binpatch 时就会因 Adler-32 不同而退出。
-        // 把补丁 jar 放到原版 jar 之后，FML 才能读到干净的输入类。
+        // 仅在 Forge 组合中把补丁 jar 放到原版 jar 之后，FML 才能读到干净的输入类；
+        // 独立 OptiFine 仍须让补丁 jar 位于原版 jar 之前。
         if (deferredOptiFine != null) {
             classpath.add(deferredOptiFine);
         }
