@@ -2,11 +2,13 @@ package org.chs.camlauncher.backend.instance.install;
 
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.plan.AssetDownloadPlanner;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.plan.DownloadPlanner;
 import org.chs.camlauncher.backend.download.engine.FileDownloader;
 import org.chs.camlauncher.backend.download.source.OfficialDownloadSource;
+import org.chs.camlauncher.backend.download.source.DownloadSourceProvider;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 import org.chs.camlauncher.backend.metadata.VersionManifestService;
@@ -23,10 +25,15 @@ import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.stream.Collectors;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -283,6 +290,403 @@ class VersionInstallerTest {
         assertNoVersionStaging(gameDirectory.resolve("versions"));
     }
 
+    @Test
+    void reusesLibraryStagedByEarlierProfileInSameTransaction() throws Exception {
+        byte[] content = "shared-library".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", content), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(content), content.length);
+            VersionInstaller installer = installer();
+            Path target = gameDirectory.resolve(
+                    "libraries/org/example/demo/1.0/demo-1.0.jar");
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "two-profiles", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "two-profiles")) {
+                    installer.installProfileInto("two-profiles", gameDirectory,
+                            stage.directory(), json, DownloadListener.NONE,
+                            new DownloadCancellationToken(), transaction);
+                    InstalledVersion installed = installer.installProfileInto(
+                            "two-profiles", gameDirectory, stage.directory(), json,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    assertEquals(1, requests.get(), "第二次 profile 安装不得重复下载暂存库");
+                    assertFalse(Files.exists(target), "materialize 前不得写正式 libraries");
+                    transaction.materialize();
+                    assertArrayEquals(content, Files.readAllBytes(target));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(1, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibrariesMergeOnlyVerifiedPlannedFiles() throws Exception {
+        byte[] planned = "planned-library".getBytes(StandardCharsets.UTF_8);
+        byte[] unrelated = "existing-unrelated".getBytes(StandardCharsets.UTF_8);
+        byte[] stagedUnrelated = "staged-unrelated".getBytes(StandardCharsets.UTF_8);
+        Path formalUnrelated = gameDirectory.resolve(
+                "libraries/org/example/unrelated/1.0/unrelated-1.0.jar");
+        writeFile(formalUnrelated, unrelated);
+        FileTime fixedTime = FileTime.fromMillis(1_000_000_000_000L);
+        Files.setLastModifiedTime(formalUnrelated, fixedTime);
+        Object fileKey = Files.readAttributes(formalUnrelated,
+                java.nio.file.attribute.BasicFileAttributes.class).fileKey();
+
+        Path staged = gameDirectory.resolve("staged-libraries");
+        writeFile(staged.resolve("org/example/planned/1.0/planned-1.0.jar"), planned);
+        writeFile(staged.resolve("org/example/unrelated/1.0/unrelated-1.0.jar"),
+                stagedUnrelated);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of(), requests);
+        try {
+            String json = profileJson("org/example/planned/1.0/planned-1.0.jar",
+                    serverUrl(server, "/planned.jar"), sha1(planned), planned.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "precise-merge", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "precise-merge")) {
+                    InstalledVersion installed = installer.installProfileIntoWithStagedLibraries(
+                            "precise-merge", gameDirectory, stage.directory(), json, staged,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(planned, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/planned/1.0/planned-1.0.jar")));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+
+            assertArrayEquals(unrelated, Files.readAllBytes(formalUnrelated));
+            assertEquals(fixedTime, Files.getLastModifiedTime(formalUnrelated));
+            if (fileKey != null) {
+                assertEquals(fileKey, Files.readAttributes(formalUnrelated,
+                        java.nio.file.attribute.BasicFileAttributes.class).fileKey());
+            }
+            assertEquals(0, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibrariesRegisterAllVerifiedPlannedFiles() throws Exception {
+        byte[] first = "first-library".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "second-library".getBytes(StandardCharsets.UTF_8);
+        Path staged = gameDirectory.resolve("staged-libraries");
+        writeFile(staged.resolve("org/example/first/1.0/first-1.0.jar"), first);
+        writeFile(staged.resolve("org/example/second/1.0/second-1.0.jar"), second);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of(), requests);
+        try {
+            String json = """
+                    {
+                      "id": "two-staged",
+                      "mainClass": "test.Main",
+                      "libraries": [
+                        {"name": "org.example:first:1.0", "downloads": {"artifact": {
+                          "path": "org/example/first/1.0/first-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}},
+                        {"name": "org.example:second:1.0", "downloads": {"artifact": {
+                          "path": "org/example/second/1.0/second-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}}
+                      ]
+                    }
+                    """.formatted(sha1(first), first.length, serverUrl(server, "/first.jar"),
+                    sha1(second), second.length, serverUrl(server, "/second.jar"));
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "two-staged", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "two-staged")) {
+                    InstalledVersion installed = installer.installProfileIntoWithStagedLibraries(
+                            "two-staged", gameDirectory, stage.directory(), json, staged,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(first, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/first/1.0/first-1.0.jar")));
+                    assertArrayEquals(second, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/second/1.0/second-1.0.jar")));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(0, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibraryWithWrongSha1IsNotReused() throws Exception {
+        byte[] expected = "expected-library".getBytes(StandardCharsets.UTF_8);
+        byte[] wrong = "wrong-library".getBytes(StandardCharsets.UTF_8);
+        Path staged = gameDirectory.resolve("staged-libraries");
+        writeFile(staged.resolve("org/example/demo/1.0/demo-1.0.jar"), wrong);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", expected), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(expected), expected.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "wrong-sha1", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "wrong-sha1")) {
+                    InstalledVersion installed = installer.installProfileIntoWithStagedLibraries(
+                            "wrong-sha1", gameDirectory, stage.directory(), json, staged,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(expected, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/demo/1.0/demo-1.0.jar")));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(1, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibraryWithWrongSizeIsNotReusedWhenSha1IsAbsent() throws Exception {
+        byte[] expected = "size-checked".getBytes(StandardCharsets.UTF_8);
+        Path staged = gameDirectory.resolve("staged-libraries");
+        writeFile(staged.resolve("org/example/demo/1.0/demo-1.0.jar"), new byte[]{1, 2});
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", expected), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), null, expected.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "wrong-size", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "wrong-size")) {
+                    InstalledVersion installed = installer.installProfileIntoWithStagedLibraries(
+                            "wrong-size", gameDirectory, stage.directory(), json, staged,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(expected, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/demo/1.0/demo-1.0.jar")));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(1, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void usesValidPendingLibraryInsteadOfRequestingOldFormalLibrary() throws Exception {
+        byte[] expected = "pending-library".getBytes(StandardCharsets.UTF_8);
+        Path target = gameDirectory.resolve("libraries/org/example/demo/1.0/demo-1.0.jar");
+        writeFile(target, "old-formal-library".getBytes(StandardCharsets.UTF_8));
+        Path pending = gameDirectory.resolve("pending-libraries");
+        writeFile(pending.resolve("org/example/demo/1.0/demo-1.0.jar"), expected);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of(), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(expected), expected.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "pending-conflict", transaction -> {
+                transaction.merge(pending);
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "pending-conflict")) {
+                    InstalledVersion installed = installer.installProfileInto(
+                            "pending-conflict", gameDirectory, stage.directory(), json,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    assertEquals("old-formal-library", Files.readString(target));
+                    transaction.materialize();
+                    assertArrayEquals(expected, Files.readAllBytes(target));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(0, requests.get(), "有效待合并库不得触发远程 universal 下载");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void invalidNewerPendingLibrarySupersedesValidFormalLibrary() throws Exception {
+        byte[] expected = "expected-library".getBytes(StandardCharsets.UTF_8);
+        byte[] invalidPending = "invalid-pending".getBytes(StandardCharsets.UTF_8);
+        Path target = gameDirectory.resolve("libraries/org/example/demo/1.0/demo-1.0.jar");
+        writeFile(target, expected);
+        Path pending = gameDirectory.resolve("pending-libraries");
+        writeFile(pending.resolve("org/example/demo/1.0/demo-1.0.jar"), invalidPending);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", expected), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(expected), expected.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "pending-override", transaction -> {
+                transaction.merge(pending);
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "pending-override")) {
+                    InstalledVersion installed = installer.installProfileInto(
+                            "pending-override", gameDirectory, stage.directory(), json,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(expected, Files.readAllBytes(target));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(1, requests.get(), "失效的新待合并版本必须由当前计划重新下载覆盖");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void invalidNewerPendingLibraryDoesNotFallBackToEarlierPendingVersion() throws Exception {
+        byte[] expected = "expected-pending".getBytes(StandardCharsets.UTF_8);
+        byte[] invalid = "invalid-newer-pending".getBytes(StandardCharsets.UTF_8);
+        Path firstPending = gameDirectory.resolve("pending-first");
+        writeFile(firstPending.resolve("org/example/demo/1.0/demo-1.0.jar"), expected);
+        Path secondPending = gameDirectory.resolve("pending-second");
+        writeFile(secondPending.resolve("org/example/demo/1.0/demo-1.0.jar"), invalid);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", expected), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(expected), expected.length);
+            VersionInstaller installer = installer();
+            Path target = gameDirectory.resolve("libraries/org/example/demo/1.0/demo-1.0.jar");
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "pending-order", transaction -> {
+                transaction.merge(firstPending);
+                transaction.merge(secondPending);
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "pending-order")) {
+                    InstalledVersion installed = installer.installProfileInto(
+                            "pending-order", gameDirectory, stage.directory(), json,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    assertFalse(Files.exists(target));
+                    transaction.materialize();
+                    assertArrayEquals(expected, Files.readAllBytes(target));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(1, requests.get(), "较新的失效暂存版本不得回退复用更早版本");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void cancelledTransactionStagingIsNotReusedByNextTransaction() throws Exception {
+        byte[] content = "transaction-scoped".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/demo.jar", content), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), sha1(content), content.length);
+            VersionInstaller installer = installer();
+            Path target = gameDirectory.resolve("libraries/org/example/demo/1.0/demo-1.0.jar");
+
+            assertThrows(IOException.class, () -> InstallationCoordinator.withInstallLocks(
+                    gameDirectory, "first-cancelled", transaction -> {
+                        try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                                gameDirectory, "first-cancelled")) {
+                            installer.installProfileInto("first-cancelled", gameDirectory,
+                                    stage.directory(), json, DownloadListener.NONE,
+                                    new DownloadCancellationToken(), transaction);
+                            assertFalse(Files.exists(target));
+                            throw new IOException("cancel transaction");
+                        }
+                    }));
+            assertFalse(Files.exists(target));
+            assertEquals(1, requests.get());
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "second-transaction",
+                    transaction -> {
+                        try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                                gameDirectory, "second-transaction")) {
+                            InstalledVersion installed = installer.installProfileInto(
+                                    "second-transaction", gameDirectory, stage.directory(), json,
+                                    DownloadListener.NONE, new DownloadCancellationToken(),
+                                    transaction);
+                            transaction.materialize();
+                            transaction.commit();
+                            return stage.commit(installed);
+                        }
+                    });
+            assertEquals(2, requests.get(), "新事务不得复用已取消事务的暂存内容");
+            assertArrayEquals(content, Files.readAllBytes(target));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void secondProfileFailureCleansEarlierStagedLibrary() throws Exception {
+        byte[] first = "first-profile-library".getBytes(StandardCharsets.UTF_8);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of("/first.jar", first), requests);
+        try {
+            String firstJson = profileJson("org/example/first/1.0/first-1.0.jar",
+                    serverUrl(server, "/first.jar"), sha1(first), first.length);
+            String secondJson = """
+                    {
+                      "id": "second-profile",
+                      "mainClass": "test.Main",
+                      "libraries": [
+                        {"name": "org.example:first:1.0", "downloads": {"artifact": {
+                          "path": "org/example/first/1.0/first-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}},
+                        {"name": "org.example:missing:1.0", "downloads": {"artifact": {
+                          "path": "org/example/missing/1.0/missing-1.0.jar",
+                          "sha1": "0000000000000000000000000000000000000000",
+                          "size": 10, "url": "%s"}}}
+                      ]
+                    }
+                    """.formatted(sha1(first), first.length, serverUrl(server, "/first.jar"),
+                    serverUrl(server, "/missing.jar"));
+            Set<String> tempBefore = libraryTempDirectories();
+            VersionInstaller installer = installer();
+
+            assertThrows(IOException.class, () -> InstallationCoordinator.withInstallLocks(
+                    gameDirectory, "second-fails", transaction -> {
+                        try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                                gameDirectory, "second-fails")) {
+                            installer.installProfileInto("second-fails", gameDirectory,
+                                    stage.directory(), firstJson, DownloadListener.NONE,
+                                    new DownloadCancellationToken(), transaction);
+                            return installer.installProfileInto("second-fails", gameDirectory,
+                                    stage.directory(), secondJson, DownloadListener.NONE,
+                                    new DownloadCancellationToken(), transaction);
+                        }
+                    }));
+
+            assertFalse(Files.exists(gameDirectory.resolve(
+                    "libraries/org/example/first/1.0/first-1.0.jar")));
+            assertFalse(Files.exists(gameDirectory.resolve(
+                    "libraries/org/example/missing/1.0/missing-1.0.jar")));
+            assertTrue(libraryTempDirectories().stream().filter(name -> !tempBefore.contains(name))
+                    .toList().isEmpty(), "失败事务不得遗留临时库目录");
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private static void respond(HttpExchange exchange, byte[] content) throws IOException {
         exchange.sendResponseHeaders(200, content.length);
         try (OutputStream output = exchange.getResponseBody()) {
@@ -299,6 +703,79 @@ class VersionInstallerTest {
         try (var entries = Files.list(versionsDirectory)) {
             assertTrue(entries.noneMatch(path -> path.getFileName().toString()
                     .startsWith(".caml-version-install-")));
+        }
+    }
+
+    private VersionInstaller installer() {
+        DownloadSourceProvider sources = DownloadSourceProvider.defaults();
+        return new VersionInstaller(
+                new MetadataService(),
+                new VersionManifestService(sources),
+                new DownloadPlanner(sources),
+                new AssetDownloadPlanner(sources),
+                new FileDownloader(HttpClient.newBuilder()
+                        .version(HttpClient.Version.HTTP_1_1).build(), 1)
+        );
+    }
+
+    private static HttpServer startServer(Map<String, byte[]> files, AtomicInteger requests)
+            throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ConcurrentHashMap<String, AtomicInteger> counts = new ConcurrentHashMap<>();
+        server.createContext("/", exchange -> {
+            String path = exchange.getRequestURI().getPath();
+            counts.computeIfAbsent(path, key -> new AtomicInteger()).incrementAndGet();
+            requests.incrementAndGet();
+            byte[] body = files.get(path);
+            if (body == null) {
+                exchange.sendResponseHeaders(404, -1);
+                exchange.close();
+                return;
+            }
+            respond(exchange, body);
+        });
+        server.start();
+        return server;
+    }
+
+    private static String serverUrl(HttpServer server, String path) {
+        return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+    }
+
+    private static String profileJson(String libraryPath, String url, String sha1, long size) {
+        String checksum = sha1 == null ? "" : "\"sha1\": \"" + sha1 + "\",";
+        return """
+                {
+                  "id": "profile-test",
+                  "mainClass": "test.Main",
+                  "libraries": [{
+                    "name": "org.example:demo:1.0",
+                    "downloads": {"artifact": {
+                      "path": "%s",
+                      %s
+                      "size": %d,
+                      "url": "%s"
+                    }}
+                  }]
+                }
+                """.formatted(libraryPath, checksum, size, url);
+    }
+
+    private static void writeFile(Path path, byte[] content) throws IOException {
+        Files.createDirectories(path.getParent());
+        Files.write(path, content);
+    }
+
+    private static Set<String> libraryTempDirectories() throws IOException {
+        Path temp = Path.of(System.getProperty("java.io.tmpdir"));
+        if (!Files.isDirectory(temp)) {
+            return Set.of();
+        }
+        try (var paths = Files.list(temp)) {
+            return paths.map(path -> path.getFileName().toString())
+                    .filter(name -> name.startsWith("caml-library-download-")
+                            || name.startsWith(".caml-library-pending-"))
+                    .collect(Collectors.toSet());
         }
     }
 }
