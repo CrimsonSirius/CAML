@@ -414,7 +414,8 @@ public final class GameLaunchService {
                     isolationMode
             );
             if (context.autoGameLanguage()) {
-                GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale());
+                GameLanguageInitializer.apply(gameDataDirectory, context.launcherLocale(),
+                        installed.clientJar());
             }
             NeoForge262VulkanFix.apply(installed.manifest(), gameDataDirectory);
 
