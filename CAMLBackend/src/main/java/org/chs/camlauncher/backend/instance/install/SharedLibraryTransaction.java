@@ -27,6 +27,11 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     private static final ThreadLocal<Map<Path, SharedLibraryTransaction>> ACTIVE =
             ThreadLocal.withInitial(HashMap::new);
 
+    @FunctionalInterface
+    interface PendingLibraryValidator {
+        void validate(Path pendingFile) throws IOException;
+    }
+
     private final Path librariesRoot;
     private final SharedLibraryLock libraryLock;
     private final Duration lockTimeout;
@@ -145,28 +150,42 @@ public final class SharedLibraryTransaction implements AutoCloseable {
      * 只登记当前下载计划已接受并验证的预暂存库文件。
      *
      * <p>与 {@link #merge(Path)} 不同，这里不会接收整个目录；路径必须是
-     * libraries 根目录下的相对路径，且对应文件必须已经存在于预暂存目录。</p>
+     * libraries 根目录下的相对路径，且对应文件必须已经存在于预暂存目录。
+     * 每个文件先复制到事务自己的 pending 目录，再对复制完成的副本执行全部
+     * 校验回调；任一回调失败都会丢弃整批副本，不会部分登记。</p>
      */
-    void mergeSelected(Path stagedLibraries, Collection<Path> relativePaths) throws IOException {
+    void mergeSelected(Path stagedLibraries,
+                       Map<Path, List<PendingLibraryValidator>> selectedLibraries)
+            throws IOException {
         ensureOpen();
         Objects.requireNonNull(stagedLibraries, "stagedLibraries");
-        Objects.requireNonNull(relativePaths, "relativePaths");
-        if (relativePaths.isEmpty()) {
+        Objects.requireNonNull(selectedLibraries, "selectedLibraries");
+        if (selectedLibraries.isEmpty()) {
             return;
         }
         Path sourceRoot = stagedLibraries.toAbsolutePath().normalize();
         if (!Files.isDirectory(sourceRoot)) {
             throw new IOException("预暂存库目录不存在: " + stagedLibraries);
         }
+        Map<Path, List<PendingLibraryValidator>> selected = new LinkedHashMap<>();
+        for (Map.Entry<Path, List<PendingLibraryValidator>> entry
+                : selectedLibraries.entrySet()) {
+            Path relative = validateLibraryRelativePath(entry.getKey());
+            List<PendingLibraryValidator> validators = Objects.requireNonNull(
+                    entry.getValue(), "validators");
+            if (validators.isEmpty()) {
+                throw new IOException("预暂存库缺少校验约束: " + relative);
+            }
+            List<PendingLibraryValidator> combined = selected.computeIfAbsent(
+                    relative, ignored -> new ArrayList<>());
+            for (PendingLibraryValidator validator : validators) {
+                combined.add(Objects.requireNonNull(validator, "validator"));
+            }
+        }
         Path pendingRoot = Files.createTempDirectory(PENDING_PREFIX);
-        boolean registered = false;
         try {
-            Set<Path> selected = new LinkedHashSet<>();
-            for (Path relativePath : relativePaths) {
-                Path relative = validateLibraryRelativePath(relativePath);
-                if (!selected.add(relative)) {
-                    continue;
-                }
+            for (Map.Entry<Path, List<PendingLibraryValidator>> entry : selected.entrySet()) {
+                Path relative = entry.getKey();
                 Path destination = librariesRoot.resolve(relative).normalize();
                 if (destination.equals(librariesRoot.resolve(LOCK_FILE))) {
                     throw new IOException("预暂存库占用事务内部文件: " + relative);
@@ -181,13 +200,18 @@ public final class SharedLibraryTransaction implements AutoCloseable {
                 }
                 Files.createDirectories(target.getParent());
                 Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+                for (PendingLibraryValidator validator : entry.getValue()) {
+                    validator.validate(target);
+                }
             }
             pendingMerges.add(new PendingMerge(pendingRoot, true));
-            registered = true;
-        } finally {
-            if (!registered) {
+        } catch (IOException | RuntimeException e) {
+            try {
                 deleteRecursively(pendingRoot);
+            } catch (IOException cleanupFailure) {
+                e.addSuppressed(cleanupFailure);
             }
+            throw e;
         }
     }
 

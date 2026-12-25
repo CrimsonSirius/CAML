@@ -27,8 +27,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 
@@ -594,7 +596,8 @@ public final class VersionInstaller {
         }
         try {
             List<DownloadItem> missing;
-            Set<Path> stagedMatches = new LinkedHashSet<>();
+            Map<Path, List<SharedLibraryTransaction.PendingLibraryValidator>> stagedMatches =
+                    new LinkedHashMap<>();
             if (libraryTransaction != null) {
                 Path librariesRoot = gameDirectory.resolve("libraries")
                         .toAbsolutePath().normalize();
@@ -625,7 +628,10 @@ public final class VersionInstaller {
                     if (normalizedStagedLibraries != null
                             && stagedLibraryMatches(
                                     normalizedStagedLibraries, librariesRoot, destination, item)) {
-                        stagedMatches.add(librariesRoot.relativize(destination));
+                        stagedMatches.computeIfAbsent(
+                                        librariesRoot.relativize(destination),
+                                        ignored -> new ArrayList<>())
+                                .add(stagedLibraryValidator(item));
                         continue;
                     }
                     if (libraryStage == null) {
@@ -697,6 +703,15 @@ public final class VersionInstaller {
             return false;
         }
         return downloadItemMatches(staged, item);
+    }
+
+    private static SharedLibraryTransaction.PendingLibraryValidator stagedLibraryValidator(
+            DownloadItem item) {
+        return pendingFile -> {
+            if (!downloadItemMatches(pendingFile, item)) {
+                throw new IOException("预暂存库校验失败: " + item.label() + " -> " + pendingFile);
+            }
+        };
     }
 
     private DownloadExecution legacyExecution() {
