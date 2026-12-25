@@ -256,7 +256,7 @@ public final class VersionInstaller {
                 String localJson = Files.readString(localVersionFile, StandardCharsets.UTF_8);
                 InstalledVersion installed = complete(
                         normalizedInstanceId, gameDirectory, localJson, execution, listener,
-                        token, false, libraryTransaction, null);
+                        token, false, libraryTransaction, null, null);
                 if (ownsTransaction) {
                     libraryTransaction.commit();
                 }
@@ -380,7 +380,7 @@ public final class VersionInstaller {
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
         return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
-                legacyExecution(), listener, token, libraryTransaction);
+                null, legacyExecution(), listener, token, libraryTransaction);
     }
 
     public InstalledVersion installProfileInto(
@@ -394,7 +394,44 @@ public final class VersionInstaller {
             SharedLibraryTransaction libraryTransaction
     ) throws IOException, InterruptedException {
         return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
-                DownloadExecution.explicit(snapshot), listener, token, libraryTransaction);
+                null, DownloadExecution.explicit(snapshot), listener, token, libraryTransaction);
+    }
+
+    /**
+     * 把 profile 写入指定版本目录，并将预暂存库纳入现有共享库事务。
+     *
+     * <p>预暂存目录中的库按 libraries 根目录相对路径匹配；下载计划会校验并跳过
+     * 已存在的预暂存文件，最终仍由共享库事务统一发布。</p>
+     */
+    public InstalledVersion installProfileIntoWithStagedLibraries(
+            String instanceId,
+            Path gameDirectory,
+            Path versionDirectory,
+            String versionJson,
+            Path stagedLibraries,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
+                stagedLibraries, legacyExecution(), listener, token, libraryTransaction);
+    }
+
+    public InstalledVersion installProfileIntoWithStagedLibraries(
+            String instanceId,
+            Path gameDirectory,
+            Path versionDirectory,
+            String versionJson,
+            Path stagedLibraries,
+            DownloadTaskSnapshot snapshot,
+            DownloadListener listener,
+            DownloadCancellationToken token,
+            SharedLibraryTransaction libraryTransaction
+    ) throws IOException, InterruptedException {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return installProfileInto(instanceId, gameDirectory, versionDirectory, versionJson,
+                stagedLibraries, DownloadExecution.explicit(snapshot), listener, token,
+                libraryTransaction);
     }
 
     private InstalledVersion installProfileInto(
@@ -402,6 +439,7 @@ public final class VersionInstaller {
             Path gameDirectory,
             Path versionDirectory,
             String versionJson,
+            Path stagedLibraries,
             DownloadExecution execution,
             DownloadListener listener,
             DownloadCancellationToken token,
@@ -422,7 +460,7 @@ public final class VersionInstaller {
             throw new IllegalStateException("installProfileInto 必须持有共享库事务");
         }
         return complete(normalizedInstanceId, gameDirectory, versionJson, execution, listener,
-                token, true, libraryTransaction, stagedDirectory);
+                token, true, libraryTransaction, stagedDirectory, stagedLibraries);
     }
 
     private InstalledVersion completeNewInstance(
@@ -445,7 +483,8 @@ public final class VersionInstaller {
                     token,
                     true,
                     libraryTransaction,
-                    stage.directory()
+                    stage.directory(),
+                    null
             );
             if (commitLibraryTransaction) {
                 libraryTransaction.commit();
@@ -468,7 +507,8 @@ public final class VersionInstaller {
             DownloadCancellationToken token,
             boolean writeVersionJson,
             SharedLibraryTransaction libraryTransaction,
-            Path versionDirectoryOverride
+            Path versionDirectoryOverride,
+            Path stagedLibraries
     ) throws IOException, InterruptedException {
         token.throwIfCancelled();
         VersionInfo parsed = metadata.parseVersionInfo(versionJson);
@@ -499,7 +539,8 @@ public final class VersionInstaller {
         if (stagedClientJar != null) {
             plan = redirectClientJar(plan, clientJar, stagedClientJar);
         }
-        downloadPlan(plan, gameDirectory, execution, listener, token, libraryTransaction);
+        downloadPlan(plan, gameDirectory, execution, listener, token, libraryTransaction,
+                stagedLibraries);
 
         Path assetIndexFile = null;
         if (resolved.assetIndex() != null) {
@@ -512,7 +553,8 @@ public final class VersionInstaller {
             AssetIndexFile index = metadata.readAssetIndex(assetIndexFile);
             DownloadPlan assetPlan = assetDownloadPlanner.plan(
                     index, assetsDirectory, assetSources);
-            downloadPlan(assetPlan, gameDirectory, execution, listener, token, libraryTransaction);
+            downloadPlan(assetPlan, gameDirectory, execution, listener, token, libraryTransaction,
+                    stagedLibraries);
         }
 
         if (writeVersionJson) {
@@ -536,20 +578,37 @@ public final class VersionInstaller {
 
     private void downloadPlan(DownloadPlan plan, Path gameDirectory, DownloadExecution execution,
                               DownloadListener listener, DownloadCancellationToken token,
-                              SharedLibraryTransaction libraryTransaction)
+                              SharedLibraryTransaction libraryTransaction,
+                              Path stagedLibraries)
             throws IOException, InterruptedException {
         List<DownloadItem> missing = plan.missing();
         Path libraryStage = null;
         boolean merged = false;
+        Path normalizedStagedLibraries = stagedLibraries == null
+                ? null
+                : stagedLibraries.toAbsolutePath().normalize();
+        if (normalizedStagedLibraries != null && libraryTransaction == null) {
+            throw new IllegalStateException("预暂存库必须绑定共享库事务");
+        }
         try {
             if (libraryTransaction != null) {
                 Path librariesRoot = gameDirectory.resolve("libraries")
                         .toAbsolutePath().normalize();
                 List<DownloadItem> redirected = new ArrayList<>(missing.size());
+                boolean stagedLibrariesMerged = false;
                 for (DownloadItem item : missing) {
                     Path destination = item.destination().toAbsolutePath().normalize();
                     if (!destination.startsWith(librariesRoot)) {
                         redirected.add(item);
+                        continue;
+                    }
+                    if (normalizedStagedLibraries != null
+                            && stagedLibraryMatches(
+                                    normalizedStagedLibraries, librariesRoot, destination, item)) {
+                        if (!stagedLibrariesMerged) {
+                            libraryTransaction.merge(normalizedStagedLibraries);
+                            stagedLibrariesMerged = true;
+                        }
                         continue;
                     }
                     if (libraryStage == null) {
@@ -588,6 +647,27 @@ public final class VersionInstaller {
                 deleteRecursively(libraryStage);
             }
         }
+    }
+
+    private static boolean stagedLibraryMatches(
+            Path stagedLibraries,
+            Path librariesRoot,
+            Path destination,
+            DownloadItem item
+    ) throws IOException {
+        Path relative = librariesRoot.relativize(destination);
+        Path staged = stagedLibraries.resolve(relative).normalize();
+        if (!staged.startsWith(stagedLibraries) || !Files.isRegularFile(staged)) {
+            return false;
+        }
+        return new DownloadItem(
+                item.label(),
+                item.candidates(),
+                staged,
+                item.sha1(),
+                item.size(),
+                item.headers()
+        ).existsAndValid();
     }
 
     private DownloadExecution legacyExecution() {

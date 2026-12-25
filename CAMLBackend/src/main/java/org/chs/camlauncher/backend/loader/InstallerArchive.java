@@ -7,6 +7,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import com.google.gson.reflect.TypeToken;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
+import org.chs.camlauncher.backend.io.SafePaths;
 import org.chs.camlauncher.backend.metadata.MetadataService;
 import org.chs.camlauncher.backend.metadata.model.Library;
 import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
@@ -18,10 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Objects;
 import java.util.zip.ZipFile;
@@ -60,29 +58,37 @@ final class InstallerArchive implements AutoCloseable {
                 && profile.has("versionInfo") && profile.get("versionInfo").isJsonObject();
     }
 
-    String legacyProfileJson(URI installerUri) throws IOException {
+    LegacyProfile prepareLegacyProfile(
+            String gameVersion,
+            URI installerUri,
+            Path stagedLibraries
+    ) throws IOException {
+        Objects.requireNonNull(gameVersion, "gameVersion");
         Objects.requireNonNull(installerUri, "installerUri");
+        Objects.requireNonNull(stagedLibraries, "stagedLibraries");
         JsonObject profile = installProfile();
         JsonObject install = requireObject(profile, "install");
         JsonObject versionInfo = requireObject(profile, "versionInfo");
         requireString(versionInfo, "id");
-        String forgeLibrary = requireString(install, "path");
-        String universalFile = simpleFileName(requireString(install, "filePath"));
-        String relativePath = LibraryArtifact.relativePath(forgeLibrary);
-        if (relativePath == null || relativePath.isBlank()) {
-            throw new IOException("旧版安装器库坐标无效: " + forgeLibrary);
+        requireString(versionInfo, "mainClass");
+        String installMinecraft = optionalString(install, "minecraft");
+        if (installMinecraft != null && !installMinecraft.equals(gameVersion)) {
+            throw new IOException("旧版安装器 Minecraft 版本不匹配: "
+                    + installMinecraft + " != " + gameVersion);
         }
-        EmbeddedFile embedded = embeddedFile(universalFile);
+        normalizeClientAssociation(versionInfo, gameVersion);
+        String forgeLibrary = requireString(install, "path");
+        String relativePath = libraryRelativePath(forgeLibrary);
+        String universalFile = simpleFileName(requireString(install, "filePath"));
         JsonObject target = findLibrary(versionInfo, forgeLibrary);
         if (target == null) {
             throw new IOException("旧版安装器缺少 Forge 库声明: " + forgeLibrary);
         }
-        URI universalUri;
-        try {
-            universalUri = installerUri.resolve(universalFile);
-        } catch (IllegalArgumentException e) {
-            throw new IOException("旧版安装器库文件名无效: " + universalFile, e);
-        }
+        Path normalizedStagedLibraries = stagedLibraries.toAbsolutePath().normalize();
+        Path destination = SafePaths.resolveUnder(
+                normalizedStagedLibraries, relativePath, "legacy Forge library");
+        EmbeddedFile embedded = extractEmbeddedFile(universalFile, destination);
+        URI universalUri = remoteUniversalUri(installerUri, universalFile);
         JsonObject downloads = new JsonObject();
         JsonObject artifact = new JsonObject();
         artifact.addProperty("path", relativePath);
@@ -91,7 +97,83 @@ final class InstallerArchive implements AutoCloseable {
         artifact.addProperty("size", embedded.size());
         downloads.add("artifact", artifact);
         target.add("downloads", downloads);
-        return versionInfo.toString();
+        return new LegacyProfile(versionInfo.toString(), normalizedStagedLibraries);
+    }
+
+    private static void normalizeClientAssociation(JsonObject versionInfo, String gameVersion)
+            throws IOException {
+        String inheritsFrom = optionalString(versionInfo, "inheritsFrom");
+        if (inheritsFrom != null && !inheritsFrom.equals(gameVersion)) {
+            throw new IOException("旧版安装器继承的 Minecraft 版本不匹配: "
+                    + inheritsFrom + " != " + gameVersion);
+        }
+        if (inheritsFrom == null) {
+            versionInfo.addProperty("inheritsFrom", gameVersion);
+        }
+
+        String jar = optionalString(versionInfo, "jar");
+        if (jar != null && !jar.equals(gameVersion)) {
+            throw new IOException("旧版安装器客户端版本不匹配: "
+                    + jar + " != " + gameVersion);
+        }
+        if (jar == null) {
+            versionInfo.addProperty("jar", gameVersion);
+        }
+    }
+
+    private static String libraryRelativePath(String forgeLibrary) throws IOException {
+        String[] parts = forgeLibrary.split(":", -1);
+        if (parts.length < 3 || parts.length > 4) {
+            throw new IOException("旧版安装器库坐标无效: " + forgeLibrary);
+        }
+        for (String part : parts) {
+            if (part.isBlank() || part.contains("/") || part.contains("\\")
+                    || part.contains("..") || part.indexOf('\0') >= 0) {
+                throw new IOException("旧版安装器库坐标无效: " + forgeLibrary);
+            }
+        }
+        String relativePath = LibraryArtifact.relativePath(forgeLibrary);
+        if (relativePath == null || relativePath.isBlank()) {
+            throw new IOException("旧版安装器库坐标无效: " + forgeLibrary);
+        }
+        Path normalized;
+        try {
+            normalized = Path.of(relativePath).normalize();
+        } catch (RuntimeException e) {
+            throw new IOException("旧版安装器库路径无效: " + forgeLibrary, e);
+        }
+        if (normalized.isAbsolute() || normalized.startsWith("..")) {
+            throw new IOException("旧版安装器库路径越界: " + forgeLibrary);
+        }
+        return relativePath;
+    }
+
+    private static URI remoteUniversalUri(URI installerUri, String universalFile)
+            throws IOException {
+        // Forge Maven 的 installer 与 universal 位于同一版本目录；优先从可靠的
+        // Maven 安装器地址推导 universal，避免把归档内部文件名直接当成远程文件名。
+        String rawPath = installerUri.getRawPath();
+        if (rawPath != null && rawPath.endsWith(".jar")) {
+            int slash = rawPath.lastIndexOf('/');
+            String installerName = slash >= 0 ? rawPath.substring(slash + 1) : rawPath;
+            String installerSuffix = "-installer.jar";
+            if (installerName.endsWith(installerSuffix)) {
+                String universalName = installerName.substring(
+                        0, installerName.length() - installerSuffix.length())
+                        + "-universal.jar";
+                simpleFileName(universalName);
+                try {
+                    return installerUri.resolve(universalName);
+                } catch (IllegalArgumentException e) {
+                    throw new IOException("旧版安装器库文件名无效: " + universalName, e);
+                }
+            }
+        }
+        try {
+            return installerUri.resolve(universalFile);
+        } catch (IllegalArgumentException e) {
+            throw new IOException("旧版安装器库文件名无效: " + universalFile, e);
+        }
     }
 
     private static String readEntry(ZipFile zip, String name) throws IOException {
@@ -135,6 +217,21 @@ final class InstallerArchive implements AutoCloseable {
         return value;
     }
 
+    private static String optionalString(JsonObject parent, String field) throws IOException {
+        if (!parent.has(field) || parent.get(field).isJsonNull()) {
+            return null;
+        }
+        JsonElement value = parent.get(field);
+        if (!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isString()) {
+            throw new IOException("安装器 install_profile 字段类型无效: " + field);
+        }
+        String text = value.getAsString();
+        if (text.isBlank()) {
+            throw new IOException("安装器 install_profile 字段为空: " + field);
+        }
+        return text;
+    }
+
     private static String simpleFileName(String value) throws IOException {
         if (value.isBlank() || value.equals(".") || value.equals("..")
                 || value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) {
@@ -162,33 +259,45 @@ final class InstallerArchive implements AutoCloseable {
         return null;
     }
 
-    private EmbeddedFile embeddedFile(String entryName) throws IOException {
+    private EmbeddedFile extractEmbeddedFile(String entryName, Path destination)
+            throws IOException {
         var entry = zip.getEntry(entryName);
         if (entry == null || entry.isDirectory()) {
             throw new IOException("旧版安装器缺少内嵌 universal jar: " + entryName);
         }
-        MessageDigest digest = newSha1Digest();
-        long size = 0;
-        try (InputStream input = zip.getInputStream(entry)) {
-            byte[] buffer = new byte[8192];
-            int read;
-            while ((read = input.read(buffer)) != -1) {
-                digest.update(buffer, 0, read);
-                size += read;
-            }
-        }
-        return new EmbeddedFile(HexFormat.of().formatHex(digest.digest()), size);
-    }
-
-    private static MessageDigest newSha1Digest() {
+        Path parent = destination.toAbsolutePath().getParent();
+        Files.createDirectories(parent);
+        Path temporary = Files.createTempFile(
+                parent, ".caml-legacy-forge-library-", ".part");
         try {
-            return MessageDigest.getInstance("SHA-1");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException("SHA-1 is not available", e);
+            long copied;
+            try (InputStream input = zip.getInputStream(entry)) {
+                copied = Files.copy(
+                        input, temporary, StandardCopyOption.REPLACE_EXISTING);
+            }
+            if (copied <= 0) {
+                throw new IOException("旧版安装器内嵌 universal jar 为空: " + entryName);
+            }
+            String sha1 = HashVerifier.sha1(temporary);
+            long size = Files.size(temporary);
+            if (size != copied) {
+                throw new IOException("旧版安装器内嵌 universal jar 大小异常: " + entryName);
+            }
+            LoaderInstallFiles.moveFile(temporary, destination);
+            return new EmbeddedFile(sha1, size);
+        } finally {
+            Files.deleteIfExists(temporary);
         }
     }
 
     private record EmbeddedFile(String sha1, long size) {
+    }
+
+    record LegacyProfile(String versionJson, Path stagedLibraries) {
+        LegacyProfile {
+            Objects.requireNonNull(versionJson, "versionJson");
+            Objects.requireNonNull(stagedLibraries, "stagedLibraries");
+        }
     }
 
     String versionId() throws IOException {
