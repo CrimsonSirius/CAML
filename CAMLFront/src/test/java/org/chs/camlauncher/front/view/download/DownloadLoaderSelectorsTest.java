@@ -392,6 +392,127 @@ class DownloadLoaderSelectorsTest {
         }
     }
 
+    @Test
+    void lowVersionDisablesUnsupportedLoadersAndSkipsTheirRequests() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-low"), tempDirectory.resolve("game-low")))) {
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                ControlledDownloadsViewModel controller =
+                        new ControlledDownloadsViewModel(services);
+                controller.currentSnapshot = snapshot(1);
+                controller.deferChecks = true;
+                Harness harness = createHarness(controller, tempDirectory.resolve("game-low"), "1.13.2");
+                assertEquals(List.of("forge", "optifine"), queryKinds(controller));
+                List<PendingQuery> batch = List.copyOf(controller.queries);
+
+                onFxThread(() -> {
+                    completeAll(controller, batch);
+                    assertTrue(combo(harness.root, "download-loader-fabric").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-fabric-api").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-quilt").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-quilt-api").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-neoforge").isDisabled());
+                    assertFalse(combo(harness.root, "download-loader-forge").isDisabled());
+                    assertFalse(combo(harness.root, "download-loader-optifine").isDisabled());
+                    assertTrue(button(harness.root, "download-loader-fabric").isDisabled());
+                    assertTrue(button(harness.root, "download-loader-quilt").isDisabled());
+                    assertTrue(button(harness.root, "download-loader-neoforge").isDisabled());
+                    return null;
+                });
+                onFxThread(() -> {
+                    harness.selectors.dispose();
+                    harness.nameField.dispose();
+                    return null;
+                });
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void quiltApiStaysDisabledWhenOnlyLoaderMinimumIsMet() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-quilt-api"), tempDirectory.resolve("game-quilt-api")))) {
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                ControlledDownloadsViewModel controller =
+                        new ControlledDownloadsViewModel(services);
+                controller.currentSnapshot = snapshot(1);
+                controller.deferChecks = true;
+                Harness harness = createHarness(controller,
+                        tempDirectory.resolve("game-quilt-api"), "1.18.1");
+                assertEquals(List.of("fabric-loader", "fabric-api", "forge", "optifine", "quilt-loader"),
+                        queryKinds(controller));
+                List<PendingQuery> batch = List.copyOf(controller.queries);
+
+                onFxThread(() -> {
+                    completeAll(controller, batch);
+                    CamlComboBox<QuiltLoaderVersion> quilt =
+                            combo(harness.root, "download-loader-quilt");
+                    CamlComboBox<QuiltApiVersion> quiltApi =
+                            combo(harness.root, "download-loader-quilt-api");
+                    assertFalse(quilt.isDisabled());
+                    assertTrue(quiltApi.isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-neoforge").isDisabled());
+                    quilt.setValue(controller.quiltVersion);
+                    assertTrue(quiltApi.isDisabled());
+                    return null;
+                });
+                onFxThread(() -> {
+                    harness.selectors.dispose();
+                    harness.nameField.dispose();
+                    return null;
+                });
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
+    void snapshotMinimumsAreAppliedPerLoader() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-snapshot"), tempDirectory.resolve("game-snapshot")))) {
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                ControlledDownloadsViewModel controller =
+                        new ControlledDownloadsViewModel(services);
+                controller.currentSnapshot = snapshot(1);
+                controller.deferChecks = true;
+                Harness harness = createHarness(controller,
+                        tempDirectory.resolve("game-snapshot"), "18w43b");
+                assertEquals(List.of("fabric-loader"), queryKinds(controller));
+                List<PendingQuery> batch = List.copyOf(controller.queries);
+
+                onFxThread(() -> {
+                    completeAll(controller, batch);
+                    CamlComboBox<FabricLoaderVersion> fabric =
+                            combo(harness.root, "download-loader-fabric");
+                    CamlComboBox<FabricApiVersion> fabricApi =
+                            combo(harness.root, "download-loader-fabric-api");
+                    assertFalse(fabric.isDisabled());
+                    assertTrue(fabricApi.isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-forge").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-neoforge").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-quilt").isDisabled());
+                    assertTrue(combo(harness.root, "download-loader-optifine").isDisabled());
+                    fabric.setValue(controller.fabricVersion);
+                    assertTrue(fabricApi.isDisabled());
+                    return null;
+                });
+                onFxThread(() -> {
+                    harness.selectors.dispose();
+                    harness.nameField.dispose();
+                    return null;
+                });
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
     private static DownloadTaskSnapshot snapshot(long revision) {
         return DownloadTaskSnapshot.of(DownloadPolicy.defaults(),
                 DownloadSourceSnapshot.create(DownloadSourceMode.OFFICIAL, ""), revision);
@@ -399,16 +520,22 @@ class DownloadLoaderSelectorsTest {
 
     private static Harness createHarness(ControlledDownloadsViewModel controller,
                                          Path gameDirectory) throws Exception {
+        return createHarness(controller, gameDirectory, "1.20.1");
+    }
+
+    private static Harness createHarness(ControlledDownloadsViewModel controller,
+                                         Path gameDirectory,
+                                         String gameVersion) throws Exception {
         return onFxThread(() -> {
             AtomicReference<DownloadLoaderSelectors> selectorsRef = new AtomicReference<>();
             AtomicReference<String> autoName = new AtomicReference<>();
             AtomicInteger selectionChanges = new AtomicInteger();
             List<String> statuses = new ArrayList<>();
             LaunchSettings launchSettings = new LaunchSettings(
-                    2048, gameDirectory, false, "1.20.1",
+                    2048, gameDirectory, false, gameVersion,
                     JavaSelectionMode.AUTO, null, false, "");
             DownloadInstanceNameField nameField = new DownloadInstanceNameField(
-                    "1.20.1", "1.20.1", controller, launchSettings,
+                    gameVersion, gameVersion, controller, launchSettings,
                     () -> {
                         DownloadLoaderSelectors selectors = selectorsRef.get();
                         return selectors != null && selectors.hasLoaderSelected();
@@ -416,7 +543,7 @@ class DownloadLoaderSelectorsTest {
                     available -> {
                     });
             DownloadLoaderSelectors selectors = new DownloadLoaderSelectors(
-                    "1.20.1", controller, new Label("version"),
+                    gameVersion, controller, new Label("version"),
                     name -> {
                         autoName.set(name);
                         nameField.autoUpdate(name);
@@ -434,6 +561,10 @@ class DownloadLoaderSelectorsTest {
             return new Harness(controller, nameField, selectors, root,
                     autoName, selectionChanges, statuses);
         });
+    }
+
+    private static List<String> queryKinds(ControlledDownloadsViewModel controller) {
+        return controller.queries.stream().map(query -> query.kind).toList();
     }
 
     private static PendingCheck requireCheck(ControlledDownloadsViewModel controller)

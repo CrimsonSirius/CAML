@@ -18,6 +18,7 @@ import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceId;
 import org.chs.camlauncher.backend.loader.InstallerApproval;
 import org.chs.camlauncher.backend.loader.InstallerApprovalService;
+import org.chs.camlauncher.backend.loader.LoaderSupport;
 import org.chs.camlauncher.backend.loader.LoaderVersionCache;
 import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
@@ -597,8 +598,23 @@ public final class BackendDownloads {
     private <T> List<T> getLoaderVersions(LoaderVersionCache.Kind kind, String gameVersion,
             DownloadTaskSnapshot snapshot, LoaderVersionCache.LoaderSupplier<T> supplier)
             throws IOException, InterruptedException {
+        if (!LoaderSupport.isSupported(supportKind(kind), gameVersion)) {
+            return List.of();
+        }
         return loaderVersionCache.get(kind, gameVersion, snapshot.sourceRevision(),
                 () -> isCurrentSource(snapshot), supplier);
+    }
+
+    private static LoaderSupport.Kind supportKind(LoaderVersionCache.Kind kind) {
+        return switch (kind) {
+            case FABRIC_LOADER -> LoaderSupport.Kind.FABRIC_LOADER;
+            case FABRIC_API -> LoaderSupport.Kind.FABRIC_API;
+            case QUILT_LOADER -> LoaderSupport.Kind.QUILT_LOADER;
+            case QUILT_API -> LoaderSupport.Kind.QUILT_API;
+            case FORGE -> LoaderSupport.Kind.FORGE;
+            case NEOFORGE -> LoaderSupport.Kind.NEOFORGE;
+            case OPTIFINE -> LoaderSupport.Kind.OPTIFINE;
+        };
     }
 
     private boolean isCurrentSource(DownloadTaskSnapshot snapshot) {
