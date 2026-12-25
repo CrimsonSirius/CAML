@@ -3,10 +3,16 @@ name: Real Client Smoke
 on:
   workflow_dispatch:
     inputs:
-      loaders:
-        description: Comma-separated loaders (fabric,forge,neoforge,quilt,optifine)
+      minecraft_version:
+        description: Minecraft version ID (release, snapshot, or old version; for example 1.20.1 or 18w43b)
         required: true
-        default: fabric,forge,neoforge,quilt,optifine
+        default: '1.20.1'
+        type: string
+      loaders:
+        description: all, or comma-separated loaders (vanilla,fabric,quilt,forge,neoforge,optifine,forge-optifine)
+        required: true
+        default: all
+        type: string
 
 permissions:
   contents: read
@@ -23,10 +29,25 @@ jobs:
       - uses: actions/checkout@v5
 
       - uses: actions/setup-java@v6
+        id: java25
         with:
           distribution: zulu
           java-version: '25'
           cache: gradle
+
+      - uses: actions/setup-java@v6
+        id: java8
+        with:
+          distribution: zulu
+          java-version: '8'
+          set-default: false
+
+      - uses: actions/setup-java@v6
+        id: java16
+        with:
+          distribution: zulu
+          java-version: '16'
+          set-default: false
 
       - uses: actions/setup-java@v6
         id: java17
@@ -44,10 +65,16 @@ jobs:
 
       - name: Expose game Java runtimes
         run: |
+          echo "CAML_REAL_CLIENT_JAVA_8=${{ steps.java8.outputs.path }}/bin/java" >> "$GITHUB_ENV"
+          echo "CAML_REAL_CLIENT_JAVA_16=${{ steps.java16.outputs.path }}/bin/java" >> "$GITHUB_ENV"
           echo "CAML_REAL_CLIENT_JAVA_17=${{ steps.java17.outputs.path }}/bin/java" >> "$GITHUB_ENV"
           echo "CAML_REAL_CLIENT_JAVA_21=${{ steps.java21.outputs.path }}/bin/java" >> "$GITHUB_ENV"
+          echo "CAML_REAL_CLIENT_JAVA_25=${{ steps.java25.outputs.path }}/bin/java" >> "$GITHUB_ENV"
+          echo "${{ steps.java8.outputs.path }}/bin" >> "$GITHUB_PATH"
+          echo "${{ steps.java16.outputs.path }}/bin" >> "$GITHUB_PATH"
           echo "${{ steps.java17.outputs.path }}/bin" >> "$GITHUB_PATH"
           echo "${{ steps.java21.outputs.path }}/bin" >> "$GITHUB_PATH"
+          echo "${{ steps.java25.outputs.path }}/bin" >> "$GITHUB_PATH"
 
       - name: Install headless graphics dependencies
         run: |
@@ -78,6 +105,7 @@ jobs:
         env:
           CAML_REAL_CLIENT_SMOKE: 'true'
           CAML_REAL_CLIENT_ROOT: ${{ github.workspace }}/build/real-client-smoke
+          CAML_REAL_CLIENT_MC_VERSION: ${{ inputs.minecraft_version }}
           CAML_REAL_CLIENT_LOADERS: ${{ inputs.loaders }}
           CAML_REAL_CLIENT_USERNAME: CAMLSmoke
           CAML_REAL_CLIENT_SOURCE: OFFICIAL

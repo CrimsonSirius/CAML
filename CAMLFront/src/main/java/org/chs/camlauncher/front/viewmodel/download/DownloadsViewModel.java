@@ -134,6 +134,10 @@ public class DownloadsViewModel {
         return context.downloads().curseForgeConfigured();
     }
 
+    public boolean isLoaderSupported(String loader, String gameVersion) {
+        return context.downloads().isLoaderSupported(loader, gameVersion);
+    }
+
     public AsyncTaskHandle<ModSearchPage> searchMods(
             ModSearchQuery query,
             Consumer<ModSearchPage> onLoaded,

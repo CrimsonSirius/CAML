@@ -8,7 +8,6 @@ import org.chs.camlauncher.backend.loader.fabric.FabricApiVersion;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
 import org.chs.camlauncher.backend.loader.install.LoaderSpec;
-import org.chs.camlauncher.backend.loader.LoaderSupport;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineCompatibility;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
@@ -64,16 +63,13 @@ final class DownloadLoaderSelectors {
                             BiConsumer<String, Boolean> onStatus) {
         this.gameVersion = gameVersion;
         this.controller = controller;
-        fabricLoaderSupported = LoaderSupport.isSupported(
-                LoaderSupport.Kind.FABRIC_LOADER, gameVersion);
-        fabricApiSupported = LoaderSupport.isSupported(
-                LoaderSupport.Kind.FABRIC_API, gameVersion);
-        forgeSupported = LoaderSupport.isSupported(LoaderSupport.Kind.FORGE, gameVersion);
-        neoForgeSupported = LoaderSupport.isSupported(LoaderSupport.Kind.NEOFORGE, gameVersion);
-        quiltLoaderSupported = LoaderSupport.isSupported(
-                LoaderSupport.Kind.QUILT_LOADER, gameVersion);
-        quiltApiSupported = LoaderSupport.isSupported(LoaderSupport.Kind.QUILT_API, gameVersion);
-        optiFineSupported = LoaderSupport.isSupported(LoaderSupport.Kind.OPTIFINE, gameVersion);
+        fabricLoaderSupported = controller.isLoaderSupported("fabric", gameVersion);
+        fabricApiSupported = controller.isLoaderSupported("fabric-api", gameVersion);
+        forgeSupported = controller.isLoaderSupported("forge", gameVersion);
+        neoForgeSupported = controller.isLoaderSupported("neoforge", gameVersion);
+        quiltLoaderSupported = controller.isLoaderSupported("quilt", gameVersion);
+        quiltApiSupported = controller.isLoaderSupported("quilt-api", gameVersion);
+        optiFineSupported = controller.isLoaderSupported("optifine", gameVersion);
         this.onAutoName = onAutoName;
         this.onSelectionChanged = onSelectionChanged;
         this.onStatus = onStatus;
