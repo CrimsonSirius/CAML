@@ -27,6 +27,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
@@ -57,11 +58,53 @@ public final class RealClientSmokeMain {
             "(?<!neo)forge mod loader version");
     private static final Pattern FORGE_MODERN_MARKER = Pattern.compile(
             "(?<!neo)forge mod loading");
-    private static final List<String> GRAPHICS_READY_MARKERS = List.of(
+    private static final Pattern LAUNCH_TARGET = Pattern.compile(
+            "--launchtarget(?:[=,\\s]+)([a-z0-9_]+)");
+    private static final List<String> GRAPHICS_START_MARKERS = List.of(
             "backend library: lwjgl version",
             "using graphics backend",
             "lwjgl version",
             "opengl initialized"
+    );
+    private static final List<String> CLIENT_READY_MARKERS = List.of(
+            "sound engine started",
+            "openal initialized",
+            "narrator library"
+    );
+    private static final List<String> FATAL_STARTUP_MARKERS = List.of(
+            "failed to create window",
+            "failed to create glfw",
+            "glfw error",
+            "pixel format not accelerated",
+            "driver does not appear to support opengl",
+            "the driver does not appear to support opengl",
+            "exception_access_violation",
+            "error occurred during initialization of vm",
+            "could not create the java virtual machine",
+            "unrecognized option:",
+            "invalid maximum heap size",
+            "invalid initial heap size",
+            "could not reserve enough space for object heap",
+            "could not find or load main class",
+            "no main manifest attribute",
+            "unable to access jarfile",
+            "unsupportedclassversionerror",
+            "error: could not open",
+            "java.lang.classnotfoundexception: net.minecraft",
+            "java.lang.noclassdeffounderror: net.minecraft",
+            "crash report saved to",
+            "this crash report has been saved to:",
+            "could not save crash report to",
+            "minecraft crash report",
+            "#@!@# game crashed",
+            "an exception was thrown, the game will display an error screen and halt.",
+            "/error]: unable to launch",
+            "fatal error in",
+            "java.lang.outofmemoryerror",
+            "outofmemoryerror",
+            "mod loading has failed",
+            "loaderexceptionmodcrash",
+            "missing or unsupported mandatory dependencies"
     );
     private static final List<String> OPTIFINE_RUNTIME_MARKERS = List.of(
             "[optifine] optifine version:",
@@ -524,8 +567,14 @@ public final class RealClientSmokeMain {
             throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
         while (System.nanoTime() < deadline) {
+            SmokeReadiness readiness = logs.readiness();
             SmokeDecision decision = adjudicate(
-                    testCase.loader(), process.isAlive(), logs.readiness());
+                    testCase.loader(), process.isAlive(), readiness);
+            if (decision == SmokeDecision.FAILED) {
+                throw new IllegalStateException(testCase.loader()
+                        + " 客户端启动失败: " + readiness.failureEvidence()
+                        + "（" + readiness.summary(testCase.loader()) + "）");
+            }
             if (decision == SmokeDecision.EXITED) {
                 throw new IllegalStateException(testCase.loader()
                         + " 客户端提前退出，退出码 " + process.exitValue());
@@ -535,8 +584,7 @@ public final class RealClientSmokeMain {
             }
             Thread.sleep(250);
         }
-        throw new IllegalStateException(testCase.loader() + " 等待客户端就绪超时"
-                + "（" + logs.readiness().summary(testCase.loader()) + "）");
+        throw new IllegalStateException(timeoutMessage(testCase.loader(), logs.readiness()));
     }
 
     static boolean loaderStarted(String loader, String output) {
@@ -552,10 +600,19 @@ public final class RealClientSmokeMain {
     static SmokeDecision adjudicate(
             String loader, boolean processAlive, SmokeReadiness readiness) {
         Objects.requireNonNull(readiness, "readiness");
+        if (readiness.hasFatalFailure()) {
+            return SmokeDecision.FAILED;
+        }
         if (!processAlive) {
             return SmokeDecision.EXITED;
         }
         return readiness.ready(loader) ? SmokeDecision.READY : SmokeDecision.WAITING;
+    }
+
+    static String timeoutMessage(String loader, SmokeReadiness readiness) {
+        Objects.requireNonNull(readiness, "readiness");
+        return loader + " 等待客户端就绪超时（" + readiness.summary(loader)
+                + "，缺少证据: " + String.join(", ", readiness.missingEvidence(loader)) + "）";
     }
 
     private static boolean isFailureLine(String output) {
@@ -567,7 +624,9 @@ public final class RealClientSmokeMain {
                 || output.contains("unable")
                 || output.contains("not found")
                 || output.contains("crash")
-                || output.contains("denied");
+                || output.contains("denied")
+                || output.contains("/warn]")
+                || output.contains("[warn]");
     }
 
     private static boolean containsAny(String text, List<String> markers) {
@@ -582,7 +641,8 @@ public final class RealClientSmokeMain {
     enum SmokeDecision {
         EXITED,
         WAITING,
-        READY
+        READY,
+        FAILED
     }
 
     static final class SmokeReadiness {
@@ -593,7 +653,12 @@ public final class RealClientSmokeMain {
         private boolean neoForgeModern;
         private boolean modLauncher;
         private boolean optiFine;
-        private boolean graphics;
+        private boolean graphicsStarted;
+        private boolean clientReady;
+        private boolean launchTargetForge;
+        private boolean launchTargetNeoForge;
+        private boolean fatalFailure;
+        private String failureEvidence;
         private boolean tweakerRequested;
 
         SmokeReadiness() {
@@ -608,11 +673,18 @@ public final class RealClientSmokeMain {
         }
 
         synchronized void acceptLine(String line, boolean error) {
-            if (error || line == null || line.isBlank()) {
+            if (line == null || line.isBlank()) {
                 return;
             }
             String output = line.toLowerCase(Locale.ROOT);
-            if (isFailureLine(output)) {
+            if (containsAny(output, FATAL_STARTUP_MARKERS)) {
+                if (!fatalFailure) {
+                    fatalFailure = true;
+                    failureEvidence = line.strip();
+                }
+                return;
+            }
+            if (fatalFailure || error || isFailureLine(output)) {
                 return;
             }
             fabric |= output.contains("with fabric loader");
@@ -621,11 +693,21 @@ public final class RealClientSmokeMain {
             forgeModern |= FORGE_MODERN_MARKER.matcher(output).find();
             neoForgeModern |= output.contains("neoforge mod loading")
                     || output.contains("neoforge mod loader version");
-            modLauncher |= output.contains("modlauncher running");
-            graphics |= containsAny(output, GRAPHICS_READY_MARKERS)
-                    || output.contains("created")
+            if (output.contains("modlauncher running")) {
+                modLauncher = true;
+                Matcher target = LAUNCH_TARGET.matcher(output);
+                if (target.find()) {
+                    launchTargetForge |= "forgeclient".equals(target.group(1));
+                    launchTargetNeoForge |= "neoforgeclient".equals(target.group(1));
+                }
+            }
+            boolean atlasCreated = output.contains("created")
                     && output.contains("textures")
                     && output.contains("-atlas");
+            boolean completion = containsAny(output, CLIENT_READY_MARKERS) || atlasCreated;
+            graphicsStarted |= containsAny(output, GRAPHICS_START_MARKERS)
+                    || completion;
+            clientReady |= completion;
             optiFine |= containsAny(output, OPTIFINE_RUNTIME_MARKERS);
         }
 
@@ -643,28 +725,90 @@ public final class RealClientSmokeMain {
                 case "vanilla" -> true;
                 case "fabric" -> fabric;
                 case "quilt" -> quilt;
-                case "forge" -> forgeLegacy || forgeModern
-                        || modLauncher && !neoForgeModern;
-                case "neoforge" -> neoForgeModern
-                        || modLauncher && !forgeLegacy && !forgeModern;
+                case "forge" -> forgeEvidence() && !loaderConflict();
+                case "neoforge" -> neoForgeModern && !loaderConflict();
                 case "optifine" -> optiFine;
-                case "forge-optifine" -> loaderStarted("forge") && optiFine;
+                case "forge-optifine" -> forgeEvidence() && !loaderConflict() && optiFine;
                 default -> false;
             };
         }
 
-        synchronized boolean graphicsReady() {
-            return graphics;
+        private boolean forgeEvidence() {
+            return forgeLegacy || forgeModern;
+        }
+
+        private boolean loaderConflict() {
+            boolean forge = forgeEvidence();
+            boolean neoForge = neoForgeModern;
+            return launchTargetForge && launchTargetNeoForge
+                    || forge && neoForge
+                    || launchTargetForge && neoForge
+                    || launchTargetNeoForge && forge;
+        }
+
+        synchronized boolean graphicsStarted() {
+            return graphicsStarted;
+        }
+
+        synchronized boolean clientReady() {
+            return clientReady;
+        }
+
+        synchronized boolean hasFatalFailure() {
+            return fatalFailure;
+        }
+
+        synchronized String failureEvidence() {
+            return failureEvidence == null ? "" : failureEvidence;
         }
 
         synchronized boolean ready(String loader) {
-            return loaderStarted(loader) && graphics;
+            return !fatalFailure && loaderStarted(loader) && graphicsStarted && clientReady;
+        }
+
+        synchronized List<String> missingEvidence(String loader) {
+            List<String> missing = new ArrayList<>();
+            if (!loaderStarted(loader)) {
+                switch (loader) {
+                    case "fabric" -> missing.add("fabric-runtime");
+                    case "quilt" -> missing.add("quilt-runtime");
+                    case "forge" -> missing.add("forge-runtime");
+                    case "neoforge" -> missing.add("neoforge-runtime");
+                    case "optifine" -> missing.add("optifine-runtime");
+                    case "forge-optifine" -> {
+                        if (!forgeEvidence() || loaderConflict()) {
+                            missing.add("forge-runtime");
+                        }
+                        if (!optiFine) {
+                            missing.add("optifine-runtime");
+                        }
+                    }
+                    default -> missing.add("loader-runtime");
+                }
+                if (missing.isEmpty()) {
+                    missing.add("loader-runtime");
+                }
+            }
+            if (!graphicsStarted) {
+                missing.add("graphics-start");
+            }
+            if (!clientReady) {
+                missing.add("client-ready");
+            }
+            if (fatalFailure) {
+                missing.add("fatal-failure");
+            }
+            return List.copyOf(missing);
         }
 
         synchronized String summary(String loader) {
             return "loaderSeen=" + loaderStarted(loader)
+                    + ", modLauncher=" + modLauncher
+                    + ", forgeEvidence=" + forgeEvidence()
+                    + ", neoForgeEvidence=" + neoForgeModern
                     + ", optiFineSeen=" + optiFine
-                    + ", graphicsSeen=" + graphics
+                    + ", graphicsStarted=" + graphicsStarted
+                    + ", clientReady=" + clientReady
                     + ", tweakerRequested=" + tweakerRequested;
         }
     }
@@ -850,12 +994,21 @@ public final class RealClientSmokeMain {
     private record SmokeCase(String loader, String gameVersion, LoaderSpec loaderSpec) {
     }
 
-    private static final class LogCollector implements ProcessListener {
+    static final class LogCollector implements ProcessListener {
         private final StringBuilder content = new StringBuilder();
         private final SmokeReadiness readiness;
+        private final int limit;
 
-        private LogCollector(SmokeReadiness readiness) {
+        LogCollector(SmokeReadiness readiness) {
+            this(readiness, LOG_LIMIT);
+        }
+
+        LogCollector(SmokeReadiness readiness, int limit) {
             this.readiness = Objects.requireNonNull(readiness, "readiness");
+            if (limit <= 0) {
+                throw new IllegalArgumentException("limit must be positive");
+            }
+            this.limit = limit;
         }
 
         @Override
@@ -864,8 +1017,8 @@ public final class RealClientSmokeMain {
             content.append(error ? "[ERR] " : "")
                     .append(line)
                     .append('\n');
-            if (content.length() > LOG_LIMIT) {
-                content.delete(0, content.length() - LOG_LIMIT);
+            if (content.length() > limit) {
+                content.delete(0, content.length() - limit);
             }
         }
 
