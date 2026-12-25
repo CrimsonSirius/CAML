@@ -8,22 +8,40 @@ import java.util.Arrays;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Objects;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Supplier;
 
 /**
  * 读取 CPU、GPU、NPU 和运行内存总量。
  */
 public final class DeviceInfoService {
     private static final long COMMAND_TIMEOUT_SECONDS = 3;
+    private static final Cache PROCESS_CACHE = new Cache();
 
-    private final SystemMemoryService memoryService;
+    private final Supplier<DeviceInfo> reader;
+    private final Cache cache;
 
     public DeviceInfoService() {
         this(new SystemMemoryService());
     }
 
     DeviceInfoService(SystemMemoryService memoryService) {
-        this.memoryService = memoryService;
+        this(memoryService, PROCESS_CACHE);
+    }
+
+    DeviceInfoService(SystemMemoryService memoryService, Cache cache) {
+        this(readerFor(memoryService), cache);
+    }
+
+    DeviceInfoService(Supplier<DeviceInfo> reader, Cache cache) {
+        this.reader = Objects.requireNonNull(reader, "reader");
+        this.cache = Objects.requireNonNull(cache, "cache");
+    }
+
+    private static Supplier<DeviceInfo> readerFor(SystemMemoryService memoryService) {
+        Objects.requireNonNull(memoryService, "memoryService");
+        return () -> detect(memoryService);
     }
 
     private static DeviceInfo readLinux(long totalMemoryMb) {
@@ -243,7 +261,7 @@ public final class DeviceInfoService {
         }
     }
 
-    public DeviceInfo read() {
+    private static DeviceInfo detect(SystemMemoryService memoryService) {
         long totalMemoryMb = memoryService.read().totalMb();
         String osName = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (osName.contains("windows")) {
@@ -256,5 +274,27 @@ public final class DeviceInfoService {
             return readMac(totalMemoryMb);
         }
         return new DeviceInfo(cpuFallback(), List.of(), List.of(), totalMemoryMb);
+    }
+
+    public DeviceInfo read() {
+        return cache.get(reader);
+    }
+
+    static final class Cache {
+        private volatile DeviceInfo value;
+
+        DeviceInfo get(Supplier<DeviceInfo> reader) {
+            DeviceInfo current = value;
+            if (current == null) {
+                synchronized (this) {
+                    current = value;
+                    if (current == null) {
+                        current = Objects.requireNonNull(reader.get(), "deviceInfo");
+                        value = current;
+                    }
+                }
+            }
+            return current;
+        }
     }
 }
