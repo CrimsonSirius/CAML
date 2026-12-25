@@ -493,7 +493,6 @@ public final class ExternalLoaderInstaller {
                 );
         DownloadListener.notifyStage(listener,
                 DownloadStage.of("loader.installer.prepare", prepared.loaderName()));
-        JavaRuntime java = findInstallerJava(base);
 
         try (SharedLibraryReadLease ignored = SharedLibraryReadLease.acquire(
                 gameDirectory.resolve("libraries"))) {
@@ -503,65 +502,74 @@ public final class ExternalLoaderInstaller {
             );
             Path attemptStaging = null;
             try {
-            LoaderInstallFiles.prepareStaging(preparedStaging, prepared.gameVersion(), base);
-            Path installerJar = preparedStaging.resolve("installer.jar");
-            downloadInstaller(prepared.loaderName(), prepared.installerUri(), installerJar,
-                    prepared.installerSha1(), execution.sources(), listener, token);
+                Path installerJar = preparedStaging.resolve("installer.jar");
+                downloadInstaller(prepared.loaderName(), prepared.installerUri(), installerJar,
+                        prepared.installerSha1(), execution.sources(), listener, token);
 
-            token.throwIfCancelled();
-            String installedVersionId;
-            try (InstallerArchive archive = new InstallerArchive(installerJar, metadata)) {
-                installedVersionId = archive.versionId();
-                new InstallerLibraryDownloader(
-                        fileDownloader,
-                        installerLibraryRetryDelay,
-                        execution.concurrency(),
-                        execution.sources(),
-                        archive
-                ).download(prepared.loaderName(), preparedStaging, listener, token);
-            }
+                token.throwIfCancelled();
+                String versionJson;
+                try (InstallerArchive archive = new InstallerArchive(installerJar, metadata)) {
+                    if (archive.hasLegacyProfile()) {
+                        versionJson = archive.legacyProfileJson(prepared.installerUri());
+                    } else {
+                        LoaderInstallFiles.prepareStaging(
+                                preparedStaging, prepared.gameVersion(), base);
+                        JavaRuntime java = findInstallerJava(base);
+                        String installedVersionId = archive.versionId();
+                        new InstallerLibraryDownloader(
+                                fileDownloader,
+                                installerLibraryRetryDelay,
+                                execution.concurrency(),
+                                execution.sources(),
+                                archive
+                        ).download(prepared.loaderName(), preparedStaging, listener, token);
 
-            DownloadListener.notifyStage(listener,
-                    DownloadStage.of("loader.installer.run", prepared.loaderName()));
-            attemptStaging = runInstallerAttempts(
-                    prepared.loaderName(), gameDirectory, java, preparedStaging,
-                    installedVersionId, token);
+                        DownloadListener.notifyStage(listener,
+                                DownloadStage.of("loader.installer.run", prepared.loaderName()));
+                        attemptStaging = runInstallerAttempts(
+                                prepared.loaderName(), gameDirectory, java, preparedStaging,
+                                installedVersionId, token);
 
-            DownloadListener.notifyStage(listener,
-                    DownloadStage.of("loader.files.merge", prepared.loaderName()));
-            token.throwIfCancelled();
-            libraryTransaction.merge(attemptStaging.resolve("libraries"));
-            clearEmptyStage(versionStage.directory());
-            LoaderInstallFiles.moveVersionDirectory(
-                    attemptStaging.resolve("versions").resolve(installedVersionId),
-                    versionStage.directory(),
-                    installedVersionId,
-                    prepared.instanceId()
-            );
+                        DownloadListener.notifyStage(listener,
+                                DownloadStage.of("loader.files.merge", prepared.loaderName()));
+                        token.throwIfCancelled();
+                        libraryTransaction.merge(attemptStaging.resolve("libraries"));
+                        clearEmptyStage(versionStage.directory());
+                        LoaderInstallFiles.moveVersionDirectory(
+                                attemptStaging.resolve("versions").resolve(installedVersionId),
+                                versionStage.directory(),
+                                installedVersionId,
+                                prepared.instanceId()
+                        );
 
-            Path versionJsonFile = SafePaths.resolveChild(
-                    versionStage.directory(), prepared.instanceId() + ".json", "version json");
-            String versionJson = Files.readString(versionJsonFile);
-            InstalledVersion installed = execution.explicit()
-                    ? versionInstaller.installProfileInto(
-                            prepared.instanceId(),
-                            gameDirectory,
-                            versionStage.directory(),
-                            versionJson,
-                            execution.snapshot(),
-                            listener,
-                            token,
-                            libraryTransaction
-                    )
-                    : versionInstaller.installProfileInto(
-                            prepared.instanceId(),
-                            gameDirectory,
-                            versionStage.directory(),
-                            versionJson,
-                            listener,
-                            token,
-                            libraryTransaction
-                    );
+                        Path versionJsonFile = SafePaths.resolveChild(
+                                versionStage.directory(),
+                                prepared.instanceId() + ".json",
+                                "version json");
+                        versionJson = Files.readString(versionJsonFile);
+                    }
+                }
+
+                InstalledVersion installed = execution.explicit()
+                        ? versionInstaller.installProfileInto(
+                                prepared.instanceId(),
+                                gameDirectory,
+                                versionStage.directory(),
+                                versionJson,
+                                execution.snapshot(),
+                                listener,
+                                token,
+                                libraryTransaction
+                        )
+                        : versionInstaller.installProfileInto(
+                                prepared.instanceId(),
+                                gameDirectory,
+                                versionStage.directory(),
+                                versionJson,
+                                listener,
+                                token,
+                                libraryTransaction
+                        );
                 token.throwIfCancelled();
                 return installed;
             } finally {
