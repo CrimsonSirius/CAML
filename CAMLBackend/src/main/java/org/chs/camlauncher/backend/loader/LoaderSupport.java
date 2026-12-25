@@ -12,7 +12,8 @@ import java.util.regex.Pattern;
  *
  * <p>最低版本依据各加载器的官方文档、下载页和元数据：Fabric 1.14（快照 18w43b）、
  * Fabric API 1.14（快照 18w49a）、Quilt Loader 1.14.4（快照 19w36a）、
- * Quilted Fabric API 1.18.2（快照 22w24a）、Forge 1.1、NeoForge 1.20.1、
+ * Quilted Fabric API 1.18.2（快照 22w24a）、Forge 1.5.2（首个提供官方 installer 的版本）、
+ * NeoForge 1.20.1、
  * OptiFine 1.7.2。低于门槛时不发起版本列表请求；无法可靠识别的版本格式与
  * 特殊历史版本采用保守策略，不发起版本列表请求。</p>
  */
@@ -35,7 +36,7 @@ public final class LoaderSupport {
     private static final Rule QUILT_API =
             new Rule("1.18.2", "22w24a", true, false);
     private static final Rule FORGE =
-            new Rule("1.1", null, false, false);
+            new Rule("1.5.2", null, false, false);
     private static final Rule NEOFORGE =
             new Rule("1.20.1", null, true, false);
     private static final Rule OPTIFINE =
