@@ -308,6 +308,55 @@ class ClasspathBuilderTest {
         assertEquals(List.of(forgeJar, clientJar, optiFineJar), classpath);
     }
 
+    @Test
+    void keepsOptiFineBeforeClientJarForStandaloneLegacyLaunchWrapper() {
+        Library optiFine = library(
+                "optifine:OptiFine:1.16.5_HD_U_G8",
+                "optifine/OptiFine/1.16.5_HD_U_G8/OptiFine-1.16.5_HD_U_G8.jar",
+                List.of(),
+                Map.of()
+        );
+        VersionInfo manifest = new VersionInfo(
+                "optifine-standalone", "release", null,
+                "net.minecraft.launchwrapper.Launch",
+                null, null, null, null, null, null, List.of(optiFine), null,
+                null, null, null, null, "1.16.5"
+        );
+        InstalledVersion instance = new InstalledVersion(
+                "optifine-standalone",
+                manifest,
+                gameDirectory,
+                gameDirectory.resolve("versions/optifine-standalone"),
+                gameDirectory.resolve("versions/optifine-standalone/optifine-standalone.json"),
+                gameDirectory.resolve("versions/1.16.5/1.16.5.jar"),
+                gameDirectory.resolve("libraries"),
+                gameDirectory.resolve("assets"),
+                null
+        );
+        LaunchPlan plan = new LaunchPlan(
+                instance,
+                manifest,
+                new AuthSession("Steve", UUID.randomUUID(), "token", "legacy", "{}"),
+                new JavaRuntime(Path.of("/tmp/java"), "1.8.0", 8, "test", "x86_64", 64, true),
+                LaunchOptions.defaults(),
+                gameDirectory,
+                gameDirectory.resolve("assets"),
+                gameDirectory.resolve("versions/optifine-standalone/natives")
+        );
+
+        List<Path> classpath = new ClasspathBuilder(
+                new RuleEvaluator("linux", "x86_64", "6.0", Map.of())
+        ).build(plan);
+
+        Path optiFineJar = gameDirectory.resolve(
+                "libraries/optifine/OptiFine/1.16.5_HD_U_G8/OptiFine-1.16.5_HD_U_G8.jar"
+        ).toAbsolutePath().normalize();
+        Path clientJar = gameDirectory.resolve("versions/1.16.5/1.16.5.jar")
+                .toAbsolutePath().normalize();
+
+        assertEquals(List.of(optiFineJar, clientJar), classpath);
+    }
+
     private static Library library(
             String name,
             String path,
