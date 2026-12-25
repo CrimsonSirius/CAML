@@ -8,12 +8,16 @@ import org.chs.camlauncher.backend.metadata.model.LibraryArtifact;
 import org.chs.camlauncher.backend.metadata.rule.RuleEvaluator;
 
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
 public final class ClasspathBuilder {
+    private record ResolvedLibrary(Library library, Path artifact) {
+    }
+
     private final RuleEvaluator ruleEvaluator;
 
     public ClasspathBuilder() {
@@ -36,9 +40,9 @@ public final class ClasspathBuilder {
                 && "OptiFine".equals(parts[1]);
     }
 
-    private static boolean hasForge(LaunchPlan plan) {
-        for (Library library : plan.manifest().libraries()) {
-            String[] parts = library.name().split(":");
+    private static boolean hasForge(List<ResolvedLibrary> libraries) {
+        for (ResolvedLibrary resolved : libraries) {
+            String[] parts = resolved.library().name().split(":");
             if (parts.length >= 2
                     && "net.minecraftforge".equals(parts[0])
                     && "forge".equals(parts[1])) {
@@ -48,18 +52,10 @@ public final class ClasspathBuilder {
         return false;
     }
 
-    public List<Path> build(LaunchPlan plan) {
-        Objects.requireNonNull(plan, "plan");
-
-        Path librariesDirectory = plan.instance().librariesDirectory();
-        Set<Path> classpath = new LinkedHashSet<>();
+    private List<ResolvedLibrary> resolveLibraries(LaunchPlan plan, Path librariesDirectory) {
         Set<String> coordinates = new LinkedHashSet<>();
         Set<Path> paths = new LinkedHashSet<>();
-        Path deferredOptiFine = null;
-        boolean legacyLaunchWrapper = "net.minecraft.launchwrapper.Launch"
-                .equals(plan.manifest().mainClass());
-        boolean deferOptiFineForForge = legacyLaunchWrapper && hasForge(plan);
-
+        List<ResolvedLibrary> resolvedLibraries = new ArrayList<>();
         for (Library library : plan.manifest().libraries()) {
             if (!ruleEvaluator.isAllowed(library.rules())
                     || !library.isClientRequired()
@@ -77,11 +73,28 @@ public final class ClasspathBuilder {
             }
             Path artifact = SafePaths.resolveUnder(librariesDirectory, relativePath, "library");
             if (paths.add(artifact)) {
-                if (deferOptiFineForForge && isOptiFinePatch(library)) {
-                    deferredOptiFine = artifact;
-                } else {
-                    classpath.add(artifact);
-                }
+                resolvedLibraries.add(new ResolvedLibrary(library, artifact));
+            }
+        }
+        return resolvedLibraries;
+    }
+
+    public List<Path> build(LaunchPlan plan) {
+        Objects.requireNonNull(plan, "plan");
+
+        Path librariesDirectory = plan.instance().librariesDirectory();
+        List<ResolvedLibrary> effectiveLibraries = resolveLibraries(plan, librariesDirectory);
+        Set<Path> classpath = new LinkedHashSet<>();
+        List<Path> deferredOptiFine = new ArrayList<>();
+        boolean legacyLaunchWrapper = "net.minecraft.launchwrapper.Launch"
+                .equals(plan.manifest().mainClass());
+        boolean deferOptiFineForForge = legacyLaunchWrapper && hasForge(effectiveLibraries);
+
+        for (ResolvedLibrary resolved : effectiveLibraries) {
+            if (deferOptiFineForForge && isOptiFinePatch(resolved.library())) {
+                deferredOptiFine.add(resolved.artifact());
+            } else {
+                classpath.add(resolved.artifact());
             }
         }
 
@@ -92,9 +105,7 @@ public final class ClasspathBuilder {
         // 找到它，Forge 再拿这个类去比对原版 binpatch 时就会因 Adler-32 不同而退出。
         // 仅在 Forge 组合中把补丁 jar 放到原版 jar 之后，FML 才能读到干净的输入类；
         // 独立 OptiFine 仍须让补丁 jar 位于原版 jar 之前。
-        if (deferredOptiFine != null) {
-            classpath.add(deferredOptiFine);
-        }
+        classpath.addAll(deferredOptiFine);
         return List.copyOf(classpath);
     }
 
