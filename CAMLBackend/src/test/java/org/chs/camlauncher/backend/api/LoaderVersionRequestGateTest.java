@@ -57,6 +57,15 @@ class LoaderVersionRequestGateTest {
             assertTrue(downloads.fetchOptiFineVersions("1.6.4").isEmpty());
             assertTrue(downloads.fetchQuiltLoaderVersions("1.14.3").isEmpty());
             assertTrue(downloads.fetchQuiltApiVersions("1.18.1").isEmpty());
+            for (String specialVersion : List.of("1.RV-Pre1", "3D Shareware v1.34")) {
+                assertTrue(downloads.fetchFabricLoaderVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchFabricApiVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchForgeVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchNeoForgeVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchOptiFineVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchQuiltLoaderVersions(specialVersion).isEmpty(), specialVersion);
+                assertTrue(downloads.fetchQuiltApiVersions(specialVersion).isEmpty(), specialVersion);
+            }
             assertTrue(requests.isEmpty(), () -> "unexpected requests: " + requests);
         } finally {
             server.stop(0);

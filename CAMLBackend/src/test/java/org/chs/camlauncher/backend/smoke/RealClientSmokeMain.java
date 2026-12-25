@@ -15,7 +15,9 @@ import org.chs.camlauncher.backend.launch.process.ProcessListener;
 import org.chs.camlauncher.backend.loader.LoaderSupport;
 import org.chs.camlauncher.backend.loader.fabric.FabricLoaderVersion;
 import org.chs.camlauncher.backend.loader.forge.ForgeVersion;
+import org.chs.camlauncher.backend.loader.install.LoaderSpec;
 import org.chs.camlauncher.backend.loader.neoforge.NeoForgeVersion;
+import org.chs.camlauncher.backend.loader.optifine.OptiFineCompatibility;
 import org.chs.camlauncher.backend.loader.optifine.OptiFineVersion;
 import org.chs.camlauncher.backend.loader.quilt.QuiltLoaderVersion;
 import org.chs.camlauncher.backend.metadata.model.VersionManifest;
@@ -29,6 +31,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.CompletableFuture;
@@ -45,8 +48,30 @@ import java.util.stream.Stream;
  * workflow_dispatch 调用。</p>
  */
 public final class RealClientSmokeMain {
-    private static final Pattern FORGE_VERSION = Pattern.compile("(\\d+(?:\\.\\d+)+)$");
+    private static final Pattern FORGE_METADATA_VERSION = Pattern.compile(
+            "(\\d+(?:\\.\\d+)+)(?:-\\d+(?:\\.\\d+)*)?$");
     private static final Pattern FORGE_BUILD = Pattern.compile("#(\\d+)$");
+    private static final Pattern FORGE_CANDIDATE_VERSION = Pattern.compile(
+            "^(\\d+(?:\\.\\d+)+)(?:-(\\d+(?:\\.\\d+)*))?$");
+    private static final Pattern FORGE_LEGACY_MARKER = Pattern.compile(
+            "(?<!neo)forge mod loader version");
+    private static final Pattern FORGE_MODERN_MARKER = Pattern.compile(
+            "(?<!neo)forge mod loading");
+    private static final List<String> GRAPHICS_READY_MARKERS = List.of(
+            "backend library: lwjgl version",
+            "using graphics backend",
+            "lwjgl version",
+            "opengl initialized"
+    );
+    private static final List<String> OPTIFINE_RUNTIME_MARKERS = List.of(
+            "[optifine] optifine version:",
+            "[optifine] loading optifine",
+            "[optifine] optifine classtransformer",
+            "[optifine] optifine zip file:",
+            "[optifine] *** reflector vanilla classes ***",
+            "optifinetweaker: injectintoclassloader",
+            "optifineforgetweaker: injectintoclassloader"
+    );
     private static final List<String> ALL_LOADERS = List.of(
             "vanilla", "fabric", "quilt", "forge", "neoforge", "optifine");
     private static final Set<String> KNOWN_LOADERS = Set.of(
@@ -123,19 +148,21 @@ public final class RealClientSmokeMain {
                     continue;
                 }
                 executed++;
-                SmokeCase testCase = new SmokeCase(loader, gameVersion);
                 try {
-                    if (!prepareCase(loader, gameVersion, backend.downloads())) {
+                    Optional<SmokeCase> prepared = prepareCase(
+                            loader, gameVersion, backend.downloads());
+                    if (prepared.isEmpty()) {
                         executed--;
                         skipped++;
                         System.out.printf("[SKIP] %s: Minecraft %s 没有可用版本%n",
                                 loader, gameVersion);
                         continue;
                     }
-                    runCase(backend, testCase, gameDirectory, logDirectory, username, timeoutSeconds);
+                    runCase(backend, prepared.get(), gameDirectory, logDirectory,
+                            username, timeoutSeconds);
                 } catch (Throwable error) {
                     failures++;
-                    System.err.printf("[FAIL] %s: %s%n", testCase.loader(), error.getMessage());
+                    System.err.printf("[FAIL] %s: %s%n", loader, error.getMessage());
                     error.printStackTrace(System.err);
                 }
             }
@@ -164,7 +191,8 @@ public final class RealClientSmokeMain {
         System.out.println("安装完成: " + installed.versionJson());
         selectJava(backend.java(), gameJavaMajor(installed));
 
-        LogCollector logs = new LogCollector();
+        SmokeReadiness readiness = new SmokeReadiness();
+        LogCollector logs = new LogCollector(readiness);
         GameLaunch launch = backend.launch().launchGame(
                 instanceId,
                 gameDirectory,
@@ -191,9 +219,10 @@ public final class RealClientSmokeMain {
         Path logFile = logDirectory.resolve(
                 testCase.loader() + "-" + versionPart + ".log");
         boolean optiFineTweaker = testCase.loader().contains("optifine")
-                && String.join(" ", process.command()).contains("optifine.OptiFine");
+                && commandRequestsOptiFineTweaker(process.command());
+        readiness.setTweakerRequested(optiFineTweaker);
         try {
-            waitForClientReady(testCase, process, logs, optiFineTweaker, timeoutSeconds);
+            waitForClientReady(testCase, process, logs, timeoutSeconds);
             writeLog(logFile, logs.text());
             System.out.println("客户端已就绪: " + logFile.toAbsolutePath());
         } catch (Throwable error) {
@@ -208,75 +237,74 @@ public final class RealClientSmokeMain {
     private static InstalledVersion install(BackendDownloads downloads, SmokeCase testCase,
                                             String instanceId, Path gameDirectory,
                                             DownloadListener listener) throws Exception {
-        return switch (testCase.loader()) {
-            case "vanilla" -> downloads.installVersion(testCase.gameVersion(), instanceId,
+        String gameVersion = testCase.gameVersion();
+        return switch (testCase.loaderSpec()) {
+            case LoaderSpec.Vanilla vanilla -> downloads.installVersion(gameVersion, instanceId,
                     gameDirectory, listener);
-            case "fabric" -> {
-                FabricLoaderVersion loaderVersion = selectFabricLoader(downloads,
-                        testCase.gameVersion()).orElseThrow(() ->
-                        new IllegalStateException("没有可用的 Fabric Loader 版本"));
-                System.out.println("Fabric Loader: " + loaderVersion.version());
-                yield downloads.installFabricVersion(testCase.gameVersion(), instanceId,
-                        loaderVersion.version(), null, gameDirectory, listener);
+            case LoaderSpec.Fabric fabric -> {
+                System.out.println("Fabric Loader: " + fabric.loaderVersion());
+                yield downloads.installFabricVersion(gameVersion, instanceId,
+                        fabric.loaderVersion(), null, gameDirectory, listener);
             }
-            case "quilt" -> {
-                QuiltLoaderVersion loaderVersion = selectQuiltLoader(downloads,
-                        testCase.gameVersion()).orElseThrow(() ->
-                        new IllegalStateException("没有可用的 Quilt Loader 版本"));
-                System.out.println("Quilt Loader: " + loaderVersion.version());
-                yield downloads.installQuiltVersion(testCase.gameVersion(), instanceId,
-                        loaderVersion.version(), null, gameDirectory, listener);
+            case LoaderSpec.Quilt quilt -> {
+                System.out.println("Quilt Loader: " + quilt.loaderVersion());
+                yield downloads.installQuiltVersion(gameVersion, instanceId,
+                        quilt.loaderVersion(), null, gameDirectory, listener);
             }
-            case "forge" -> {
-                ForgeVersion forge = selectForge(downloads, testCase.gameVersion())
-                        .orElseThrow(() -> new IllegalStateException("没有可用的 Forge 版本"));
-                System.out.println("Forge: " + forge.version());
-                yield downloads.installForgeVersion(testCase.gameVersion(), instanceId, forge,
+            case LoaderSpec.Forge forge -> {
+                if (forge.optiFine().isPresent()) {
+                    OptiFineVersion optiFine = forge.optiFine().orElseThrow();
+                    System.out.println("OptiFine: " + optiFine.version()
+                            + " / Forge: " + forge.version().version());
+                    yield downloads.installForgeOptiFineVersion(gameVersion, instanceId,
+                            forge.version(), optiFine, gameDirectory, listener);
+                }
+                System.out.println("Forge: " + forge.version().version());
+                yield downloads.installForgeVersion(gameVersion, instanceId, forge.version(),
                         gameDirectory, listener);
             }
-            case "neoforge" -> {
-                NeoForgeVersion neoForge = selectNeoForge(downloads, testCase.gameVersion())
-                        .orElseThrow(() -> new IllegalStateException("没有可用的 NeoForge 版本"));
-                System.out.println("NeoForge: " + neoForge.version());
-                yield downloads.installNeoForgeVersion(testCase.gameVersion(), instanceId,
-                        neoForge, gameDirectory, listener);
+            case LoaderSpec.NeoForge neoForge -> {
+                System.out.println("NeoForge: " + neoForge.version().version());
+                yield downloads.installNeoForgeVersion(gameVersion, instanceId,
+                        neoForge.version(), gameDirectory, listener);
             }
-            case "optifine" -> {
-                OptiFineVersion optiFine = selectOptiFine(downloads, testCase.gameVersion())
-                        .orElseThrow(() -> new IllegalStateException("没有可用的 OptiFine 版本"));
-                System.out.println("OptiFine: " + optiFine.version());
-                yield downloads.installOptiFineVersion(testCase.gameVersion(), instanceId,
-                        optiFine, gameDirectory, listener);
+            case LoaderSpec.OptiFine optiFine -> {
+                System.out.println("OptiFine: " + optiFine.version().version());
+                yield downloads.installOptiFineVersion(gameVersion, instanceId,
+                        optiFine.version(), gameDirectory, listener);
             }
-            case "forge-optifine" -> {
-                OptiFineVersion optiFine = selectOptiFine(downloads, testCase.gameVersion())
-                        .orElseThrow(() -> new IllegalStateException("没有可用的 OptiFine 版本"));
-                ForgeVersion forge = selectOptiFineForge(downloads, testCase.gameVersion(),
-                        optiFine).orElseThrow(() -> new IllegalStateException(
-                                "没有可用的 OptiFine 兼容 Forge 版本"));
-                System.out.println("OptiFine: " + optiFine.version()
-                        + " / Forge: " + forge.version());
-                yield downloads.installForgeOptiFineVersion(testCase.gameVersion(), instanceId,
-                        forge, optiFine, gameDirectory, listener);
-            }
-            default -> throw new IllegalArgumentException("未知加载器: " + testCase.loader());
         };
     }
 
-    private static boolean prepareCase(String loader, String gameVersion,
-                                       BackendDownloads downloads)
+    private static Optional<SmokeCase> prepareCase(String loader, String gameVersion,
+                                                   BackendDownloads downloads)
             throws IOException, InterruptedException {
         return switch (loader) {
-            case "vanilla" -> true;
-            case "fabric" -> selectFabricLoader(downloads, gameVersion).isPresent();
-            case "quilt" -> selectQuiltLoader(downloads, gameVersion).isPresent();
-            case "forge" -> selectForge(downloads, gameVersion).isPresent();
-            case "neoforge" -> selectNeoForge(downloads, gameVersion).isPresent();
-            case "optifine" -> selectOptiFine(downloads, gameVersion).isPresent();
+            case "vanilla" -> Optional.of(new SmokeCase(
+                    loader, gameVersion, new LoaderSpec.Vanilla()));
+            case "fabric" -> selectFabricLoader(downloads, gameVersion)
+                    .map(version -> new SmokeCase(loader, gameVersion,
+                            new LoaderSpec.Fabric(version.version(), Optional.empty())));
+            case "quilt" -> selectQuiltLoader(downloads, gameVersion)
+                    .map(version -> new SmokeCase(loader, gameVersion,
+                            new LoaderSpec.Quilt(version.version(), Optional.empty())));
+            case "forge" -> selectForge(downloads, gameVersion)
+                    .map(version -> new SmokeCase(loader, gameVersion,
+                            forgeLoaderSpec(version, Optional.empty())));
+            case "neoforge" -> selectNeoForge(downloads, gameVersion)
+                    .map(version -> new SmokeCase(loader, gameVersion,
+                            new LoaderSpec.NeoForge(version)));
+            case "optifine" -> selectOptiFine(downloads, gameVersion)
+                    .map(version -> new SmokeCase(loader, gameVersion,
+                            new LoaderSpec.OptiFine(version)));
             case "forge-optifine" -> {
                 Optional<OptiFineVersion> optiFine = selectOptiFine(downloads, gameVersion);
-                yield optiFine.isPresent()
-                        && selectOptiFineForge(downloads, gameVersion, optiFine.get()).isPresent();
+                if (optiFine.isEmpty()) {
+                    yield Optional.empty();
+                }
+                yield selectOptiFineForge(downloads, gameVersion, optiFine.get())
+                        .map(forge -> new SmokeCase(loader, gameVersion,
+                                forgeLoaderSpec(forge, optiFine)));
             }
             default -> throw new IllegalArgumentException("未知加载器: " + loader);
         };
@@ -379,81 +407,266 @@ public final class RealClientSmokeMain {
             throws IOException, InterruptedException {
         List<ForgeVersion> versions = downloads.fetchForgeVersions(gameVersion);
         String requested = env("CAML_REAL_CLIENT_OPTIFINE_FORGE", null);
+        return chooseOptiFineForge(versions, optiFine, requested);
+    }
+
+    static Optional<ForgeVersion> chooseOptiFineForge(
+            List<ForgeVersion> versions, OptiFineVersion optiFine, String requested) {
+        Objects.requireNonNull(versions, "versions");
+        Objects.requireNonNull(optiFine, "optiFine");
         if (requested != null) {
-            return Optional.of(versions.stream()
+            ForgeVersion selected = versions.stream()
                     .filter(version -> version.version().equals(requested))
                     .findFirst()
                     .orElseThrow(() -> new IllegalStateException(
-                            "找不到 OptiFine 兼容 Forge 版本 " + requested)));
+                            "找不到 OptiFine 兼容 Forge 版本 " + requested));
+            requireForgeCompatible(selected, optiFine);
+            return Optional.of(selected);
         }
         if (versions.isEmpty()) {
             return Optional.empty();
         }
         String metadataVersion = forgeVersion(optiFine);
         if (metadataVersion != null) {
-            return Optional.of(versions.stream()
-                    .filter(version -> version.version().equals(metadataVersion))
-                    .findFirst()
-                    .orElseThrow(() -> new IllegalStateException(
-                            "找不到 OptiFine 兼容 Forge 版本 " + metadataVersion)));
+            List<ForgeVersion> matches = versions.stream()
+                    .filter(version -> matchesForgeVersion(version, metadataVersion))
+                    .toList();
+            if (matches.isEmpty()) {
+                throw new IllegalStateException(
+                        "找不到 OptiFine 兼容 Forge 版本 " + metadataVersion);
+            }
+            return firstCompatibleForge(matches, optiFine);
         }
         String build = forgeBuild(optiFine);
         if (build == null) {
             return Optional.empty();
         }
-        return versions.stream()
-                .filter(version -> version.version().endsWith("." + build))
+        List<ForgeVersion> matches = versions.stream()
+                .filter(version -> matchesForgeBuild(version, build))
+                .toList();
+        if (matches.isEmpty()) {
+            return Optional.empty();
+        }
+        return firstCompatibleForge(matches, optiFine);
+    }
+
+    private static Optional<ForgeVersion> firstCompatibleForge(
+            List<ForgeVersion> candidates, OptiFineVersion optiFine) {
+        Optional<ForgeVersion> compatible = candidates.stream()
+                .filter(version -> OptiFineCompatibility.isForgeCompatible(version, optiFine))
                 .findFirst();
+        if (compatible.isPresent()) {
+            return compatible;
+        }
+        ForgeVersion first = candidates.getFirst();
+        throw new IllegalStateException("Forge " + first.version()
+                + " 与 OptiFine " + optiFine.version() + " 不兼容");
+    }
+
+    private static void requireForgeCompatible(ForgeVersion forge, OptiFineVersion optiFine) {
+        if (!OptiFineCompatibility.isForgeCompatible(forge, optiFine)) {
+            throw new IllegalStateException("Forge " + forge.version()
+                    + " 与 OptiFine " + optiFine.version() + " 不兼容");
+        }
+    }
+
+    static boolean matchesForgeVersion(ForgeVersion candidate, String metadataVersion) {
+        if (metadataVersion == null) {
+            return false;
+        }
+        ForgeVersionParts candidateParts = parseForgeVersion(candidate);
+        Matcher matcher = FORGE_CANDIDATE_VERSION.matcher(metadataVersion);
+        if (candidateParts == null || !matcher.matches()) {
+            return false;
+        }
+        String metadataSuffix = matcher.group(2);
+        if (metadataSuffix != null && !metadataSuffix.equals(candidate.gameVersion())) {
+            return false;
+        }
+        return candidateParts.core().equals(matcher.group(1));
+    }
+
+    static boolean matchesForgeBuild(ForgeVersion candidate, String build) {
+        if (build == null || build.isBlank() || !build.chars().allMatch(
+                character -> character >= '0' && character <= '9')) {
+            return false;
+        }
+        ForgeVersionParts parts = parseForgeVersion(candidate);
+        if (parts == null) {
+            return false;
+        }
+        int separator = parts.core().lastIndexOf('.');
+        return separator >= 0 && parts.core().substring(separator + 1).equals(build);
+    }
+
+    private static ForgeVersionParts parseForgeVersion(ForgeVersion candidate) {
+        Matcher matcher = FORGE_CANDIDATE_VERSION.matcher(candidate.version());
+        if (!matcher.matches()) {
+            return null;
+        }
+        String suffix = matcher.group(2);
+        if (suffix != null && !suffix.equals(candidate.gameVersion())) {
+            return null;
+        }
+        return new ForgeVersionParts(matcher.group(1));
+    }
+
+    static LoaderSpec.Forge forgeLoaderSpec(
+            ForgeVersion forge, Optional<OptiFineVersion> optiFine) {
+        return new LoaderSpec.Forge(forge, optiFine);
+    }
+
+    private record ForgeVersionParts(String core) {
     }
 
     private static void waitForClientReady(SmokeCase testCase, GameProcess process,
-                                           LogCollector logs, boolean optiFineTweaker,
-                                           int timeoutSeconds) throws Exception {
+                                           LogCollector logs, int timeoutSeconds)
+            throws Exception {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds);
-        long renderSeenAt = 0;
-        boolean loaderSeen = optiFineTweaker;
-        boolean menuSeen = false;
         while (System.nanoTime() < deadline) {
-            String output = logs.text();
-            loaderSeen |= loaderStarted(testCase.loader(), output);
-            menuSeen |= output.contains("Sound engine started")
-                    || output.contains("OpenAL initialized")
-                    || output.contains("Narrator library");
-            if (renderSeenAt == 0 && (output.contains("Backend library: LWJGL version")
-                    || output.contains("Using graphics backend")
-                    || output.contains("LWJGL Version")
-                    || output.contains("Setting user"))) {
-                renderSeenAt = System.nanoTime();
-            }
-            boolean renderStable = renderSeenAt > 0
-                    && System.nanoTime() - renderSeenAt >= TimeUnit.SECONDS.toNanos(10);
-            if (loaderSeen && (menuSeen || renderStable)) {
-                return;
-            }
-            if (!process.isAlive()) {
+            SmokeDecision decision = adjudicate(
+                    testCase.loader(), process.isAlive(), logs.readiness());
+            if (decision == SmokeDecision.EXITED) {
                 throw new IllegalStateException(testCase.loader()
                         + " 客户端提前退出，退出码 " + process.exitValue());
             }
+            if (decision == SmokeDecision.READY) {
+                return;
+            }
             Thread.sleep(250);
         }
-        throw new IllegalStateException(testCase.loader() + " 等待主菜单超时"
-                + "（loaderSeen=" + loaderSeen + ", menuSeen=" + menuSeen + "）");
+        throw new IllegalStateException(testCase.loader() + " 等待客户端就绪超时"
+                + "（" + logs.readiness().summary(testCase.loader()) + "）");
     }
 
     static boolean loaderStarted(String loader, String output) {
-        return switch (loader) {
-            case "vanilla" -> true;
-            case "fabric" -> output.contains("with Fabric Loader");
-            case "quilt" -> output.contains("with Quilt Loader");
-            case "forge" -> output.contains("ModLauncher running")
-                    || output.contains("Forge Mod Loader version");
-            case "neoforge" -> output.contains("ModLauncher running");
-            case "optifine" -> output.contains("ModLauncher running")
-                    || output.contains("OptiFine");
-            case "forge-optifine" -> loaderStarted("forge", output)
-                    || output.contains("OptiFine");
-            default -> false;
-        };
+        SmokeReadiness readiness = new SmokeReadiness();
+        readiness.acceptOutput(output);
+        return readiness.loaderStarted(loader);
+    }
+
+    static boolean commandRequestsOptiFineTweaker(List<String> command) {
+        return String.join(" ", command).contains("optifine.OptiFine");
+    }
+
+    static SmokeDecision adjudicate(
+            String loader, boolean processAlive, SmokeReadiness readiness) {
+        Objects.requireNonNull(readiness, "readiness");
+        if (!processAlive) {
+            return SmokeDecision.EXITED;
+        }
+        return readiness.ready(loader) ? SmokeDecision.READY : SmokeDecision.WAITING;
+    }
+
+    private static boolean isFailureLine(String output) {
+        return output.contains("exception")
+                || output.contains("error")
+                || output.contains("failed")
+                || output.contains("fatal")
+                || output.contains("could not")
+                || output.contains("unable")
+                || output.contains("not found")
+                || output.contains("crash")
+                || output.contains("denied");
+    }
+
+    private static boolean containsAny(String text, List<String> markers) {
+        for (String marker : markers) {
+            if (text.contains(marker)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    enum SmokeDecision {
+        EXITED,
+        WAITING,
+        READY
+    }
+
+    static final class SmokeReadiness {
+        private boolean fabric;
+        private boolean quilt;
+        private boolean forgeLegacy;
+        private boolean forgeModern;
+        private boolean neoForgeModern;
+        private boolean modLauncher;
+        private boolean optiFine;
+        private boolean graphics;
+        private boolean tweakerRequested;
+
+        SmokeReadiness() {
+        }
+
+        SmokeReadiness(boolean tweakerRequested) {
+            this.tweakerRequested = tweakerRequested;
+        }
+
+        synchronized void setTweakerRequested(boolean requested) {
+            tweakerRequested = requested;
+        }
+
+        synchronized void acceptLine(String line, boolean error) {
+            if (error || line == null || line.isBlank()) {
+                return;
+            }
+            String output = line.toLowerCase(Locale.ROOT);
+            if (isFailureLine(output)) {
+                return;
+            }
+            fabric |= output.contains("with fabric loader");
+            quilt |= output.contains("with quilt loader");
+            forgeLegacy |= FORGE_LEGACY_MARKER.matcher(output).find();
+            forgeModern |= FORGE_MODERN_MARKER.matcher(output).find();
+            neoForgeModern |= output.contains("neoforge mod loading")
+                    || output.contains("neoforge mod loader version");
+            modLauncher |= output.contains("modlauncher running");
+            graphics |= containsAny(output, GRAPHICS_READY_MARKERS)
+                    || output.contains("created")
+                    && output.contains("textures")
+                    && output.contains("-atlas");
+            optiFine |= containsAny(output, OPTIFINE_RUNTIME_MARKERS);
+        }
+
+        synchronized void acceptOutput(String output) {
+            if (output == null || output.isBlank()) {
+                return;
+            }
+            for (String line : output.split("\\R")) {
+                acceptLine(line, false);
+            }
+        }
+
+        synchronized boolean loaderStarted(String loader) {
+            return switch (loader) {
+                case "vanilla" -> true;
+                case "fabric" -> fabric;
+                case "quilt" -> quilt;
+                case "forge" -> forgeLegacy || forgeModern
+                        || modLauncher && !neoForgeModern;
+                case "neoforge" -> neoForgeModern
+                        || modLauncher && !forgeLegacy && !forgeModern;
+                case "optifine" -> optiFine;
+                case "forge-optifine" -> loaderStarted("forge") && optiFine;
+                default -> false;
+            };
+        }
+
+        synchronized boolean graphicsReady() {
+            return graphics;
+        }
+
+        synchronized boolean ready(String loader) {
+            return loaderStarted(loader) && graphics;
+        }
+
+        synchronized String summary(String loader) {
+            return "loaderSeen=" + loaderStarted(loader)
+                    + ", optiFineSeen=" + optiFine
+                    + ", graphicsSeen=" + graphics
+                    + ", tweakerRequested=" + tweakerRequested;
+        }
     }
 
     private static void stopProcess(GameProcess process) throws InterruptedException {
@@ -581,8 +794,8 @@ public final class RealClientSmokeMain {
         if (text == null || text.isBlank()) {
             return null;
         }
-        Matcher matcher = FORGE_VERSION.matcher(text.trim());
-        return matcher.find() ? matcher.group(1) : null;
+        Matcher matcher = FORGE_METADATA_VERSION.matcher(text.trim());
+        return matcher.find() ? matcher.group() : null;
     }
 
     private static String forgeBuild(OptiFineVersion version) {
@@ -634,14 +847,20 @@ public final class RealClientSmokeMain {
         return value == null ? fallback : Integer.parseInt(value);
     }
 
-    private record SmokeCase(String loader, String gameVersion) {
+    private record SmokeCase(String loader, String gameVersion, LoaderSpec loaderSpec) {
     }
 
     private static final class LogCollector implements ProcessListener {
         private final StringBuilder content = new StringBuilder();
+        private final SmokeReadiness readiness;
+
+        private LogCollector(SmokeReadiness readiness) {
+            this.readiness = Objects.requireNonNull(readiness, "readiness");
+        }
 
         @Override
         public synchronized void onLog(String line, boolean error) {
+            readiness.acceptLine(line, error);
             content.append(error ? "[ERR] " : "")
                     .append(line)
                     .append('\n');
@@ -652,6 +871,10 @@ public final class RealClientSmokeMain {
 
         synchronized String text() {
             return content.toString();
+        }
+
+        SmokeReadiness readiness() {
+            return readiness;
         }
     }
 
