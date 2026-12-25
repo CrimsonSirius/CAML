@@ -224,6 +224,15 @@ public final class BackendDownloads {
         return DownloadSourceFactory.isValidCustomApi(customApi);
     }
 
+    /**
+     * 查询指定加载器或配套 API 是否支持该 Minecraft 版本。
+     *
+     * <p>loader 取值：fabric、fabric-api、quilt、quilt-api、forge、neoforge、optifine。</p>
+     */
+    public boolean isLoaderSupported(String loader, String gameVersion) {
+        return LoaderSupport.isSupported(loaderKind(loader), gameVersion);
+    }
+
     public DownloadTaskSnapshot captureTaskSnapshot() {
         return policyStore.capture();
     }
@@ -591,6 +600,22 @@ public final class BackendDownloads {
                 listener, token);
     }
 
+    public InstalledVersion installOptiFineVersion(
+            String gameVersion, String instanceId, OptiFineVersion optiFineVersion,
+            Path gameDirectory, DownloadListener listener)
+            throws IOException, InterruptedException {
+        return installOptiFineVersion(gameVersion, instanceId, optiFineVersion,
+                gameDirectory, listener, new DownloadCancellationToken());
+    }
+
+    public InstalledVersion installOptiFineVersion(
+            String gameVersion, String instanceId, OptiFineVersion optiFineVersion,
+            Path gameDirectory, DownloadListener listener, DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        return installLegacy(gameVersion, instanceId, gameDirectory,
+                new LoaderSpec.OptiFine(optiFineVersion), listener, token);
+    }
+
     private DownloadPolicy currentPolicy() {
         return policyStore.capture().policy();
     }
@@ -614,6 +639,19 @@ public final class BackendDownloads {
             case FORGE -> LoaderSupport.Kind.FORGE;
             case NEOFORGE -> LoaderSupport.Kind.NEOFORGE;
             case OPTIFINE -> LoaderSupport.Kind.OPTIFINE;
+        };
+    }
+
+    private static LoaderSupport.Kind loaderKind(String loader) {
+        return switch (Objects.requireNonNull(loader, "loader")) {
+            case "fabric" -> LoaderSupport.Kind.FABRIC_LOADER;
+            case "fabric-api" -> LoaderSupport.Kind.FABRIC_API;
+            case "quilt" -> LoaderSupport.Kind.QUILT_LOADER;
+            case "quilt-api" -> LoaderSupport.Kind.QUILT_API;
+            case "forge" -> LoaderSupport.Kind.FORGE;
+            case "neoforge" -> LoaderSupport.Kind.NEOFORGE;
+            case "optifine" -> LoaderSupport.Kind.OPTIFINE;
+            default -> throw new IllegalArgumentException("未知加载器: " + loader);
         };
     }
 
