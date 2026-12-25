@@ -72,6 +72,21 @@ class RealClientSmokePlanTest {
         assertEquals(8, RealClientSmokeMain.gameJavaMajor(installedWithJava(null)));
     }
 
+    @Test
+    void recognizesLegacyAndModernForgeLoaderOutput() {
+        assertTrue(RealClientSmokeMain.loaderStarted("forge",
+                "[main/INFO]: Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
+        assertTrue(RealClientSmokeMain.loaderStarted("forge",
+                "ModLauncher running: args [--username, CAMLSmoke]"));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge", "Sound engine started"));
+        assertTrue(RealClientSmokeMain.loaderStarted("neoforge",
+                "ModLauncher running: args [--username, CAMLSmoke]"));
+        assertFalse(RealClientSmokeMain.loaderStarted("neoforge",
+                "Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
+        assertTrue(RealClientSmokeMain.loaderStarted("forge-optifine",
+                "Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
+    }
+
     private static InstalledVersion installedWithJava(Integer major) {
         JavaVersion javaVersion = major == null ? null : new JavaVersion("test", major);
         VersionInfo manifest = new VersionInfo(

@@ -440,13 +440,17 @@ public final class RealClientSmokeMain {
                 + "（loaderSeen=" + loaderSeen + ", menuSeen=" + menuSeen + "）");
     }
 
-    private static boolean loaderStarted(String loader, String output) {
+    static boolean loaderStarted(String loader, String output) {
         return switch (loader) {
             case "vanilla" -> true;
             case "fabric" -> output.contains("with Fabric Loader");
             case "quilt" -> output.contains("with Quilt Loader");
-            case "forge", "neoforge" -> output.contains("ModLauncher running");
-            case "optifine", "forge-optifine" -> output.contains("ModLauncher running")
+            case "forge" -> output.contains("ModLauncher running")
+                    || output.contains("Forge Mod Loader version");
+            case "neoforge" -> output.contains("ModLauncher running");
+            case "optifine" -> output.contains("ModLauncher running")
+                    || output.contains("OptiFine");
+            case "forge-optifine" -> loaderStarted("forge", output)
                     || output.contains("OptiFine");
             default -> false;
         };
