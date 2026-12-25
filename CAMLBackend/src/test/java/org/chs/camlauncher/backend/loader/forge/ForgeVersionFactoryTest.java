@@ -69,4 +69,22 @@ class ForgeVersionFactoryTest {
                         + "forge-1.7.10-10.13.4.1614-1.7.10-installer.jar",
                 version.installerUri().toString());
     }
+
+    @Test
+    void buildsClassicForge164And189MavenCoordinates() {
+        var factory = new ForgeVersionFactory();
+
+        ForgeVersion forge164 = factory.create("1.6.4", "9.11.1.965");
+        assertEquals("9.11.1.965", forge164.version());
+        assertEquals("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                        + "1.6.4-9.11.1.965/forge-1.6.4-9.11.1.965-installer.jar",
+                forge164.installerUri().toString());
+
+        ForgeVersion forge189 = factory.create("1.8.9", "1.8.9-11.15.1.2318-1.8.9");
+        assertEquals("11.15.1.2318-1.8.9", forge189.version());
+        assertEquals("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                        + "1.8.9-11.15.1.2318-1.8.9/"
+                        + "forge-1.8.9-11.15.1.2318-1.8.9-installer.jar",
+                forge189.installerUri().toString());
+    }
 }

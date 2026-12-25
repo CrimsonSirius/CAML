@@ -508,9 +508,15 @@ public final class ExternalLoaderInstaller {
 
                 token.throwIfCancelled();
                 String versionJson;
+                Path stagedLibraries = null;
                 try (InstallerArchive archive = new InstallerArchive(installerJar, metadata)) {
                     if (archive.hasLegacyProfile()) {
-                        versionJson = archive.legacyProfileJson(prepared.installerUri());
+                        InstallerArchive.LegacyProfile legacy = archive.prepareLegacyProfile(
+                                prepared.gameVersion(),
+                                prepared.installerUri(),
+                                preparedStaging.resolve("legacy-libraries"));
+                        versionJson = legacy.versionJson();
+                        stagedLibraries = legacy.stagedLibraries();
                     } else {
                         LoaderInstallFiles.prepareStaging(
                                 preparedStaging, prepared.gameVersion(), base);
@@ -551,21 +557,23 @@ public final class ExternalLoaderInstaller {
                 }
 
                 InstalledVersion installed = execution.explicit()
-                        ? versionInstaller.installProfileInto(
+                        ? versionInstaller.installProfileIntoWithStagedLibraries(
                                 prepared.instanceId(),
                                 gameDirectory,
                                 versionStage.directory(),
                                 versionJson,
+                                stagedLibraries,
                                 execution.snapshot(),
                                 listener,
                                 token,
                                 libraryTransaction
                         )
-                        : versionInstaller.installProfileInto(
+                        : versionInstaller.installProfileIntoWithStagedLibraries(
                                 prepared.instanceId(),
                                 gameDirectory,
                                 versionStage.directory(),
                                 versionJson,
+                                stagedLibraries,
                                 listener,
                                 token,
                                 libraryTransaction
