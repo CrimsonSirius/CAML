@@ -27,8 +27,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
 
 public final class VersionInstaller {
     private final MetadataService metadata;
@@ -401,7 +403,8 @@ public final class VersionInstaller {
      * 把 profile 写入指定版本目录，并将预暂存库纳入现有共享库事务。
      *
      * <p>预暂存目录中的库按 libraries 根目录相对路径匹配；下载计划会校验并跳过
-     * 已存在的预暂存文件，最终仍由共享库事务统一发布。</p>
+     * 已存在的预暂存文件，只把当前计划实际接受的预暂存文件登记到事务，最终仍由
+     * 共享库事务统一发布。</p>
      */
     public InstalledVersion installProfileIntoWithStagedLibraries(
             String instanceId,
@@ -581,7 +584,6 @@ public final class VersionInstaller {
                               SharedLibraryTransaction libraryTransaction,
                               Path stagedLibraries)
             throws IOException, InterruptedException {
-        List<DownloadItem> missing = plan.missing();
         Path libraryStage = null;
         boolean merged = false;
         Path normalizedStagedLibraries = stagedLibraries == null
@@ -591,24 +593,39 @@ public final class VersionInstaller {
             throw new IllegalStateException("预暂存库必须绑定共享库事务");
         }
         try {
+            List<DownloadItem> missing;
+            Set<Path> stagedMatches = new LinkedHashSet<>();
             if (libraryTransaction != null) {
                 Path librariesRoot = gameDirectory.resolve("libraries")
                         .toAbsolutePath().normalize();
-                List<DownloadItem> redirected = new ArrayList<>(missing.size());
-                boolean stagedLibrariesMerged = false;
-                for (DownloadItem item : missing) {
+                Set<Path> initiallyMissing = new LinkedHashSet<>();
+                for (DownloadItem item : plan.missing()) {
+                    initiallyMissing.add(item.destination().toAbsolutePath().normalize());
+                }
+                List<DownloadItem> redirected = new ArrayList<>(plan.items().size());
+                for (DownloadItem item : plan.items()) {
                     Path destination = item.destination().toAbsolutePath().normalize();
                     if (!destination.startsWith(librariesRoot)) {
-                        redirected.add(item);
+                        if (initiallyMissing.contains(destination)) {
+                            redirected.add(item);
+                        }
+                        continue;
+                    }
+                    boolean needsDownload = initiallyMissing.contains(destination);
+                    Path pendingFile = libraryTransaction.pendingLibraryFile(destination);
+                    if (pendingFile != null) {
+                        if (downloadItemMatches(pendingFile, item)) {
+                            continue;
+                        }
+                        needsDownload = true;
+                    }
+                    if (!needsDownload) {
                         continue;
                     }
                     if (normalizedStagedLibraries != null
                             && stagedLibraryMatches(
                                     normalizedStagedLibraries, librariesRoot, destination, item)) {
-                        if (!stagedLibrariesMerged) {
-                            libraryTransaction.merge(normalizedStagedLibraries);
-                            stagedLibrariesMerged = true;
-                        }
+                        stagedMatches.add(librariesRoot.relativize(destination));
                         continue;
                     }
                     if (libraryStage == null) {
@@ -629,6 +646,8 @@ public final class VersionInstaller {
                     ));
                 }
                 missing = List.copyOf(redirected);
+            } else {
+                missing = plan.missing();
             }
             DownloadExecutor.download(
                     missing,
@@ -638,6 +657,9 @@ public final class VersionInstaller {
                             item, itemListener, null, token),
                     token
             );
+            if (!stagedMatches.isEmpty()) {
+                libraryTransaction.mergeSelected(normalizedStagedLibraries, stagedMatches);
+            }
             if (libraryStage != null) {
                 libraryTransaction.mergeTemporary(libraryStage);
                 merged = true;
@@ -647,6 +669,20 @@ public final class VersionInstaller {
                 deleteRecursively(libraryStage);
             }
         }
+    }
+
+    private static boolean downloadItemMatches(Path file, DownloadItem item) throws IOException {
+        if (!Files.isRegularFile(file)) {
+            return false;
+        }
+        return new DownloadItem(
+                item.label(),
+                item.candidates(),
+                file,
+                item.sha1(),
+                item.size(),
+                item.headers()
+        ).existsAndValid();
     }
 
     private static boolean stagedLibraryMatches(
@@ -660,14 +696,7 @@ public final class VersionInstaller {
         if (!staged.startsWith(stagedLibraries) || !Files.isRegularFile(staged)) {
             return false;
         }
-        return new DownloadItem(
-                item.label(),
-                item.candidates(),
-                staged,
-                item.sha1(),
-                item.size(),
-                item.headers()
-        ).existsAndValid();
+        return downloadItemMatches(staged, item);
     }
 
     private DownloadExecution legacyExecution() {

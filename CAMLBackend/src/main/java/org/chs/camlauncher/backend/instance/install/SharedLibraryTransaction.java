@@ -142,6 +142,88 @@ public final class SharedLibraryTransaction implements AutoCloseable {
     }
 
     /**
+     * 只登记当前下载计划已接受并验证的预暂存库文件。
+     *
+     * <p>与 {@link #merge(Path)} 不同，这里不会接收整个目录；路径必须是
+     * libraries 根目录下的相对路径，且对应文件必须已经存在于预暂存目录。</p>
+     */
+    void mergeSelected(Path stagedLibraries, Collection<Path> relativePaths) throws IOException {
+        ensureOpen();
+        Objects.requireNonNull(stagedLibraries, "stagedLibraries");
+        Objects.requireNonNull(relativePaths, "relativePaths");
+        if (relativePaths.isEmpty()) {
+            return;
+        }
+        Path sourceRoot = stagedLibraries.toAbsolutePath().normalize();
+        if (!Files.isDirectory(sourceRoot)) {
+            throw new IOException("预暂存库目录不存在: " + stagedLibraries);
+        }
+        Path pendingRoot = Files.createTempDirectory(PENDING_PREFIX);
+        boolean registered = false;
+        try {
+            Set<Path> selected = new LinkedHashSet<>();
+            for (Path relativePath : relativePaths) {
+                Path relative = validateLibraryRelativePath(relativePath);
+                if (!selected.add(relative)) {
+                    continue;
+                }
+                Path destination = librariesRoot.resolve(relative).normalize();
+                if (destination.equals(librariesRoot.resolve(LOCK_FILE))) {
+                    throw new IOException("预暂存库占用事务内部文件: " + relative);
+                }
+                Path source = sourceRoot.resolve(relative).normalize();
+                if (!source.startsWith(sourceRoot) || !Files.isRegularFile(source)) {
+                    throw new IOException("预暂存库文件不存在: " + source);
+                }
+                Path target = pendingRoot.resolve(relative).normalize();
+                if (!target.startsWith(pendingRoot)) {
+                    throw new IOException("预暂存库路径越界: " + relative);
+                }
+                Files.createDirectories(target.getParent());
+                Files.copy(source, target, StandardCopyOption.REPLACE_EXISTING);
+            }
+            pendingMerges.add(new PendingMerge(pendingRoot, true));
+            registered = true;
+        } finally {
+            if (!registered) {
+                deleteRecursively(pendingRoot);
+            }
+        }
+    }
+
+    /**
+     * 查询当前事务中最终会覆盖到目标路径的暂存库文件。
+     *
+     * <p>按登记顺序倒查，确保返回的是 materialize 时最后生效的版本；较新的
+     * 暂存文件即使内容校验不通过，也不会回退到更早的待合并版本。</p>
+     */
+    Path pendingLibraryFile(Path destination) throws IOException {
+        ensureOpen();
+        if (current(librariesRoot) != this) {
+            throw new IllegalStateException("只能查询当前活动的共享库事务: " + librariesRoot);
+        }
+        Objects.requireNonNull(destination, "destination");
+        Path normalized = destination.toAbsolutePath().normalize();
+        if (!normalized.startsWith(librariesRoot)
+                || normalized.equals(librariesRoot.resolve(LOCK_FILE))) {
+            return null;
+        }
+        Path relative = librariesRoot.relativize(normalized);
+        if (relative.getNameCount() == 0 || relative.isAbsolute()
+                || relative.startsWith("..")) {
+            return null;
+        }
+        for (int index = pendingMerges.size() - 1; index >= 0; index--) {
+            Path pendingRoot = pendingMerges.get(index).path().toAbsolutePath().normalize();
+            Path candidate = pendingRoot.resolve(relative).normalize();
+            if (candidate.startsWith(pendingRoot) && Files.isRegularFile(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
+    }
+
+    /**
      * 获取写锁并应用所有暂存合并；供调用方在最终校验前显式调用。
      */
     public void materialize() throws IOException {
@@ -368,6 +450,18 @@ public final class SharedLibraryTransaction implements AutoCloseable {
             throw e;
         }
         return pendingRoot;
+    }
+
+    private static Path validateLibraryRelativePath(Path relativePath) throws IOException {
+        Objects.requireNonNull(relativePath, "relativePath");
+        if (relativePath.isAbsolute() || relativePath.toString().isBlank()) {
+            throw new IOException("预暂存库路径必须为相对路径: " + relativePath);
+        }
+        Path normalized = relativePath.normalize();
+        if (normalized.getNameCount() == 0 || normalized.startsWith("..")) {
+            throw new IOException("预暂存库路径越界: " + relativePath);
+        }
+        return normalized;
     }
 
     private void removeActive() {

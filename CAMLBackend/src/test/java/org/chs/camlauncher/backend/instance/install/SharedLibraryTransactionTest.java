@@ -3,9 +3,11 @@ package org.chs.camlauncher.backend.instance.install;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -14,6 +16,9 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class SharedLibraryTransactionTest {
@@ -256,5 +261,101 @@ class SharedLibraryTransactionTest {
 
         assertEquals("copied", Files.readString(
                 libraries.resolve("org/example/copied/1.0/copied-1.0.jar")));
+    }
+
+    @Test
+    void pendingLibraryFileUsesLatestRegisteredVersion() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path first = temporaryDirectory.resolve("first");
+        Path second = temporaryDirectory.resolve("second");
+        Path relative = Path.of("org/example/demo/1.0/demo-1.0.jar");
+        Path target = libraries.resolve(relative);
+        Files.createDirectories(first.resolve(relative).getParent());
+        Files.createDirectories(second.resolve(relative).getParent());
+        Files.writeString(first.resolve(relative), "first", StandardCharsets.UTF_8);
+        Files.writeString(second.resolve(relative), "second", StandardCharsets.UTF_8);
+
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            transaction.merge(first);
+            transaction.merge(second);
+            Path pending = transaction.pendingLibraryFile(target);
+            assertNotNull(pending);
+            assertEquals("second", Files.readString(pending));
+            assertEquals("second", Files.readString(
+                    transaction.pendingLibraryFile(target.toAbsolutePath().normalize())));
+            assertNull(transaction.pendingLibraryFile(
+                    temporaryDirectory.resolve("outside.jar")));
+            assertFalse(Files.exists(target));
+            transaction.materialize();
+            assertEquals("second", Files.readString(target));
+            transaction.commit();
+        }
+    }
+
+    @Test
+    void mergeSelectedRegistersOnlyRequestedFilesAndRestoresOnRollback() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged-selected");
+        Path selectedRelative = Path.of("org/example/selected/1.0/selected-1.0.jar");
+        Path unrelatedRelative = Path.of("org/example/unrelated/1.0/unrelated-1.0.jar");
+        Path target = libraries.resolve(selectedRelative);
+        Path unrelated = libraries.resolve(unrelatedRelative);
+        Files.createDirectories(target.getParent());
+        Files.createDirectories(unrelated.getParent());
+        Files.writeString(target, "old", StandardCharsets.UTF_8);
+        Files.writeString(unrelated, "existing-unrelated", StandardCharsets.UTF_8);
+        Files.createDirectories(staged.resolve(selectedRelative).getParent());
+        Files.createDirectories(staged.resolve(unrelatedRelative).getParent());
+        Files.writeString(staged.resolve(selectedRelative), "new", StandardCharsets.UTF_8);
+        Files.writeString(staged.resolve(unrelatedRelative), "staged-unrelated",
+                StandardCharsets.UTF_8);
+
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            transaction.mergeSelected(staged, List.of(selectedRelative));
+            Path pending = transaction.pendingLibraryFile(target);
+            assertNotNull(pending);
+            assertEquals("new", Files.readString(pending));
+            assertNull(transaction.pendingLibraryFile(unrelated));
+            assertEquals("old", Files.readString(target));
+            transaction.materialize();
+            assertEquals("new", Files.readString(target));
+            assertEquals("existing-unrelated", Files.readString(unrelated));
+        }
+
+        assertEquals("old", Files.readString(target));
+        assertEquals("existing-unrelated", Files.readString(unrelated));
+    }
+
+    @Test
+    void pendingLibrariesAreScopedToTheTransaction() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged-scoped");
+        Path relative = Path.of("org/example/scoped/1.0/scoped-1.0.jar");
+        Path target = libraries.resolve(relative);
+        Files.createDirectories(staged.resolve(relative).getParent());
+        Files.writeString(staged.resolve(relative), "scoped", StandardCharsets.UTF_8);
+
+        try (SharedLibraryTransaction first = SharedLibraryTransaction.begin(libraries)) {
+            first.merge(staged);
+            assertNotNull(first.pendingLibraryFile(target));
+        }
+        try (SharedLibraryTransaction second = SharedLibraryTransaction.begin(libraries)) {
+            assertNull(second.pendingLibraryFile(target));
+        }
+        assertFalse(Files.exists(target));
+    }
+
+    @Test
+    void mergeSelectedRejectsPathTraversalAndMissingFiles() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged-invalid");
+        Files.createDirectories(staged);
+
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            assertThrows(IOException.class, () -> transaction.mergeSelected(
+                    staged, List.of(Path.of("../outside.jar"))));
+            assertThrows(IOException.class, () -> transaction.mergeSelected(
+                    staged, List.of(Path.of("org/example/missing.jar"))));
+        }
     }
 }
