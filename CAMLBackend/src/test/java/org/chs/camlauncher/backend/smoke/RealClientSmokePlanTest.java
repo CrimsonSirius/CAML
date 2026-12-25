@@ -20,6 +20,24 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RealClientSmokePlanTest {
+    private static final String MOD_LAUNCHER =
+            "ModLauncher running: args [--username, CAMLSmoke]";
+    private static final String FORGE_MODERN =
+            "Forge mod loading, version 47.2.18, for MC 1.20.1";
+    private static final String NEOFORGE_MODERN =
+            "NeoForge mod loading, version 21.1.72, for MC 1.20.1";
+    private static final String LEGACY_FORGE =
+            "[main/INFO]: Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading";
+    private static final String OPTIFINE = "[main/INFO]: [OptiFine] OptiFine ClassTransformer";
+    private static final String GRAPHICS_START =
+            "[Render thread/INFO]: Backend library: LWJGL version 3.3.3";
+    private static final String ATLAS_READY =
+            "[Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas";
+    private static final String OPENAL_READY = "[Render thread/INFO]: OpenAL initialized";
+    private static final String SOUND_READY = "[Render thread/INFO]: Sound engine started";
+    private static final String WINDOW_FAILURE =
+            "[Render thread/FATAL]: Failed to create window";
+
     @Test
     void allExpandsToVanillaAndEverySupportedLoader() {
         List<String> all = RealClientSmokeMain.parseLoaders("all");
@@ -91,25 +109,20 @@ class RealClientSmokePlanTest {
 
     @Test
     void recognizesLegacyAndModernForgeLoaderOutput() {
-        assertTrue(RealClientSmokeMain.loaderStarted("forge",
-                "[main/INFO]: Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
-        assertTrue(RealClientSmokeMain.loaderStarted("forge",
-                "ModLauncher running: args [--username, CAMLSmoke]"));
+        assertTrue(RealClientSmokeMain.loaderStarted("forge", LEGACY_FORGE));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge", MOD_LAUNCHER));
+        assertFalse(RealClientSmokeMain.loaderStarted("neoforge", MOD_LAUNCHER));
+        assertTrue(RealClientSmokeMain.loaderStarted("forge", MOD_LAUNCHER + "\n" + FORGE_MODERN));
+        assertFalse(RealClientSmokeMain.loaderStarted("neoforge",
+                MOD_LAUNCHER + "\n" + FORGE_MODERN));
         assertFalse(RealClientSmokeMain.loaderStarted("forge", "Sound engine started"));
+        assertFalse(RealClientSmokeMain.loaderStarted("neoforge", LEGACY_FORGE));
         assertTrue(RealClientSmokeMain.loaderStarted("neoforge",
-                "ModLauncher running: args [--username, CAMLSmoke]"));
+                MOD_LAUNCHER + "\n" + NEOFORGE_MODERN));
         assertFalse(RealClientSmokeMain.loaderStarted("neoforge",
-                "Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
-        assertTrue(RealClientSmokeMain.loaderStarted("neoforge",
-                "ModLauncher running: args [--username, CAMLSmoke]\n"
-                        + "NeoForge mod loading, version 21.1.72, for MC 1.20.1"));
-        assertFalse(RealClientSmokeMain.loaderStarted("neoforge",
-                "ModLauncher running: args [--username, CAMLSmoke]\n"
-                        + "Forge mod loading, version 47.2.18, for MC 1.20.1"));
-        assertFalse(RealClientSmokeMain.loaderStarted("forge",
-                "NeoForge mod loading, version 21.1.72, for MC 1.20.1"));
-        assertFalse(RealClientSmokeMain.loaderStarted("forge-optifine",
-                "Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading"));
+                MOD_LAUNCHER + "\n" + FORGE_MODERN));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge", NEOFORGE_MODERN));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge-optifine", LEGACY_FORGE));
     }
 
     @Test
@@ -139,23 +152,32 @@ class RealClientSmokePlanTest {
         RealClientSmokeMain.SmokeReadiness settingUserOnly =
                 new RealClientSmokeMain.SmokeReadiness();
         settingUserOnly.acceptOutput("[Render thread/INFO]: Setting user: CAMLSmoke");
-        assertFalse(settingUserOnly.graphicsReady());
+        assertFalse(settingUserOnly.graphicsStarted());
+        assertFalse(settingUserOnly.clientReady());
         assertFalse(settingUserOnly.ready("vanilla"));
         assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
                 RealClientSmokeMain.adjudicate("vanilla", true, settingUserOnly));
 
         RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
-        readiness.acceptOutput("ModLauncher running: args [--username, CAMLSmoke]\n"
-                + "Forge mod loading, version 47.2.18, for MC 1.20.1\n"
-                + "Setting user: CAMLSmoke\n"
-                + "Sound engine started");
-        assertFalse(readiness.graphicsReady());
+        readiness.acceptOutput(MOD_LAUNCHER + "\n"
+                + FORGE_MODERN + "\n"
+                + "Setting user: CAMLSmoke");
+        assertFalse(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertTrue(readiness.loaderStarted("forge"));
         assertFalse(readiness.ready("forge"));
         assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
                 RealClientSmokeMain.adjudicate("forge", true, readiness));
 
-        readiness.acceptOutput("[Render thread/INFO]: Backend library: LWJGL version 3.3.3");
-        assertTrue(readiness.graphicsReady());
+        readiness.acceptOutput(GRAPHICS_START);
+        assertTrue(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertFalse(readiness.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, readiness));
+
+        readiness.acceptOutput(ATLAS_READY);
+        assertTrue(readiness.clientReady());
         assertTrue(readiness.ready("forge"));
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("forge", true, readiness));
@@ -169,14 +191,32 @@ class RealClientSmokePlanTest {
                 List.of("java", "--tweakClass", "optifine.OptiFineForgeTweaker")));
         RealClientSmokeMain.SmokeReadiness readiness =
                 new RealClientSmokeMain.SmokeReadiness(true);
+        assertFalse(readiness.loaderStarted("optifine"));
+        assertFalse(readiness.ready("optifine"));
+        RealClientSmokeMain.SmokeReadiness commandOnly =
+                new RealClientSmokeMain.SmokeReadiness(true);
+        commandOnly.acceptOutput(MOD_LAUNCHER + "\n" + GRAPHICS_START + "\n" + ATLAS_READY);
+        assertFalse(commandOnly.loaderStarted("optifine"));
+        assertFalse(commandOnly.ready("optifine"));
+        assertFalse(commandOnly.ready("forge-optifine"));
         readiness.acceptOutput(
-                "Forge Mod Loader version 7.10.99.99 for Minecraft 1.7.10 loading\n"
+                LEGACY_FORGE + "\n"
                         + "LWJGL Version: 2.9.4");
-        assertTrue(readiness.graphicsReady());
+        assertTrue(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertFalse(readiness.loaderStarted("forge-optifine"));
         assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
                 RealClientSmokeMain.adjudicate("forge-optifine", true, readiness));
 
-        readiness.acceptOutput("[main/INFO]: [OptiFine] OptiFine ClassTransformer");
+        readiness.acceptOutput(OPTIFINE);
+        assertTrue(readiness.loaderStarted("forge-optifine"));
+        assertFalse(readiness.ready("forge-optifine"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge-optifine", true, readiness));
+
+        readiness.acceptOutput(OPENAL_READY);
+        assertTrue(readiness.clientReady());
+        assertTrue(readiness.ready("forge-optifine"));
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("forge-optifine", true, readiness));
     }
@@ -184,8 +224,7 @@ class RealClientSmokePlanTest {
     @Test
     void standaloneOptiFineRequiresRuntimeEvidenceNotModLauncher() {
         RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
-        readiness.acceptOutput("ModLauncher running: args [--username, CAMLSmoke]\n"
-                + "Backend library: LWJGL version 3.3.3");
+        readiness.acceptOutput(MOD_LAUNCHER + "\n" + GRAPHICS_START);
         assertFalse(readiness.loaderStarted("optifine"));
         assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
                 RealClientSmokeMain.adjudicate("optifine", true, readiness));
@@ -193,9 +232,216 @@ class RealClientSmokePlanTest {
         readiness.acceptOutput(
                 "[main/INFO]: [optifine.OptiFineTweaker:42]: [OptiFine] "
                         + "OptiFineTweaker: injectIntoClassLoader");
+        assertTrue(readiness.loaderStarted("optifine"));
+        assertFalse(readiness.ready("optifine"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("optifine", true, readiness));
+
+        readiness.acceptOutput(SOUND_READY);
         assertTrue(readiness.ready("optifine"));
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("optifine", true, readiness));
+    }
+
+    @Test
+    void modLauncherAndLaunchTargetDoNotConfirmLoaderIdentity() {
+        RealClientSmokeMain.SmokeReadiness generic = new RealClientSmokeMain.SmokeReadiness();
+        generic.acceptOutput(MOD_LAUNCHER + "\n" + ATLAS_READY);
+        assertFalse(generic.loaderStarted("forge"));
+        assertFalse(generic.loaderStarted("neoforge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, generic));
+
+        RealClientSmokeMain.SmokeReadiness forgeTarget =
+                new RealClientSmokeMain.SmokeReadiness();
+        forgeTarget.acceptOutput("ModLauncher running: args [--username, CAMLSmoke, "
+                + "--launchTarget, forgeclient]\n" + ATLAS_READY);
+        assertFalse(forgeTarget.loaderStarted("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, forgeTarget));
+
+        RealClientSmokeMain.SmokeReadiness neoForgeTarget =
+                new RealClientSmokeMain.SmokeReadiness();
+        neoForgeTarget.acceptOutput("ModLauncher running: args [--username, CAMLSmoke, "
+                + "--launchTarget, neoforgeclient]\n" + SOUND_READY);
+        assertFalse(neoForgeTarget.loaderStarted("neoforge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("neoforge", true, neoForgeTarget));
+
+        assertFalse(RealClientSmokeMain.loaderStarted("forge",
+                "ModLauncher running: args [--username, CAMLSmoke, "
+                        + "--launchTarget, neoforgeclient]\n" + FORGE_MODERN));
+    }
+
+    @Test
+    void loaderSpecificRuntimeEvidenceIsDistinct() {
+        String modernForge = MOD_LAUNCHER + "\n" + FORGE_MODERN;
+        assertTrue(RealClientSmokeMain.loaderStarted("forge", modernForge));
+        assertFalse(RealClientSmokeMain.loaderStarted("neoforge", modernForge));
+
+        String neoForge = MOD_LAUNCHER + "\n" + NEOFORGE_MODERN;
+        assertTrue(RealClientSmokeMain.loaderStarted("neoforge", neoForge));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge", neoForge));
+        assertFalse(RealClientSmokeMain.loaderStarted("forge-optifine",
+                neoForge + "\n" + OPTIFINE + "\n" + SOUND_READY));
+
+        String combined = modernForge + "\n" + OPTIFINE + "\n" + SOUND_READY;
+        assertTrue(RealClientSmokeMain.loaderStarted("forge-optifine", combined));
+        RealClientSmokeMain.SmokeReadiness combinedReadiness =
+                new RealClientSmokeMain.SmokeReadiness();
+        combinedReadiness.acceptOutput(combined);
+        assertTrue(combinedReadiness.ready("forge-optifine"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge-optifine", true, combinedReadiness));
+    }
+
+    @Test
+    void clientReadyRequiresResourceCompletionSignal() {
+        RealClientSmokeMain.SmokeReadiness startOnly = new RealClientSmokeMain.SmokeReadiness();
+        startOnly.acceptOutput(GRAPHICS_START);
+        assertTrue(startOnly.graphicsStarted());
+        assertFalse(startOnly.clientReady());
+        assertFalse(startOnly.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, startOnly));
+
+        RealClientSmokeMain.SmokeReadiness lwjglOnly = new RealClientSmokeMain.SmokeReadiness();
+        lwjglOnly.acceptOutput("LWJGL Version: 2.9.4");
+        assertTrue(lwjglOnly.graphicsStarted());
+        assertFalse(lwjglOnly.clientReady());
+        assertFalse(lwjglOnly.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, lwjglOnly));
+
+        RealClientSmokeMain.SmokeReadiness legacy = new RealClientSmokeMain.SmokeReadiness();
+        legacy.acceptOutput(LEGACY_FORGE + "\nLWJGL Version: 2.9.4\n" + OPENAL_READY);
+        assertTrue(legacy.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, legacy));
+
+        RealClientSmokeMain.SmokeReadiness modern = new RealClientSmokeMain.SmokeReadiness();
+        modern.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + ATLAS_READY);
+        assertTrue(modern.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, modern));
+
+        RealClientSmokeMain.SmokeReadiness vanilla = new RealClientSmokeMain.SmokeReadiness();
+        vanilla.acceptOutput("Setting user: CAMLSmoke\n" + GRAPHICS_START + "\n" + ATLAS_READY);
+        assertTrue(vanilla.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("vanilla", true, vanilla));
+
+        RealClientSmokeMain.SmokeReadiness fabric = new RealClientSmokeMain.SmokeReadiness();
+        fabric.acceptOutput("Loading Minecraft 1.20.1 with Fabric Loader 0.16.0\n" + SOUND_READY);
+        assertTrue(fabric.ready("fabric"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("fabric", true, fabric));
+
+        RealClientSmokeMain.SmokeReadiness quilt = new RealClientSmokeMain.SmokeReadiness();
+        quilt.acceptOutput("Loading Minecraft 1.20.1 with Quilt Loader 0.25.0\n" + ATLAS_READY);
+        assertTrue(quilt.ready("quilt"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("quilt", true, quilt));
+    }
+
+    @Test
+    void fatalStartupFailuresOutrankReadyAndRemainSticky() {
+        RealClientSmokeMain.SmokeReadiness windowFailure = new RealClientSmokeMain.SmokeReadiness();
+        windowFailure.acceptOutput(GRAPHICS_START + "\n" + WINDOW_FAILURE);
+        assertTrue(windowFailure.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("vanilla", true, windowFailure));
+
+        RealClientSmokeMain.SmokeReadiness afterSuccess = new RealClientSmokeMain.SmokeReadiness();
+        afterSuccess.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + SOUND_READY);
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, afterSuccess));
+        afterSuccess.acceptOutput(WINDOW_FAILURE);
+        assertFalse(afterSuccess.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, afterSuccess));
+
+        RealClientSmokeMain.SmokeReadiness fatalThenSuccess =
+                new RealClientSmokeMain.SmokeReadiness();
+        fatalThenSuccess.acceptOutput(WINDOW_FAILURE + "\n" + MOD_LAUNCHER + "\n"
+                + FORGE_MODERN + "\n" + ATLAS_READY);
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, fatalThenSuccess));
+
+        RealClientSmokeMain.SmokeReadiness readyThenExit = new RealClientSmokeMain.SmokeReadiness();
+        readyThenExit.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + ATLAS_READY);
+        assertEquals(RealClientSmokeMain.SmokeDecision.EXITED,
+                RealClientSmokeMain.adjudicate("forge", false, readyThenExit));
+
+        RealClientSmokeMain.SmokeReadiness stderrFatal = new RealClientSmokeMain.SmokeReadiness();
+        stderrFatal.acceptLine("Error occurred during initialization of VM", true);
+        assertTrue(stderrFatal.hasFatalFailure());
+        assertTrue(stderrFatal.failureEvidence().contains("Error occurred during initialization"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("vanilla", true, stderrFatal));
+    }
+
+    @Test
+    void nonFatalWarningsAndStderrDoNotBlockReady() {
+        RealClientSmokeMain.SmokeReadiness warning = new RealClientSmokeMain.SmokeReadiness();
+        warning.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + "[Render thread/WARN]: Failed to parse optional config\n" + ATLAS_READY);
+        assertFalse(warning.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, warning));
+
+        RealClientSmokeMain.SmokeReadiness stderr = new RealClientSmokeMain.SmokeReadiness();
+        stderr.acceptLine("java.lang.IllegalStateException: optional probe skipped", true);
+        stderr.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + SOUND_READY);
+        assertFalse(stderr.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, stderr));
+    }
+
+    @Test
+    void timeoutReportsMissingEvidence() {
+        RealClientSmokeMain.SmokeReadiness partial = new RealClientSmokeMain.SmokeReadiness();
+        partial.acceptOutput(MOD_LAUNCHER + "\n" + GRAPHICS_START);
+        List<String> missing = partial.missingEvidence("forge");
+        assertTrue(missing.contains("forge-runtime"));
+        assertFalse(missing.contains("graphics-start"));
+        assertTrue(missing.contains("client-ready"));
+        String timeout = RealClientSmokeMain.timeoutMessage("forge", partial);
+        assertTrue(timeout.contains("缺少证据"));
+        assertTrue(timeout.contains("forge-runtime"));
+        assertTrue(timeout.contains("client-ready"));
+    }
+
+    @Test
+    void incrementalAndBufferedLogsPreserveEvidence() {
+        String full = MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + ATLAS_READY;
+        RealClientSmokeMain.SmokeReadiness whole = new RealClientSmokeMain.SmokeReadiness();
+        whole.acceptOutput(full);
+        RealClientSmokeMain.SmokeReadiness incremental = new RealClientSmokeMain.SmokeReadiness();
+        for (String line : full.split("\\R")) {
+            incremental.acceptLine(line, false);
+        }
+        assertEquals(whole.summary("forge"), incremental.summary("forge"));
+        assertEquals(whole.missingEvidence("forge"), incremental.missingEvidence("forge"));
+        assertEquals(RealClientSmokeMain.adjudicate("forge", true, whole),
+                RealClientSmokeMain.adjudicate("forge", true, incremental));
+
+        RealClientSmokeMain.SmokeReadiness bufferedReadiness =
+                new RealClientSmokeMain.SmokeReadiness();
+        RealClientSmokeMain.LogCollector collector =
+                new RealClientSmokeMain.LogCollector(bufferedReadiness, 64);
+        collector.onLog(FORGE_MODERN, false);
+        collector.onLog(SOUND_READY, false);
+        for (int index = 0; index < 20; index++) {
+            collector.onLog("filler line " + index, false);
+        }
+        assertTrue(collector.text().length() <= 64);
+        assertFalse(collector.text().contains("Forge mod loading"));
+        assertTrue(collector.readiness().ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, collector.readiness()));
     }
 
     @Test
