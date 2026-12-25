@@ -56,4 +56,17 @@ class ForgeVersionFactoryTest {
                 version.installerUri().toString());
         assertEquals("47.4.27", version.version());
     }
+
+    @Test
+    void buildsLegacyMavenCoordinatesWithSuffixedGameVersion() {
+        var factory = new ForgeVersionFactory();
+        ForgeVersion version = factory.create("1.7.10", "1.7.10-10.13.4.1614-1.7.10");
+
+        assertEquals("10.13.4.1614-1.7.10", version.version());
+        assertEquals("1.7.10-forge-10.13.4.1614-1.7.10", version.versionId());
+        assertEquals("https://maven.minecraftforge.net/net/minecraftforge/forge/"
+                        + "1.7.10-10.13.4.1614-1.7.10/"
+                        + "forge-1.7.10-10.13.4.1614-1.7.10-installer.jar",
+                version.installerUri().toString());
+    }
 }
