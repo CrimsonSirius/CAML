@@ -6,6 +6,8 @@ import org.junit.jupiter.api.io.TempDir;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -63,5 +65,48 @@ class GameLanguageInitializerTest {
 
         assertEquals("lang:en_us\nfov:0.5\n",
                 Files.readString(options, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void usesLegacyUppercaseLanguageForLegacyClientJar() throws Exception {
+        Path clientJar = createClientJar("lang/en_US.lang", "lang/zh_CN.lang");
+
+        assertEquals("en_US", GameLanguageInitializer.minecraftLanguage("en_us", clientJar));
+        assertEquals("zh_CN", GameLanguageInitializer.minecraftLanguage("fn_cn", clientJar));
+
+        GameLanguageInitializer.apply(gameDataDirectory, "en_us", clientJar);
+
+        Path options = gameDataDirectory.resolve("options.txt");
+        assertEquals("lang:en_US", Files.readString(options, StandardCharsets.UTF_8).trim());
+    }
+
+    @Test
+    void usesLegacyUppercaseLanguageForLegacyAssetLayout() throws Exception {
+        Path clientJar = createClientJar("assets/minecraft/lang/zh_CN.lang");
+
+        assertEquals("zh_CN", GameLanguageInitializer.minecraftLanguage("zh_cn", clientJar));
+    }
+
+    @Test
+    void keepsLowercaseLanguageForModernClientJar() throws Exception {
+        Path clientJar = createClientJar("assets/minecraft/lang/en_us.lang");
+
+        assertEquals("en_us", GameLanguageInitializer.minecraftLanguage("en_us", clientJar));
+
+        GameLanguageInitializer.apply(gameDataDirectory, "en_us", clientJar);
+
+        Path options = gameDataDirectory.resolve("options.txt");
+        assertEquals("lang:en_us", Files.readString(options, StandardCharsets.UTF_8).trim());
+    }
+
+    private Path createClientJar(String... entries) throws Exception {
+        Path jar = gameDataDirectory.resolve("client.jar");
+        try (ZipOutputStream output = new ZipOutputStream(Files.newOutputStream(jar))) {
+            for (String entry : entries) {
+                output.putNextEntry(new ZipEntry(entry));
+                output.closeEntry();
+            }
+        }
+        return jar;
     }
 }

@@ -11,6 +11,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Set;
+import java.util.jar.JarFile;
 import java.util.regex.Pattern;
 
 /**
@@ -34,8 +35,12 @@ final class GameLanguageInitializer {
     }
 
     static void apply(Path gameDataDirectory, String launcherLocale) {
+        apply(gameDataDirectory, launcherLocale, null);
+    }
+
+    static void apply(Path gameDataDirectory, String launcherLocale, Path clientJar) {
         Path options = gameDataDirectory.resolve(OPTIONS_FILE).toAbsolutePath().normalize();
-        String language = minecraftLanguage(launcherLocale);
+        String language = minecraftLanguage(launcherLocale, clientJar);
         try {
             if (Files.isRegularFile(options)) {
                 String content = Files.readString(options, StandardCharsets.UTF_8);
@@ -74,6 +79,38 @@ final class GameLanguageInitializer {
             return LanguageConstants.DEFAULT_LOCALE;
         }
         return normalized;
+    }
+
+    static String minecraftLanguage(String launcherLocale, Path clientJar) {
+        String language = minecraftLanguage(launcherLocale);
+        String legacyLanguage = legacyLanguageCode(language);
+        if (legacyLanguage.equals(language)
+                || !clientJarHasLanguage(clientJar, legacyLanguage)) {
+            return language;
+        }
+        return legacyLanguage;
+    }
+
+    private static String legacyLanguageCode(String language) {
+        int separator = language.indexOf('_');
+        if (separator < 0 || separator == language.length() - 1) {
+            return language;
+        }
+        return language.substring(0, separator + 1)
+                + language.substring(separator + 1).toUpperCase(Locale.ROOT);
+    }
+
+    private static boolean clientJarHasLanguage(Path clientJar, String language) {
+        if (clientJar == null || !Files.isRegularFile(clientJar)) {
+            return false;
+        }
+        try (JarFile jar = new JarFile(clientJar.toFile(), false)) {
+            return jar.getEntry("lang/" + language + ".lang") != null
+                    || jar.getEntry("assets/minecraft/lang/" + language + ".lang") != null;
+        } catch (IOException e) {
+            LOGGER.warn("无法检查客户端语言资源: {}", clientJar, e);
+            return false;
+        }
     }
 
     private static boolean hasLanguage(String content) {
