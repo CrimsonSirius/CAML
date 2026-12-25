@@ -7,12 +7,15 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -311,7 +314,8 @@ class SharedLibraryTransactionTest {
                 StandardCharsets.UTF_8);
 
         try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
-            transaction.mergeSelected(staged, List.of(selectedRelative));
+            SharedLibraryTransaction.PendingLibraryValidator validator = file -> { };
+            transaction.mergeSelected(staged, Map.of(selectedRelative, List.of(validator)));
             Path pending = transaction.pendingLibraryFile(target);
             assertNotNull(pending);
             assertEquals("new", Files.readString(pending));
@@ -324,6 +328,46 @@ class SharedLibraryTransactionTest {
 
         assertEquals("old", Files.readString(target));
         assertEquals("existing-unrelated", Files.readString(unrelated));
+    }
+
+    @Test
+    void mergeSelectedValidatesCopiedPendingFileAndRejectsWholeBatch() throws Exception {
+        Path libraries = temporaryDirectory.resolve("libraries");
+        Path staged = temporaryDirectory.resolve("staged-validated");
+        Path firstRelative = Path.of("org/example/first/1.0/first-1.0.jar");
+        Path secondRelative = Path.of("org/example/second/1.0/second-1.0.jar");
+        Path sourceFirst = staged.resolve(firstRelative);
+        Files.createDirectories(sourceFirst.getParent());
+        Files.createDirectories(staged.resolve(secondRelative).getParent());
+        Files.writeString(sourceFirst, "first", StandardCharsets.UTF_8);
+        Files.writeString(staged.resolve(secondRelative), "second", StandardCharsets.UTF_8);
+        AtomicInteger validations = new AtomicInteger();
+        Map<Path, List<SharedLibraryTransaction.PendingLibraryValidator>> selected =
+                new LinkedHashMap<>();
+        selected.put(firstRelative, List.of(
+                file -> {
+                    assertFalse(file.toAbsolutePath().normalize()
+                            .equals(sourceFirst.toAbsolutePath().normalize()));
+                    assertEquals("first", Files.readString(file));
+                    validations.incrementAndGet();
+                },
+                file -> validations.incrementAndGet()
+        ));
+        selected.put(secondRelative, List.of(file -> {
+            throw new IOException("reject second");
+        }));
+
+        try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            IOException failure = assertThrows(IOException.class,
+                    () -> transaction.mergeSelected(staged, selected));
+            assertEquals("reject second", failure.getMessage());
+            assertEquals(2, validations.get());
+            assertFalse(transaction.holdsWriteLock());
+            assertNull(transaction.pendingLibraryFile(libraries.resolve(firstRelative)));
+            assertNull(transaction.pendingLibraryFile(libraries.resolve(secondRelative)));
+        }
+        assertFalse(Files.exists(libraries.resolve(firstRelative)));
+        assertFalse(Files.exists(libraries.resolve(secondRelative)));
     }
 
     @Test
@@ -352,10 +396,11 @@ class SharedLibraryTransactionTest {
         Files.createDirectories(staged);
 
         try (SharedLibraryTransaction transaction = SharedLibraryTransaction.begin(libraries)) {
+            SharedLibraryTransaction.PendingLibraryValidator validator = file -> { };
             assertThrows(IOException.class, () -> transaction.mergeSelected(
-                    staged, List.of(Path.of("../outside.jar"))));
+                    staged, Map.of(Path.of("../outside.jar"), List.of(validator))));
             assertThrows(IOException.class, () -> transaction.mergeSelected(
-                    staged, List.of(Path.of("org/example/missing.jar"))));
+                    staged, Map.of(Path.of("org/example/missing.jar"), List.of(validator))));
         }
     }
 }

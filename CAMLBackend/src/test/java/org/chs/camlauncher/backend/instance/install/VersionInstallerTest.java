@@ -38,6 +38,7 @@ import java.util.stream.Collectors;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -481,6 +482,198 @@ class VersionInstallerTest {
                 }
             });
             assertEquals(1, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibraryWithoutSha1IsReusedWhenSizeMatches() throws Exception {
+        byte[] content = "size-only-library".getBytes(StandardCharsets.UTF_8);
+        Path staged = gameDirectory.resolve("staged-libraries");
+        writeFile(staged.resolve("org/example/demo/1.0/demo-1.0.jar"), content);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = startServer(Map.of(), requests);
+        try {
+            String json = profileJson("org/example/demo/1.0/demo-1.0.jar",
+                    serverUrl(server, "/demo.jar"), null, content.length);
+            VersionInstaller installer = installer();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "size-only", transaction -> {
+                try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                        gameDirectory, "size-only")) {
+                    InstalledVersion installed = installer.installProfileIntoWithStagedLibraries(
+                            "size-only", gameDirectory, stage.directory(), json, staged,
+                            DownloadListener.NONE, new DownloadCancellationToken(), transaction);
+                    transaction.materialize();
+                    assertArrayEquals(content, Files.readAllBytes(gameDirectory.resolve(
+                            "libraries/org/example/demo/1.0/demo-1.0.jar")));
+                    transaction.commit();
+                    return stage.commit(installed);
+                }
+            });
+            assertEquals(0, requests.get());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibraryReplacedDuringDependencyDownloadFailsBeforeRegistration() throws Exception {
+        byte[] stagedContent = "staged-good".getBytes(StandardCharsets.UTF_8);
+        byte[] replacedContent = "staged-evil".getBytes(StandardCharsets.UTF_8);
+        assertEquals(stagedContent.length, replacedContent.length);
+        byte[] originalFormal = "old-formal".getBytes(StandardCharsets.UTF_8);
+        byte[] dependency = "dependency".getBytes(StandardCharsets.UTF_8);
+        Path stagedFirstRelative = Path.of("org/example/first/1.0/first-1.0.jar");
+        Path dependencyRelative = Path.of(
+                "org/example/dependency/1.0/dependency-1.0.jar");
+        Path staged = gameDirectory.resolve("staged-libraries");
+        Path stagedFirst = staged.resolve(stagedFirstRelative);
+        writeFile(stagedFirst, stagedContent);
+        Path formalFirst = gameDirectory.resolve("libraries").resolve(stagedFirstRelative);
+        Path formalDependency = gameDirectory.resolve("libraries").resolve(dependencyRelative);
+        writeFile(formalFirst, originalFormal);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            if ("/dependency.jar".equals(exchange.getRequestURI().getPath())) {
+                Files.write(stagedFirst, replacedContent);
+                respond(exchange, dependency);
+                return;
+            }
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String json = """
+                    {
+                      "id": "replaced-staged",
+                      "mainClass": "test.Main",
+                      "libraries": [
+                        {"name": "org.example:first:1.0", "downloads": {"artifact": {
+                          "path": "org/example/first/1.0/first-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}},
+                        {"name": "org.example:dependency:1.0", "downloads": {"artifact": {
+                          "path": "org/example/dependency/1.0/dependency-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}}
+                      ]
+                    }
+                    """.formatted(
+                    sha1(stagedContent), stagedContent.length,
+                    serverUrl(server, "/first.jar"),
+                    sha1(dependency), dependency.length,
+                    serverUrl(server, "/dependency.jar"));
+            VersionInstaller installer = installer();
+            Set<String> tempBefore = libraryTempDirectories();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "replaced-staged",
+                    transaction -> {
+                        try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                                gameDirectory, "replaced-staged")) {
+                            assertThrows(IOException.class, () ->
+                                    installer.installProfileIntoWithStagedLibraries(
+                                            "replaced-staged", gameDirectory, stage.directory(),
+                                            json, staged, DownloadListener.NONE,
+                                            new DownloadCancellationToken(), transaction));
+                            assertNull(transaction.pendingLibraryFile(formalFirst));
+                            assertNull(transaction.pendingLibraryFile(formalDependency));
+                        }
+                        return null;
+                    });
+
+            assertEquals(1, requests.get());
+            assertArrayEquals(originalFormal, Files.readAllBytes(formalFirst));
+            assertFalse(Files.exists(formalDependency));
+            assertTrue(libraryTempDirectories().stream()
+                            .filter(name -> !tempBefore.contains(name)).toList().isEmpty(),
+                    "校验失败不得遗留本批暂存目录");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void stagedLibraryBatchFailsWithoutPartialRegistrationWhenLaterFileChanges()
+            throws Exception {
+        byte[] first = "first-good".getBytes(StandardCharsets.UTF_8);
+        byte[] second = "second-goo".getBytes(StandardCharsets.UTF_8);
+        byte[] replacedSecond = "second-evi".getBytes(StandardCharsets.UTF_8);
+        assertEquals(second.length, replacedSecond.length);
+        byte[] dependency = "dependency".getBytes(StandardCharsets.UTF_8);
+        Path firstRelative = Path.of("org/example/first/1.0/first-1.0.jar");
+        Path secondRelative = Path.of("org/example/second/1.0/second-1.0.jar");
+        Path dependencyRelative = Path.of(
+                "org/example/dependency/1.0/dependency-1.0.jar");
+        Path staged = gameDirectory.resolve("staged-libraries");
+        Path stagedSecond = staged.resolve(secondRelative);
+        writeFile(staged.resolve(firstRelative), first);
+        writeFile(stagedSecond, second);
+        Path formalFirst = gameDirectory.resolve("libraries").resolve(firstRelative);
+        Path formalSecond = gameDirectory.resolve("libraries").resolve(secondRelative);
+        Path formalDependency = gameDirectory.resolve("libraries").resolve(dependencyRelative);
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            requests.incrementAndGet();
+            if ("/dependency.jar".equals(exchange.getRequestURI().getPath())) {
+                Files.write(stagedSecond, replacedSecond);
+                respond(exchange, dependency);
+                return;
+            }
+            exchange.sendResponseHeaders(404, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String json = """
+                    {
+                      "id": "partial-staged",
+                      "mainClass": "test.Main",
+                      "libraries": [
+                        {"name": "org.example:first:1.0", "downloads": {"artifact": {
+                          "path": "org/example/first/1.0/first-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}},
+                        {"name": "org.example:second:1.0", "downloads": {"artifact": {
+                          "path": "org/example/second/1.0/second-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}},
+                        {"name": "org.example:dependency:1.0", "downloads": {"artifact": {
+                          "path": "org/example/dependency/1.0/dependency-1.0.jar",
+                          "sha1": "%s", "size": %d, "url": "%s"}}}
+                      ]
+                    }
+                    """.formatted(
+                    sha1(first), first.length, serverUrl(server, "/first.jar"),
+                    sha1(second), second.length, serverUrl(server, "/second.jar"),
+                    sha1(dependency), dependency.length,
+                    serverUrl(server, "/dependency.jar"));
+            VersionInstaller installer = installer();
+            Set<String> tempBefore = libraryTempDirectories();
+
+            InstallationCoordinator.withInstallLocks(gameDirectory, "partial-staged",
+                    transaction -> {
+                        try (VersionDirectoryStage stage = VersionDirectoryStage.create(
+                                gameDirectory, "partial-staged")) {
+                            assertThrows(IOException.class, () ->
+                                    installer.installProfileIntoWithStagedLibraries(
+                                            "partial-staged", gameDirectory, stage.directory(),
+                                            json, staged, DownloadListener.NONE,
+                                            new DownloadCancellationToken(), transaction));
+                            assertNull(transaction.pendingLibraryFile(formalFirst));
+                            assertNull(transaction.pendingLibraryFile(formalSecond));
+                        }
+                        return null;
+                    });
+
+            assertEquals(1, requests.get());
+            assertFalse(Files.exists(formalFirst));
+            assertFalse(Files.exists(formalSecond));
+            assertFalse(Files.exists(formalDependency));
+            assertTrue(libraryTempDirectories().stream()
+                            .filter(name -> !tempBefore.contains(name)).toList().isEmpty(),
+                    "校验失败不得遗留本批暂存目录");
         } finally {
             server.stop(0);
         }
