@@ -9,7 +9,7 @@ on:
         default: '1.20.1'
         type: string
       loaders:
-        description: all, or comma-separated loaders (vanilla,fabric,quilt,forge,neoforge,optifine,forge-optifine)
+        description: all (vanilla,fabric,quilt,forge,neoforge,optifine; excludes forge-optifine), or comma-separated loaders (vanilla,fabric,quilt,forge,neoforge,optifine,forge-optifine)
         required: true
         default: all
         type: string

@@ -2,6 +2,8 @@ package org.chs.camlauncher.backend.loader;
 
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -85,6 +87,25 @@ class LoaderSupportTest {
             assertFalse(supported(kind, "b1.7.3"), kind.name());
             assertFalse(supported(kind, "c0.30_01c"), kind.name());
             assertFalse(supported(kind, "rd-132211"), kind.name());
+        }
+    }
+
+    @Test
+    void specialHistoricalAndUnrecognizedNumericVersionsAreUnsupported() {
+        List<String> versions = List.of(
+                "1.RV-Pre1",
+                "3D Shareware v1.34",
+                "20w14infinite",
+                "22w13oneblockatatime",
+                "23w13a_or_b",
+                "24w14potato",
+                "1.20.1garbage",
+                "1garbage"
+        );
+        for (LoaderSupport.Kind kind : LoaderSupport.Kind.values()) {
+            for (String version : versions) {
+                assertFalse(supported(kind, version), kind.name() + " " + version);
+            }
         }
     }
 

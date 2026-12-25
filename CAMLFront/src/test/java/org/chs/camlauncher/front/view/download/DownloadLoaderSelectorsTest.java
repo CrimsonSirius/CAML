@@ -432,6 +432,96 @@ class DownloadLoaderSelectorsTest {
     }
 
     @Test
+    void specialHistoricalVersionsDisableAllLoadersAndSkipRequests() throws Exception {
+        List<String> selectorIds = List.of(
+                "download-loader-forge",
+                "download-loader-optifine",
+                "download-loader-fabric",
+                "download-loader-fabric-api",
+                "download-loader-quilt",
+                "download-loader-quilt-api",
+                "download-loader-neoforge"
+        );
+        int index = 0;
+        for (String gameVersion : List.of("1.RV-Pre1", "3D Shareware v1.34")) {
+            Path data = tempDirectory.resolve("data-special-" + index);
+            Path game = tempDirectory.resolve("game-special-" + index);
+            try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+                FrontendServices services = new FrontendServices(backend);
+                try {
+                    ControlledDownloadsViewModel controller =
+                            new ControlledDownloadsViewModel(services);
+                    controller.currentSnapshot = snapshot(1);
+                    controller.deferChecks = true;
+                    Harness harness = createHarness(controller, game, gameVersion);
+                    assertTrue(controller.queries.isEmpty(), gameVersion);
+
+                    onFxThread(() -> {
+                        for (String id : selectorIds) {
+                            assertTrue(combo(harness.root, id).isDisabled(),
+                                    gameVersion + " " + id);
+                            assertTrue(button(harness.root, id).isDisabled(),
+                                    gameVersion + " " + id + " clear");
+                        }
+                        return null;
+                    });
+
+                    onFxThread(() -> {
+                        harness.selectors.dispose();
+                        harness.nameField.dispose();
+                        return null;
+                    });
+                } finally {
+                    services.shutdown();
+                }
+            }
+            index++;
+        }
+    }
+
+    @Test
+    void loaderSupportFacadeMatchesBackendRulesForSpecialVersions() throws Exception {
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("data-facade"), tempDirectory.resolve("game-facade")))) {
+            FrontendServices services = new FrontendServices(backend);
+            try {
+                onFxThread(() -> {
+                    DownloadsViewModel viewModel = new DownloadsViewModel(services);
+                    List<String> loaders = List.of(
+                            "fabric",
+                            "fabric-api",
+                            "quilt",
+                            "quilt-api",
+                            "forge",
+                            "neoforge",
+                            "optifine"
+                    );
+                    for (String gameVersion : List.of("1.RV-Pre1", "3D Shareware v1.34")) {
+                        for (String loader : loaders) {
+                            boolean backendSupported =
+                                    backend.downloads().isLoaderSupported(loader, gameVersion);
+                            assertFalse(backendSupported, gameVersion + " " + loader);
+                            assertEquals(backendSupported,
+                                    viewModel.isLoaderSupported(loader, gameVersion),
+                                    gameVersion + " " + loader);
+                        }
+                    }
+                    for (String loader : loaders) {
+                        assertEquals(
+                                backend.downloads().isLoaderSupported(loader, "18w43b"),
+                                viewModel.isLoaderSupported(loader, "18w43b"),
+                                "18w43b " + loader
+                        );
+                    }
+                    return null;
+                });
+            } finally {
+                services.shutdown();
+            }
+        }
+    }
+
+    @Test
     void quiltApiStaysDisabledWhenOnlyLoaderMinimumIsMet() throws Exception {
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
                 tempDirectory.resolve("data-quilt-api"), tempDirectory.resolve("game-quilt-api")))) {
