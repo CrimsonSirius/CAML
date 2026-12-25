@@ -50,11 +50,13 @@ class LoaderSupportTest {
     }
 
     @Test
-    void forgeRequires11AndReleaseVersionsOnly() {
+    void forgeRequires152AndReleaseVersionsOnly() {
         assertFalse(supported(LoaderSupport.Kind.FORGE, "1.0"));
-        assertTrue(supported(LoaderSupport.Kind.FORGE, "1.1"));
+        assertFalse(supported(LoaderSupport.Kind.FORGE, "1.1"));
+        assertFalse(supported(LoaderSupport.Kind.FORGE, "1.5.1"));
+        assertTrue(supported(LoaderSupport.Kind.FORGE, "1.5.2"));
         assertTrue(supported(LoaderSupport.Kind.FORGE, "1.20.1"));
-        assertFalse(supported(LoaderSupport.Kind.FORGE, "1.1-pre1"));
+        assertFalse(supported(LoaderSupport.Kind.FORGE, "1.5.2-pre1"));
         assertFalse(supported(LoaderSupport.Kind.FORGE, "18w43b"));
         assertFalse(supported(LoaderSupport.Kind.FORGE, "26.4-snapshot-10"));
     }

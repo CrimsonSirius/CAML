@@ -53,7 +53,9 @@ class RealClientSmokePlanTest {
         assertTrue(RealClientSmokeMain.supportsLoader("neoforge", "1.20.1"));
         assertTrue(RealClientSmokeMain.supportsLoader("neoforge", "26.1-snapshot-1"));
         assertFalse(RealClientSmokeMain.supportsLoader("forge", "1.0"));
-        assertTrue(RealClientSmokeMain.supportsLoader("forge", "1.1"));
+        assertFalse(RealClientSmokeMain.supportsLoader("forge", "1.1"));
+        assertFalse(RealClientSmokeMain.supportsLoader("forge", "1.5.1"));
+        assertTrue(RealClientSmokeMain.supportsLoader("forge", "1.5.2"));
         assertTrue(RealClientSmokeMain.supportsLoader("forge-optifine", "1.20.1"));
         assertFalse(RealClientSmokeMain.supportsLoader("forge-optifine", "18w43b"));
         assertTrue(RealClientSmokeMain.supportsLoader("optifine", "1.7.2"));

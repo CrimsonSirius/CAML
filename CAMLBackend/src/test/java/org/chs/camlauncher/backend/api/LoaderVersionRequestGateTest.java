@@ -53,6 +53,8 @@ class LoaderVersionRequestGateTest {
             assertTrue(downloads.fetchFabricLoaderVersions("1.13.2").isEmpty());
             assertTrue(downloads.fetchFabricApiVersions("1.13.2").isEmpty());
             assertTrue(downloads.fetchForgeVersions("1.0").isEmpty());
+            assertTrue(downloads.fetchForgeVersions("1.1").isEmpty());
+            assertTrue(downloads.fetchForgeVersions("1.5.1").isEmpty());
             assertTrue(downloads.fetchNeoForgeVersions("1.20").isEmpty());
             assertTrue(downloads.fetchOptiFineVersions("1.6.4").isEmpty());
             assertTrue(downloads.fetchQuiltLoaderVersions("1.14.3").isEmpty());

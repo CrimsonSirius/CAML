@@ -432,7 +432,7 @@ class DownloadLoaderSelectorsTest {
     }
 
     @Test
-    void specialHistoricalVersionsDisableAllLoadersAndSkipRequests() throws Exception {
+    void versionsWithoutSupportedLoadersDisableAllLoadersAndSkipRequests() throws Exception {
         List<String> selectorIds = List.of(
                 "download-loader-forge",
                 "download-loader-optifine",
@@ -443,7 +443,7 @@ class DownloadLoaderSelectorsTest {
                 "download-loader-neoforge"
         );
         int index = 0;
-        for (String gameVersion : List.of("1.RV-Pre1", "3D Shareware v1.34")) {
+        for (String gameVersion : List.of("1.1", "1.5.1", "1.RV-Pre1", "3D Shareware v1.34")) {
             Path data = tempDirectory.resolve("data-special-" + index);
             Path game = tempDirectory.resolve("game-special-" + index);
             try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
@@ -480,7 +480,7 @@ class DownloadLoaderSelectorsTest {
     }
 
     @Test
-    void loaderSupportFacadeMatchesBackendRulesForSpecialVersions() throws Exception {
+    void loaderSupportFacadeMatchesBackendRulesForUnsupportedVersions() throws Exception {
         try (CAMLBackend backend = new CAMLBackend(new BackendConfig(
                 tempDirectory.resolve("data-facade"), tempDirectory.resolve("game-facade")))) {
             FrontendServices services = new FrontendServices(backend);
@@ -496,7 +496,8 @@ class DownloadLoaderSelectorsTest {
                             "neoforge",
                             "optifine"
                     );
-                    for (String gameVersion : List.of("1.RV-Pre1", "3D Shareware v1.34")) {
+                    for (String gameVersion : List.of(
+                            "1.1", "1.5.1", "1.RV-Pre1", "3D Shareware v1.34")) {
                         for (String loader : loaders) {
                             boolean backendSupported =
                                     backend.downloads().isLoaderSupported(loader, gameVersion);
