@@ -24,6 +24,12 @@ public final class InstanceInspector {
     private InstanceInspector() {
     }
 
+    /**
+     * 按实际 mods 目录读取配置层禁用文件名。
+     *
+     * <p>实现方必须使用与本次扫描相同的规范化实例 ID 查询历史键，且不得在查询中
+     * 对历史键或历史文件名做模糊匹配。</p>
+     */
     @FunctionalInterface
     public interface DisabledModsLookup {
         Set<String> forDirectory(Path modsDirectory) throws IOException;
@@ -44,6 +50,12 @@ public final class InstanceInspector {
                 ignored -> configuredDisabled);
     }
 
+    /**
+     * 读取实例实际数据目录并扫描内容，同时按实际 mods 目录解析配置层禁用状态。
+     *
+     * <p>调用方必须先使用 {@code InstanceNameRules} 或 {@code InstanceId} 获得校验后的
+     * 实例 ID，并在目录布局、扫描和 {@link DisabledModsLookup} 查询中使用同一个值。</p>
+     */
     public static InstanceDetails inspectWithModState(
             Path gameDirectory,
             String instanceId,

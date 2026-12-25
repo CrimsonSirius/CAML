@@ -238,6 +238,12 @@ public final class SettingsService {
         return modState.disabledMods(gameDirectory, instanceId);
     }
 
+    /**
+     * 读取实际 mods 目录对应的配置层禁用文件名。
+     *
+     * <p>调用方须先使用 {@code InstanceNameRules} 或 {@code InstanceId} 校验实例 ID，
+     * 并将同一个规范化值用于目录布局和本方法；历史实例键按该值精确匹配。</p>
+     */
     public Set<String> configuredDisabledModsForDirectory(
             Path gameDirectory,
             String instanceId,

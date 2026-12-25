@@ -4,11 +4,16 @@ import com.google.gson.Gson;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceInspector;
 import org.chs.camlauncher.backend.instance.content.InstanceMod;
+import org.chs.camlauncher.backend.instance.content.InstanceResourcePack;
+import org.chs.camlauncher.backend.instance.content.InstanceSave;
 import org.chs.camlauncher.backend.instance.layout.GameDataLayout;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
+import org.chs.camlauncher.backend.instance.name.InstanceId;
+import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.settings.ModStateMigrationCollector.KnownInstance;
 import org.chs.camlauncher.backend.settings.ModStateMigrationCoordinator.Result;
 import org.chs.camlauncher.backend.settings.ModStateMigrationCoordinator.Status;
+import org.chs.camlauncher.backend.settings.ModStateMigrationPlanner.Outcome;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -21,6 +26,7 @@ import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Properties;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -32,6 +38,7 @@ import java.util.zip.ZipOutputStream;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -409,6 +416,7 @@ class InstanceModStateReadTest {
         writeResourcePack(resourcePacks.resolve("Old.zip.disabled"), 15);
         Path save = game.resolve("saves").resolve("world");
         writeFile(save.resolve("level.dat"), "level");
+        writeFile(save.resolve("levelname.txt"), "Village Test");
         Set<String> disabled = Set.of("old.jar");
 
         InstanceDetails oldDetails = InstanceInspector.inspect(
@@ -421,6 +429,27 @@ class InstanceModStateReadTest {
         assertEquals(oldDetails.resourcePacks(), newDetails.resourcePacks());
         assertEquals(oldDetails.savesDirectory(), newDetails.savesDirectory());
         assertEquals(oldDetails.saves(), newDetails.saves());
+
+        assertEquals(resourcePacks, newDetails.resourcePacksDirectory());
+        assertTrue(Files.isDirectory(newDetails.resourcePacksDirectory()));
+        assertTrue(Files.isRegularFile(resourcePacks.resolve("Vanilla.zip")));
+        assertTrue(Files.isRegularFile(resourcePacks.resolve("Old.zip.disabled")));
+        assertEquals(2, newDetails.resourcePacks().size());
+        InstanceResourcePack vanilla = resourcePack(newDetails, "Vanilla.zip");
+        assertEquals("34", vanilla.version());
+        assertTrue(vanilla.enabled());
+        InstanceResourcePack old = resourcePack(newDetails, "Old.zip");
+        assertEquals("15", old.version());
+        assertFalse(old.enabled());
+
+        assertEquals(game.resolve("saves"), newDetails.savesDirectory());
+        assertTrue(Files.isDirectory(newDetails.savesDirectory()));
+        assertTrue(Files.isDirectory(save));
+        assertTrue(Files.isRegularFile(save.resolve("level.dat")));
+        assertEquals(1, newDetails.saves().size());
+        InstanceSave world = newDetails.saves().get(0);
+        assertEquals("world", world.folderName());
+        assertEquals("Village Test", world.displayName());
     }
 
     @Test
@@ -494,15 +523,36 @@ class InstanceModStateReadTest {
             throws IOException {
         Path game = game("t61");
         createInstance(game, "A");
-        writeFile(sharedMods(game).resolve("old.jar"), "enabled");
+        Path modsDirectory = sharedMods(game);
+        writeFile(modsDirectory.resolve("old.jar"), "enabled");
+        String instanceKey = key(game, "A");
         writeConfig(
-                legacyJson(Map.of(key(game, "A"), List.of("old.jar"))),
+                legacyJson(Map.of(instanceKey, List.of("old.jar"))),
                 null,
                 null);
 
         Result migration = migrate(game, "A");
         assertEquals(Status.UNCHANGED, migration.status());
         assertTrue(migration.hasDeferred());
+        assertEquals(1, migration.deferred().size());
+        ModStateMigrationPlanner.Decision deferred = migration.deferred().get(0);
+        assertEquals(Outcome.CANDIDATE_ENABLED_FILE, deferred.outcome());
+        assertEquals(instanceKey, deferred.legacyInstanceKey());
+        assertEquals("old.jar", deferred.legacyFileName());
+        ModStateKey target = ModStateKey.of(modsDirectory, "old.jar");
+        assertEquals(Optional.of(target), deferred.target());
+        assertEquals(modsDirectory, deferred.target().orElseThrow().modsDirectory());
+        assertEquals("old.jar", deferred.target().orElseThrow().baseFileName());
+        assertTrue(migration.writtenKeys().isEmpty());
+        assertTrue(migration.recordedEntries().isEmpty());
+        assertNull(property(SettingsSchema.MOD_STATE_SNAPSHOT_KEY));
+        assertNull(property(SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY));
+        assertEquals(ModStateSnapshotCodec.Status.ABSENT,
+                ModStateSnapshotCodec.decode(
+                        property(SettingsSchema.MOD_STATE_SNAPSHOT_KEY)).status());
+        assertEquals(ModStateMigrationHistoryCodec.Status.ABSENT,
+                ModStateMigrationHistoryCodec.decode(
+                        property(SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY)).status());
 
         InstanceDetails details = inspect(game, "A", VersionIsolationMode.NONE);
 
@@ -598,6 +648,63 @@ class InstanceModStateReadTest {
         assertArrayEquals(configBefore, readSettings());
     }
 
+    @Test
+    void t65NormalizedInstanceIdMatchesStandardInput() throws IOException {
+        Path game = game("t65");
+        createInstance(game, "A");
+        Path modsDirectory = sharedMods(game);
+        writeFile(modsDirectory.resolve("old.jar"), "old");
+        String instanceKey = key(game, "A");
+        writeConfig(
+                legacyJson(Map.of(instanceKey, List.of("old.jar"))),
+                null,
+                null);
+
+        String normalized = InstanceNameRules.validate(" A ");
+        assertEquals("A", normalized);
+        assertEquals(InstanceId.of("A"), InstanceId.of(" A "));
+        SettingsService service = new SettingsService(dataDir());
+        assertTrue(service.configuredDisabledModsForDirectory(
+                game, " A ", modsDirectory).isEmpty());
+
+        InstanceDetails standard = inspect(game, "A", VersionIsolationMode.NONE);
+        InstanceDetails fromSpaced = InstanceInspector.inspectWithModState(
+                game, normalized, VersionIsolationMode.NONE,
+                mods -> service.configuredDisabledModsForDirectory(
+                        game, normalized, mods));
+
+        assertEquals(standard.instanceId(), fromSpaced.instanceId());
+        assertEquals("A", fromSpaced.instanceId());
+        assertEquals(standard.modsDirectory(), fromSpaced.modsDirectory());
+        assertEquals(modsDirectory, fromSpaced.modsDirectory());
+        assertEquals(1, standard.modCount());
+        assertEquals(1, fromSpaced.modCount());
+        assertFalse(mod(standard, "old.jar").enabled());
+        assertFalse(mod(fromSpaced, "old.jar").enabled());
+    }
+
+    @Test
+    void t66MissingModsDirectoryStillRequiresStrictLookup() throws IOException {
+        Path game = game("t66");
+        createInstance(game, "A");
+        assertFalse(Files.exists(sharedMods(game)));
+        assertFalse(Files.exists(dataDir()));
+        IOException injected = new IOException("missing-directory-lookup-failure");
+
+        IOException failure = assertThrows(IOException.class,
+                () -> InstanceInspector.inspectWithModState(
+                        game, "A", VersionIsolationMode.NONE, modsDirectory -> {
+                            assertEquals(sharedMods(game), modsDirectory);
+                            assertFalse(Files.exists(modsDirectory));
+                            throw injected;
+                        }));
+
+        assertSame(injected, failure);
+        assertFalse(Files.exists(sharedMods(game)));
+        assertFalse(Files.exists(dataDir()));
+        assertFalse(Files.exists(settingsFile()));
+    }
+
     private InstanceDetails inspect(
             Path game,
             String instanceId,
@@ -621,6 +728,14 @@ class InstanceModStateReadTest {
     private static InstanceMod mod(InstanceDetails details, String fileName) {
         return details.mods().stream()
                 .filter(mod -> mod.fileName().equals(fileName))
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static InstanceResourcePack resourcePack(InstanceDetails details,
+                                                     String fileName) {
+        return details.resourcePacks().stream()
+                .filter(pack -> pack.fileName().equals(fileName))
                 .findFirst()
                 .orElseThrow();
     }
