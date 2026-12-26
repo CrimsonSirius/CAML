@@ -253,6 +253,21 @@ public final class SettingsService {
                 gameDirectory, instanceId, modsDirectory);
     }
 
+    /**
+     * 按实际 mods 目录持久化单个 Mod 的显式启停状态。
+     *
+     * <p>该方法只写配置层状态，不移动、创建、删除或检查任何 Mod 文件。
+     * 调用方负责传入已经确定的实际 mods 目录。显式 ENABLED 仅覆盖配置层禁用记录，
+     * 实际启用状态仍需要结合物理文件后缀判断；正式启停事务由后续阶段负责组织。</p>
+     */
+    public void setModDisabledForDirectory(
+            Path modsDirectory,
+            String baseFileName,
+            boolean disabled
+    ) throws IOException {
+        modState.setModDisabledForDirectory(modsDirectory, baseFileName, disabled);
+    }
+
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                                boolean disabled) throws IOException {
         modState.setModDisabled(gameDirectory, instanceId, fileName, disabled);

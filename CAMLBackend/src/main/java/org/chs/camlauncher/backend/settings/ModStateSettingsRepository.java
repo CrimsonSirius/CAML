@@ -1,10 +1,13 @@
 package org.chs.camlauncher.backend.settings;
 
+import org.chs.camlauncher.backend.instance.content.ContentFileResolver;
+
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Properties;
@@ -93,6 +96,46 @@ final class ModStateSettingsRepository {
                         boolean disabled) throws IOException {
         Objects.requireNonNull(fileName, "fileName");
         updateModState(gameDirectory, instanceId, null, fileName, disabled);
+    }
+
+    CommitResult setModDisabledForDirectory(
+            Path modsDirectory,
+            String baseFileName,
+            boolean disabled
+    ) throws IOException {
+        ModStateKey key = validateExplicitKey(modsDirectory, baseFileName);
+        ModEnabledState desired = disabled
+                ? ModEnabledState.DISABLED
+                : ModEnabledState.ENABLED;
+        return store.computeStrict(properties -> {
+            StateInputs actual = inputsFrom(properties);
+
+            validateLegacy(actual.legacy());
+
+            ModStateSnapshot current = requireSnapshot(actual.current());
+
+            requireHistory(actual.history());
+
+            if (current.find(key).orElse(null) == desired) {
+                return new SettingsStore.StrictComputed<>(
+                        CommitResult.UNCHANGED,
+                        false,
+                        false);
+            }
+
+            ModStateSnapshot next = current.with(key, desired);
+
+            String encoded = encodeSnapshotChecked(next);
+
+            properties.setProperty(
+                    SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                    encoded);
+
+            return new SettingsStore.StrictComputed<>(
+                    CommitResult.WRITTEN,
+                    true,
+                    actual.currentRaw() == null);
+        });
     }
 
     void replaceModState(Path gameDirectory, String instanceId,
@@ -229,6 +272,52 @@ final class ModStateSettingsRepository {
             throw new IOException("Mod 迁移历史编码回读校验失败");
         }
         return encoded;
+    }
+
+    private static ModStateKey validateExplicitKey(
+            Path modsDirectory,
+            String baseFileName
+    ) {
+        Objects.requireNonNull(modsDirectory, "modsDirectory");
+        Objects.requireNonNull(baseFileName, "baseFileName");
+
+        if (baseFileName.isEmpty() || baseFileName.isBlank()) {
+            throw new IllegalArgumentException("基础文件名不能为空");
+        }
+        if (baseFileName.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("基础文件名不能包含 NUL");
+        }
+        if (!baseFileName.equals(baseFileName.strip())
+                || Character.isSpaceChar(baseFileName.charAt(0))
+                || Character.isSpaceChar(
+                        baseFileName.charAt(baseFileName.length() - 1))) {
+            throw new IllegalArgumentException("基础文件名不能包含首尾空白");
+        }
+        if (baseFileName.indexOf('/') >= 0 || baseFileName.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("基础文件名不能包含目录分隔符");
+        }
+        if (baseFileName.length() >= 2
+                && baseFileName.charAt(1) == ':'
+                && isAsciiDriveLetter(baseFileName.charAt(0))) {
+            throw new IllegalArgumentException("基础文件名不能是 Windows 盘符路径");
+        }
+        if (ContentFileResolver.isDisabled(baseFileName)) {
+            throw new IllegalArgumentException("基础文件名不能包含禁用后缀");
+        }
+        if (!baseFileName.toLowerCase(Locale.ROOT).endsWith(".jar")) {
+            throw new IllegalArgumentException("不是有效的 Mod jar: " + baseFileName);
+        }
+
+        ModStateKey key = ModStateKey.of(modsDirectory, baseFileName);
+        if (!key.baseFileName().equals(baseFileName)) {
+            throw new IllegalArgumentException("基础文件名身份发生变化: " + baseFileName);
+        }
+        return key;
+    }
+
+    private static boolean isAsciiDriveLetter(char c) {
+        return (c >= 'A' && c <= 'Z')
+                || (c >= 'a' && c <= 'z');
     }
 
     private void updateModState(Path gameDirectory, String instanceId,
