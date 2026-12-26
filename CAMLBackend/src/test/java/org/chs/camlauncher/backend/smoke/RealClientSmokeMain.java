@@ -64,12 +64,12 @@ public final class RealClientSmokeMain {
             "backend library: lwjgl version",
             "using graphics backend",
             "lwjgl version",
-            "opengl initialized"
+            "opengl initialized",
+            "[lwjgl] pixel format info:"
     );
-    private static final List<String> CLIENT_READY_MARKERS = List.of(
+    private static final List<String> AUDIO_READY_MARKERS = List.of(
             "sound engine started",
-            "openal initialized",
-            "narrator library"
+            "openal initialized"
     );
     private static final List<String> FATAL_STARTUP_MARKERS = List.of(
             "failed to create window",
@@ -247,11 +247,13 @@ public final class RealClientSmokeMain {
                         720,
                         false,
                         List.of("-Dminecraft.launcher.brand=CAML-Smoke",
-                                "-Dminecraft.launcher.version=smoke"),
+                                "-Dminecraft.launcher.version=smoke",
+                                "-Dorg.lwjgl.util.Debug=true"),
                         List.of(),
                         Map.of(
                                 "LIBGL_ALWAYS_SOFTWARE", "1",
-                                "MESA_LOADER_DRIVER_OVERRIDE", "llvmpipe"
+                                "MESA_LOADER_DRIVER_OVERRIDE", "llvmpipe",
+                                "ALSOFT_DRIVERS", "null"
                         )
                 ),
                 VersionIsolationMode.FULL,
@@ -704,10 +706,8 @@ public final class RealClientSmokeMain {
             boolean atlasCreated = output.contains("created")
                     && output.contains("textures")
                     && output.contains("-atlas");
-            boolean completion = containsAny(output, CLIENT_READY_MARKERS) || atlasCreated;
-            graphicsStarted |= containsAny(output, GRAPHICS_START_MARKERS)
-                    || completion;
-            clientReady |= completion;
+            graphicsStarted |= containsAny(output, GRAPHICS_START_MARKERS) || atlasCreated;
+            clientReady |= containsAny(output, AUDIO_READY_MARKERS) || atlasCreated;
             optiFine |= containsAny(output, OPTIFINE_RUNTIME_MARKERS);
         }
 

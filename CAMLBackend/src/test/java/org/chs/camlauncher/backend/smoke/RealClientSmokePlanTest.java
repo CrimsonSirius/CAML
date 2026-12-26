@@ -35,6 +35,14 @@ class RealClientSmokePlanTest {
             "[Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas";
     private static final String OPENAL_READY = "[Render thread/INFO]: OpenAL initialized";
     private static final String SOUND_READY = "[Render thread/INFO]: Sound engine started";
+    private static final String LWJGL_GRAPHICS_START =
+            "[LWJGL] Pixel format info: r = 8, g = 8, b = 8, a = 0, "
+                    + "depth = 24, stencil = 0, sample buffers = 0, samples = 0";
+    private static final String NARRATOR = "[Render thread/INFO]: Narrator library for [en_us]";
+    private static final String FABRIC_IDENTITY =
+            "Loading Minecraft 1.20.1 with Fabric Loader 0.16.0";
+    private static final String QUILT_IDENTITY =
+            "Loading Minecraft 1.20.1 with Quilt Loader 0.25.0";
     private static final String WINDOW_FAILURE =
             "[Render thread/FATAL]: Failed to create window";
 
@@ -285,7 +293,7 @@ class RealClientSmokePlanTest {
         assertFalse(RealClientSmokeMain.loaderStarted("forge-optifine",
                 neoForge + "\n" + OPTIFINE + "\n" + SOUND_READY));
 
-        String combined = modernForge + "\n" + OPTIFINE + "\n" + SOUND_READY;
+        String combined = modernForge + "\n" + OPTIFINE + "\n" + GRAPHICS_START + "\n" + SOUND_READY;
         assertTrue(RealClientSmokeMain.loaderStarted("forge-optifine", combined));
         RealClientSmokeMain.SmokeReadiness combinedReadiness =
                 new RealClientSmokeMain.SmokeReadiness();
@@ -333,16 +341,158 @@ class RealClientSmokePlanTest {
                 RealClientSmokeMain.adjudicate("vanilla", true, vanilla));
 
         RealClientSmokeMain.SmokeReadiness fabric = new RealClientSmokeMain.SmokeReadiness();
-        fabric.acceptOutput("Loading Minecraft 1.20.1 with Fabric Loader 0.16.0\n" + SOUND_READY);
+        fabric.acceptOutput(FABRIC_IDENTITY + "\n" + GRAPHICS_START + "\n" + SOUND_READY);
         assertTrue(fabric.ready("fabric"));
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("fabric", true, fabric));
 
         RealClientSmokeMain.SmokeReadiness quilt = new RealClientSmokeMain.SmokeReadiness();
-        quilt.acceptOutput("Loading Minecraft 1.20.1 with Quilt Loader 0.25.0\n" + ATLAS_READY);
+        quilt.acceptOutput(QUILT_IDENTITY + "\n" + ATLAS_READY);
         assertTrue(quilt.ready("quilt"));
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("quilt", true, quilt));
+    }
+
+    @Test
+    void incompleteAudioAndNarratorEvidenceRemainWaiting() {
+        RealClientSmokeMain.SmokeReadiness narratorOnly =
+                new RealClientSmokeMain.SmokeReadiness();
+        narratorOnly.acceptOutput(NARRATOR);
+        assertFalse(narratorOnly.graphicsStarted());
+        assertFalse(narratorOnly.clientReady());
+        assertFalse(narratorOnly.ready("vanilla"));
+        assertEquals(List.of("graphics-start", "client-ready"),
+                narratorOnly.missingEvidence("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, narratorOnly));
+        String narratorTimeout = RealClientSmokeMain.timeoutMessage("vanilla", narratorOnly);
+        assertTrue(narratorTimeout.contains("graphicsStarted=false"));
+        assertTrue(narratorTimeout.contains("clientReady=false"));
+        assertTrue(narratorTimeout.contains("graphics-start"));
+        assertTrue(narratorTimeout.contains("client-ready"));
+
+        RealClientSmokeMain.SmokeReadiness openAlOnly =
+                new RealClientSmokeMain.SmokeReadiness();
+        openAlOnly.acceptOutput(OPENAL_READY);
+        assertFalse(openAlOnly.graphicsStarted());
+        assertTrue(openAlOnly.clientReady());
+        assertFalse(openAlOnly.ready("vanilla"));
+        assertEquals(List.of("graphics-start"), openAlOnly.missingEvidence("vanilla"));
+        String openAlTimeout = RealClientSmokeMain.timeoutMessage("vanilla", openAlOnly);
+        assertTrue(openAlTimeout.contains("graphicsStarted=false"));
+        assertTrue(openAlTimeout.contains("clientReady=true"));
+        assertTrue(openAlTimeout.contains("缺少证据: graphics-start"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, openAlOnly));
+
+        RealClientSmokeMain.SmokeReadiness soundOnly =
+                new RealClientSmokeMain.SmokeReadiness();
+        soundOnly.acceptOutput(SOUND_READY);
+        assertFalse(soundOnly.graphicsStarted());
+        assertTrue(soundOnly.clientReady());
+        assertFalse(soundOnly.ready("vanilla"));
+        assertEquals(List.of("graphics-start"), soundOnly.missingEvidence("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, soundOnly));
+
+        RealClientSmokeMain.SmokeReadiness forgeNarrator =
+                new RealClientSmokeMain.SmokeReadiness();
+        forgeNarrator.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + NARRATOR);
+        assertTrue(forgeNarrator.loaderStarted("forge"));
+        assertFalse(forgeNarrator.graphicsStarted());
+        assertFalse(forgeNarrator.clientReady());
+        assertFalse(forgeNarrator.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, forgeNarrator));
+
+        RealClientSmokeMain.SmokeReadiness fabricWithoutGraphics =
+                new RealClientSmokeMain.SmokeReadiness();
+        fabricWithoutGraphics.acceptOutput(FABRIC_IDENTITY + "\n" + SOUND_READY);
+        assertTrue(fabricWithoutGraphics.loaderStarted("fabric"));
+        assertFalse(fabricWithoutGraphics.graphicsStarted());
+        assertTrue(fabricWithoutGraphics.clientReady());
+        assertFalse(fabricWithoutGraphics.ready("fabric"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("fabric", true, fabricWithoutGraphics));
+
+        RealClientSmokeMain.SmokeReadiness graphicsWithNarrator =
+                new RealClientSmokeMain.SmokeReadiness();
+        graphicsWithNarrator.acceptOutput(GRAPHICS_START + "\n" + NARRATOR);
+        assertTrue(graphicsWithNarrator.graphicsStarted());
+        assertFalse(graphicsWithNarrator.clientReady());
+        assertFalse(graphicsWithNarrator.ready("vanilla"));
+        assertEquals(List.of("client-ready"),
+                graphicsWithNarrator.missingEvidence("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, graphicsWithNarrator));
+    }
+
+    @Test
+    void splitEvidenceMatrixAcceptsOnlyCompleteReadiness() {
+        RealClientSmokeMain.SmokeReadiness vanilla = new RealClientSmokeMain.SmokeReadiness();
+        vanilla.acceptOutput(GRAPHICS_START + "\n" + SOUND_READY);
+        assertTrue(vanilla.graphicsStarted());
+        assertTrue(vanilla.clientReady());
+        assertTrue(vanilla.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("vanilla", true, vanilla));
+
+        RealClientSmokeMain.SmokeReadiness legacyForge = new RealClientSmokeMain.SmokeReadiness();
+        legacyForge.acceptOutput(LEGACY_FORGE + "\nLWJGL Version: 2.9.4\n" + OPENAL_READY);
+        assertTrue(legacyForge.graphicsStarted());
+        assertTrue(legacyForge.clientReady());
+        assertTrue(legacyForge.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, legacyForge));
+
+        RealClientSmokeMain.SmokeReadiness fabric = new RealClientSmokeMain.SmokeReadiness();
+        fabric.acceptOutput(FABRIC_IDENTITY + "\n" + GRAPHICS_START + "\n" + SOUND_READY);
+        assertTrue(fabric.graphicsStarted());
+        assertTrue(fabric.clientReady());
+        assertTrue(fabric.ready("fabric"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("fabric", true, fabric));
+
+        RealClientSmokeMain.SmokeReadiness quilt = new RealClientSmokeMain.SmokeReadiness();
+        quilt.acceptOutput(QUILT_IDENTITY + "\n" + ATLAS_READY);
+        assertTrue(quilt.graphicsStarted());
+        assertTrue(quilt.clientReady());
+        assertTrue(quilt.ready("quilt"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("quilt", true, quilt));
+
+        RealClientSmokeMain.SmokeReadiness forgeOptiFine =
+                new RealClientSmokeMain.SmokeReadiness();
+        forgeOptiFine.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + OPTIFINE
+                + "\n" + GRAPHICS_START + "\n" + SOUND_READY);
+        assertTrue(forgeOptiFine.loaderStarted("forge-optifine"));
+        assertTrue(forgeOptiFine.graphicsStarted());
+        assertTrue(forgeOptiFine.clientReady());
+        assertTrue(forgeOptiFine.ready("forge-optifine"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge-optifine", true, forgeOptiFine));
+
+        RealClientSmokeMain.SmokeReadiness soundBeforeGraphics =
+                new RealClientSmokeMain.SmokeReadiness();
+        soundBeforeGraphics.acceptOutput(SOUND_READY + "\n" + GRAPHICS_START);
+        assertTrue(soundBeforeGraphics.ready("vanilla"));
+    }
+
+    @Test
+    void lwjglPixelFormatProvidesGraphicsEvidenceForLegacyClient() {
+        RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
+        readiness.acceptOutput(LWJGL_GRAPHICS_START);
+        assertTrue(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertEquals(List.of("client-ready"), readiness.missingEvidence("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, readiness));
+
+        readiness.acceptOutput(OPENAL_READY);
+        assertTrue(readiness.clientReady());
+        assertTrue(readiness.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("vanilla", true, readiness));
     }
 
     @Test
@@ -354,7 +504,8 @@ class RealClientSmokePlanTest {
                 RealClientSmokeMain.adjudicate("vanilla", true, windowFailure));
 
         RealClientSmokeMain.SmokeReadiness afterSuccess = new RealClientSmokeMain.SmokeReadiness();
-        afterSuccess.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + SOUND_READY);
+        afterSuccess.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + SOUND_READY);
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("forge", true, afterSuccess));
         afterSuccess.acceptOutput(WINDOW_FAILURE);
@@ -393,7 +544,8 @@ class RealClientSmokePlanTest {
 
         RealClientSmokeMain.SmokeReadiness stderr = new RealClientSmokeMain.SmokeReadiness();
         stderr.acceptLine("java.lang.IllegalStateException: optional probe skipped", true);
-        stderr.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n" + SOUND_READY);
+        stderr.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + SOUND_READY);
         assertFalse(stderr.hasFatalFailure());
         assertEquals(RealClientSmokeMain.SmokeDecision.READY,
                 RealClientSmokeMain.adjudicate("forge", true, stderr));
@@ -433,6 +585,7 @@ class RealClientSmokePlanTest {
         RealClientSmokeMain.LogCollector collector =
                 new RealClientSmokeMain.LogCollector(bufferedReadiness, 64);
         collector.onLog(FORGE_MODERN, false);
+        collector.onLog(GRAPHICS_START, false);
         collector.onLog(SOUND_READY, false);
         for (int index = 0; index < 20; index++) {
             collector.onLog("filler line " + index, false);
