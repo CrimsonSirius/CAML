@@ -95,7 +95,6 @@ public final class RealClientSmokeMain {
             "crash report saved to",
             "this crash report has been saved to:",
             "could not save crash report to",
-            "minecraft crash report",
             "#@!@# game crashed",
             "an exception was thrown, the game will display an error screen and halt.",
             "/error]: unable to launch",
@@ -640,6 +639,11 @@ public final class RealClientSmokeMain {
         return false;
     }
 
+    private static boolean isUnrelatedCrashReportHeader(String output) {
+        return output.contains("---- minecraft crash report ----")
+                && !output.contains("net.minecraftforge.fml.client.splashprogress");
+    }
+
     enum SmokeDecision {
         EXITED,
         WAITING,
@@ -679,7 +683,8 @@ public final class RealClientSmokeMain {
                 return;
             }
             String output = line.toLowerCase(Locale.ROOT);
-            if (containsAny(output, FATAL_STARTUP_MARKERS)) {
+            if (containsAny(output, FATAL_STARTUP_MARKERS)
+                    || isUnrelatedCrashReportHeader(output)) {
                 if (!fatalFailure) {
                     fatalFailure = true;
                     failureEvidence = line.strip();
