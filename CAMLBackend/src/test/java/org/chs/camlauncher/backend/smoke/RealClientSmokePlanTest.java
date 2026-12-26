@@ -35,6 +35,9 @@ class RealClientSmokePlanTest {
             "[Render thread/INFO]: Created: 1024x512x4 minecraft:textures/atlas/blocks.png-atlas";
     private static final String OPENAL_READY = "[Render thread/INFO]: OpenAL initialized";
     private static final String SOUND_READY = "[Render thread/INFO]: Sound engine started";
+    private static final String LWJGL_GRAPHICS_START =
+            "[LWJGL] Pixel format info: r = 8, g = 8, b = 8, a = 0, "
+                    + "depth = 24, stencil = 0, sample buffers = 0, samples = 0";
     private static final String NARRATOR = "[Render thread/INFO]: Narrator library for [en_us]";
     private static final String FABRIC_IDENTITY =
             "Loading Minecraft 1.20.1 with Fabric Loader 0.16.0";
@@ -473,6 +476,23 @@ class RealClientSmokePlanTest {
                 new RealClientSmokeMain.SmokeReadiness();
         soundBeforeGraphics.acceptOutput(SOUND_READY + "\n" + GRAPHICS_START);
         assertTrue(soundBeforeGraphics.ready("vanilla"));
+    }
+
+    @Test
+    void lwjglPixelFormatProvidesGraphicsEvidenceForLegacyClient() {
+        RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
+        readiness.acceptOutput(LWJGL_GRAPHICS_START);
+        assertTrue(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertEquals(List.of("client-ready"), readiness.missingEvidence("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("vanilla", true, readiness));
+
+        readiness.acceptOutput(OPENAL_READY);
+        assertTrue(readiness.clientReady());
+        assertTrue(readiness.ready("vanilla"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("vanilla", true, readiness));
     }
 
     @Test

@@ -64,7 +64,8 @@ public final class RealClientSmokeMain {
             "backend library: lwjgl version",
             "using graphics backend",
             "lwjgl version",
-            "opengl initialized"
+            "opengl initialized",
+            "[lwjgl] pixel format info:"
     );
     private static final List<String> AUDIO_READY_MARKERS = List.of(
             "sound engine started",
@@ -246,11 +247,13 @@ public final class RealClientSmokeMain {
                         720,
                         false,
                         List.of("-Dminecraft.launcher.brand=CAML-Smoke",
-                                "-Dminecraft.launcher.version=smoke"),
+                                "-Dminecraft.launcher.version=smoke",
+                                "-Dorg.lwjgl.util.Debug=true"),
                         List.of(),
                         Map.of(
                                 "LIBGL_ALWAYS_SOFTWARE", "1",
-                                "MESA_LOADER_DRIVER_OVERRIDE", "llvmpipe"
+                                "MESA_LOADER_DRIVER_OVERRIDE", "llvmpipe",
+                                "ALSOFT_DRIVERS", "null"
                         )
                 ),
                 VersionIsolationMode.FULL,
