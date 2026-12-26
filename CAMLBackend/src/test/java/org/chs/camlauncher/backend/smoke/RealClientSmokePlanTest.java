@@ -534,6 +534,47 @@ class RealClientSmokePlanTest {
     }
 
     @Test
+    void forgeSplashProgressDebugCrashReportIsNotFatal() {
+        String splashHeader = "[12:36:03] [Client thread/INFO]: "
+                + "[net.minecraftforge.fml.client.SplashProgress:start:246]: "
+                + "---- Minecraft Crash Report ----";
+        String splashBody = "// Loading screen debug info\n"
+                + "Time: 12/26/26 12:36 PM\n"
+                + "Description: \n"
+                + "A detailed walkthrough of the error, its code path and all known details "
+                + "is as follows:\n"
+                + "-- System Details --\n"
+                + "Minecraft Version: 1.8.9\n"
+                + "GL error: 0";
+        RealClientSmokeMain.SmokeReadiness waiting = new RealClientSmokeMain.SmokeReadiness();
+        waiting.acceptOutput(splashHeader);
+        assertFalse(waiting.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, waiting));
+
+        RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
+        readiness.acceptOutput(splashHeader + "\n" + splashBody + "\n"
+                + "[main/INFO] [FML]: Forge Mod Loader version 11.15.1.2318 "
+                + "for Minecraft 1.8.9 loading\n"
+                + "LWJGL Version: 2.9.4\n" + OPENAL_READY);
+        assertFalse(readiness.hasFatalFailure());
+        assertTrue(readiness.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, readiness));
+    }
+
+    @Test
+    void realCrashReportHeaderRemainsFatal() {
+        RealClientSmokeMain.SmokeReadiness realCrash = new RealClientSmokeMain.SmokeReadiness();
+        realCrash.acceptOutput("[Client thread/INFO]: [net.minecraft.crash.CrashReport]: "
+                + "---- Minecraft Crash Report ----\nDescription: Initializing game\n"
+                + "java.lang.IllegalStateException: boom");
+        assertTrue(realCrash.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("vanilla", true, realCrash));
+    }
+
+    @Test
     void nonFatalWarningsAndStderrDoNotBlockReady() {
         RealClientSmokeMain.SmokeReadiness warning = new RealClientSmokeMain.SmokeReadiness();
         warning.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
