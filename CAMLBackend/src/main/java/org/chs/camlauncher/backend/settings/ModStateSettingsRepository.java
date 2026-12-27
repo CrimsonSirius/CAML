@@ -138,6 +138,55 @@ final class ModStateSettingsRepository {
         });
     }
 
+    CommitResult replaceModStateForDirectory(
+            Path modsDirectory,
+            String oldBaseFileName,
+            String newBaseFileName,
+            boolean disabled
+    ) throws IOException {
+        ModStateKey oldKey = validateExplicitKey(modsDirectory, oldBaseFileName);
+        ModStateKey newKey = validateExplicitKey(modsDirectory, newBaseFileName);
+        ModEnabledState desired = disabled
+                ? ModEnabledState.DISABLED
+                : ModEnabledState.ENABLED;
+        return store.computeStrict(properties -> {
+            StateInputs actual = inputsFrom(properties);
+
+            validateLegacy(actual.legacy());
+
+            ModStateSnapshot current = requireSnapshot(actual.current());
+
+            requireHistory(actual.history());
+
+            ModStateSnapshot next;
+            try {
+                next = current.replace(oldKey, newKey, desired);
+            } catch (IllegalStateException conflict) {
+                throw new IOException(
+                        "目标 Mod 状态已存在: " + newKey.baseFileName(),
+                        conflict);
+            }
+
+            if (next.equals(current)) {
+                return new SettingsStore.StrictComputed<>(
+                        CommitResult.UNCHANGED,
+                        false,
+                        false);
+            }
+
+            String encoded = encodeSnapshotChecked(next);
+
+            properties.setProperty(
+                    SettingsSchema.MOD_STATE_SNAPSHOT_KEY,
+                    encoded);
+
+            return new SettingsStore.StrictComputed<>(
+                    CommitResult.WRITTEN,
+                    true,
+                    actual.currentRaw() == null);
+        });
+    }
+
     void replaceModState(Path gameDirectory, String instanceId,
                          String oldFileName, String newFileName, boolean disabled)
             throws IOException {

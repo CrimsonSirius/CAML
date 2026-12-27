@@ -268,6 +268,27 @@ public final class SettingsService {
         modState.setModDisabledForDirectory(modsDirectory, baseFileName, disabled);
     }
 
+    /**
+     * 按实际 mods 目录将旧基础文件名的显式状态替换为新基础文件名的最终状态。
+     *
+     * <p>调用方必须传入已经确定的实际 mods 目录；两个文件名均须为不含禁用后缀的基础文件名。
+     * {@code disabled} 表示更新完成后应保存的最终配置状态，显式 ENABLED 会覆盖旧配置层禁用记录。
+     * 本方法只负责配置层持久化，不创建或移动 Mod 文件，文件移动、事务与回滚由外层调用方负责。
+     * 异名更新遇到目标已有显式状态时拒绝提交；本方法不消费、不迁移也不改写历史记录。</p>
+     */
+    public void replaceModStateForDirectory(
+            Path modsDirectory,
+            String oldBaseFileName,
+            String newBaseFileName,
+            boolean disabled
+    ) throws IOException {
+        modState.replaceModStateForDirectory(
+                modsDirectory,
+                oldBaseFileName,
+                newBaseFileName,
+                disabled);
+    }
+
     public void setModDisabled(Path gameDirectory, String instanceId, String fileName,
                                boolean disabled) throws IOException {
         modState.setModDisabled(gameDirectory, instanceId, fileName, disabled);
