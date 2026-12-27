@@ -257,6 +257,44 @@ class SettingsServiceTest {
     }
 
     @Test
+    void strictVersionIsolationMatchesNormalParsingSemantics() throws Exception {
+        SettingsService service = new SettingsService(dataDirectory);
+
+        assertEquals(VersionIsolationMode.FULL, service.versionIsolationModeStrict());
+
+        service.setVersionIsolationMode(VersionIsolationMode.NONE);
+        assertEquals(VersionIsolationMode.NONE, service.versionIsolationModeStrict());
+
+        Files.writeString(dataDirectory.resolve("settings.properties"),
+                "versionIsolation=unknown\n", StandardCharsets.UTF_8);
+        assertEquals(VersionIsolationMode.FULL, service.versionIsolationMode());
+        assertEquals(VersionIsolationMode.FULL, service.versionIsolationModeStrict());
+    }
+
+    @Test
+    void strictVersionIsolationRejectsCorruptPropertiesWithoutQuarantine() throws Exception {
+        Path settingsFile = dataDirectory.resolve("settings.properties");
+        byte[] corrupt = "versionIsolation=none\njvmArguments=\\uZZZZ\n"
+                .getBytes(StandardCharsets.UTF_8);
+        Files.write(settingsFile, corrupt);
+        SettingsService service = new SettingsService(dataDirectory);
+
+        IOException failure = assertThrows(
+                IOException.class, service::versionIsolationModeStrict);
+
+        assertEquals("设置文件格式损坏", failure.getMessage());
+        assertArrayEquals(corrupt, Files.readAllBytes(settingsFile));
+        try (var entries = Files.list(dataDirectory)) {
+            assertTrue(entries.noneMatch(path -> {
+                String name = path.getFileName().toString();
+                return name.startsWith("settings.properties.corrupt-")
+                        || name.startsWith("settings.properties.pre-update-")
+                        || name.startsWith(".caml-settings-");
+            }));
+        }
+    }
+
+    @Test
     void recoversCorruptSettingsAndKeepsBackup() throws Exception {
         Files.writeString(dataDirectory.resolve("settings.properties"),
                 "jvmArguments=\\uZZZZ\n");

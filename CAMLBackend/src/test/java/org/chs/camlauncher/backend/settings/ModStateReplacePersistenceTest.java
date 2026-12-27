@@ -1600,17 +1600,6 @@ class ModStateReplacePersistenceTest {
     }
 
     @Test
-    void t100BackendInstancesIsNotWiredToReplaceModStateForDirectory() throws IOException {
-        Path sourceFile = findSourceFile(
-                "src/main/java/org/chs/camlauncher/backend/api/BackendInstances.java",
-                "CAMLBackend/src/main/java/org/chs/camlauncher/backend/api/BackendInstances.java");
-        String source = Files.readString(sourceFile, StandardCharsets.UTF_8);
-
-        assertFalse(source.contains("replaceModStateForDirectory"));
-        assertTrue(source.contains("settingsService.replaceModState("));
-    }
-
-    @Test
     void fixtureDirectoryUsesConfiguredJavaIoTmpdir() {
         Path configured = Path.of(System.getProperty("java.io.tmpdir"))
                 .toAbsolutePath()
@@ -1947,23 +1936,6 @@ class ModStateReplacePersistenceTest {
             }
         }
         return result;
-    }
-
-    private static Path findSourceFile(String relativeToProject, String relativeToRoot)
-            throws IOException {
-        Path current = Path.of("").toAbsolutePath().normalize();
-        while (current != null) {
-            Path first = current.resolve(relativeToProject);
-            if (Files.isRegularFile(first)) {
-                return first;
-            }
-            Path second = current.resolve(relativeToRoot);
-            if (Files.isRegularFile(second)) {
-                return second;
-            }
-            current = current.getParent();
-        }
-        throw new IOException("找不到源文件: " + relativeToRoot);
     }
 
     private <T> List<T> runConcurrently(Callable<T> first, Callable<T> second)

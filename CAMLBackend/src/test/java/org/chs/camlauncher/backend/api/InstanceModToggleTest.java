@@ -38,13 +38,21 @@ class InstanceModToggleTest {
             assertFalse(backend.instances().inspectInstance(game, "1.21.4")
                     .mods().get(0).enabled());
             assertTrue(new SettingsService(root.resolve("data"))
-                    .disabledMods(game, "1.21.4").contains("demo.jar"));
+                    .configuredDisabledModsForDirectory(game, "1.21.4", mods)
+                    .contains("demo.jar"));
+            assertTrue(new SettingsService(root.resolve("data"))
+                    .disabledMods(game, "1.21.4").isEmpty());
 
             backend.instances().setModDisabled(game, "1.21.4", "demo.jar", false);
             assertTrue(Files.isRegularFile(enabled));
             assertFalse(Files.exists(disabled));
             assertTrue(backend.instances().inspectInstance(game, "1.21.4")
                     .mods().get(0).enabled());
+            assertTrue(new SettingsService(root.resolve("data"))
+                    .configuredDisabledModsForDirectory(game, "1.21.4", mods)
+                    .isEmpty());
+            assertTrue(new SettingsService(root.resolve("data"))
+                    .disabledMods(game, "1.21.4").isEmpty());
         }
     }
 
@@ -61,6 +69,11 @@ class InstanceModToggleTest {
 
             assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
             assertFalse(Files.exists(mods.resolve("demo.jar.DISABLED")));
+            assertTrue(new SettingsService(root.resolve("data"))
+                    .configuredDisabledModsForDirectory(game, "1.21.4", mods)
+                    .isEmpty());
+            assertTrue(new SettingsService(root.resolve("data"))
+                    .disabledMods(game, "1.21.4").isEmpty());
         }
     }
 
