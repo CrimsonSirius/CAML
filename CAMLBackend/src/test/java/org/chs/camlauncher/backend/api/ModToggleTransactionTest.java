@@ -1818,6 +1818,7 @@ class ModToggleTransactionTest {
 
     @Test
     void t95SameSizeContentForeignWithIndependentWitnessRejected() throws Exception {
+        requireHardLinks(root.resolve("capability-hardlink-t95"));
         Path game = game("t95");
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
@@ -2246,6 +2247,17 @@ class ModToggleTransactionTest {
         assertTrue(fixture.settings().configuredDisabledModsForDirectory(
                 fixture.game(), "A", fixture.mods()).contains("demo.jar"));
         assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t139HardLinkProbeIoFailureIsNotSwallowed() throws Exception {
+        Path probeDirectory = root.resolve("capability-hardlink-t139");
+        Files.createDirectories(probeDirectory);
+        writeText(probeDirectory.resolve("hardlink-source"), "probe");
+        writeText(probeDirectory.resolve("hardlink-link"), "existing");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> requireHardLinks(probeDirectory));
     }
 
     private static InstanceMod findMod(InstanceDetails details, String fileName) {

@@ -329,7 +329,8 @@ final class ModToggleTransaction {
                         source, afterRead.fileKey(), afterRead.size(), sha256,
                         sourceChannel, null, null);
             }
-            IdentityCredentials credentials = createIdentityCredentials(source);
+            IdentityCredentials credentials = createIdentityCredentials(
+                    source, sourceChannel, afterRead.size(), sha256);
             if (credentials == null) {
                 throw new IOException(
                         "文件系统无法提供文件标识且不支持硬链接，拒绝移动 Mod 文件: " + source);
@@ -360,7 +361,12 @@ final class ModToggleTransaction {
         }
     }
 
-    private static IdentityCredentials createIdentityCredentials(Path source) throws IOException {
+    private static IdentityCredentials createIdentityCredentials(
+            Path source,
+            FileChannel sourceChannel,
+            long expectedSize,
+            String expectedSha256
+    ) throws IOException {
         Path identityLink = source.resolveSibling(
                 IDENTITY_LINK_PREFIX + UUID.randomUUID() + IDENTITY_LINK_SUFFIX);
         Path auxiliaryLink = source.resolveSibling(
@@ -382,11 +388,70 @@ final class ModToggleTransaction {
             Files.createLink(auxiliaryLink, source);
         } catch (IOException | RuntimeException | Error e) {
             LOGGER.warn(
-                    "无法建立完整 Mod 身份凭据，已保留身份链接: {}，辅助路径: {}，源文件: {}",
+                    "无法建立完整 Mod 身份凭据，尝试清理已创建身份链接: {}，辅助路径: {}，源文件: {}",
                     identityLink, auxiliaryLink, source, e);
+            cleanupPartialIdentityLink(
+                    source, identityLink, sourceChannel,
+                    expectedSize, expectedSha256, e);
             throw e;
         }
         return new IdentityCredentials(identityLink, auxiliaryLink);
+    }
+
+    private static void cleanupPartialIdentityLink(
+            Path source,
+            Path identityLink,
+            FileChannel sourceChannel,
+            long expectedSize,
+            String expectedSha256,
+            Throwable primary
+    ) {
+        try {
+            if (!isTrustedPartialIdentityLink(
+                    source, identityLink, sourceChannel, expectedSize, expectedSha256)) {
+                IOException conflict = new IOException(
+                        "无法确认部分初始化 Mod 身份链接归属，保守保留: identity=" + identityLink
+                                + "，源文件=" + source);
+                addSuppressed(primary, conflict);
+                LOGGER.warn(conflict.getMessage(), conflict);
+                return;
+            }
+            Files.delete(identityLink);
+        } catch (IOException | RuntimeException | Error cleanupFailure) {
+            addSuppressed(primary, cleanupFailure);
+            LOGGER.warn("无法安全清理部分初始化的 Mod 身份链接: {}，源文件: {}",
+                    identityLink, source, cleanupFailure);
+        }
+    }
+
+    private static boolean isTrustedPartialIdentityLink(
+            Path source,
+            Path identityLink,
+            FileChannel sourceChannel,
+            long expectedSize,
+            String expectedSha256
+    ) throws IOException {
+        if (!sourceChannel.isOpen()) {
+            return false;
+        }
+        BasicFileAttributes sourceAttributes;
+        BasicFileAttributes linkAttributes;
+        try {
+            sourceAttributes = requireRegularFileAttributes(source, "Mod 源文件");
+            linkAttributes = requireRegularFileAttributes(identityLink, "Mod 身份链接");
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+        if (sourceAttributes.size() != expectedSize
+                || linkAttributes.size() != expectedSize
+                || sourceChannel.size() != expectedSize) {
+            return false;
+        }
+        if (!Files.isSameFile(identityLink, source)) {
+            return false;
+        }
+        return HashVerifier.sha256(source).equals(expectedSha256)
+                && sha256(sourceChannel).equals(expectedSha256);
     }
 
     private static void requireCredentialOwnership(Path file, ModFileIdentity identity)
@@ -481,6 +546,8 @@ final class ModToggleTransaction {
             BasicFileAttributes attributes = requireRegularFileAttributes(
                     target, "Mod 回滚目标");
             requireOwnership(target, attributes, identity);
+            requireAbsent(originalSource, "Mod 回滚源位置");
+            confirmMovedIdentity(target, identity);
             AtomicFiles.createOnly(target, originalSource);
             return true;
         } catch (IOException | RuntimeException | Error rollbackFailure) {
