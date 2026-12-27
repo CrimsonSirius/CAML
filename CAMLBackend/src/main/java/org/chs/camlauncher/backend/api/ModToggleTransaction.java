@@ -431,6 +431,18 @@ final class ModToggleTransaction {
             long expectedSize,
             String expectedSha256
     ) throws IOException {
+        return matchesPartialLink(source, identityLink, sourceChannel, expectedSize)
+                && HashVerifier.sha256(source).equals(expectedSha256)
+                && sha256(sourceChannel).equals(expectedSha256)
+                && matchesPartialLink(source, identityLink, sourceChannel, expectedSize);
+    }
+
+    private static boolean matchesPartialLink(
+            Path source,
+            Path identityLink,
+            FileChannel sourceChannel,
+            long expectedSize
+    ) throws IOException {
         if (!sourceChannel.isOpen()) {
             return false;
         }
@@ -447,11 +459,7 @@ final class ModToggleTransaction {
                 || sourceChannel.size() != expectedSize) {
             return false;
         }
-        if (!Files.isSameFile(identityLink, source)) {
-            return false;
-        }
-        return HashVerifier.sha256(source).equals(expectedSha256)
-                && sha256(sourceChannel).equals(expectedSha256);
+        return Files.isSameFile(identityLink, source);
     }
 
     private static void requireCredentialOwnership(Path file, ModFileIdentity identity)
