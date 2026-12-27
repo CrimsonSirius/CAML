@@ -60,6 +60,10 @@ public final class RealClientSmokeMain {
             "(?<!neo)forge mod loading");
     private static final Pattern LAUNCH_TARGET = Pattern.compile(
             "--launchtarget(?:[=,\\s]+)([a-z0-9_]+)");
+    private static final Pattern SPLASH_PROGRESS_DEBUG_HEADER = Pattern.compile(
+            "^\\[\\d{2}:\\d{2}:\\d{2}\\] \\[client thread/info\\]: "
+                    + "\\[net\\.minecraftforge\\.fml\\.client\\.splashprogress"
+                    + ":start:[1-9]\\d*\\]: ---- minecraft crash report ----$");
     private static final List<String> GRAPHICS_START_MARKERS = List.of(
             "backend library: lwjgl version",
             "using graphics backend",
@@ -639,9 +643,13 @@ public final class RealClientSmokeMain {
         return false;
     }
 
-    private static boolean isUnrelatedCrashReportHeader(String output) {
+    private static boolean isUnrelatedCrashReportHeader(String output, boolean error) {
         return output.contains("---- minecraft crash report ----")
-                && !output.contains("net.minecraftforge.fml.client.splashprogress");
+                && (error || !isKnownSplashProgressDebugHeader(output));
+    }
+
+    private static boolean isKnownSplashProgressDebugHeader(String output) {
+        return SPLASH_PROGRESS_DEBUG_HEADER.matcher(output).matches();
     }
 
     enum SmokeDecision {
@@ -684,7 +692,7 @@ public final class RealClientSmokeMain {
             }
             String output = line.toLowerCase(Locale.ROOT);
             if (containsAny(output, FATAL_STARTUP_MARKERS)
-                    || isUnrelatedCrashReportHeader(output)) {
+                    || isUnrelatedCrashReportHeader(output, error)) {
                 if (!fatalFailure) {
                     fatalFailure = true;
                     failureEvidence = line.strip();
