@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.stream.Stream;
@@ -51,6 +52,7 @@ class ModToggleTransactionTest {
     private static final String SNAPSHOT_KEY = "modStateSnapshot";
     private static final String HISTORY_KEY = "modStateMigrationHistory";
     private static final String IDENTITY_LINK_PREFIX = ".caml-mod-toggle-identity-";
+    private static final String AUXILIARY_LINK_PREFIX = ".caml-mod-toggle-anchor-";
 
     @TempDir
     Path root;
@@ -186,6 +188,7 @@ class ModToggleTransactionTest {
         assertEquals(1, calls.get());
         assertEquals(List.of("demo.jar.DISABLED"), entryNames(mods));
         assertTrue(Files.isRegularFile(mods.resolve("demo.jar.DISABLED")));
+        assertEquals("raw", readText(mods.resolve("demo.jar.DISABLED")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
         assertNoTransactionTempFiles(mods);
     }
@@ -946,6 +949,9 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar", "demo.jar.disabled", content);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar")));
+        }
     }
 
     @Test
@@ -966,6 +972,9 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar.disabled", "demo.jar", content);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar.disabled")));
+        }
     }
 
     @Test
@@ -986,6 +995,9 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar", "demo.jar.disabled", content);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar")));
+        }
     }
 
     @Test
@@ -1006,6 +1018,9 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar.disabled", "demo.jar", content);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar.disabled")));
+        }
     }
 
     @Test
@@ -1605,6 +1620,7 @@ class ModToggleTransactionTest {
         assertEquals(
                 shaBefore,
                 HashVerifier.sha256(mods.resolve("demo.jar.disabled")));
+        assertEquals(List.of("demo.jar.disabled"), entryNames(mods));
         assertNoTransactionTempFiles(mods);
     }
 
@@ -1788,11 +1804,664 @@ class ModToggleTransactionTest {
         assertNoTransactionTempFiles(mods);
     }
 
+    @Test
+    void t93DeleteRecreateSameContentDisableDoesNotRollbackForeign() throws Exception {
+        runDeleteRecreateRollbackScenario(
+                "t93", true, "demo.jar", "demo.jar.disabled");
+    }
+
+    @Test
+    void t94DeleteRecreateSameContentEnableDoesNotRollbackForeign() throws Exception {
+        runDeleteRecreateRollbackScenario(
+                "t94", false, "demo.jar.disabled", "demo.jar");
+    }
+
+    @Test
+    void t95SameSizeContentForeignWithIndependentWitnessRejected() throws Exception {
+        Path game = game("t95");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        String content = "same-95";
+        writeText(mods.resolve("demo.jar"), content);
+        BasicFileAttributes originalAttributes = Files.readAttributes(
+                mods.resolve("demo.jar"),
+                BasicFileAttributes.class,
+                LinkOption.NOFOLLOW_LINKS);
+        Object originalFileKey = fileKeyForTest(originalAttributes);
+        boolean fileKeyAvailable = originalFileKey != null;
+        Path witness = root.resolve("t95/foreign-witness.jar");
+        writeText(witness, content);
+        if (fileKeyAvailable) {
+            Object witnessFileKey = fileKeyForTest(Files.readAttributes(
+                    witness, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
+            assertNotNull(witnessFileKey);
+            assertFalse(originalFileKey.equals(witnessFileKey));
+        }
+        IOException injected = new IOException("persist t95");
+
+        IOException thrown = assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    Path target = modsDirectory.resolve("demo.jar.disabled");
+                    Files.delete(target);
+                    Files.createLink(target, witness);
+                    throw injected;
+                }));
+
+        assertSame(injected, thrown);
+        assertTrue(thrown.getSuppressed().length >= 1);
+        Path target = mods.resolve("demo.jar.disabled");
+        assertEquals(content, readText(target));
+        assertEquals(content, readText(witness));
+        assertTrue(Files.isSameFile(target, witness));
+        assertFalse(Files.exists(mods.resolve("demo.jar"), LinkOption.NOFOLLOW_LINKS));
+        assertRollbackConflictResidue(mods, fileKeyAvailable, content, null, target);
+    }
+
+    @Test
+    void t96SourceChannelHeldDuringPersistAndClosedAfter() throws Exception {
+        Assumptions.assumeTrue(canObserveOpenFileDescriptors(),
+                "当前平台无法通过 /proc/self/fd 观察只读句柄");
+        Path game = game("t96");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-96");
+        Path target = mods.resolve("demo.jar.disabled");
+        AtomicBoolean observed = new AtomicBoolean();
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    assertTrue(hasOpenFileDescriptorFor(target),
+                            "配置回调期间必须保持源文件只读句柄");
+                    observed.set(true);
+                });
+
+        assertTrue(observed.get());
+        assertFalse(hasOpenFileDescriptorFor(target),
+                "完整事务结束后必须释放源文件只读句柄");
+        assertEquals(List.of("demo.jar.disabled"), entryNames(mods));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t97FileRemainsOperableAfterSuccess() throws Exception {
+        Path game = game("t97");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-97");
+        SettingsService settings = new SettingsService(data("t97"));
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+        Path disabled = mods.resolve("demo.jar.disabled");
+        assertTrue(Files.isRegularFile(disabled));
+        assertNoTransactionTempFiles(mods);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(disabled));
+        }
+
+        Path moved = mods.resolve("moved-97.tmp");
+        Files.move(disabled, moved);
+        assertEquals("raw-97", readText(moved));
+        Files.move(moved, disabled);
+        Files.delete(disabled);
+        writeText(mods.resolve("demo.jar"), "raw-97b");
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(disabled));
+        runLocked(game, "A", "demo.jar", false, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+        assertEquals("raw-97b", readText(mods.resolve("demo.jar")));
+        assertFalse(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t98FileRemainsOperableAfterRollback() throws Exception {
+        Path game = game("t98");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        byte[] content = utf8("raw-98");
+        Files.createDirectories(mods);
+        Files.write(mods.resolve("demo.jar.disabled"), content);
+        SettingsService settings = new SettingsService(data("t98"));
+        IOException injected = new IOException("persist t98");
+
+        IOException thrown = assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", false, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    throw injected;
+                }));
+
+        assertSame(injected, thrown);
+        assertRestoredMod(mods, "demo.jar.disabled", "demo.jar", content);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar.disabled")));
+        }
+
+        runLocked(game, "A", "demo.jar", false, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar.disabled")));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t99PreMoveFailureReleasesResources() throws Exception {
+        Path game = game("t99");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-99");
+        Files.createDirectories(mods.resolve("demo.jar.disabled"));
+        AtomicInteger calls = new AtomicInteger();
+
+        assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                counting(calls)));
+
+        assertEquals(0, calls.get());
+        assertEquals(List.of("demo.jar", "demo.jar.disabled"), entryNames(mods));
+        assertEquals("raw-99", readText(mods.resolve("demo.jar")));
+        assertTrue(Files.isDirectory(mods.resolve("demo.jar.disabled")));
+        assertNoTransactionTempFiles(mods);
+        if (canObserveOpenFileDescriptors()) {
+            assertFalse(hasOpenFileDescriptorFor(mods.resolve("demo.jar")));
+        }
+
+        Files.delete(mods.resolve("demo.jar.disabled"));
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                new SettingsService(data("t99")));
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar.disabled")));
+        assertFalse(Files.exists(mods.resolve("demo.jar")));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t100CommitCleanupDoesNotDeleteReplacedIdentityFile() throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t100", "raw-100", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    writeText(credential, "foreign-100");
+                });
+
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertEquals("foreign-100", readText(fixture.identityLink()));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-100");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t101CommitCleanupDoesNotDeleteReplacedIdentityDirectory() throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t101", "raw-101", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    Files.createDirectory(credential);
+                });
+
+        assertTrue(Files.isDirectory(fixture.identityLink()));
+        assertEquals(List.of(), entryNames(fixture.identityLink()));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-101");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t102CommitCleanupDoesNotDeleteReplacedIdentitySymlink() throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t102"));
+        Path external = root.resolve("t102/external.jar");
+        writeText(external, "external-102");
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t102", "raw-102", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    Files.createSymbolicLink(credential, external.toAbsolutePath());
+                });
+
+        assertTrue(Files.isSymbolicLink(fixture.identityLink()));
+        assertEquals("external-102", readText(external));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-102");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t103CommitCleanupDoesNotDeleteDanglingIdentitySymlink() throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t103"));
+        Path missingTarget = root.resolve("t103/missing.jar");
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t103", "raw-103", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    Files.createSymbolicLink(credential, missingTarget.toAbsolutePath());
+                });
+
+        assertTrue(Files.isSymbolicLink(fixture.identityLink()));
+        assertFalse(Files.exists(fixture.identityLink()));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-103");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t104CommitCleanupDoesNotDeleteSameContentForeignIdentityFile()
+            throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t104", "raw-104", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Path foreign = modsDirectory.resolve("foreign104.tmp");
+                    writeText(foreign, "raw-104");
+                    Files.delete(credential);
+                    Files.move(foreign, credential);
+                });
+
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertEquals("raw-104", readText(fixture.identityLink()));
+        assertFalse(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-104");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t105CommitCleanupDoesNotDeleteOtherFileWhenIdentityDisappeared()
+            throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t105", "raw-105", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    writeText(modsDirectory.resolve("other105.jar"), "other-105");
+                });
+
+        assertFalse(Files.exists(fixture.identityLink(), LinkOption.NOFOLLOW_LINKS));
+        assertEquals("other-105", readText(fixture.mods().resolve("other105.jar")));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-105");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t106RollbackRejectsTargetAndIdentityReplacedBySameForeignHardLinks()
+            throws Exception {
+        IOException injected = new IOException("persist t106");
+        RollbackTamperFixture fixture = runRollbackWithCredentialTamper(
+                "t106", "same-106",
+                (modsDirectory, target, identityLink, auxiliaryLink) -> {
+                    Path foreign = modsDirectory.resolve("foreign106.tmp");
+                    writeText(foreign, "same-106");
+                    Files.delete(target);
+                    Files.delete(identityLink);
+                    Files.createLink(target, foreign);
+                    Files.createLink(identityLink, foreign);
+                    Files.delete(foreign);
+                },
+                injected);
+
+        assertTrue(Files.isRegularFile(fixture.target()));
+        assertEquals("same-106", readText(fixture.target()));
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertTrue(Files.isSameFile(fixture.target(), fixture.identityLink()));
+        assertFalse(Files.isSameFile(fixture.target(), fixture.auxiliaryLink()));
+        assertEquals("same-106", readText(fixture.auxiliaryLink()));
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t107RollbackPreservesRecoveryCredentialWhenOnlyTargetReplaced()
+            throws Exception {
+        IOException injected = new IOException("persist t107");
+        RollbackTamperFixture fixture = runRollbackWithCredentialTamper(
+                "t107", "raw-107",
+                (modsDirectory, target, identityLink, auxiliaryLink) -> {
+                    Path foreign = modsDirectory.resolve("foreign107.tmp");
+                    writeText(foreign, "foreign-107");
+                    Files.delete(target);
+                    Files.move(foreign, target);
+                },
+                injected);
+
+        assertEquals("foreign-107", readText(fixture.target()));
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertTrue(Files.isRegularFile(fixture.auxiliaryLink()));
+        assertEquals("raw-107", readText(fixture.identityLink()));
+        assertEquals("raw-107", readText(fixture.auxiliaryLink()));
+        assertTrue(Files.isSameFile(fixture.identityLink(), fixture.auxiliaryLink()));
+        assertFalse(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t108RollbackDoesNotDeleteReplacedIdentityCredential() throws Exception {
+        IOException injected = new IOException("persist t108");
+        RollbackTamperFixture fixture = runRollbackWithCredentialTamper(
+                "t108", "raw-108",
+                (modsDirectory, target, identityLink, auxiliaryLink) -> {
+                    Files.delete(identityLink);
+                    writeText(identityLink, "foreign-108");
+                },
+                injected);
+
+        assertEquals("raw-108", readText(fixture.target()));
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertEquals("foreign-108", readText(fixture.identityLink()));
+        assertFalse(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-108");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t113SuccessFailureSuccessKeepsConsistentState() throws Exception {
+        Path game = game("t113");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-113");
+        SettingsService settings = new SettingsService(data("t113"));
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar.disabled")));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+
+        IOException injected = new IOException("persist t113");
+        IOException thrown = assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", false, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    throw injected;
+                }));
+        assertSame(injected, thrown);
+        assertRestoredMod(mods, "demo.jar.disabled", "demo.jar", utf8("raw-113"));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+
+        runLocked(game, "A", "demo.jar", false, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+        assertEquals("raw-113", readText(mods.resolve("demo.jar")));
+        assertFalse(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t116FileKeyUnavailableHardLinkLifecycle() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t116"));
+        requireHardLinks(root.resolve("capability-hardlink-t116"));
+        Path game = game("t116");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-116");
+        SettingsService settings = new SettingsService(data("t116"));
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar.disabled")));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoTransactionTempFiles(mods);
+
+        IOException injected = new IOException("persist t116");
+        IOException thrown = assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", false, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    throw injected;
+                }));
+        assertSame(injected, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertRestoredMod(mods, "demo.jar.disabled", "demo.jar", utf8("raw-116"));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+
+        runLocked(game, "A", "demo.jar", false, VersionIsolationMode.FULL, settings);
+        assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+        assertEquals("raw-116", readText(mods.resolve("demo.jar")));
+        assertFalse(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoTransactionTempFiles(mods);
+    }
+
+    @Test
+    void t117CommitCleanupDoesNotDeleteReplacedAuxiliaryCredential()
+            throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t117", "raw-117", AUXILIARY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    writeText(credential, "foreign-117");
+                });
+
+        assertTrue(Files.isRegularFile(fixture.auxiliaryLink()));
+        assertEquals("foreign-117", readText(fixture.auxiliaryLink()));
+        assertFalse(Files.isSameFile(fixture.auxiliaryLink(), fixture.target()));
+        assertCredentialMatches(fixture.identityLink(), fixture.target(), "raw-117");
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
+    @Test
+    void t118CommitCleanupFailureDoesNotRollbackCommittedState() throws Exception {
+        CommitTamperFixture fixture = runCommitWithCredentialTamper(
+                "t118", "raw-118", IDENTITY_LINK_PREFIX,
+                (credential, modsDirectory) -> {
+                    Files.delete(credential);
+                    Files.createDirectory(credential);
+                    writeText(credential.resolve("child.txt"), "keep-118");
+                });
+
+        assertTrue(Files.isDirectory(fixture.identityLink()));
+        assertEquals("keep-118", readText(fixture.identityLink().resolve("child.txt")));
+        assertCredentialMatches(fixture.auxiliaryLink(), fixture.target(), "raw-118");
+        assertTrue(fixture.settings().configuredDisabledModsForDirectory(
+                fixture.game(), "A", fixture.mods()).contains("demo.jar"));
+        assertNoAtomicTempFiles(fixture.mods());
+    }
+
     private static InstanceMod findMod(InstanceDetails details, String fileName) {
         return details.mods().stream()
                 .filter(mod -> mod.fileName().equals(fileName))
                 .findFirst()
                 .orElseThrow();
+    }
+
+    private void runDeleteRecreateRollbackScenario(
+            String name,
+            boolean disabled,
+            String initialName,
+            String targetName
+    ) throws Exception {
+        Path game = game(name);
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        String content = "same-" + name;
+        writeText(mods.resolve(initialName), content);
+        BasicFileAttributes originalAttributes = Files.readAttributes(
+                mods.resolve(initialName),
+                BasicFileAttributes.class,
+                LinkOption.NOFOLLOW_LINKS);
+        Object originalFileKey = fileKeyForTest(originalAttributes);
+        boolean fileKeyAvailable = originalFileKey != null;
+        if (!fileKeyAvailable) {
+            requireHardLinks(root.resolve("capability-hardlink-" + name));
+        }
+        AtomicReference<Object> recreatedFileKey = new AtomicReference<>();
+        IOException injected = new IOException("persist " + name);
+
+        IOException thrown = assertThrows(IOException.class, () -> runLocked(
+                game, "A", "demo.jar", disabled, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, value) -> {
+                    Path target = modsDirectory.resolve(targetName);
+                    Files.delete(target);
+                    writeText(target, content);
+                    BasicFileAttributes recreated = Files.readAttributes(
+                            target,
+                            BasicFileAttributes.class,
+                            LinkOption.NOFOLLOW_LINKS);
+                    recreatedFileKey.set(fileKeyForTest(recreated));
+                    throw injected;
+                }));
+
+        assertSame(injected, thrown);
+        assertTrue(thrown.getSuppressed().length >= 1);
+        if (fileKeyAvailable) {
+            assertNotNull(recreatedFileKey.get());
+            assertFalse(originalFileKey.equals(recreatedFileKey.get()),
+                    "持有只读句柄期间重新创建的文件不应复用原始 fileKey");
+        }
+        Path target = mods.resolve(targetName);
+        assertEquals(content, readText(target));
+        assertFalse(Files.exists(
+                mods.resolve(initialName), LinkOption.NOFOLLOW_LINKS));
+        assertRollbackConflictResidue(mods, fileKeyAvailable, content, null, target);
+    }
+
+    private CommitTamperFixture runCommitWithCredentialTamper(
+            String name,
+            String content,
+            String tamperedPrefix,
+            CredentialMutation mutation
+    ) throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-" + name));
+        requireHardLinks(root.resolve("capability-hardlink-" + name));
+        Path game = game(name);
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), content);
+        SettingsService settings = new SettingsService(data(name));
+        AtomicReference<Path> identityReference = new AtomicReference<>();
+        AtomicReference<Path> auxiliaryReference = new AtomicReference<>();
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    Path identityLink = singleCredential(
+                            modsDirectory, IDENTITY_LINK_PREFIX);
+                    Path auxiliaryLink = singleCredential(
+                            modsDirectory, AUXILIARY_LINK_PREFIX);
+                    identityReference.set(identityLink);
+                    auxiliaryReference.set(auxiliaryLink);
+                    Path tampered = IDENTITY_LINK_PREFIX.equals(tamperedPrefix)
+                            ? identityLink
+                            : auxiliaryLink;
+                    mutation.apply(tampered, modsDirectory);
+                    settings.setModDisabledForDirectory(
+                            modsDirectory, baseFileName, disabled);
+                });
+
+        Path target = mods.resolve("demo.jar.disabled");
+        assertEquals(content, readText(target));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoAtomicTempFiles(mods);
+        return new CommitTamperFixture(
+                game,
+                mods,
+                target,
+                identityReference.get(),
+                auxiliaryReference.get(),
+                settings);
+    }
+
+    private RollbackTamperFixture runRollbackWithCredentialTamper(
+            String name,
+            String content,
+            RollbackMutation mutation,
+            Throwable injected
+    ) throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-" + name));
+        requireHardLinks(root.resolve("capability-hardlink-" + name));
+        Path game = game(name);
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), content);
+        AtomicReference<Path> identityReference = new AtomicReference<>();
+        AtomicReference<Path> auxiliaryReference = new AtomicReference<>();
+
+        Throwable thrown = assertThrows(Throwable.class, () -> runLocked(
+                game, "A", "demo.jar", true, VersionIsolationMode.FULL,
+                (modsDirectory, baseFileName, disabled) -> {
+                    Path target = modsDirectory.resolve("demo.jar.disabled");
+                    Path identityLink = singleCredential(
+                            modsDirectory, IDENTITY_LINK_PREFIX);
+                    Path auxiliaryLink = singleCredential(
+                            modsDirectory, AUXILIARY_LINK_PREFIX);
+                    identityReference.set(identityLink);
+                    auxiliaryReference.set(auxiliaryLink);
+                    mutation.apply(modsDirectory, target, identityLink, auxiliaryLink);
+                    throwUnchecked(injected);
+                }));
+
+        assertSame(injected, thrown);
+        assertTrue(thrown.getSuppressed().length >= 1);
+        assertTrue(thrown.getSuppressed()[0] instanceof IOException);
+        Path source = mods.resolve("demo.jar");
+        assertFalse(Files.exists(source, LinkOption.NOFOLLOW_LINKS));
+        assertNoAtomicTempFiles(mods);
+        return new RollbackTamperFixture(
+                mods,
+                source,
+                mods.resolve("demo.jar.disabled"),
+                identityReference.get(),
+                auxiliaryReference.get());
+    }
+
+    private static void assertCredentialMatches(
+            Path credential,
+            Path target,
+            String expectedContent
+    ) throws IOException {
+        assertTrue(Files.isRegularFile(credential, LinkOption.NOFOLLOW_LINKS));
+        assertEquals(expectedContent, readText(credential));
+        assertTrue(Files.isSameFile(credential, target));
+    }
+
+    private static boolean canObserveOpenFileDescriptors() {
+        Path descriptorDirectory = Path.of("/proc/self/fd");
+        return Files.isDirectory(descriptorDirectory)
+                && Files.isReadable(descriptorDirectory);
+    }
+
+    private static boolean hasOpenFileDescriptorFor(Path file) throws IOException {
+        Path descriptorDirectory = Path.of("/proc/self/fd");
+        Path normalizedFile = file.toAbsolutePath().normalize();
+        try (Stream<Path> descriptors = Files.list(descriptorDirectory)) {
+            for (Path descriptor : descriptors.toList()) {
+                try {
+                    Path target = Files.readSymbolicLink(descriptor);
+                    if (target.isAbsolute()
+                            && target.normalize().equals(normalizedFile)) {
+                        return true;
+                    }
+                } catch (NoSuchFileException ignored) {
+                    continue;
+                }
+            }
+        }
+        return false;
+    }
+
+    private record CommitTamperFixture(
+            Path game,
+            Path mods,
+            Path target,
+            Path identityLink,
+            Path auxiliaryLink,
+            SettingsService settings
+    ) {
+    }
+
+    private record RollbackTamperFixture(
+            Path mods,
+            Path source,
+            Path target,
+            Path identityLink,
+            Path auxiliaryLink
+    ) {
+    }
+
+    @FunctionalInterface
+    private interface CredentialMutation {
+        void apply(Path credentialLink, Path modsDirectory) throws IOException;
+    }
+
+    @FunctionalInterface
+    private interface RollbackMutation {
+        void apply(
+                Path modsDirectory,
+                Path target,
+                Path identityLink,
+                Path auxiliaryLink
+        ) throws IOException;
     }
 
     private static void requireNoFileKey(Path probeDirectory) throws IOException {
@@ -1826,34 +2495,56 @@ class ModToggleTransactionTest {
         List<String> identityNames = names.stream()
                 .filter(name -> name.startsWith(IDENTITY_LINK_PREFIX))
                 .toList();
-        for (String name : names) {
-            assertFalse(name.startsWith(".caml-atomic-"),
-                    "存在无关原子临时文件残留: " + name);
-        }
+        List<String> auxiliaryNames = names.stream()
+                .filter(name -> name.startsWith(AUXILIARY_LINK_PREFIX))
+                .toList();
+        assertNoAtomicTempFiles(modsDirectory);
         if (fileKeyAvailable) {
             assertTrue(identityNames.isEmpty(),
                     "fileKey 可用时不应残留身份链接: " + identityNames);
+            assertTrue(auxiliaryNames.isEmpty(),
+                    "fileKey 可用时不应残留辅助身份凭据: " + auxiliaryNames);
             return;
         }
         assertEquals(1, identityNames.size(),
                 "回滚冲突应保留恰好一个恢复身份链接: " + identityNames);
-        String identityName = identityNames.get(0);
-        assertTrue(identityName.endsWith(".identity"),
-                "身份链接后缀错误: " + identityName);
-        Path identityLink = modsDirectory.resolve(identityName);
-        BasicFileAttributes attributes = Files.readAttributes(
-                identityLink, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        assertTrue(attributes.isRegularFile(), "身份链接应为普通文件: " + identityLink);
-        assertFalse(attributes.isSymbolicLink(), "身份链接不应是符号链接: " + identityLink);
+        assertEquals(1, auxiliaryNames.size(),
+                "回滚冲突应保留恰好一个辅助身份凭据: " + auxiliaryNames);
+        Path identityLink = assertValidCredential(
+                modsDirectory, identityNames.get(0), "身份链接");
+        Path auxiliaryLink = assertValidCredential(
+                modsDirectory, auxiliaryNames.get(0), "辅助身份凭据");
         assertEquals(expectedIdentityContent, readText(identityLink));
+        assertEquals(expectedIdentityContent, readText(auxiliaryLink));
+        assertTrue(Files.isSameFile(identityLink, auxiliaryLink),
+                "身份链接与辅助身份凭据未指向同一原文件");
         if (expectedSameFileAs != null) {
             assertTrue(Files.isSameFile(identityLink, expectedSameFileAs),
                     "身份链接未指向原 Mod 文件: " + identityLink);
+            assertTrue(Files.isSameFile(auxiliaryLink, expectedSameFileAs),
+                    "辅助身份凭据未指向原 Mod 文件: " + auxiliaryLink);
         }
         if (expectedDifferentFrom != null) {
             assertFalse(Files.isSameFile(identityLink, expectedDifferentFrom),
                     "身份链接不应指向外来目标: " + identityLink);
+            assertFalse(Files.isSameFile(auxiliaryLink, expectedDifferentFrom),
+                    "辅助身份凭据不应指向外来目标: " + auxiliaryLink);
         }
+    }
+
+    private static Path assertValidCredential(
+            Path modsDirectory,
+            String credentialName,
+            String label
+    ) throws IOException {
+        assertTrue(credentialName.endsWith(".identity"),
+                label + "后缀错误: " + credentialName);
+        Path credential = modsDirectory.resolve(credentialName);
+        BasicFileAttributes attributes = Files.readAttributes(
+                credential, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        assertTrue(attributes.isRegularFile(), label + "应为普通文件: " + credential);
+        assertFalse(attributes.isSymbolicLink(), label + "不应是符号链接: " + credential);
+        return credential;
     }
 
     private static ModToggleTransaction.PersistState counting(AtomicInteger calls) {
@@ -1964,12 +2655,31 @@ class ModToggleTransactionTest {
     }
 
     private static void assertNoTransactionTempFiles(Path directory) throws IOException {
+        assertNoAtomicTempFiles(directory);
         for (String name : entryNames(directory)) {
             assertFalse(name.startsWith(IDENTITY_LINK_PREFIX),
                     "存在身份链接残留: " + name);
+            assertFalse(name.startsWith(AUXILIARY_LINK_PREFIX),
+                    "存在辅助身份凭据残留: " + name);
+        }
+    }
+
+    private static void assertNoAtomicTempFiles(Path directory) throws IOException {
+        for (String name : entryNames(directory)) {
             assertFalse(name.startsWith(".caml-atomic-"),
                     "存在原子临时文件残留: " + name);
         }
+    }
+
+    private static Path singleCredential(Path modsDirectory, String prefix)
+            throws IOException {
+        List<Path> credentials = entryNames(modsDirectory).stream()
+                .filter(name -> name.startsWith(prefix))
+                .map(modsDirectory::resolve)
+                .toList();
+        assertEquals(1, credentials.size(),
+                "应存在恰好一个凭据: prefix=" + prefix + ", actual=" + credentials);
+        return credentials.get(0);
     }
 
     private Path settingsFile(Path dataDirectory) {
