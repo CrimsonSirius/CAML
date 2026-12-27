@@ -17,8 +17,9 @@ import org.junit.jupiter.api.io.TempDir;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -183,9 +184,10 @@ class ModToggleTransactionTest {
                 (modsDirectory, baseFileName, disabled) -> calls.incrementAndGet());
 
         assertEquals(1, calls.get());
+        assertEquals(List.of("demo.jar.DISABLED"), entryNames(mods));
         assertTrue(Files.isRegularFile(mods.resolve("demo.jar.DISABLED")));
-        assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
+        assertNoTransactionTempFiles(mods);
     }
 
     @Test
@@ -218,13 +220,15 @@ class ModToggleTransactionTest {
 
         runLocked(game, "A", "Demo.JAR", true, VersionIsolationMode.FULL, settings);
 
+        assertEquals(List.of("Demo.JAR.disabled", "Other.JAR"), entryNames(mods));
         assertTrue(Files.isRegularFile(mods.resolve("Demo.JAR.disabled")));
-        assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
         assertTrue(Files.isRegularFile(mods.resolve("Other.JAR")));
         assertEquals("other", readText(mods.resolve("Other.JAR")));
         runLocked(game, "A", "Demo.JAR", false, VersionIsolationMode.FULL, settings);
+        assertEquals(List.of("Demo.JAR", "Other.JAR"), entryNames(mods));
         assertTrue(Files.isRegularFile(mods.resolve("Demo.JAR")));
-        assertFalse(Files.exists(mods.resolve("Demo.JAR.disabled")));
+        assertEquals("mixed", readText(mods.resolve("Demo.JAR")));
+        assertNoTransactionTempFiles(mods);
     }
 
     @Test
@@ -900,7 +904,7 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar.DISABLED", "demo.jar", content);
-        assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
+        assertEquals(List.of("demo.jar.DISABLED"), entryNames(mods));
     }
 
     @Test
@@ -921,6 +925,7 @@ class ModToggleTransactionTest {
 
         assertSame(injected, thrown);
         assertRestoredMod(mods, "demo.jar.DiSaBlEd", "demo.jar", content);
+        assertEquals(List.of("demo.jar.DiSaBlEd"), entryNames(mods));
     }
 
     @Test
@@ -1128,6 +1133,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "original-60");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         IOException injected = new IOException("persist t60");
 
         IOException thrown = assertThrows(IOException.class, () -> runLocked(
@@ -1147,7 +1153,12 @@ class ModToggleTransactionTest {
         assertTrue(thrown.getSuppressed()[0] instanceof IOException);
         assertEquals("foreign-60-different", readText(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
-        assertNoTransactionTempFiles(mods);
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "original-60",
+                null,
+                mods.resolve("demo.jar.disabled"));
     }
 
     @Test
@@ -1156,6 +1167,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "same-content-61");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         IOException injected = new IOException("persist t61");
 
         IOException thrown = assertThrows(IOException.class, () -> runLocked(
@@ -1175,7 +1187,12 @@ class ModToggleTransactionTest {
         assertTrue(thrown.getSuppressed()[0] instanceof IOException);
         assertEquals("same-content-61", readText(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
-        assertNoTransactionTempFiles(mods);
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "same-content-61",
+                null,
+                mods.resolve("demo.jar.disabled"));
     }
 
     @Test
@@ -1184,6 +1201,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "original-aaaa");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         IOException injected = new IOException("persist t62");
 
         IOException thrown = assertThrows(IOException.class, () -> runLocked(
@@ -1203,7 +1221,12 @@ class ModToggleTransactionTest {
         assertTrue(thrown.getSuppressed()[0].getMessage().contains("内容已变化"));
         assertEquals("original-bbbb", readText(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
-        assertNoTransactionTempFiles(mods);
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "original-bbbb",
+                mods.resolve("demo.jar.disabled"),
+                null);
     }
 
     @Test
@@ -1213,6 +1236,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "original-63");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         Path external = root.resolve("t63/external.jar");
         writeText(external, "external-63");
         IOException injected = new IOException("persist t63");
@@ -1232,6 +1256,12 @@ class ModToggleTransactionTest {
         assertTrue(Files.isSymbolicLink(mods.resolve("demo.jar.disabled")));
         assertEquals("external-63", readText(external));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "original-63",
+                null,
+                mods.resolve("demo.jar.disabled"));
     }
 
     @Test
@@ -1240,6 +1270,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "original-64");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         IOException injected = new IOException("persist t64");
 
         IOException thrown = assertThrows(IOException.class, () -> runLocked(
@@ -1254,9 +1285,16 @@ class ModToggleTransactionTest {
         assertSame(injected, thrown);
         assertTrue(thrown.getSuppressed().length >= 1);
         assertTrue(thrown.getSuppressed()[0] instanceof IOException);
-        assertEquals("original-64", readText(mods.resolve("moved64.tmp")));
+        Path moved = mods.resolve("moved64.tmp");
+        assertEquals("original-64", readText(moved));
         assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "original-64",
+                moved,
+                null);
     }
 
     @Test
@@ -1290,6 +1328,7 @@ class ModToggleTransactionTest {
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "original-" + name);
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         Throwable thrown = assertThrows(Throwable.class, () -> runLocked(
                 game, "A", "demo.jar", true, VersionIsolationMode.FULL,
                 (modsDirectory, baseFileName, disabled) -> {
@@ -1302,7 +1341,12 @@ class ModToggleTransactionTest {
         assertTrue(thrown.getSuppressed()[0].getMessage().contains("已被占用"));
         assertEquals("foreign-" + name, readText(mods.resolve("demo.jar")));
         assertEquals("original-" + name, readText(mods.resolve("demo.jar.disabled")));
-        assertNoTransactionTempFiles(mods);
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "original-" + name,
+                mods.resolve("demo.jar.disabled"),
+                mods.resolve("demo.jar"));
         return thrown;
     }
 
@@ -1546,7 +1590,7 @@ class ModToggleTransactionTest {
                 mods.resolve("demo.jar"),
                 BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS);
-        Assumptions.assumeTrue(before.fileKey() != null,
+        Assumptions.assumeTrue(fileKeyForTest(before) != null,
                 "当前平台不提供 fileKey，T79 身份记录在隔离副本验证");
 
         runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL,
@@ -1556,7 +1600,7 @@ class ModToggleTransactionTest {
                 mods.resolve("demo.jar.disabled"),
                 BasicFileAttributes.class,
                 LinkOption.NOFOLLOW_LINKS);
-        assertEquals(before.fileKey(), after.fileKey());
+        assertEquals(fileKeyForTest(before), fileKeyForTest(after));
         assertEquals(before.size(), after.size());
         assertEquals(
                 shaBefore,
@@ -1567,6 +1611,7 @@ class ModToggleTransactionTest {
     @Test
     void t80FileKeyUnavailableUsesHardLinkAndRollsBackNormally() throws Exception {
         requireNoFileKey(root.resolve("capability-nofilekey-t80"));
+        requireHardLinks(root.resolve("capability-hardlink-t80"));
         Path game = game("t80");
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
@@ -1587,10 +1632,12 @@ class ModToggleTransactionTest {
     @Test
     void t81FileKeyUnavailableSameContentForeignTargetBlocksRollback() throws Exception {
         requireNoFileKey(root.resolve("capability-nofilekey-t81"));
+        requireHardLinks(root.resolve("capability-hardlink-t81"));
         Path game = game("t81");
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "same-81");
+        boolean fileKeyAvailable = fileKeyAvailable(mods.resolve("demo.jar"));
         IOException injected = new IOException("persist t81");
 
         IOException thrown = assertThrows(IOException.class, () -> runLocked(
@@ -1609,35 +1656,31 @@ class ModToggleTransactionTest {
         assertTrue(thrown.getSuppressed().length >= 1);
         assertEquals("same-81", readText(mods.resolve("demo.jar.disabled")));
         assertFalse(Files.exists(mods.resolve("demo.jar")));
-        assertTrue(entryNames(mods).stream()
-                .anyMatch(name -> name.startsWith(IDENTITY_LINK_PREFIX)));
+        assertRollbackConflictResidue(
+                mods,
+                fileKeyAvailable,
+                "same-81",
+                null,
+                mods.resolve("demo.jar.disabled"));
     }
 
     @Test
     void t82FileKeyUnavailableAndHardLinkUnsupportedConservativelyRejects()
             throws Exception {
         requireNoFileKey(root.resolve("capability-nofilekey-t82"));
+        requireHardLinksUnsupported(root.resolve("capability-hardlink-t82"));
         Path game = game("t82");
         createInstance(game, "A");
         Path mods = modsFull(game, "A");
         writeText(mods.resolve("demo.jar"), "raw-82");
         AtomicInteger calls = new AtomicInteger();
 
-        assertThrows(IOException.class, () -> runLocked(
-                game, "A", "demo.jar", true, VersionIsolationMode.FULL,
-                counting(calls)));
-
-        assertEquals(0, calls.get());
+        assertRejected(IOException.class, data("t82"), mods, calls,
+                () -> runLocked(game, "A", "demo.jar", true,
+                        VersionIsolationMode.FULL, counting(calls)));
         assertTrue(Files.isRegularFile(mods.resolve("demo.jar")));
+        assertEquals("raw-82", readText(mods.resolve("demo.jar")));
         assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
-        assertNoTransactionTempFiles(mods);
-    }
-
-    @Test
-    void t83HardLinkFailurePropagatesOriginalException() {
-        requireNoFileKey(root.resolve("capability-nofilekey-t83"));
-        Assumptions.assumeTrue(false,
-                "硬链接创建异常传播通过仓库外隔离副本故障注入验证");
     }
 
     @Test
@@ -1688,6 +1731,63 @@ class ModToggleTransactionTest {
         assertNoTransactionTempFiles(mods);
     }
 
+    @Test
+    void t89SymlinkProbeExistingTargetFailsWithoutSkip() throws Exception {
+        Path capability = root.resolve("capability-symlink-t89");
+        Files.createDirectories(capability);
+        ensureSymbolicLinkSupport(capability);
+        Path existing = capability.resolve("existing.jar");
+        Path target = capability.resolve("target.jar");
+        writeText(existing, "existing");
+        writeText(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createVerifiedSymbolicLink(existing, target));
+    }
+
+    @Test
+    void t90SymlinkProbeOrdinaryIOExceptionIsNotSwallowed() throws Exception {
+        Path rootT90 = root.resolve("t90");
+        Path parentFile = rootT90.resolve("parent-file");
+        Path target = rootT90.resolve("target.jar");
+        writeText(parentFile, "not-a-directory");
+        writeText(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createSymbolicLinkOrSkip(parentFile.resolve("link.jar"), target));
+
+        Path probeDirectory = rootT90.resolve("io-probe");
+        Files.createDirectories(probeDirectory);
+        IOException ordinary = new IOException("ordinary symlink probe failure");
+        IOException thrown = assertThrows(IOException.class,
+                () -> ensureSymbolicLinkSupport(probeDirectory,
+                        (link, linkTarget) -> {
+                            throw ordinary;
+                        }));
+        assertSame(ordinary, thrown);
+        assertEquals(List.of(), entryNames(probeDirectory));
+    }
+
+    @Test
+    void t91FileKeyUnavailableWithHardLinkCompletesWithoutFalseFailure()
+            throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t91"));
+        requireHardLinks(root.resolve("capability-hardlink-t91"));
+        Path game = game("t91");
+        createInstance(game, "A");
+        Path mods = modsFull(game, "A");
+        writeText(mods.resolve("demo.jar"), "raw-91");
+        SettingsService settings = new SettingsService(data("t91"));
+
+        runLocked(game, "A", "demo.jar", true, VersionIsolationMode.FULL, settings);
+
+        assertEquals(List.of("demo.jar.disabled"), entryNames(mods));
+        assertEquals("raw-91", readText(mods.resolve("demo.jar.disabled")));
+        assertTrue(settings.configuredDisabledModsForDirectory(
+                game, "A", mods).contains("demo.jar"));
+        assertNoTransactionTempFiles(mods);
+    }
+
     private static InstanceMod findMod(InstanceDetails details, String fileName) {
         return details.mods().stream()
                 .filter(mod -> mod.fileName().equals(fileName))
@@ -1695,17 +1795,64 @@ class ModToggleTransactionTest {
                 .orElseThrow();
     }
 
-    private static void requireNoFileKey(Path probeDirectory) {
+    private static void requireNoFileKey(Path probeDirectory) throws IOException {
         Path probe = probeDirectory.resolve("filekey-probe");
-        try {
-            Files.createDirectories(probeDirectory);
-            Files.writeString(probe, "probe", StandardCharsets.UTF_8);
-            BasicFileAttributes attributes = Files.readAttributes(
-                    probe, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            Assumptions.assumeTrue(attributes.fileKey() == null,
-                    "当前平台提供文件标识，fileKey 不可用路径通过仓库外隔离副本故障注入验证");
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+        Files.createDirectories(probeDirectory);
+        Files.writeString(probe, "probe", StandardCharsets.UTF_8);
+        BasicFileAttributes attributes = Files.readAttributes(
+                probe, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        Assumptions.assumeTrue(fileKeyForTest(attributes) == null,
+                "当前平台提供文件标识，fileKey 不可用路径通过仓库外隔离副本故障注入验证");
+    }
+
+    private static boolean fileKeyAvailable(Path file) throws IOException {
+        BasicFileAttributes attributes = Files.readAttributes(
+                file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        return fileKeyForTest(attributes) != null;
+    }
+
+    private static Object fileKeyForTest(BasicFileAttributes attributes) {
+        return attributes.fileKey();
+    }
+
+    private static void assertRollbackConflictResidue(
+            Path modsDirectory,
+            boolean fileKeyAvailable,
+            String expectedIdentityContent,
+            Path expectedSameFileAs,
+            Path expectedDifferentFrom
+    ) throws IOException {
+        List<String> names = entryNames(modsDirectory);
+        List<String> identityNames = names.stream()
+                .filter(name -> name.startsWith(IDENTITY_LINK_PREFIX))
+                .toList();
+        for (String name : names) {
+            assertFalse(name.startsWith(".caml-atomic-"),
+                    "存在无关原子临时文件残留: " + name);
+        }
+        if (fileKeyAvailable) {
+            assertTrue(identityNames.isEmpty(),
+                    "fileKey 可用时不应残留身份链接: " + identityNames);
+            return;
+        }
+        assertEquals(1, identityNames.size(),
+                "回滚冲突应保留恰好一个恢复身份链接: " + identityNames);
+        String identityName = identityNames.get(0);
+        assertTrue(identityName.endsWith(".identity"),
+                "身份链接后缀错误: " + identityName);
+        Path identityLink = modsDirectory.resolve(identityName);
+        BasicFileAttributes attributes = Files.readAttributes(
+                identityLink, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        assertTrue(attributes.isRegularFile(), "身份链接应为普通文件: " + identityLink);
+        assertFalse(attributes.isSymbolicLink(), "身份链接不应是符号链接: " + identityLink);
+        assertEquals(expectedIdentityContent, readText(identityLink));
+        if (expectedSameFileAs != null) {
+            assertTrue(Files.isSameFile(identityLink, expectedSameFileAs),
+                    "身份链接未指向原 Mod 文件: " + identityLink);
+        }
+        if (expectedDifferentFrom != null) {
+            assertFalse(Files.isSameFile(identityLink, expectedDifferentFrom),
+                    "身份链接不应指向外来目标: " + identityLink);
         }
     }
 
@@ -1911,38 +2058,115 @@ class ModToggleTransactionTest {
         }
     }
 
-    private static void requireHardLinks(Path probeDirectory) {
+    private static void requireHardLinks(Path probeDirectory) throws IOException {
         try {
-            Files.createDirectories(probeDirectory);
-            Path source = probeDirectory.resolve("hardlink-source");
-            Path link = probeDirectory.resolve("hardlink-link");
-            Files.writeString(source, "probe", StandardCharsets.UTF_8);
-            Files.createLink(link, source);
-            assertTrue(Files.isSameFile(source, link));
+            createHardLinkProbe(probeDirectory);
         } catch (UnsupportedOperationException e) {
             Assumptions.assumeTrue(false, "当前平台不支持硬链接");
         } catch (FileSystemException e) {
             if (ModUpdateTransaction.isHardLinkUnsupported(e)) {
                 Assumptions.assumeTrue(false, "当前平台不支持硬链接: " + e.getReason());
             }
-            throw new UncheckedIOException(e);
-        } catch (IOException e) {
-            throw new UncheckedIOException(e);
+            throw e;
         }
     }
 
-    private static void requireSymbolicLinks(Path probeDirectory) {
-        Path target = probeDirectory.resolve("probe-target");
-        Path link = probeDirectory.resolve("probe-link");
+    private static void requireHardLinksUnsupported(Path probeDirectory) throws IOException {
         try {
-            Files.createDirectories(probeDirectory);
-            Files.writeString(target, "probe", StandardCharsets.UTF_8);
-            Files.createSymbolicLink(link, target.getFileName());
-            assertTrue(Files.isSymbolicLink(link));
+            createHardLinkProbe(probeDirectory);
         } catch (UnsupportedOperationException e) {
-            Assumptions.assumeTrue(false, "当前平台不支持符号链接");
-        } catch (IOException | SecurityException e) {
-            Assumptions.assumeTrue(false, "当前平台不支持符号链接: " + e.getMessage());
+            return;
+        } catch (FileSystemException e) {
+            if (ModUpdateTransaction.isHardLinkUnsupported(e)) {
+                return;
+            }
+            throw e;
         }
+        Assumptions.assumeTrue(false,
+                "当前平台支持硬链接，T82 硬链接明确不支持条件不满足");
+    }
+
+    private static void createHardLinkProbe(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        Path source = probeDirectory.resolve("hardlink-source");
+        Path link = probeDirectory.resolve("hardlink-link");
+        Files.writeString(source, "probe", StandardCharsets.UTF_8);
+        Files.createLink(link, source);
+        assertTrue(Files.isSameFile(source, link));
+    }
+
+    private static void requireSymbolicLinks(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        ensureSymbolicLinkSupport(probeDirectory);
+    }
+
+    private static void createSymbolicLinkOrSkip(Path link, Path target) throws IOException {
+        Files.createDirectories(link.getParent());
+        ensureSymbolicLinkSupport(link.getParent());
+        createVerifiedSymbolicLink(link, target);
+    }
+
+    private static void createVerifiedSymbolicLink(Path link, Path target) throws IOException {
+        Files.createSymbolicLink(link, target.toAbsolutePath());
+    }
+
+    private static void ensureSymbolicLinkSupport(Path parent) throws IOException {
+        ensureSymbolicLinkSupport(parent, (link, target) -> Files.createSymbolicLink(link, target));
+    }
+
+    private static void ensureSymbolicLinkSupport(
+            Path parent,
+            SymlinkCreator creator
+    ) throws IOException {
+        Path probeDirectory = Files.createTempDirectory(parent, ".symlink-probe-");
+        Path probeTarget = probeDirectory.resolve("probe-target");
+        Path probeLink = probeDirectory.resolve("probe-link");
+        try {
+            Files.writeString(probeTarget, "probe", StandardCharsets.UTF_8);
+            try {
+                creator.create(probeLink, probeTarget);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
+                return;
+            } catch (AccessDeniedException e) {
+                Assumptions.assumeTrue(false, "当前平台不允许创建符号链接: " + e.getMessage());
+                return;
+            } catch (SecurityException e) {
+                Assumptions.assumeTrue(false,
+                        "平台安全策略禁止创建符号链接: " + e.getMessage());
+                return;
+            } catch (FileSystemException e) {
+                if (isKnownSymlinkUnsupportedReason(e.getReason())) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台或文件系统不支持符号链接: " + e.getReason());
+                    return;
+                }
+                throw e;
+            }
+            assertTrue(Files.isSymbolicLink(probeLink));
+        } finally {
+            Files.deleteIfExists(probeLink);
+            Files.deleteIfExists(probeTarget);
+            Files.deleteIfExists(probeDirectory);
+        }
+    }
+
+    private static boolean isKnownSymlinkUnsupportedReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return switch (reason) {
+            case "Operation not permitted",
+                    "Operation not supported",
+                    "Function not implemented",
+                    "A required privilege is not held by the client",
+                    "The request is not supported" -> true;
+            default -> false;
+        };
+    }
+
+    @FunctionalInterface
+    private interface SymlinkCreator {
+        void create(Path link, Path target) throws IOException;
     }
 }
