@@ -658,12 +658,23 @@ class ModStateReplacePersistenceTest {
                 SettingsSchema.DISABLED_MODS_KEY, legacyJson(instanceKey, "old.jar")));
         SettingsService service = new SettingsService(dataDirectory);
 
+        assertEquals(WRITTEN, seedState(mods, "old.jar", ModEnabledState.ENABLED));
+        assertEquals(ModEnabledState.ENABLED, explicitState(mods, "old.jar"));
+        assertTrue(service.configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+        String legacyBefore = readStateInputs().legacyRaw();
+        String historyBefore = readStateInputs().historyRaw();
+
         service.replaceModStateForDirectory(mods, "old.jar", "new.jar", false);
 
         assertEquals(Set.of("old.jar"),
                 service.configuredDisabledModsForDirectory(game, "A", mods));
         assertEquals(ModEnabledState.ENABLED, explicitState(mods, "new.jar"));
         assertNull(explicitState(mods, "old.jar"));
+        assertEquals(Set.of("new.jar"),
+                currentSnapshot().statesForDirectory(mods).keySet());
+        assertEquals(legacyBefore, readStateInputs().legacyRaw());
+        assertNull(historyBefore);
+        assertNull(readStateInputs().historyRaw());
     }
 
     @Test
@@ -677,10 +688,24 @@ class ModStateReplacePersistenceTest {
                 SettingsSchema.MOD_STATE_MIGRATION_HISTORY_KEY, encodeHistory(history)));
         SettingsService service = new SettingsService(dataDirectory);
 
+        assertEquals(WRITTEN, seedState(mods, "old.jar", ModEnabledState.ENABLED));
+        assertEquals(ModEnabledState.ENABLED, explicitState(mods, "old.jar"));
+        assertTrue(service.configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+        String legacyBefore = readStateInputs().legacyRaw();
+        String historyBefore = readStateInputs().historyRaw();
+
         service.replaceModStateForDirectory(mods, "old.jar", "new.jar", false);
 
-        assertTrue(service.configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+        assertNull(explicitState(mods, "old.jar"));
         assertEquals(ModEnabledState.ENABLED, explicitState(mods, "new.jar"));
+        assertEquals(Set.of("new.jar"),
+                currentSnapshot().statesForDirectory(mods).keySet());
+        assertTrue(service.configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+        assertEquals(legacyBefore, readStateInputs().legacyRaw());
+        String historyAfter = readStateInputs().historyRaw();
+        assertEquals(historyBefore, historyAfter);
+        assertEquals(history, ModStateMigrationHistoryCodec.decode(historyAfter)
+                .history().orElseThrow());
     }
 
     @Test
@@ -1335,10 +1360,26 @@ class ModStateReplacePersistenceTest {
         boolean secondWon = snapshot.find(ModStateKey.of(mods, "B.jar")).isEmpty()
                 && snapshot.find(ModStateKey.of(mods, "A.jar")).isPresent();
         assertTrue(firstWon || secondWon);
+        assertEquals(firstWon, outcomes.get(0).value() == WRITTEN);
+        assertEquals(secondWon, outcomes.get(1).value() == WRITTEN);
         if (firstWon) {
+            assertEquals(WRITTEN, outcomes.get(0).value());
+            assertNull(outcomes.get(0).error());
+            assertNull(outcomes.get(1).value());
+            IOException secondError =
+                    assertInstanceOf(IOException.class, outcomes.get(1).error());
+            assertInstanceOf(IllegalStateException.class, secondError.getCause());
+            assertNull(explicitState(mods, "A.jar"));
             assertEquals(ModEnabledState.DISABLED, explicitState(mods, "C.jar"));
             assertEquals(ModEnabledState.ENABLED, explicitState(mods, "B.jar"));
         } else {
+            assertEquals(WRITTEN, outcomes.get(1).value());
+            assertNull(outcomes.get(1).error());
+            assertNull(outcomes.get(0).value());
+            IOException firstError =
+                    assertInstanceOf(IOException.class, outcomes.get(0).error());
+            assertInstanceOf(IllegalStateException.class, firstError.getCause());
+            assertNull(explicitState(mods, "B.jar"));
             assertEquals(ModEnabledState.ENABLED, explicitState(mods, "C.jar"));
             assertEquals(ModEnabledState.DISABLED, explicitState(mods, "A.jar"));
         }
