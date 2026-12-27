@@ -120,7 +120,7 @@ final class ModUpdateTransaction {
                     sourceDeleted = true;
                 }
                 persist.write(wasDisabled);
-            } catch (IOException | RuntimeException e) {
+            } catch (IOException | RuntimeException | Error e) {
                 cleanupStaging = rollbackModUpdate(
                         confirmed, backup, target, inPlaceReplace, targetPublished,
                         sourceDeleted, published, e);

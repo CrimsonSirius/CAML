@@ -59,7 +59,16 @@ final class GeneralSettingsRepository {
     }
 
     VersionIsolationMode versionIsolationMode() throws IOException {
-        String raw = store.load().getProperty(SettingsSchema.VERSION_ISOLATION_KEY);
+        return parseVersionIsolationMode(
+                store.load().getProperty(SettingsSchema.VERSION_ISOLATION_KEY));
+    }
+
+    VersionIsolationMode versionIsolationModeStrict() throws IOException {
+        return parseVersionIsolationMode(
+                store.loadStrict().getProperty(SettingsSchema.VERSION_ISOLATION_KEY));
+    }
+
+    private static VersionIsolationMode parseVersionIsolationMode(String raw) {
         if (raw == null) {
             return SettingsSchema.DEFAULT_VERSION_ISOLATION;
         }

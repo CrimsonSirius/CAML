@@ -585,6 +585,153 @@ class ModUpdateTransactionTest {
         assertFalse(secondToken.isCancelled());
     }
 
+    @Test
+    void t18AssertionErrorPersistFailureRollsBackSameName() throws Exception {
+        Path mods = modsDirectory(root.resolve("error-same"));
+        Path target = mods.resolve("old.jar");
+        writeText(target, "old-mod");
+        byte[] content = utf8("new-mod");
+        AssertionError expected = new AssertionError("persist error");
+
+        AssertionError thrown = assertThrows(AssertionError.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "old.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            assertEquals("new-mod", readText(target));
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertEquals("old-mod", readText(target));
+        assertEquals(List.of("old.jar"), entryNames(mods));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t19AssertionErrorPersistFailureRollsBackDifferentName() throws Exception {
+        Path mods = modsDirectory(root.resolve("error-different"));
+        Path oldFile = mods.resolve("old.jar");
+        Path newFile = mods.resolve("new.jar");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        AssertionError expected = new AssertionError("persist error");
+
+        AssertionError thrown = assertThrows(AssertionError.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            assertFalse(Files.exists(oldFile));
+                            assertEquals("new-mod", readText(newFile));
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertEquals(0, thrown.getSuppressed().length);
+        assertEquals("old-mod", readText(oldFile));
+        assertFalse(Files.exists(newFile));
+        assertEquals(List.of("old.jar"), entryNames(mods));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t20AssertionErrorRollbackPreservesForeignTargetAndConflict() throws Exception {
+        Path mods = modsDirectory(root.resolve("error-foreign"));
+        Path oldFile = mods.resolve("old.jar");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        AssertionError expected = new AssertionError("persist error");
+        AtomicReference<Object> foreignKey = new AtomicReference<>();
+
+        AssertionError thrown = assertThrows(AssertionError.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "old.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            assertEquals("new-mod", readText(oldFile));
+                            Path foreign = root.resolve("foreign-error.jar");
+                            Files.write(foreign, content);
+                            Object keyBefore = fileKeyOf(foreign);
+                            Files.move(foreign, oldFile, StandardCopyOption.REPLACE_EXISTING);
+                            Object keyAfter = fileKeyOf(oldFile);
+                            if (keyBefore != null) {
+                                assertEquals(keyBefore, keyAfter);
+                            }
+                            foreignKey.set(keyAfter);
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertEquals("new-mod", readText(oldFile));
+        if (foreignKey.get() != null) {
+            assertEquals(foreignKey.get(), fileKeyOf(oldFile));
+        }
+        List<Path> staging = stagingDirectories(mods);
+        assertEquals(1, staging.size());
+        assertTrue(Files.isRegularFile(staging.getFirst().resolve("backup").resolve("old.jar")));
+        assertEquals("old-mod", readText(staging.getFirst().resolve("backup").resolve("old.jar")));
+    }
+
+    @Test
+    void t21NormalUpdateSucceedsAfterErrorRollbackConflict() throws Exception {
+        Path mods = modsDirectory(root.resolve("error-recover"));
+        Path oldFile = mods.resolve("old.jar");
+        Path blockedTarget = mods.resolve("new.jar");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        AssertionError expected = new AssertionError("persist error");
+
+        AssertionError thrown = assertThrows(AssertionError.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            Path foreign = root.resolve("foreign-error-recover.jar");
+                            Files.write(foreign, "foreign".getBytes(StandardCharsets.UTF_8));
+                            Files.move(foreign, blockedTarget,
+                                    StandardCopyOption.REPLACE_EXISTING);
+                            throw expected;
+                        }));
+        assertSame(expected, thrown);
+        assertTrue(thrown.getSuppressed().length > 0);
+        assertEquals("old-mod", readText(oldFile));
+
+        Path next = ModUpdateTransaction.execute(
+                mods,
+                "old.jar",
+                "next.jar",
+                new DownloadCancellationToken(),
+                () -> false,
+                destination -> Files.write(destination, utf8("next-mod")),
+                disabled -> {
+                });
+
+        assertEquals(mods.resolve("next.jar"), next);
+        assertFalse(Files.exists(oldFile));
+        assertEquals("next-mod", readText(next));
+        assertEquals("foreign", readText(blockedTarget));
+        assertEquals(1, stagingDirectories(mods).size());
+    }
+
     private void assertRuntimeExceptionRollback(boolean sameName) throws Exception {
         Path mods = Files.createDirectories(
                 root.resolve(sameName ? "runtime-same/mods" : "runtime-different/mods"));

@@ -1,7 +1,5 @@
 package org.chs.camlauncher.backend.api;
 
-import org.apache.logging.log4j.LogManager;
-import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
@@ -32,8 +30,6 @@ import java.util.stream.Stream;
  * 游戏目录探测、实例内容和 Mod/资源包管理入口。
  */
 public final class BackendInstances {
-    private static final Logger LOGGER = LogManager.getLogger(BackendInstances.class);
-
     private final SettingsService settingsService;
     private final MetadataService metadata;
     private final ModService modService;
@@ -53,6 +49,10 @@ public final class BackendInstances {
         return settingsService.versionIsolationMode();
     }
 
+    private VersionIsolationMode configuredModIsolation() throws IOException {
+        return settingsService.versionIsolationModeStrict();
+    }
+
     private static String displayVersion(String version) {
         return version == null || version.isBlank() ? "?" : version;
     }
@@ -69,12 +69,32 @@ public final class BackendInstances {
     }
 
     private static String normalizeModFileName(String fileName) {
-        String value = Objects.requireNonNull(fileName, "fileName").trim();
+        String raw = Objects.requireNonNull(fileName, "fileName");
+        if (raw.indexOf('\0') >= 0) {
+            throw new IllegalArgumentException("Mod 文件名不能包含 NUL");
+        }
+        String value = raw.trim();
         value = ContentFileResolver.baseName(value);
+        if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) {
+            throw new IllegalArgumentException("Mod 文件名不能包含目录分隔符");
+        }
+        if (value.length() >= 2
+                && value.charAt(1) == ':'
+                && isAsciiDriveLetter(value.charAt(0))) {
+            throw new IllegalArgumentException("Mod 文件名不能是 Windows 盘符路径");
+        }
+        if (ContentFileResolver.isDisabled(value)) {
+            throw new IllegalArgumentException("Mod 文件名不能包含重复禁用后缀");
+        }
         if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
             throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
         }
         return value;
+    }
+
+    private static boolean isAsciiDriveLetter(char character) {
+        return (character >= 'A' && character <= 'Z')
+                || (character >= 'a' && character <= 'z');
     }
 
     private static String normalizeResourcePackFileName(String fileName) {
@@ -122,14 +142,18 @@ public final class BackendInstances {
 
     public InstanceDetails inspectInstance(Path gameDirectory, String instanceId) throws IOException {
         return inspectInstance(gameDirectory, instanceId,
-                configuredIsolation());
+                configuredModIsolation());
     }
 
     private InstanceDetails inspectInstance(Path gameDirectory, String instanceId,
                                             VersionIsolationMode isolationMode) throws IOException {
         String instance = InstanceNameRules.validate(instanceId);
-        Set<String> disabled = settingsService.disabledMods(gameDirectory, instance);
-        return InstanceInspector.inspect(gameDirectory, instance, isolationMode, disabled);
+        return InstanceInspector.inspectWithModState(
+                gameDirectory,
+                instance,
+                isolationMode,
+                modsDirectory -> settingsService.configuredDisabledModsForDirectory(
+                        gameDirectory, instance, modsDirectory));
     }
 
     public void openInstanceFolder(Path gameDirectory, String instanceId) throws IOException {
@@ -179,7 +203,7 @@ public final class BackendInstances {
         String instance = InstanceNameRules.validate(instanceId);
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = configuredIsolation();
+            VersionIsolationMode isolationMode = configuredModIsolation();
             setModDisabledLocked(normalizedGameDirectory, instance, fileName, disabled,
                     isolationMode);
         }
@@ -205,51 +229,13 @@ public final class BackendInstances {
                                       VersionIsolationMode isolationMode)
             throws IOException, InterruptedException {
         String baseName = normalizeModFileName(fileName);
-        Path modsDirectory = InstanceInspector.dataDirectory(
-                        normalizedGameDirectory, instance, isolationMode)
-                .resolve("mods");
-        Path enabledPath = ContentFileResolver.enabledPath(modsDirectory, baseName, "mod file");
-        Path disabledPath = ContentFileResolver.disabledPath(
-                modsDirectory, baseName, "disabled mod file");
-        Path disabledExisting = ContentFileResolver.findDisabled(
-                modsDirectory, baseName, false, "disabled mod file");
-        boolean enabledExists = Files.isRegularFile(enabledPath);
-        boolean disabledExists = disabledExisting != null;
-
-        boolean moved = false;
-        Path source = disabled ? enabledPath : disabledExisting;
-        Path target = disabled ? disabledPath : enabledPath;
-        if (enabledExists && disabledExists) {
-            throw new IOException("目标 Mod 文件已存在: " + target);
-        }
-        if (disabled && disabledExists) {
-            // 已是禁用状态，只需同步设置。
-        } else if (!disabled && enabledExists) {
-            // 已是启用状态，只需同步设置。
-        } else if (source != null && Files.isRegularFile(source)) {
-            if (Files.exists(target)) {
-                throw new IOException("目标 Mod 文件已存在: " + target);
-            }
-            AtomicFiles.createOnly(source, target);
-            moved = true;
-        } else {
-            throw new IOException("Mod 文件不存在: "
-                    + (disabled ? enabledPath : disabledPath));
-        }
-
-        try {
-            settingsService.setModDisabled(
-                    normalizedGameDirectory, instance, baseName, disabled);
-        } catch (IOException | RuntimeException e) {
-            if (moved) {
-                try {
-                    AtomicFiles.createOnly(target, source);
-                } catch (IOException rollbackFailure) {
-                    LOGGER.warn("回滚 Mod 文件状态失败: {}", target, rollbackFailure);
-                }
-            }
-            throw e;
-        }
+        ModToggleTransaction.execute(
+                normalizedGameDirectory,
+                instance,
+                baseName,
+                disabled,
+                isolationMode,
+                settingsService);
     }
 
     public void setResourcePackDisabled(Path gameDirectory, String instanceId, String fileName,
@@ -299,7 +285,7 @@ public final class BackendInstances {
 
     public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName)
             throws IOException {
-        return loadInstanceModIcon(gameDirectory, instanceId, fileName, configuredIsolation());
+        return loadInstanceModIcon(gameDirectory, instanceId, fileName, configuredModIsolation());
     }
 
     public byte[] loadInstanceModIcon(Path gameDirectory, String instanceId, String fileName,
@@ -310,7 +296,7 @@ public final class BackendInstances {
 
     public List<InstanceModUpdate> checkInstanceModUpdates(
             Path gameDirectory, String instanceId) throws IOException, InterruptedException {
-        return checkInstanceModUpdates(gameDirectory, instanceId, configuredIsolation());
+        return checkInstanceModUpdates(gameDirectory, instanceId, configuredModIsolation());
     }
 
     public List<InstanceModUpdate> checkInstanceModUpdates(
@@ -375,7 +361,7 @@ public final class BackendInstances {
 
         try (InstanceInstallLock ignored = InstanceInstallLock.acquire(
                 normalizedGameDirectory, instance)) {
-            VersionIsolationMode isolationMode = configuredIsolation();
+            VersionIsolationMode isolationMode = configuredModIsolation();
             return updateInstanceModLocked(
                     normalizedGameDirectory, instance, oldBase, newBase, latestFile,
                     isolationMode, listener, new DownloadCancellationToken());
@@ -419,7 +405,8 @@ public final class BackendInstances {
                 oldBase,
                 newBase,
                 token,
-                () -> settingsService.disabledMods(normalizedGameDirectory, instance)
+                () -> settingsService.configuredDisabledModsForDirectory(
+                        normalizedGameDirectory, instance, modsDirectory)
                         .contains(oldBase),
                 destination -> modService.downloadTo(
                         latestFile,
@@ -427,9 +414,8 @@ public final class BackendInstances {
                         listener,
                         token
                 ),
-                disabled -> settingsService.replaceModState(
-                        normalizedGameDirectory,
-                        instance,
+                disabled -> settingsService.replaceModStateForDirectory(
+                        modsDirectory,
                         oldBase,
                         newBase,
                         disabled

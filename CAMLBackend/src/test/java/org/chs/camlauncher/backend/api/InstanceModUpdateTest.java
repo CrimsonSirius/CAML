@@ -73,6 +73,7 @@ class InstanceModUpdateTest {
             CAMLBackend backend = new CAMLBackend(new BackendConfig(root.resolve("data"), game));
             try (backend) {
                 backend.instances().setModDisabled(game, "1.21.4", "old.jar", true);
+                String legacyBefore = rawDisabledMods(root.resolve("data"));
                 ModFile latest = latestFile(server, "new.jar", content);
 
                 backend.instances().updateInstanceMod(
@@ -81,8 +82,11 @@ class InstanceModUpdateTest {
                 assertFalse(Files.exists(mods.resolve("old.jar")));
                 assertFalse(Files.exists(mods.resolve("old.jar.disabled")));
                 assertTrue(Files.isRegularFile(mods.resolve("new.jar.disabled")));
-                assertTrue(new SettingsService(root.resolve("data"))
-                        .disabledMods(game, "1.21.4").contains("new.jar"));
+                SettingsService settings = new SettingsService(root.resolve("data"));
+                assertTrue(settings.configuredDisabledModsForDirectory(
+                        game, "1.21.4", mods).contains("new.jar"));
+                assertEquals(legacyBefore, rawDisabledMods(root.resolve("data")));
+                assertTrue(settings.disabledMods(game, "1.21.4").isEmpty());
                 assertNoUpdateStaging(mods);
             }
         } finally {
@@ -484,6 +488,7 @@ class InstanceModUpdateTest {
             Files.writeString(mods.resolve("same.jar.disabled"), "old-mod");
             Path data = root.resolve("data-same-disabled");
             new SettingsService(data).setModDisabled(game, "A", "same.jar", true);
+            String legacyBefore = rawDisabledMods(data);
             try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
                 ModFile latest = latestFile(server, "same.jar", content);
 
@@ -494,7 +499,11 @@ class InstanceModUpdateTest {
                 assertEquals(mods.resolve("same.jar.disabled"), result.path());
                 assertFalse(Files.exists(mods.resolve("same.jar")));
                 assertArrayEquals(content, Files.readAllBytes(mods.resolve("same.jar.disabled")));
-                assertTrue(new SettingsService(data).disabledMods(game, "A").contains("same.jar"));
+                SettingsService settings = new SettingsService(data);
+                assertTrue(settings.configuredDisabledModsForDirectory(
+                        game, "A", mods).contains("same.jar"));
+                assertEquals(legacyBefore, rawDisabledMods(data));
+                assertTrue(settings.disabledMods(game, "A").contains("same.jar"));
                 assertEquals(List.of("same.jar.disabled"), entryNames(mods));
             }
         } finally {
@@ -529,6 +538,7 @@ class InstanceModUpdateTest {
                 assertEquals("old-mod", Files.readString(mods.resolve("old.jar")));
                 assertFalse(Files.exists(mods.resolve("new.jar")));
                 assertTrue(new SettingsService(data).disabledMods(game, "A").isEmpty());
+                assertFalse(Files.exists(data.resolve("settings.properties")));
                 assertNoUpdateStaging(mods);
                 assertEquals(List.of("old.jar"), entryNames(mods));
             }
@@ -1127,9 +1137,13 @@ class InstanceModUpdateTest {
                 assertEquals(mods.resolve("new.jar.disabled"), result.path());
                 assertEntryNames(mods, "new.jar.disabled");
                 assertArrayEquals(content, Files.readAllBytes(mods.resolve("new.jar.disabled")));
-                Set<String> disabled = new SettingsService(data).disabledMods(game, "A");
+                SettingsService settings = new SettingsService(data);
+                Set<String> disabled = settings.configuredDisabledModsForDirectory(
+                        game, "A", mods);
                 assertTrue(disabled.contains("new.jar"));
                 assertFalse(disabled.contains("old.jar"));
+                assertNull(rawDisabledMods(data));
+                assertTrue(settings.disabledMods(game, "A").isEmpty());
                 assertNoUpdateStaging(mods);
             }
         } finally {
@@ -1147,7 +1161,9 @@ class InstanceModUpdateTest {
                     game.resolve("versions").resolve("A").resolve("mods"));
             writeText(mods.resolve("old.jar.disabled"), "old-mod");
             Path data = root.resolve("data-different-disabled");
-            new SettingsService(data).setModDisabled(game, "A", "old.jar", true);
+            SettingsService settings = new SettingsService(data);
+            settings.setModDisabled(game, "A", "old.jar", true);
+            String legacyBefore = rawDisabledMods(data);
 
             try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
                 var result = backend.instances().updateInstanceMod(
@@ -1158,7 +1174,13 @@ class InstanceModUpdateTest {
                 assertEquals(mods.resolve("new.jar.disabled"), result.path());
                 assertFalse(Files.exists(mods.resolve("old.jar.disabled")));
                 assertArrayEquals(content, Files.readAllBytes(mods.resolve("new.jar.disabled")));
-                assertTrue(new SettingsService(data).disabledMods(game, "A").contains("new.jar"));
+                Set<String> configured = settings.configuredDisabledModsForDirectory(
+                        game, "A", mods);
+                assertTrue(configured.contains("new.jar"));
+                assertEquals(Set.of("old.jar", "new.jar"), configured);
+                assertEquals(legacyBefore, rawDisabledMods(data));
+                assertTrue(settings.disabledMods(game, "A").contains("old.jar"));
+                assertFalse(settings.disabledMods(game, "A").contains("new.jar"));
                 assertEntryNames(mods, "new.jar.disabled");
                 assertNoUpdateStaging(mods);
             }
@@ -1477,7 +1499,9 @@ class InstanceModUpdateTest {
                     game.resolve("versions").resolve("A").resolve("mods"));
             writeText(mods.resolve("old.jar"), "old-mod");
             Path data = root.resolve("data-config-disabled-same");
-            new SettingsService(data).setModDisabled(game, "A", "old.jar", true);
+            SettingsService settings = new SettingsService(data);
+            settings.setModDisabled(game, "A", "old.jar", true);
+            String legacyBefore = rawDisabledMods(data);
 
             try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
                 var result = backend.instances().updateInstanceMod(
@@ -1489,7 +1513,9 @@ class InstanceModUpdateTest {
                 assertEquals(mods.resolve("old.jar.disabled"), result.path());
                 assertEntryNames(mods, "old.jar.disabled");
                 assertArrayEquals(content, Files.readAllBytes(mods.resolve("old.jar.disabled")));
-                assertTrue(new SettingsService(data).disabledMods(game, "A").contains("old.jar"));
+                assertTrue(settings.configuredDisabledModsForDirectory(
+                        game, "A", mods).contains("old.jar"));
+                assertEquals(legacyBefore, rawDisabledMods(data));
                 assertNoUpdateStaging(mods);
             }
         } finally {
@@ -1508,7 +1534,9 @@ class InstanceModUpdateTest {
                     game.resolve("versions").resolve("A").resolve("mods"));
             writeText(mods.resolve("old.jar"), "old-mod");
             Path data = root.resolve("data-config-disabled-different");
-            new SettingsService(data).setModDisabled(game, "A", "old.jar", true);
+            SettingsService settings = new SettingsService(data);
+            settings.setModDisabled(game, "A", "old.jar", true);
+            String legacyBefore = rawDisabledMods(data);
 
             try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
                 var result = backend.instances().updateInstanceMod(
@@ -1520,9 +1548,13 @@ class InstanceModUpdateTest {
                 assertEquals(mods.resolve("new.jar.disabled"), result.path());
                 assertEntryNames(mods, "new.jar.disabled");
                 assertArrayEquals(content, Files.readAllBytes(mods.resolve("new.jar.disabled")));
-                Set<String> disabled = new SettingsService(data).disabledMods(game, "A");
+                Set<String> disabled = settings.configuredDisabledModsForDirectory(
+                        game, "A", mods);
                 assertTrue(disabled.contains("new.jar"));
-                assertFalse(disabled.contains("old.jar"));
+                assertEquals(Set.of("old.jar", "new.jar"), disabled);
+                assertEquals(legacyBefore, rawDisabledMods(data));
+                assertTrue(settings.disabledMods(game, "A").contains("old.jar"));
+                assertFalse(settings.disabledMods(game, "A").contains("new.jar"));
                 assertNoUpdateStaging(mods);
             }
         } finally {
@@ -1531,7 +1563,7 @@ class InstanceModUpdateTest {
     }
 
     @Test
-    void corruptDisabledModsRollsBackSameNamedUpdate() throws Exception {
+    void corruptDisabledModsRejectsSameNamedUpdateBeforeDownload() throws Exception {
         byte[] content = utf8("new-mod");
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = server("/new.jar", content, requests);
@@ -1555,11 +1587,12 @@ class InstanceModUpdateTest {
                                 VersionIsolationMode.FULL, DownloadListener.NONE,
                                 new DownloadCancellationToken()));
 
-                assertEquals(1, requests.get());
+                assertEquals(0, requests.get());
                 assertEquals(0, failure.getSuppressed().length);
                 assertEquals("old-mod", readText(mods.resolve("old.jar")));
                 assertEntryNames(mods, "old.jar");
                 assertArrayEquals(settingsBefore, Files.readAllBytes(settingsFile));
+                assertNoConfigBackups(data);
                 assertNoUpdateStaging(mods);
             }
         } finally {
@@ -1568,7 +1601,7 @@ class InstanceModUpdateTest {
     }
 
     @Test
-    void corruptDisabledModsRollsBackRenamedUpdate() throws Exception {
+    void corruptDisabledModsRejectsRenamedUpdateBeforeDownload() throws Exception {
         byte[] content = utf8("new-mod");
         AtomicInteger requests = new AtomicInteger();
         HttpServer server = server("/new.jar", content, requests);
@@ -1592,17 +1625,28 @@ class InstanceModUpdateTest {
                                 VersionIsolationMode.FULL, DownloadListener.NONE,
                                 new DownloadCancellationToken()));
 
-                assertEquals(1, requests.get());
+                assertEquals(0, requests.get());
                 assertEquals(0, failure.getSuppressed().length);
                 assertEquals("old-mod", readText(mods.resolve("old.jar")));
                 assertFalse(Files.exists(mods.resolve("new.jar")));
                 assertEntryNames(mods, "old.jar");
                 assertArrayEquals(settingsBefore, Files.readAllBytes(settingsFile));
+                assertNoConfigBackups(data);
                 assertNoUpdateStaging(mods);
             }
         } finally {
             server.stop(0);
         }
+    }
+
+    @Test
+    void corruptSettingsDuringDownloadRollsBackSameNamedUpdate() throws Exception {
+        assertCorruptSettingsDuringDownloadRestoresOldMod("old.jar");
+    }
+
+    @Test
+    void corruptSettingsDuringDownloadRollsBackRenamedUpdate() throws Exception {
+        assertCorruptSettingsDuringDownloadRestoresOldMod("new.jar");
     }
 
     @Test
@@ -1863,6 +1907,58 @@ class InstanceModUpdateTest {
         }
     }
 
+    private void assertCorruptSettingsDuringDownloadRestoresOldMod(String replacementFileName)
+            throws Exception {
+        byte[] content = utf8("new-mod");
+        Path game = root.resolve("game-corrupt-download-"
+                + replacementFileName.replace('.', '-'));
+        Path mods = Files.createDirectories(
+                game.resolve("versions").resolve("A").resolve("mods"));
+        writeText(mods.resolve("old.jar"), "old-mod");
+        Path data = root.resolve("data-corrupt-download-"
+                + replacementFileName.replace('.', '-'));
+        Files.createDirectories(data);
+        byte[] corruptSettings = utf8("jvmArguments=\\uZZZZ\n");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/download.jar", exchange -> {
+            requests.incrementAndGet();
+            try {
+                Files.write(data.resolve("settings.properties"), corruptSettings);
+                exchange.sendResponseHeaders(200, content.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(content);
+                }
+            } catch (IOException ignored) {
+                exchange.close();
+            }
+        });
+        server.start();
+
+        try (CAMLBackend backend = new CAMLBackend(new BackendConfig(data, game))) {
+            ModFile latest = latestFile(
+                    server, replacementFileName, "/download.jar", content,
+                    HashVerifier.sha1(content));
+
+            assertThrows(IOException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", "old.jar", latest, VersionIsolationMode.FULL,
+                            DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals(1, requests.get());
+            assertEquals("old-mod", readText(mods.resolve("old.jar")));
+            if (!replacementFileName.equals("old.jar")) {
+                assertFalse(Files.exists(mods.resolve(replacementFileName)));
+            }
+            assertArrayEquals(corruptSettings,
+                    Files.readAllBytes(data.resolve("settings.properties")));
+            assertNoConfigBackups(data);
+            assertNoUpdateStaging(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private void assertExistingTargetRejected(String scenario, String targetName,
                                               String targetContent) throws Exception {
         byte[] content = utf8("new-mod");
@@ -1965,6 +2061,17 @@ class InstanceModUpdateTest {
             properties.load(input);
         }
         return properties.getProperty("disabledMods");
+    }
+
+    private static void assertNoConfigBackups(Path data) throws IOException {
+        try (var entries = Files.list(data)) {
+            assertTrue(entries.noneMatch(path -> {
+                String name = path.getFileName().toString();
+                return name.startsWith("settings.properties.corrupt-")
+                        || name.startsWith("settings.properties.pre-update-")
+                        || name.startsWith(".caml-settings-");
+            }));
+        }
     }
 
     private static byte[] utf8(String value) {

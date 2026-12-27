@@ -117,6 +117,10 @@ public final class SettingsService {
         return general.versionIsolationMode();
     }
 
+    public VersionIsolationMode versionIsolationModeStrict() throws IOException {
+        return general.versionIsolationModeStrict();
+    }
+
     public void setVersionIsolationMode(VersionIsolationMode mode) throws IOException {
         general.setVersionIsolationMode(mode);
     }
@@ -258,7 +262,7 @@ public final class SettingsService {
      *
      * <p>该方法只写配置层状态，不移动、创建、删除或检查任何 Mod 文件。
      * 调用方负责传入已经确定的实际 mods 目录。显式 ENABLED 仅覆盖配置层禁用记录，
-     * 实际启用状态仍需要结合物理文件后缀判断；正式启停事务由后续阶段负责组织。</p>
+     * 实际启用状态仍需要结合物理文件后缀判断；正式启停事务由外层文件事务组织。</p>
      */
     public void setModDisabledForDirectory(
             Path modsDirectory,
