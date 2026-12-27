@@ -564,6 +564,198 @@ class RealClientSmokePlanTest {
     }
 
     @Test
+    void splashProgressDebugHeaderAllowsDifferentTimestampAndLineNumber() {
+        for (String header : List.of(
+                splashProgressDebugHeader("18:20:47", "246"),
+                splashProgressDebugHeader("07:08:09", "12345"))) {
+            RealClientSmokeMain.SmokeReadiness waiting = new RealClientSmokeMain.SmokeReadiness();
+            waiting.acceptOutput(header);
+            assertFalse(waiting.hasFatalFailure(), header);
+            assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                    RealClientSmokeMain.adjudicate("forge", true, waiting), header);
+
+            RealClientSmokeMain.SmokeReadiness ready = readyForge();
+            ready.acceptOutput(header);
+            assertFalse(ready.hasFatalFailure(), header);
+            assertTrue(ready.ready("forge"), header);
+            assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                    RealClientSmokeMain.adjudicate("forge", true, ready), header);
+        }
+    }
+
+    @Test
+    void normalSplashProgressDebugHeaderProvidesNoReadinessEvidence() {
+        RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
+        readiness.acceptOutput(splashProgressDebugHeader("12:36:03", "246"));
+
+        assertFalse(readiness.hasFatalFailure());
+        assertFalse(readiness.loaderStarted("forge"));
+        assertFalse(readiness.graphicsStarted());
+        assertFalse(readiness.clientReady());
+        assertFalse(readiness.ready("forge"));
+        assertEquals(List.of("forge-runtime", "graphics-start", "client-ready"),
+                readiness.missingEvidence("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.WAITING,
+                RealClientSmokeMain.adjudicate("forge", true, readiness));
+    }
+
+    @Test
+    void errorAndFatalSplashProgressCrashHeadersAreFatal() {
+        List<String> fatalHeaders = List.of(
+                "[Client thread/ERROR] [net.minecraftforge.fml.client.SplashProgress]: "
+                        + "---- Minecraft Crash Report ----",
+                "[Client thread/FATAL] [CrashReport]: "
+                        + "---- Minecraft Crash Report ---- "
+                        + "(net.minecraftforge.fml.client.SplashProgress)",
+                splashProgressHeader("12:36:03", "ERROR", "start", "246"),
+                splashProgressHeader("18:20:47", "FATAL", "start", "999"));
+        for (String header : fatalHeaders) {
+            assertFatalAfterReady(header);
+        }
+    }
+
+    @Test
+    void splashProgressCrashHeaderRequiresExactKnownStructure() {
+        List<String> invalidHeaders = List.of(
+                "[Client thread/INFO]: [net.minecraft.crash.CrashReport]: "
+                        + "---- Minecraft Crash Report ---- "
+                        + "(net.minecraftforge.fml.client.SplashProgress)",
+                "[net.minecraftforge.fml.client.SplashProgress] [Client thread/INFO]: "
+                        + "[net.minecraft.crash.CrashReport]: ---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgressWrapper:start:246]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgressExtra:start:246]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:stop:246]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:startup:246]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:start]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:start:abc]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:start:0]: "
+                        + "---- Minecraft Crash Report ----",
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:start:-1]: "
+                        + "---- Minecraft Crash Report ----");
+        for (String header : invalidHeaders) {
+            assertFatalAfterReady(header);
+        }
+    }
+
+    @Test
+    void stderrCrashReportHeadersRemainFatal() {
+        RealClientSmokeMain.SmokeReadiness realCrash = readyForge();
+        realCrash.acceptLine(
+                "[Client thread/ERROR]: [net.minecraft.crash.CrashReport]: "
+                        + "---- Minecraft Crash Report ----",
+                true);
+        assertTrue(realCrash.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, realCrash));
+
+        RealClientSmokeMain.SmokeReadiness plainCrash = new RealClientSmokeMain.SmokeReadiness();
+        plainCrash.acceptLine("---- Minecraft Crash Report ----", true);
+        assertTrue(plainCrash.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, plainCrash));
+
+        RealClientSmokeMain.SmokeReadiness splashOnStderr = readyForge();
+        splashOnStderr.acceptLine(splashProgressDebugHeader("12:36:03", "246"), true);
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, splashOnStderr));
+        assertTrue(splashOnStderr.hasFatalFailure());
+    }
+
+    @Test
+    void fatalStartupMarkerOutranksSplashProgressContext() {
+        List<String> lines = List.of(
+                "[12:36:03] [Client thread/INFO]: "
+                        + "[net.minecraftforge.fml.client.SplashProgress:start:246]: "
+                        + "Failed to create window",
+                "[Client thread/FATAL] [net.minecraftforge.fml.client.SplashProgress]: "
+                        + "---- Minecraft Crash Report ----");
+        for (String line : lines) {
+            RealClientSmokeMain.SmokeReadiness readiness = readyForge();
+            readiness.acceptOutput(line);
+            assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                    RealClientSmokeMain.adjudicate("forge", true, readiness), line);
+            assertTrue(readiness.hasFatalFailure(), line);
+        }
+    }
+
+    @Test
+    void readyThenCrashHeaderFailsAndKeepsFirstFailureEvidence() {
+        RealClientSmokeMain.SmokeReadiness readiness = readyForge();
+        String firstFatal = "[Client thread/INFO]: [net.minecraft.crash.CrashReport]: "
+                + "---- Minecraft Crash Report ----";
+        readiness.acceptOutput(firstFatal);
+
+        assertFalse(readiness.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, readiness));
+        String firstEvidence = readiness.failureEvidence();
+        assertEquals(firstFatal, firstEvidence);
+
+        readiness.acceptOutput(splashProgressDebugHeader("18:20:47", "999"));
+        assertTrue(readiness.hasFatalFailure());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, readiness));
+        assertEquals(firstEvidence, readiness.failureEvidence());
+
+        readiness.acceptLine(WINDOW_FAILURE, false);
+        assertEquals(firstEvidence, readiness.failureEvidence());
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", false, readiness));
+    }
+
+    @Test
+    void acceptOutputAndAcceptLineAgreeForSplashProgressLogs() {
+        String readyLog = splashProgressDebugHeader("12:36:03", "246") + "\n"
+                + MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + SOUND_READY;
+        RealClientSmokeMain.SmokeReadiness buffered = new RealClientSmokeMain.SmokeReadiness();
+        buffered.acceptOutput(readyLog);
+        RealClientSmokeMain.SmokeReadiness incremental =
+                new RealClientSmokeMain.SmokeReadiness();
+        for (String line : readyLog.split("\\R")) {
+            incremental.acceptLine(line, false);
+        }
+        assertEquals(buffered.hasFatalFailure(), incremental.hasFatalFailure());
+        assertEquals(buffered.ready("forge"), incremental.ready("forge"));
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, incremental));
+        assertEquals(RealClientSmokeMain.adjudicate("forge", true, buffered),
+                RealClientSmokeMain.adjudicate("forge", true, incremental));
+
+        String fatalLog = MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + SOUND_READY + "\n"
+                + splashProgressHeader("18:20:47", "ERROR", "start", "246");
+        RealClientSmokeMain.SmokeReadiness bufferedFatal = new RealClientSmokeMain.SmokeReadiness();
+        bufferedFatal.acceptOutput(fatalLog);
+        RealClientSmokeMain.SmokeReadiness incrementalFatal =
+                new RealClientSmokeMain.SmokeReadiness();
+        for (String line : fatalLog.split("\\R")) {
+            incrementalFatal.acceptLine(line, false);
+        }
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, incrementalFatal));
+        assertTrue(bufferedFatal.hasFatalFailure());
+        assertEquals(bufferedFatal.hasFatalFailure(), incrementalFatal.hasFatalFailure());
+        assertEquals(bufferedFatal.ready("forge"), incrementalFatal.ready("forge"));
+        assertEquals(RealClientSmokeMain.adjudicate("forge", true, bufferedFatal),
+                RealClientSmokeMain.adjudicate("forge", true, incrementalFatal));
+    }
+
+    @Test
     void realCrashReportHeaderRemainsFatal() {
         RealClientSmokeMain.SmokeReadiness realCrash = new RealClientSmokeMain.SmokeReadiness();
         realCrash.acceptOutput("[Client thread/INFO]: [net.minecraft.crash.CrashReport]: "
@@ -696,6 +888,35 @@ class RealClientSmokePlanTest {
 
     private static ForgeVersion forge(String gameVersion, String version) {
         return new ForgeVersion(gameVersion, version, URI.create("https://example.invalid/forge.jar"));
+    }
+
+    private static String splashProgressDebugHeader(String timestamp, String lineNumber) {
+        return splashProgressHeader(timestamp, "INFO", "start", lineNumber);
+    }
+
+    private static String splashProgressHeader(
+            String timestamp, String level, String method, String lineNumber) {
+        return "[" + timestamp + "] [Client thread/" + level + "]: "
+                + "[net.minecraftforge.fml.client.SplashProgress:" + method + ":" + lineNumber
+                + "]: ---- Minecraft Crash Report ----";
+    }
+
+    private static RealClientSmokeMain.SmokeReadiness readyForge() {
+        RealClientSmokeMain.SmokeReadiness readiness = new RealClientSmokeMain.SmokeReadiness();
+        readiness.acceptOutput(MOD_LAUNCHER + "\n" + FORGE_MODERN + "\n"
+                + GRAPHICS_START + "\n" + SOUND_READY);
+        return readiness;
+    }
+
+    private static void assertFatalAfterReady(String header) {
+        RealClientSmokeMain.SmokeReadiness readiness = readyForge();
+        assertEquals(RealClientSmokeMain.SmokeDecision.READY,
+                RealClientSmokeMain.adjudicate("forge", true, readiness), header);
+        readiness.acceptOutput(header);
+        assertEquals(RealClientSmokeMain.SmokeDecision.FAILED,
+                RealClientSmokeMain.adjudicate("forge", true, readiness), header);
+        assertTrue(readiness.hasFatalFailure(), "应判定致命: " + header);
+        assertFalse(readiness.ready("forge"), "致命失败后不应就绪: " + header);
     }
 
     private static OptiFineVersion optiFine(
