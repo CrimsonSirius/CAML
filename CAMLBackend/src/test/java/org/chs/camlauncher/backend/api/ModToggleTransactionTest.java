@@ -2251,6 +2251,7 @@ class ModToggleTransactionTest {
 
     @Test
     void t139HardLinkProbeIoFailureIsNotSwallowed() throws Exception {
+        requireHardLinks(root.resolve("capability-hardlink-t139-independent"));
         Path probeDirectory = root.resolve("capability-hardlink-t139");
         Files.createDirectories(probeDirectory);
         writeText(probeDirectory.resolve("hardlink-source"), "probe");
