@@ -12,6 +12,8 @@ import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.settings.SettingsService;
 
 import java.io.IOException;
+import java.nio.ByteBuffer;
+import java.nio.channels.FileChannel;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystemException;
@@ -20,9 +22,13 @@ import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
@@ -34,6 +40,7 @@ import java.util.UUID;
 final class ModToggleTransaction {
     private static final Logger LOGGER = LogManager.getLogger(ModToggleTransaction.class);
     private static final String IDENTITY_LINK_PREFIX = ".caml-mod-toggle-identity-";
+    private static final String AUXILIARY_LINK_PREFIX = ".caml-mod-toggle-anchor-";
     private static final String IDENTITY_LINK_SUFFIX = ".identity";
 
     private ModToggleTransaction() {
@@ -102,7 +109,6 @@ final class ModToggleTransaction {
                         modsDirectory, baseFileName, "disabled mod file")
                 : ContentFileResolver.enabledPath(modsDirectory, baseFileName, "mod file");
         ModFileIdentity identity = captureIdentity(source);
-        Path identityLink = identity.identityLink();
         boolean moved = false;
         try {
             verifyMovePreconditions(
@@ -116,23 +122,22 @@ final class ModToggleTransaction {
             if (moved) {
                 rollbackComplete = rollbackMove(source, target, identity, failure);
             }
-            if (identityLink != null) {
-                if (rollbackComplete) {
-                    cleanupIdentityLink(identityLink, failure);
-                } else {
-                    LOGGER.warn(
-                            "Mod 启停回滚未完成，保留身份链接: {}；原位置: {}；目标: {}",
-                            identityLink, source, target);
-                }
-            }
+            cleanupCredentialsAfterFailure(
+                    source, target, identity, failure, rollbackComplete);
+            closeChannelAfterFailure(identity, failure);
             throw failure;
         }
-        if (identityLink != null) {
-            cleanupIdentityLinkAfterCommit(identityLink);
+        try {
+            cleanupCredentialsAfterCommit(target, identity);
+        } finally {
+            closeChannelAfterCommit(identity);
         }
     }
 
     private record UniqueCandidate(Path path, BasicFileAttributes attributes) {
+    }
+
+    private record IdentityCredentials(Path identityLink, Path auxiliaryLink) {
     }
 
     private record ModFileIdentity(
@@ -140,8 +145,13 @@ final class ModToggleTransaction {
             Object fileKey,
             long size,
             String sha256,
-            Path identityLink
+            FileChannel sourceChannel,
+            Path identityLink,
+            Path auxiliaryLink
     ) {
+        boolean hasCredentials() {
+            return identityLink != null || auxiliaryLink != null;
+        }
     }
 
     private enum FileIdentity {
@@ -295,28 +305,66 @@ final class ModToggleTransaction {
     }
 
     private static ModFileIdentity captureIdentity(Path source) throws IOException {
-        BasicFileAttributes before = requireRegularFileAttributes(source, "Mod 文件");
-        String sha256 = HashVerifier.sha256(source);
-        BasicFileAttributes after = requireRegularFileAttributes(source, "Mod 文件");
-        if (before.size() != after.size()
-                || identityChanged(before.fileKey(), after.fileKey())) {
-            throw new IOException("Mod 文件在读取身份期间发生变化: " + source);
-        }
+        BasicFileAttributes beforeOpen = requireRegularFileAttributes(source, "Mod 文件");
+        FileChannel sourceChannel = FileChannel.open(
+                source, StandardOpenOption.READ, LinkOption.NOFOLLOW_LINKS);
         Path identityLink = null;
-        if (before.fileKey() == null) {
-            identityLink = createIdentityLink(source);
-            if (identityLink == null) {
+        Path auxiliaryLink = null;
+        try {
+            BasicFileAttributes afterOpen = requireRegularFileAttributes(source, "Mod 文件");
+            if (beforeOpen.size() != afterOpen.size()
+                    || identityChanged(beforeOpen.fileKey(), afterOpen.fileKey())
+                    || sourceChannel.size() != afterOpen.size()) {
+                throw new IOException("Mod 文件在打开只读句柄期间发生变化: " + source);
+            }
+            String sha256 = sha256(sourceChannel);
+            BasicFileAttributes afterRead = requireRegularFileAttributes(source, "Mod 文件");
+            if (afterOpen.size() != afterRead.size()
+                    || identityChanged(afterOpen.fileKey(), afterRead.fileKey())
+                    || sourceChannel.size() != afterRead.size()) {
+                throw new IOException("Mod 文件在读取身份期间发生变化: " + source);
+            }
+            if (afterRead.fileKey() != null) {
+                return new ModFileIdentity(
+                        source, afterRead.fileKey(), afterRead.size(), sha256,
+                        sourceChannel, null, null);
+            }
+            IdentityCredentials credentials = createIdentityCredentials(source);
+            if (credentials == null) {
                 throw new IOException(
                         "文件系统无法提供文件标识且不支持硬链接，拒绝移动 Mod 文件: " + source);
             }
+            identityLink = credentials.identityLink();
+            auxiliaryLink = credentials.auxiliaryLink();
+            ModFileIdentity identity = new ModFileIdentity(
+                    source, null, afterRead.size(), sha256,
+                    sourceChannel, identityLink, auxiliaryLink);
+            requireCredentialOwnership(source, identity);
+            BasicFileAttributes beforeCredentialHash = requireRegularFileAttributes(
+                    source, "Mod 文件");
+            String credentialSha256 = HashVerifier.sha256(source);
+            BasicFileAttributes afterCredentials = requireRegularFileAttributes(source, "Mod 文件");
+            if (afterRead.size() != afterCredentials.size()
+                    || identityChanged(afterRead.fileKey(), afterCredentials.fileKey())
+                    || beforeCredentialHash.size() != afterCredentials.size()
+                    || sourceChannel.size() != afterCredentials.size()
+                    || !credentialSha256.equals(sha256)) {
+                throw new IOException("Mod 文件在建立身份凭据期间发生变化: " + source);
+            }
+            return identity;
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanupCredentialsOnCaptureFailure(
+                    source, identityLink, auxiliaryLink, failure);
+            closeChannelAfterFailure(source, sourceChannel, failure);
+            throw failure;
         }
-        return new ModFileIdentity(
-                source, before.fileKey(), before.size(), sha256, identityLink);
     }
 
-    private static Path createIdentityLink(Path source) throws IOException {
+    private static IdentityCredentials createIdentityCredentials(Path source) throws IOException {
         Path identityLink = source.resolveSibling(
                 IDENTITY_LINK_PREFIX + UUID.randomUUID() + IDENTITY_LINK_SUFFIX);
+        Path auxiliaryLink = source.resolveSibling(
+                AUXILIARY_LINK_PREFIX + UUID.randomUUID() + IDENTITY_LINK_SUFFIX);
         try {
             Files.createLink(identityLink, source);
         } catch (UnsupportedOperationException e) {
@@ -331,25 +379,31 @@ final class ModToggleTransaction {
             throw e;
         }
         try {
-            requireHardLinkIdentity(identityLink, source);
-            return identityLink;
+            Files.createLink(auxiliaryLink, source);
         } catch (IOException | RuntimeException | Error e) {
-            try {
-                Files.deleteIfExists(identityLink);
-            } catch (IOException | RuntimeException | Error cleanupFailure) {
-                addSuppressed(e, cleanupFailure);
-            }
+            LOGGER.warn(
+                    "无法建立完整 Mod 身份凭据，已保留身份链接: {}，辅助路径: {}，源文件: {}",
+                    identityLink, auxiliaryLink, source, e);
             throw e;
         }
+        return new IdentityCredentials(identityLink, auxiliaryLink);
     }
 
-    private static void requireHardLinkIdentity(Path identityLink, Path file)
+    private static void requireCredentialOwnership(Path file, ModFileIdentity identity)
             throws IOException {
-        requireRegularFileAttributes(identityLink, "Mod 身份链接");
-        if (!Files.isSameFile(identityLink, file)) {
-            throw new IOException("Mod 文件身份与身份链接不一致: " + file);
+        Path identityLink = identity.identityLink();
+        Path auxiliaryLink = identity.auxiliaryLink();
+        if (identityLink == null || auxiliaryLink == null) {
+            throw new IOException("缺少 Mod 身份凭据，无法确认文件身份: " + file);
         }
         requireRegularFileAttributes(file, "Mod 文件");
+        requireRegularFileAttributes(identityLink, "Mod 身份链接");
+        requireRegularFileAttributes(auxiliaryLink, "Mod 辅助身份凭据");
+        if (!Files.isSameFile(file, identityLink)
+                || !Files.isSameFile(file, auxiliaryLink)
+                || !Files.isSameFile(identityLink, auxiliaryLink)) {
+            throw new IOException("Mod 文件身份与身份凭据不一致: " + file);
+        }
     }
 
     private static void verifyMovePreconditions(
@@ -364,17 +418,19 @@ final class ModToggleTransaction {
             throw new IOException("Mod 文件在移动前发生变化: " + expectedSource);
         }
         BasicFileAttributes before = current.attributes();
+        requireOpenSourceChannel(identity);
         String currentSha256 = HashVerifier.sha256(current.path());
         BasicFileAttributes after = requireRegularFileAttributes(current.path(), "Mod 文件");
         if (before.size() != after.size()
                 || identityChanged(before.fileKey(), after.fileKey())
                 || before.size() != identity.size()
                 || identityChanged(identity.fileKey(), before.fileKey())
+                || identity.sourceChannel().size() != identity.size()
                 || !currentSha256.equals(identity.sha256())) {
             throw new IOException("Mod 文件在移动前发生变化: " + current.path());
         }
         if (identity.fileKey() == null) {
-            requireHardLinkIdentity(identity.identityLink(), current.path());
+            requireCredentialOwnership(current.path(), identity);
         }
         requireTargetAbsent(target);
     }
@@ -391,9 +447,11 @@ final class ModToggleTransaction {
 
     private static void confirmMovedIdentity(Path target, ModFileIdentity identity)
             throws IOException {
+        requireOpenSourceChannel(identity);
         BasicFileAttributes attributes = requireRegularFileAttributes(
                 target, "Mod 移动后文件");
-        if (attributes.size() != identity.size()) {
+        if (attributes.size() != identity.size()
+                || identity.sourceChannel().size() != identity.size()) {
             throw new IOException("Mod 文件移动后大小发生变化: " + target);
         }
         if (identity.fileKey() != null) {
@@ -405,8 +463,8 @@ final class ModToggleTransaction {
             if (comparison == FileIdentity.UNKNOWN) {
                 throw new IOException("无法确认 Mod 文件移动后身份: " + target);
             }
-        } else if (identity.identityLink() != null) {
-            requireHardLinkIdentity(identity.identityLink(), target);
+        } else if (identity.hasCredentials()) {
+            requireCredentialOwnership(target, identity);
         } else {
             throw new IOException("无法确认 Mod 文件移动后身份: " + target);
         }
@@ -450,6 +508,10 @@ final class ModToggleTransaction {
         if (attributes.size() != identity.size()) {
             throw new IOException("Mod 文件大小已变化: " + file);
         }
+        requireOpenSourceChannel(identity);
+        if (identity.sourceChannel().size() != identity.size()) {
+            throw new IOException("Mod 源文件大小已变化: " + file);
+        }
         if (identity.fileKey() != null) {
             FileIdentity comparison = compareFileIdentity(
                     identity.fileKey(), attributes.fileKey());
@@ -459,8 +521,8 @@ final class ModToggleTransaction {
             if (comparison == FileIdentity.UNKNOWN) {
                 throw new IOException("无法可靠确认 Mod 文件身份: " + file);
             }
-        } else if (identity.identityLink() != null) {
-            requireHardLinkIdentity(identity.identityLink(), file);
+        } else if (identity.hasCredentials()) {
+            requireCredentialOwnership(file, identity);
         } else {
             throw new IOException("无法可靠确认 Mod 文件身份: " + file);
         }
@@ -486,23 +548,257 @@ final class ModToggleTransaction {
         return !expected.equals(current);
     }
 
-    private static void cleanupIdentityLink(Path identityLink, Throwable failure) {
+    private static void cleanupCredentialsOnCaptureFailure(
+            Path source,
+            Path identityLink,
+            Path auxiliaryLink,
+            Throwable failure
+    ) {
+        if (identityLink == null && auxiliaryLink == null) {
+            return;
+        }
+        if (identityLink == null || auxiliaryLink == null) {
+            LOGGER.warn(
+                    "Mod 身份凭据不完整，保守保留: identity={}，auxiliary={}，源文件={}",
+                    identityLink, auxiliaryLink, source);
+            return;
+        }
+        cleanupCredentialsWithPrimary(source, identityLink, auxiliaryLink, failure);
+    }
+
+    private static void cleanupCredentialsAfterFailure(
+            Path originalSource,
+            Path target,
+            ModFileIdentity identity,
+            Throwable primary,
+            boolean rollbackComplete
+    ) {
+        if (!identity.hasCredentials()) {
+            return;
+        }
+        if (identity.identityLink() == null || identity.auxiliaryLink() == null) {
+            IOException conflict = new IOException(
+                    "Mod 身份凭据不完整，保守保留: identity=" + identity.identityLink()
+                            + "，auxiliary=" + identity.auxiliaryLink());
+            addSuppressed(primary, conflict);
+            LOGGER.warn(conflict.getMessage(), conflict);
+            return;
+        }
+        if (!rollbackComplete) {
+            LOGGER.warn(
+                    "Mod 启停回滚未完成，保留身份凭据: identity={}，auxiliary={}；原位置: {}；目标: {}",
+                    identity.identityLink(), identity.auxiliaryLink(), originalSource, target);
+            return;
+        }
+        cleanupCredentialsWithPrimary(
+                originalSource, identity.identityLink(), identity.auxiliaryLink(), primary);
+    }
+
+    private static void cleanupCredentialsWithPrimary(
+            Path ownerFile,
+            Path identityLink,
+            Path auxiliaryLink,
+            Throwable primary
+    ) {
         try {
-            Files.deleteIfExists(identityLink);
+            if (!credentialsMatch(ownerFile, identityLink, auxiliaryLink)) {
+                IOException conflict = new IOException(
+                        "Mod 身份凭据无法确认所有权，保守保留: identity=" + identityLink
+                                + "，auxiliary=" + auxiliaryLink
+                                + "，owner=" + ownerFile);
+                addSuppressed(primary, conflict);
+                LOGGER.warn(conflict.getMessage(), conflict);
+                return;
+            }
+            if (!deleteCredentialWithPrimary(
+                    identityLink, ownerFile, auxiliaryLink, primary)) {
+                return;
+            }
+            deleteCredentialWithPrimary(auxiliaryLink, ownerFile, null, primary);
         } catch (IOException | RuntimeException | Error cleanupFailure) {
-            addSuppressed(failure, cleanupFailure);
-            LOGGER.warn("无法清理 Mod 启停身份链接: {}", identityLink, cleanupFailure);
+            addSuppressed(primary, cleanupFailure);
+            LOGGER.warn(
+                    "无法安全清理 Mod 身份凭据: identity={}，auxiliary={}，owner={}",
+                    identityLink, auxiliaryLink, ownerFile, cleanupFailure);
         }
     }
 
-    private static void cleanupIdentityLinkAfterCommit(Path identityLink) {
+    private static boolean deleteCredentialWithPrimary(
+            Path credential,
+            Path ownerFile,
+            Path otherWitness,
+            Throwable primary
+    ) {
         try {
-            Files.deleteIfExists(identityLink);
+            if (!areSameRegularFile(credential, ownerFile)) {
+                throw new IOException("Mod 身份凭据所有权已变化，拒绝删除: " + credential);
+            }
+            if (otherWitness != null && !areSameRegularFile(credential, otherWitness)) {
+                throw new IOException("Mod 身份凭据与其他凭据不一致，拒绝删除: " + credential);
+            }
+            Files.delete(credential);
+            return true;
+        } catch (IOException | RuntimeException | Error cleanupFailure) {
+            addSuppressed(primary, cleanupFailure);
+            LOGGER.warn("无法安全删除 Mod 身份凭据: {}", credential, cleanupFailure);
+            return false;
+        }
+    }
+
+    private static void cleanupCredentialsAfterCommit(
+            Path committedFile,
+            ModFileIdentity identity
+    ) {
+        if (!identity.hasCredentials()) {
+            return;
+        }
+        Path identityLink = identity.identityLink();
+        Path auxiliaryLink = identity.auxiliaryLink();
+        try {
+            if (!credentialsMatch(committedFile, identityLink, auxiliaryLink)) {
+                LOGGER.warn(
+                        "Mod 启停已提交，但身份凭据被替换或缺失，保守保留: identity={}，auxiliary={}，目标={}",
+                        identityLink, auxiliaryLink, committedFile);
+                return;
+            }
+            if (!deleteCredentialAfterCommit(identityLink, committedFile, auxiliaryLink)) {
+                return;
+            }
+            deleteCredentialAfterCommit(auxiliaryLink, committedFile, null);
         } catch (IOException | RuntimeException cleanupFailure) {
             LOGGER.warn(
-                    "Mod 启停已提交，但身份链接清理失败，残留路径: {}",
-                    identityLink, cleanupFailure);
+                    "Mod 启停已提交，但身份凭据清理失败，保留必要凭据: identity={}，auxiliary={}，目标={}",
+                    identityLink, auxiliaryLink, committedFile, cleanupFailure);
+        } catch (Error cleanupFailure) {
+            LOGGER.warn(
+                    "Mod 启停已提交，但身份凭据清理出现错误，保留必要凭据: identity={}，auxiliary={}，目标={}",
+                    identityLink, auxiliaryLink, committedFile, cleanupFailure);
+            throw cleanupFailure;
         }
+    }
+
+    private static boolean deleteCredentialAfterCommit(
+            Path credential,
+            Path ownerFile,
+            Path otherWitness
+    ) {
+        try {
+            if (!areSameRegularFile(credential, ownerFile)) {
+                LOGGER.warn("Mod 启停已提交，但身份凭据所有权已变化，拒绝删除: {}", credential);
+                return false;
+            }
+            if (otherWitness != null && !areSameRegularFile(credential, otherWitness)) {
+                LOGGER.warn("Mod 启停已提交，但身份凭据与其他凭据不一致，拒绝删除: {}", credential);
+                return false;
+            }
+            Files.delete(credential);
+            return true;
+        } catch (IOException | RuntimeException cleanupFailure) {
+            LOGGER.warn("Mod 启停已提交，但身份凭据删除失败，保留路径: {}",
+                    credential, cleanupFailure);
+            return false;
+        }
+    }
+
+    private static boolean credentialsMatch(
+            Path ownerFile,
+            Path identityLink,
+            Path auxiliaryLink
+    ) throws IOException {
+        if (ownerFile == null || identityLink == null || auxiliaryLink == null) {
+            return false;
+        }
+        if (!isRegularFileNoFollow(ownerFile)
+                || !isRegularFileNoFollow(identityLink)
+                || !isRegularFileNoFollow(auxiliaryLink)) {
+            return false;
+        }
+        return sameFileIfPresent(ownerFile, identityLink)
+                && sameFileIfPresent(ownerFile, auxiliaryLink)
+                && sameFileIfPresent(identityLink, auxiliaryLink);
+    }
+
+    private static boolean areSameRegularFile(Path first, Path second) throws IOException {
+        return isRegularFileNoFollow(first)
+                && isRegularFileNoFollow(second)
+                && sameFileIfPresent(first, second);
+    }
+
+    private static boolean isRegularFileNoFollow(Path path) throws IOException {
+        try {
+            BasicFileAttributes attributes = Files.readAttributes(
+                    path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attributes.isRegularFile() && !attributes.isSymbolicLink();
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+    }
+
+    private static boolean sameFileIfPresent(Path first, Path second) throws IOException {
+        try {
+            return Files.isSameFile(first, second);
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+    }
+
+    private static void requireOpenSourceChannel(ModFileIdentity identity) throws IOException {
+        if (!identity.sourceChannel().isOpen()) {
+            throw new IOException("Mod 源文件只读句柄已关闭: " + identity.originalSource());
+        }
+    }
+
+    private static void closeChannelAfterFailure(ModFileIdentity identity, Throwable primary) {
+        closeChannelAfterFailure(identity.originalSource(), identity.sourceChannel(), primary);
+    }
+
+    private static void closeChannelAfterFailure(
+            Path source,
+            FileChannel channel,
+            Throwable primary
+    ) {
+        try {
+            channel.close();
+        } catch (IOException | RuntimeException | Error closeFailure) {
+            addSuppressed(primary, closeFailure);
+            LOGGER.warn("无法关闭 Mod 源文件只读句柄: {}", source, closeFailure);
+        }
+    }
+
+    private static void closeChannelAfterCommit(ModFileIdentity identity) {
+        try {
+            identity.sourceChannel().close();
+        } catch (IOException | RuntimeException closeFailure) {
+            LOGGER.warn(
+                    "Mod 启停已提交，但关闭源文件只读句柄失败: {}",
+                    identity.originalSource(), closeFailure);
+        } catch (Error closeFailure) {
+            LOGGER.warn(
+                    "Mod 启停已提交，但关闭源文件只读句柄出现错误: {}",
+                    identity.originalSource(), closeFailure);
+            throw closeFailure;
+        }
+    }
+
+    private static String sha256(FileChannel channel) throws IOException {
+        MessageDigest digest;
+        try {
+            digest = MessageDigest.getInstance("SHA-256");
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 is not available", e);
+        }
+        ByteBuffer buffer = ByteBuffer.allocate(8192);
+        channel.position(0);
+        while (true) {
+            int read = channel.read(buffer);
+            if (read < 0) {
+                break;
+            }
+            buffer.flip();
+            digest.update(buffer);
+            buffer.clear();
+        }
+        return HexFormat.of().formatHex(digest.digest());
     }
 
     private static void addSuppressed(Throwable primary, Throwable secondary) {
