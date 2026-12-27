@@ -25,7 +25,11 @@ import java.io.OutputStream;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Base64;
@@ -42,6 +46,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -545,33 +550,119 @@ class InstanceModStateIntegrationTest {
     }
 
     @Test
-    void t28NonRegularAndSymlinkModAreRejected() throws Exception {
-        Path game = game("t28");
+    void t28RejectsNonRegularModDirectory() throws Exception {
+        Path game = game("t28-directory");
         Path mods = versionMods(game, "A");
         Files.createDirectories(mods.resolve("directory.jar"));
-        Path data = dataDir("t28");
+        Path data = dataDir("t28-directory");
 
         try (CAMLBackend backend = backend(data, game)) {
             assertThrows(IOException.class, () ->
                     backend.instances().setModDisabled(game, "A", "directory.jar", true));
             assertTrue(Files.isDirectory(mods.resolve("directory.jar")));
-
-            Path target = root.resolve("t28-target.jar");
-            writeText(target, "target");
-            Path link = mods.resolve("link.jar");
-            try {
-                Files.createSymbolicLink(link, target);
-            } catch (UnsupportedOperationException | IOException | SecurityException e) {
-                Assumptions.assumeTrue(false, "文件系统不支持符号链接: " + e.getMessage());
-            }
-            assertThrows(IOException.class, () ->
-                    backend.instances().setModDisabled(game, "A", "link.jar", true));
-            assertTrue(Files.isSymbolicLink(link));
-            assertEquals("target", readText(target));
         }
 
         assertFalse(Files.exists(settingsFile(data)));
         assertNoConfigArtifacts(data);
+        assertNoTransactionResidue(mods);
+    }
+
+    @Test
+    void t28RejectsSymbolicLinkMod() throws Exception {
+        Path capability = root.resolve("capability-symlink-t28");
+        Files.createDirectories(capability);
+        ensureSymbolicLinkSupport(capability);
+
+        Path game = game("t28-symlink");
+        Path mods = versionMods(game, "A");
+        Files.createDirectories(mods);
+        Path target = root.resolve("t28-target.jar");
+        writeText(target, "target");
+        Path link = mods.resolve("link.jar");
+        createVerifiedSymbolicLink(link, target);
+        Path data = dataDir("t28-symlink");
+
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IOException.class, () ->
+                    backend.instances().setModDisabled(game, "A", "link.jar", true));
+            assertTrue(Files.isSymbolicLink(link));
+            assertEquals("target", readText(target));
+            assertFalse(Files.exists(mods.resolve("link.jar.disabled")));
+        }
+
+        assertFalse(Files.exists(settingsFile(data)));
+        assertNoConfigArtifacts(data);
+        assertNoTransactionResidue(mods);
+    }
+
+    @Test
+    void t121OnlyKnownSymlinkCapabilityFailuresAreSkippable() {
+        assertTrue(isKnownSymlinkCapabilityFailure(
+                new UnsupportedOperationException("unsupported")));
+        assertTrue(isKnownSymlinkCapabilityFailure(new SecurityException("denied")));
+        assertTrue(isKnownSymlinkCapabilityFailure(
+                new AccessDeniedException("link")));
+        assertTrue(isKnownSymlinkCapabilityFailure(
+                new AccessDeniedException("link", "target", "Operation not permitted")));
+        assertTrue(isKnownSymlinkCapabilityFailure(
+                new FileSystemException("link", "target", "Function not implemented")));
+        assertFalse(isKnownSymlinkCapabilityFailure(
+                new FileAlreadyExistsException("link")));
+        assertFalse(isKnownSymlinkCapabilityFailure(
+                new FileSystemException("link", "target", "Unknown capability failure")));
+        assertFalse(isKnownSymlinkCapabilityFailure(new IOException("ordinary")));
+    }
+
+    @Test
+    void t122ExistingSymbolicLinkLocationThrowsFileAlreadyExists() throws Exception {
+        Path capability = root.resolve("capability-symlink-t122");
+        Files.createDirectories(capability);
+        ensureSymbolicLinkSupport(capability);
+        Path existing = capability.resolve("existing.jar");
+        Path target = capability.resolve("target.jar");
+        writeText(existing, "existing");
+        writeText(target, "target");
+
+        assertThrows(FileAlreadyExistsException.class,
+                () -> createVerifiedSymbolicLink(existing, target));
+    }
+
+    @Test
+    void t123UnknownSymlinkProbeIoFailurePropagates() throws Exception {
+        Path capability = root.resolve("capability-symlink-t123");
+        Files.createDirectories(capability);
+        IOException expected = new IOException("unknown symlink probe failure");
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> ensureSymbolicLinkSupport(capability, (link, target) -> {
+                    throw expected;
+                }));
+
+        assertSame(expected, thrown);
+        assertTrue(symlinkProbeEntries(capability).isEmpty());
+    }
+
+    @Test
+    void t124BusinessSymlinkCreationIoFailureIsNotSkipped() throws Exception {
+        Path capability = root.resolve("capability-symlink-t124");
+        Files.createDirectories(capability);
+        ensureSymbolicLinkSupport(capability);
+        Path target = capability.resolve("target.jar");
+        writeText(target, "target");
+        Path link = capability.resolve("missing").resolve("link.jar");
+
+        assertThrows(NoSuchFileException.class,
+                () -> createVerifiedSymbolicLink(link, target));
+    }
+
+    @Test
+    void t126SymlinkProbeLeavesNoTemporaryFiles() throws Exception {
+        Path capability = root.resolve("capability-symlink-t126");
+        Files.createDirectories(capability);
+
+        ensureSymbolicLinkSupport(capability);
+
+        assertTrue(symlinkProbeEntries(capability).isEmpty());
     }
 
     @Test
@@ -1618,6 +1709,278 @@ class InstanceModStateIntegrationTest {
         }
     }
 
+    @Test
+    void t93LeadingSpaceDoubleFileDisableDoesNotTouchUnrelatedFile() throws Exception {
+        Path game = game("t93");
+        Path mods = versionMods(game, "A");
+        Path selected = mods.resolve(" demo.jar");
+        Path unrelated = mods.resolve("demo.jar");
+        writeText(selected, "selected");
+        writeText(unrelated, "unrelated");
+        Path data = dataDir("t93");
+
+        try (CAMLBackend backend = backend(data, game)) {
+            InstanceDetails details = backend.instances().inspectInstance(game, "A");
+            assertEquals(Set.of(" demo.jar", "demo.jar"), Set.copyOf(modNames(details)));
+
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().setModDisabled(game, "A", " demo.jar", true));
+        }
+
+        assertEquals("selected", readText(selected));
+        assertEquals("unrelated", readText(unrelated));
+        assertFalse(Files.exists(mods.resolve(" demo.jar.disabled")));
+        assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
+        assertFalse(Files.exists(settingsFile(data)));
+        assertNoConfigArtifacts(data);
+        assertNoTransactionResidue(mods);
+    }
+
+    @Test
+    void t94LeadingSpaceDoubleFileUpdateMakesNoRequestOrChanges() throws Exception {
+        Path game = game("t94");
+        Path mods = versionMods(game, "A");
+        Path selected = mods.resolve(" demo.jar");
+        Path unrelated = mods.resolve("demo.jar");
+        writeText(selected, "selected");
+        writeText(unrelated, "unrelated");
+        Path data = dataDir("t94");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", " demo.jar",
+                            latestFile(server, "new.jar", content),
+                            DownloadListener.NONE));
+
+            assertEquals(0, requests.get());
+            assertEquals("selected", readText(selected));
+            assertEquals("unrelated", readText(unrelated));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoConfigArtifacts(data);
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t95InvalidTargetNameIsNotTreatedAsSameNameUpdate() throws Exception {
+        Path game = game("t95");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "original");
+        Path data = dataDir("t95");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", "demo.jar",
+                            latestFile(server, " demo.jar", content),
+                            DownloadListener.NONE));
+
+            assertEquals(0, requests.get());
+            assertEquals("original", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(mods.resolve(" demo.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoConfigArtifacts(data);
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t96LeadingSpaceNameRejectedWhenOnlyDemoExists() throws Exception {
+        Path game = game("t96");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "only");
+        Path data = dataDir("t96");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().setModDisabled(game, "A", " demo.jar", true));
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", " demo.jar",
+                            latestFile(server, "new.jar", content),
+                            DownloadListener.NONE));
+
+            assertEquals(0, requests.get());
+            assertEquals("only", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t97LeadingAndTrailingTabsRejected() throws Exception {
+        Path game = game("t97");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "safe");
+        Path data = dataDir("t97");
+        try (CAMLBackend backend = backend(data, game)) {
+            for (String name : List.of("\tdemo.jar", "demo.jar\t", "\tdemo.jar\t")) {
+                assertThrows(IllegalArgumentException.class, () ->
+                        backend.instances().setModDisabled(game, "A", name, true));
+            }
+            assertEquals("safe", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        }
+    }
+
+    @Test
+    void t98IsoControlCharactersRejectedAtStartMiddleAndEnd() throws Exception {
+        Path game = game("t98");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "safe");
+        Path data = dataDir("t98");
+        try (CAMLBackend backend = backend(data, game)) {
+            for (String name : List.of(
+                    "\u0001demo.jar", "demo\u0001.jar", "demo.jar\u0001",
+                    "\u001Fdemo.jar", "demo\u001F.jar", "demo.jar\u001F")) {
+                assertThrows(IllegalArgumentException.class, () ->
+                        backend.instances().setModDisabled(game, "A", name, true));
+            }
+            assertEquals("safe", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        }
+    }
+
+    @Test
+    void t99UnicodeEdgeSpaceCharactersRejected() throws Exception {
+        Path game = game("t99");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "safe");
+        Path data = dataDir("t99");
+        try (CAMLBackend backend = backend(data, game)) {
+            for (char space : List.of('\u3000', '\u2003', '\u00A0')) {
+                for (String name : List.of(
+                        space + "demo.jar", "demo.jar" + space)) {
+                    assertThrows(IllegalArgumentException.class, () ->
+                            backend.instances().setModDisabled(game, "A", name, true));
+                }
+            }
+            assertEquals("safe", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        }
+    }
+
+    @Test
+    void t100InternalSpaceInFileNameRemainsSupported() throws Exception {
+        Path game = game("t100");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("Example Mod.jar"), "raw");
+        Path data = dataDir("t100");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            backend.instances().setModDisabled(game, "A", "Example Mod.jar", true);
+            assertTrue(Files.isRegularFile(mods.resolve("Example Mod.jar.disabled")));
+            assertFalse(Files.exists(mods.resolve("Example Mod.jar")));
+            SettingsService settings = new SettingsService(data);
+            assertTrue(settings.configuredDisabledModsForDirectory(game, "A", mods)
+                    .contains("Example Mod.jar"));
+
+            backend.instances().setModDisabled(game, "A", "Example Mod.jar", false);
+            assertTrue(Files.isRegularFile(mods.resolve("Example Mod.jar")));
+            assertFalse(Files.exists(mods.resolve("Example Mod.jar.disabled")));
+
+            backend.instances().updateInstanceMod(
+                    game, "A", "Example Mod.jar",
+                    latestFile(server, "Updated Mod.jar", content),
+                    DownloadListener.NONE);
+            assertFalse(Files.exists(mods.resolve("Example Mod.jar")));
+            assertEquals("new-mod", readText(mods.resolve("Updated Mod.jar")));
+            assertEquals(1, requests.get());
+            assertTrue(settings.configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t103LegacyAndExplicitOverloadsShareNameRejection() throws Exception {
+        Path game = game("t103");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "original");
+        Path data = dataDir("t103");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            ModFile latest = latestFile(server, "new.jar", content);
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().setModDisabled(game, "A", " demo.jar", true));
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().setModDisabled(
+                            game, "A", " demo.jar", true, VersionIsolationMode.FULL));
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", " demo.jar", latest, DownloadListener.NONE));
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", " demo.jar", latest, VersionIsolationMode.FULL,
+                            DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals(0, requests.get());
+            assertEquals("original", readText(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t104LegalTaskSucceedsAfterInvalidNameRejection() throws Exception {
+        Path game = game("t104");
+        Path mods = versionMods(game, "A");
+        writeText(mods.resolve("demo.jar"), "original");
+        Path data = dataDir("t104");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().setModDisabled(game, "A", " demo.jar", true));
+            assertThrows(IllegalArgumentException.class, () ->
+                    backend.instances().updateInstanceMod(
+                            game, "A", " demo.jar",
+                            latestFile(server, "new.jar", content),
+                            DownloadListener.NONE));
+
+            backend.instances().setModDisabled(game, "A", "demo.jar", true);
+            assertEquals("original", readText(mods.resolve("demo.jar.disabled")));
+            backend.instances().updateInstanceMod(
+                    game, "A", "demo.jar",
+                    latestFile(server, "new.jar", content),
+                    DownloadListener.NONE);
+
+            assertEquals(1, requests.get());
+            assertEquals("new-mod", readText(mods.resolve("new.jar.disabled")));
+            assertFalse(Files.exists(mods.resolve("demo.jar")));
+            assertFalse(Files.exists(mods.resolve("demo.jar.disabled")));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private void assertConfigRejectedAcrossModEntries(String scenario, byte[] configBytes)
             throws Exception {
         Path game = game(scenario);
@@ -1834,6 +2197,93 @@ class InstanceModStateIntegrationTest {
         return nonCanonical;
     }
 
+    private static void createVerifiedSymbolicLink(Path link, Path target) throws IOException {
+        Files.createSymbolicLink(link, target.toAbsolutePath());
+    }
+
+    private static void ensureSymbolicLinkSupport(Path parent) throws IOException {
+        ensureSymbolicLinkSupport(parent,
+                (link, target) -> Files.createSymbolicLink(link, target));
+    }
+
+    private static void ensureSymbolicLinkSupport(Path parent, SymlinkCreator creator)
+            throws IOException {
+        Path probeDirectory = Files.createTempDirectory(parent, ".symlink-probe-");
+        Path probeTarget = probeDirectory.resolve("probe-target");
+        Path probeLink = probeDirectory.resolve("probe-link");
+        try {
+            Files.writeString(probeTarget, "probe", StandardCharsets.UTF_8);
+            try {
+                creator.create(probeLink, probeTarget);
+            } catch (UnsupportedOperationException e) {
+                Assumptions.assumeTrue(false,
+                        "文件系统不支持符号链接: " + e.getMessage());
+                return;
+            } catch (AccessDeniedException e) {
+                if (isKnownSymlinkCapabilityFailure(e)) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台不允许创建符号链接: " + e.getMessage());
+                    return;
+                }
+                throw e;
+            } catch (SecurityException e) {
+                Assumptions.assumeTrue(false,
+                        "平台安全策略禁止创建符号链接: " + e.getMessage());
+                return;
+            } catch (FileSystemException e) {
+                if (isKnownSymlinkCapabilityFailure(e)) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台或文件系统不支持符号链接: " + e.getReason());
+                    return;
+                }
+                throw e;
+            }
+            assertTrue(Files.isSymbolicLink(probeLink));
+        } finally {
+            Files.deleteIfExists(probeLink);
+            Files.deleteIfExists(probeTarget);
+            Files.deleteIfExists(probeDirectory);
+        }
+    }
+
+    private static boolean isKnownSymlinkCapabilityFailure(Throwable failure) {
+        if (failure instanceof UnsupportedOperationException
+                || failure instanceof SecurityException) {
+            return true;
+        }
+        if (failure instanceof AccessDeniedException accessDenied) {
+            String reason = accessDenied.getReason();
+            return reason == null || isKnownSymlinkUnsupportedReason(reason);
+        }
+        if (failure instanceof FileSystemException fileSystem) {
+            return isKnownSymlinkUnsupportedReason(fileSystem.getReason());
+        }
+        return false;
+    }
+
+    private static boolean isKnownSymlinkUnsupportedReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return switch (reason) {
+            case "Operation not permitted",
+                 "Operation not supported",
+                 "Function not implemented",
+                 "A required privilege is not held by the client",
+                 "The request is not supported" -> true;
+            default -> false;
+        };
+    }
+
+    private static List<Path> symlinkProbeEntries(Path parent) throws IOException {
+        try (var entries = Files.list(parent)) {
+            return entries
+                    .filter(path -> path.getFileName().toString()
+                            .startsWith(".symlink-probe-"))
+                    .toList();
+        }
+    }
+
     private static byte[] utf8(String value) {
         return value.getBytes(StandardCharsets.UTF_8);
     }
@@ -1859,5 +2309,10 @@ class InstanceModStateIntegrationTest {
                         + "/new.jar")),
                 HashVerifier.sha1(content), null, content.length,
                 List.of("1.21.4"), List.of("fabric"), List.of(), "", 1);
+    }
+
+    @FunctionalInterface
+    private interface SymlinkCreator {
+        void create(Path link, Path target) throws IOException;
     }
 }
