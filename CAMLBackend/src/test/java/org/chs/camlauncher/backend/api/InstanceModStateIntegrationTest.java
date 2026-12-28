@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.ByteArrayOutputStream;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -1981,6 +1982,322 @@ class InstanceModStateIntegrationTest {
         }
     }
 
+    @Test
+    void t131LegalReplacementCharacterDisabledUpdatePersistsState() throws Exception {
+        Path game = game("t131");
+        Path mods = versionMods(game, "A");
+        Path oldFile = mods.resolve("x-\uFFFD.jar.disabled");
+        writeText(oldFile, "old-mod");
+        Path data = dataDir("t131");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content), DownloadListener.NONE);
+
+            assertEquals(1, requests.get());
+            assertFalse(Files.exists(oldFile));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertEquals("new-mod", readText(mods.resolve("new.jar.disabled")));
+            assertEquals(Set.of("new.jar"), new SettingsService(data)
+                    .configuredDisabledModsForDirectory(game, "A", mods));
+            String snapshot = rawProperty(data, "modStateSnapshot");
+            assertTrue(snapshot.contains("\"baseFileName\":\"new.jar\""));
+            assertTrue(snapshot.contains("\"state\":\"DISABLED\""));
+            assertNull(rawProperty(data, "disabledMods"));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t134ScannedLegitimateNameReplacedByRawByteLookalikeRejected() throws Exception {
+        Path game = game("t134");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path legitimate = mods.resolve("x-\uFFFD.jar");
+        writeText(legitimate, "legitimate");
+        Path moved = root.resolve("t134-moved").resolve("x-\uFFFD.jar");
+        Files.createDirectories(moved.getParent());
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        Path data = dataDir("t134");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            InstanceDetails details = backend.instances().inspectInstance(game, "A");
+            String scannedName = mod(details, "x-\uFFFD.jar").fileName();
+            Files.move(legitimate, moved);
+            writeText(raw, "foreign");
+
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", scannedName,
+                    latestFile(server, "new.jar", content), DownloadListener.NONE));
+
+            assertEquals(0, requests.get());
+            assertEquals("legitimate", readText(moved));
+            assertEquals("foreign", readText(raw));
+            assertFalse(Files.exists(legitimate));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t136SourceReplacedByRawByteLookalikeDuringDownloadRejected() throws Exception {
+        Path game = game("t136");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path legitimate = mods.resolve("x-\uFFFD.jar");
+        writeText(legitimate, "old-mod");
+        Path moved = root.resolve("t136-moved.jar");
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        Path data = dataDir("t136");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        AtomicReference<IOException> replacementFailure = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/new.jar", exchange -> {
+            requests.incrementAndGet();
+            try {
+                Files.move(legitimate, moved);
+                writeText(raw, "foreign");
+                exchange.sendResponseHeaders(200, content.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(content);
+                }
+            } catch (IOException e) {
+                replacementFailure.set(e);
+                exchange.close();
+            }
+        });
+        server.start();
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content), DownloadListener.NONE));
+
+            assertNull(replacementFailure.get());
+            assertEquals(1, requests.get());
+            assertEquals("old-mod", readText(moved));
+            assertEquals("foreign", readText(raw));
+            assertFalse(Files.exists(legitimate));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t137RawByteTargetAppearsDuringDownloadRejected() throws Exception {
+        Path game = game("t137");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path oldFile = mods.resolve("old.jar");
+        writeText(oldFile, "old-mod");
+        Path rawTarget = rawBytePath(mods, "x-%FF.jar");
+        Path data = dataDir("t137");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        AtomicReference<IOException> targetFailure = new AtomicReference<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/new.jar", exchange -> {
+            requests.incrementAndGet();
+            try {
+                writeText(rawTarget, "foreign");
+                exchange.sendResponseHeaders(200, content.length);
+                try (OutputStream output = exchange.getResponseBody()) {
+                    output.write(content);
+                }
+            } catch (IOException e) {
+                targetFailure.set(e);
+                exchange.close();
+            }
+        });
+        server.start();
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "old.jar",
+                    latestFile(server, "x-\uFFFD.jar", content), DownloadListener.NONE));
+
+            assertNull(targetFailure.get());
+            assertEquals(1, requests.get());
+            assertEquals("old-mod", readText(oldFile));
+            assertEquals("foreign", readText(rawTarget));
+            assertFalse(Files.exists(mods.resolve("x-\uFFFD.jar")));
+            assertFalse(Files.exists(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t140RejectedRawByteCandidateDoesNotBreakLaterBackendUpdate() throws Exception {
+        Path game = game("t140");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(raw, "foreign");
+        Path normal = mods.resolve("normal.jar");
+        writeText(normal, "old-mod");
+        Path data = dataDir("t140");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content), DownloadListener.NONE));
+            assertEquals(0, requests.get());
+
+            backend.instances().updateInstanceMod(
+                    game, "A", "normal.jar",
+                    latestFile(server, "new.jar", content), DownloadListener.NONE);
+
+            assertEquals(1, requests.get());
+            assertFalse(Files.exists(normal));
+            assertEquals("new-mod", readText(mods.resolve("new.jar")));
+            assertEquals("foreign", readText(raw));
+            assertTrue(new SettingsService(data).configuredDisabledModsForDirectory(
+                    game, "A", mods).isEmpty());
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t141LegacyAndExplicitUpdateOverloadsRejectRawByteCandidate() throws Exception {
+        Path game = game("t141");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(raw, "foreign");
+        Path data = dataDir("t141");
+        new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.FULL);
+        byte[] configBefore = Files.readAllBytes(settingsFile(data));
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            ModFile latest = latestFile(server, "new.jar", content);
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar", latest, DownloadListener.NONE));
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar", latest, VersionIsolationMode.FULL,
+                    DownloadListener.NONE, new DownloadCancellationToken()));
+
+            assertEquals(0, requests.get());
+            assertEquals("foreign", readText(raw));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertArrayEquals(configBefore, Files.readAllBytes(settingsFile(data)));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t142NoneAndFullRawByteCandidatesStayIsolated() throws Exception {
+        Path game = game("t142");
+        createInstanceDir(game, "A", false);
+        Path rootDirectory = rootMods(game);
+        Path fullDirectory = versionMods(game, "A");
+        requireRawByteFileNameSupport(fullDirectory);
+        Path rootLegitimate = rootDirectory.resolve("x-\uFFFD.jar");
+        writeText(rootLegitimate, "root-legit");
+        Path fullRaw = rawBytePath(fullDirectory, "x-%FF.jar");
+        writeText(fullRaw, "full-foreign");
+        Path data = dataDir("t142");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content),
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken());
+
+            assertEquals(1, requests.get());
+            assertEquals("new-mod", readText(rootDirectory.resolve("new.jar")));
+            assertFalse(Files.exists(rootLegitimate));
+            assertEquals("full-foreign", readText(fullRaw));
+
+            byte[] configBefore = Files.readAllBytes(settingsFile(data));
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content),
+                    VersionIsolationMode.FULL, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+
+            assertEquals(1, requests.get());
+            assertEquals("full-foreign", readText(fullRaw));
+            assertFalse(Files.exists(fullDirectory.resolve("new.jar")));
+            assertArrayEquals(configBefore, Files.readAllBytes(settingsFile(data)));
+            assertNoTransactionResidue(rootDirectory);
+            assertNoTransactionResidue(fullDirectory);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void t143RawByteRejectionKeepsConfigBytesBackupsAndHistoryUnchanged() throws Exception {
+        Path game = game("t143");
+        Path mods = versionMods(game, "A");
+        requireRawByteFileNameSupport(mods);
+        Path normal = mods.resolve("normal.jar");
+        writeText(normal, "normal");
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(raw, "foreign");
+        Path data = dataDir("t143");
+        writeProperties(data, Map.of(
+                "disabledMods", legacyJson(game, "A", "legacy.jar"),
+                "modStateMigrationHistory", nonCanonicalHistoryJson(game, "A", "legacy.jar"),
+                "instanceAccounts", "{\"acc\":\"account-id\"}",
+                "customUnknown", "keep"));
+        SettingsService settings = new SettingsService(data);
+        settings.setModDisabledForDirectory(mods, "seed.jar", false);
+        byte[] configBefore = Files.readAllBytes(settingsFile(data));
+        int backupsBefore = backupFiles(data).size();
+        String legacyBefore = rawProperty(data, "disabledMods");
+        String historyBefore = rawProperty(data, "modStateMigrationHistory");
+        String accountsBefore = rawProperty(data, "instanceAccounts");
+        String unknownBefore = rawProperty(data, "customUnknown");
+        byte[] content = utf8("new-mod");
+        AtomicInteger requests = new AtomicInteger();
+        HttpServer server = server("/new.jar", content, requests);
+        try (CAMLBackend backend = backend(data, game)) {
+            assertThrows(IOException.class, () -> backend.instances().updateInstanceMod(
+                    game, "A", "x-\uFFFD.jar",
+                    latestFile(server, "new.jar", content), DownloadListener.NONE));
+
+            assertEquals(0, requests.get());
+            assertArrayEquals(configBefore, Files.readAllBytes(settingsFile(data)));
+            assertEquals(backupsBefore, backupFiles(data).size());
+            assertEquals(legacyBefore, rawProperty(data, "disabledMods"));
+            assertEquals(historyBefore, rawProperty(data, "modStateMigrationHistory"));
+            assertEquals(accountsBefore, rawProperty(data, "instanceAccounts"));
+            assertEquals(unknownBefore, rawProperty(data, "customUnknown"));
+            assertEquals("normal", readText(normal));
+            assertEquals("foreign", readText(raw));
+            assertFalse(Files.exists(mods.resolve("new.jar")));
+            assertNoTransactionResidue(mods);
+        } finally {
+            server.stop(0);
+        }
+    }
+
     private void assertConfigRejectedAcrossModEntries(String scenario, byte[] configBytes)
             throws Exception {
         Path game = game(scenario);
@@ -2134,6 +2451,23 @@ class InstanceModStateIntegrationTest {
 
     private static String rawProperty(Path data, String key) throws IOException {
         return loadSettings(data).getProperty(key);
+    }
+
+    private static void requireRawByteFileNameSupport(Path mods) {
+        Assumptions.assumeFalse(
+                File.separatorChar == '\\',
+                "Windows 文件系统不支持不可无损的原始字节文件名");
+        Path raw = rawBytePath(mods, "probe-%FF.jar");
+        Path name = raw.getFileName();
+        Path decoded = name.getFileSystem().getPath(name.toString());
+        assertFalse(name.equals(decoded), "当前平台应保留不可无损原始字节文件名");
+        assertEquals(name.toString(), decoded.toString());
+    }
+
+    private static Path rawBytePath(Path directory, String rawSuffix) {
+        String base = directory.toUri().toASCIIString();
+        String separator = base.endsWith("/") ? "" : "/";
+        return Path.of(URI.create(base + separator + rawSuffix));
     }
 
     private static void writeText(Path path, String value) throws IOException {
