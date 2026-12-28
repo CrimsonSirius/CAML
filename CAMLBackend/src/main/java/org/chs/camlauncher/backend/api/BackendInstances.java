@@ -70,11 +70,34 @@ public final class BackendInstances {
 
     private static String normalizeModFileName(String fileName) {
         String raw = Objects.requireNonNull(fileName, "fileName");
-        if (raw.indexOf('\0') >= 0) {
+        validateModFileNameText(raw);
+        String baseName = ContentFileResolver.baseName(raw);
+        validateModFileNameText(baseName);
+        if (ContentFileResolver.isDisabled(baseName)) {
+            throw new IllegalArgumentException("Mod 文件名不能包含重复禁用后缀");
+        }
+        if (!baseName.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
+            throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
+        }
+        return baseName;
+    }
+
+    private static void validateModFileNameText(String value) {
+        if (value.isEmpty() || value.isBlank()) {
+            throw new IllegalArgumentException("Mod 文件名不能为空");
+        }
+        if (value.indexOf('\0') >= 0) {
             throw new IllegalArgumentException("Mod 文件名不能包含 NUL");
         }
-        String value = raw.trim();
-        value = ContentFileResolver.baseName(value);
+        for (int index = 0; index < value.length(); index++) {
+            if (Character.isISOControl(value.charAt(index))) {
+                throw new IllegalArgumentException("Mod 文件名不能包含控制字符");
+            }
+        }
+        if (isFileNameEdgeWhitespace(value.charAt(0))
+                || isFileNameEdgeWhitespace(value.charAt(value.length() - 1))) {
+            throw new IllegalArgumentException("Mod 文件名不能包含首尾空白");
+        }
         if (value.indexOf('/') >= 0 || value.indexOf('\\') >= 0) {
             throw new IllegalArgumentException("Mod 文件名不能包含目录分隔符");
         }
@@ -83,13 +106,10 @@ public final class BackendInstances {
                 && isAsciiDriveLetter(value.charAt(0))) {
             throw new IllegalArgumentException("Mod 文件名不能是 Windows 盘符路径");
         }
-        if (ContentFileResolver.isDisabled(value)) {
-            throw new IllegalArgumentException("Mod 文件名不能包含重复禁用后缀");
-        }
-        if (!value.toLowerCase(java.util.Locale.ROOT).endsWith(".jar")) {
-            throw new IllegalArgumentException("不是有效的 Mod jar: " + fileName);
-        }
-        return value;
+    }
+
+    private static boolean isFileNameEdgeWhitespace(char character) {
+        return Character.isWhitespace(character) || Character.isSpaceChar(character);
     }
 
     private static boolean isAsciiDriveLetter(char character) {

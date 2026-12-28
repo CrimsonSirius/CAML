@@ -732,6 +732,71 @@ class ModUpdateTransactionTest {
         assertEquals(1, stagingDirectories(mods).size());
     }
 
+    @Test
+    void t22RollbackRestoreStageDirectoryFailurePreservesBackup() throws Exception {
+        Path mods = modsDirectory(root.resolve("rollback-restore-directory"));
+        Path target = mods.resolve("old.jar");
+        writeText(target, "old-mod");
+        byte[] content = utf8("new-mod");
+        IOException expected = new IOException("persist failed");
+
+        IOException thrown = assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "old.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            assertEquals("new-mod", readText(target));
+                            Files.delete(target);
+                            Files.createDirectory(target);
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertTrue(Files.isDirectory(target));
+        List<Path> staging = stagingDirectories(mods);
+        assertEquals(1, staging.size());
+        assertTrue(Files.isRegularFile(
+                staging.getFirst().resolve("backup").resolve("old.jar")));
+        assertEquals("old-mod", readText(
+                staging.getFirst().resolve("backup").resolve("old.jar")));
+    }
+
+    @Test
+    void t23RollbackRemoveTargetStageDirectoryFailureRestoresSource() throws Exception {
+        Path mods = modsDirectory(root.resolve("rollback-remove-directory"));
+        Path oldFile = mods.resolve("old.jar");
+        Path newFile = mods.resolve("new.jar");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        IOException expected = new IOException("persist failed");
+
+        IOException thrown = assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "old.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> Files.write(destination, content),
+                        disabled -> {
+                            assertEquals("new-mod", readText(newFile));
+                            Files.delete(newFile);
+                            Files.createDirectory(newFile);
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertEquals(1, thrown.getSuppressed().length);
+        assertEquals("old-mod", readText(oldFile));
+        assertTrue(Files.isDirectory(newFile));
+        assertEquals(1, stagingDirectories(mods).size());
+    }
+
     private void assertRuntimeExceptionRollback(boolean sameName) throws Exception {
         Path mods = Files.createDirectories(
                 root.resolve(sameName ? "runtime-same/mods" : "runtime-different/mods"));

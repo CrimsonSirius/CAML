@@ -12,6 +12,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -121,9 +122,14 @@ final class ModUpdateTransaction {
                 }
                 persist.write(wasDisabled);
             } catch (IOException | RuntimeException | Error e) {
-                cleanupStaging = rollbackModUpdate(
-                        confirmed, backup, target, inPlaceReplace, targetPublished,
-                        sourceDeleted, published, e);
+                cleanupStaging = false;
+                try {
+                    cleanupStaging = rollbackModUpdate(
+                            confirmed, backup, target, inPlaceReplace, targetPublished,
+                            sourceDeleted, published, e);
+                } catch (IOException | RuntimeException | Error rollbackFailure) {
+                    suppressDistinct(e, rollbackFailure);
+                }
                 throw e;
             }
 
@@ -396,7 +402,7 @@ final class ModUpdateTransaction {
             boolean sourceDeleted,
             PublishedModFile published,
             Throwable failure
-    ) {
+    ) throws IOException {
         if (!targetPublished) {
             return true;
         }
@@ -404,15 +410,15 @@ final class ModUpdateTransaction {
             return restoreInPlaceTarget(target, backup, published, failure);
         }
         if (sourceDeleted) {
-            if (Files.exists(source.path(), LinkOption.NOFOLLOW_LINKS)) {
-                failure.addSuppressed(new IOException(
+            if (existsNoFollow(source.path())) {
+                suppressDistinct(failure, new IOException(
                         "回滚旧源位置已被其他文件占用: " + source.path()));
                 return false;
             }
             try {
                 AtomicFiles.createOnly(backup, source.path());
             } catch (IOException | RuntimeException e) {
-                failure.addSuppressed(e);
+                suppressDistinct(failure, e);
                 return false;
             }
         }
@@ -421,50 +427,72 @@ final class ModUpdateTransaction {
 
     private static boolean restoreInPlaceTarget(
             Path target, Path backup, PublishedModFile published, Throwable failure) {
-        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            try {
+        try {
+            if (!existsNoFollow(target)) {
                 AtomicFiles.createOnly(backup, target);
                 return true;
-            } catch (IOException | RuntimeException e) {
-                failure.addSuppressed(e);
-                return false;
             }
-        }
-        try {
             requirePublishedFileOwnership(target, published);
             AtomicFiles.replace(backup, target);
             return true;
         } catch (IOException | RuntimeException e) {
-            failure.addSuppressed(e);
+            suppressDistinct(failure, e);
             return false;
         }
     }
 
     private static boolean removePublishedTarget(
             Path target, PublishedModFile published, Throwable failure) {
-        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) {
-            return true;
-        }
         try {
+            if (!existsNoFollow(target)) {
+                return true;
+            }
             requirePublishedFileOwnership(target, published);
             Files.delete(target);
             return true;
         } catch (IOException | RuntimeException e) {
-            failure.addSuppressed(e);
+            suppressDistinct(failure, e);
             return false;
         }
     }
 
-    private static void deleteRecursivelyQuietly(Path root) {
-        if (root == null || !Files.exists(root)) {
+    private static boolean existsNoFollow(Path path) throws IOException {
+        try {
+            Files.readAttributes(
+                    path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return true;
+        } catch (NoSuchFileException e) {
+            return false;
+        }
+    }
+
+    private static void suppressDistinct(Throwable primary, Throwable secondary) {
+        if (secondary == null || primary == null || primary == secondary) {
             return;
         }
-        try (Stream<Path> paths = Files.walk(root)) {
-            for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
-                try {
-                    Files.deleteIfExists(path);
-                } catch (IOException | RuntimeException ignored) {
-                    // 不影响已经提交的更新结果。
+        for (Throwable suppressed : primary.getSuppressed()) {
+            if (suppressed == secondary) {
+                return;
+            }
+        }
+        primary.addSuppressed(secondary);
+    }
+
+    private static void deleteRecursivelyQuietly(Path root) {
+        if (root == null) {
+            return;
+        }
+        try {
+            if (!existsNoFollow(root)) {
+                return;
+            }
+            try (Stream<Path> paths = Files.walk(root)) {
+                for (Path path : paths.sorted(Comparator.reverseOrder()).toList()) {
+                    try {
+                        Files.deleteIfExists(path);
+                    } catch (IOException | RuntimeException ignored) {
+                        // 不影响已经提交的更新结果。
+                    }
                 }
             }
         } catch (IOException | RuntimeException e) {
