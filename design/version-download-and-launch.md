@@ -195,8 +195,10 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
   8. 下载前检查源文件唯一性、相关文件名无损往返、目标冲突、目标路径与取消令牌。
   9. 在 `mods` 下创建 staging，调用 `ModService.downloadTo` 下载并执行下载层完整性校验；随后检查取消。
   10. 复核源文件路径、大小、禁用状态、摘要和文件身份，备份旧源并验证备份，再复核目标与源。
-  11. 发布目标文件：同路径使用 `AtomicFiles.replace`，异名使用 `AtomicFiles.createOnly` 并删除旧源，
-      随后确认已发布目标身份。
+  11. 发布目标文件：同路径更新使用 `AtomicFiles.replace` 并确认已发布身份；异名更新严格按
+      `AtomicFiles.createOnly` → `targetPublished = true` → `confirmPublishedTarget` →
+      `Files.delete(confirmed.path())` → `sourceDeleted = true` → `persist.write` 执行，且
+      `persist.write` 进入下一步的目录级状态提交。
   12. 通过 `settingsService.replaceModStateForDirectory` 提交目录级 ENABLED/DISABLED 状态；目标已有显式
       状态冲突时拒绝提交。
   13. 正常返回后，`ManagedDownload` 将任务置为 `SUCCEEDED` 并在 FX 线程派发终态监听；活动任务被清理并
