@@ -1,6 +1,6 @@
 # CAML 未实现能力清单
 
-> 唯一未来能力清单；最后核对：2026-12-21。
+> 唯一未来能力清单；最后核对：2026-12-29。
 > 执行优先级与验收状态见本地工作文档 `TODO.md`，当前风险见本地工作文档 `DANGER.md`
 > （两者列在 `.gitignore` 中，不随仓库分发，因此这里不提供相对链接）。
 
@@ -15,7 +15,7 @@
 | 截图管理 | 未开始 | 无入口 |
 | 服务器列表/直连/Quick Play | 未开始 | 无入口 |
 | Mod 依赖递归安装 | 未开始 | 只展示依赖 |
-| 批量更新/删除 Mod | 未开始 | 单个 Mod 更新已支持 |
+| 批量更新/删除 Mod | 未开始 | 单个 Mod 更新已通过受管六态任务支持；批量操作、删除仍无入口 |
 | 本地 Modpack 导入/导出/修复 | 未开始 | 只能搜索安装 Modrinth/CurseForge |
 | 地图/Modpack 大条目取消与残留恢复 | 部分 | 解压有限制和取消，强杀恢复未闭环 |
 
@@ -58,10 +58,17 @@
 | 符号链接逃逸防护 | 未开始 | `SafePaths` 只做词法边界 |
 | 断电故障注入验证 | 部分 | journal/committed 已 force；仍缺断电故障注入测试 |
 | 请求级下载配置快照 | 完成 | 每个后端一个 `DownloadPolicyStore`；提交/入队时捕获 `DownloadTaskSnapshot`，版本、Loader、整合包、内容与启动全链路显式传递；旧入口只在入口读取兼容默认值，显式路径不访问 Store 或设置服务 |
-| 受管下载任务生命周期与展示 | 完成 | 普通版本安装、整合包安装和内容详情安装已接入 `DownloadTask` 六态状态机、单一终态与 FX 交付、`DownloadTaskSnapshot` 下载策略快照、`ContentInstallTarget` 安装目标快照、`DownloadTaskPresentation` 共享进度，以及任务列表/进度页/内容详情展示与页面释放 |
-| 下载/安装任务调度隔离 | 部分 | 后端支持锁协调；前端目录扫描已独立单线程；受管下载覆盖版本安装、整合包安装和内容详情安装，`InstanceContentViewModel.updateInstanceMod` 及 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 等旧入口仍使用 `runDownload` 和 `AsyncTaskHandle`；受管与旧下载共用同一个单线程 `downloadExecutor`，未实现跨任务并行、持久队列或跨进程恢复 |
+| 受管下载任务生命周期与展示 | 完成 | 普通版本安装、整合包安装、内容详情安装和管理页单个 Mod 更新已接入 `DownloadTask` 六态状态机、单一终态与 FX 交付；`DownloadTaskSnapshot` 与 `ContentInstallTarget` 分别冻结下载策略和安装目标，管理页 Mod 更新使用显式 `ModFile` 而不重读下载策略 |
+| 目录级 Mod 状态与启停/更新事务 | 完成 | 显式状态以规范化绝对 `modsDirectory` + 基础文件名持久化；旧 `disabledMods` 兼容保留，`modStateMigrationHistory` 排除已处理记录；正式扫描、启停、更新已接线，跨重启生命周期测试覆盖 T01–T40 |
+| 下载/安装任务调度隔离 | 部分 | 后端支持实例锁；前端目录扫描已独立单线程；受管路径覆盖版本安装、整合包安装、内容详情安装与管理页单个 Mod 更新；`InstanceContentViewModel.updateInstanceMod` 及 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 等旧入口仍使用 `runDownload` 和 `AsyncTaskHandle`；受管与旧下载共用同一个单线程 `downloadExecutor`，未实现跨任务并行、持久队列或跨进程恢复 |
+| 共享 NONE 目录物理资源互斥（R7） | 未开始 | `InstanceInstallLock` 按实例身份协调，两个 NONE 实例可共享同一实际 `mods` 目录但没有统一资源锁；`ModUpdateKey` 与单线程 `downloadExecutor` 不能替代后端物理互斥 |
+| 公开兼容下载入口收拢（CAMLdebt A04） | 未开始 | `DownloadsViewModel` 三个旧入口及 `InstanceContentViewModel.updateInstanceMod` 等兼容入口仍保留；正式管理页已不使用旧 Mod 更新链 |
+| 无用旧 Runner 清理（CAMLdebt A05） | 未开始 | `DownloadTaskRunner.start` 当前无生产调用、仅测试调用；必须在确认生产调用为零且兼容测试迁移后删除 |
+| 通用下载调度与并行下载 | 未开始 | 当前受管与旧下载共用单线程 `downloadExecutor`；未实现通用调度器、持久队列或跨任务并行 |
+| 自动历史迁移 | 未开始 | 已具备规划、磁盘观察、收集和严格持久化基础设施，但产品策略与自动触发链路未决定；当前没有自动迁移生产调用 |
 | 实例与共享库整体发布恢复 | 完成 | `.caml-install` 记录版本发布边界；启动清理未发布 staging，共享库按 additive 缓存保留 |
-| staging 残留恢复 | 部分 | 版本/Modpack 已支持启动清理；Mod 更新和系统临时目录仍缺统一恢复 |
+| staging 残留恢复 | 部分 | 版本/Modpack 已支持启动清理；Mod 更新不完整回滚会保留 staging 恢复资料，但尚无统一启动恢复或跨进程清理 |
+| 跨进程与断电恢复专项 | 未开始 | 安装 journal/committed 仅为既有安装路径提供有限恢复；Mod 启停/更新与配置不构成断电原子事务 |
 | 非原子移动显式降级 | 部分 | 已降级但文档需持续说明 |
 | 更新包下载校验 | 未开始 | L2 |
 | 最低支持版本/强制更新 | 未开始 | `releases/latest` 只能表达“有更高版本”，无法表达“旧版已不可用”。需要独立的版本清单（`latest` + `minimumSupported`），用于内置 Key 失效等必须升级的场景 |

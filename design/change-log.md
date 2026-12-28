@@ -3,6 +3,40 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-29 R6b 目录级 Mod 状态与受管更新收尾
+
+基线：`7a2db310cae424cbe2b6ad467e9921f856c7e02b`（PR #391）。
+
+- 早期基础：PR #377（`6ea6cd0`）按实际 `modsDirectory` 持久化单个 Mod 显式状态，PR #378（`77d1e11`）
+  引入启停文件事务；PR #380（`4a795dc`）修正启停事务跨平台测试契约，PR #381–#383（`a5de4e1`、
+  `36131de`、`c60b1a2`）加固文件标识、硬链接身份凭据、部分初始化清理与回滚所有权复核；PR #385
+  （`27d4f15`）提供 `replaceModStateForDirectory` 的目录级替换与冲突保护，PR #386（`4366c85`）补强
+  替换历史回退与并发结果归属测试。
+- PR #387（`115f592`）将目录级状态接入 `BackendInstances` 的正式扫描、启停和更新事务；PR #388
+  （`bf64b1e`）严格校验 Mod 文件名并在回滚前关闭正常 staging 清理以保留恢复资料；PR #389
+  （`90623a1`）拒绝无法无损往返的匹配候选文件名，避免同显示名误删。
+- PR #390（`d0119db`）新增 `ModStateLifecycleIntegrationTest` T01–T36 生命周期测试；PR #391（`ac01bcd`）
+  补充 T23 HTTP Handler 完成屏障、T07/T16/T17 文件字节断言和 T37–T40 快照规范目录用例，最终为
+  41 个测试方法。正式管理页单个 Mod 更新已进入受管六态任务，安装目标由 `ContentInstallTarget` 冻结，
+  活动更新由 `ModUpdateKey` 去重，页面重建后可恢复观察；旧 `AsyncTaskHandle` 兼容入口仍保留。
+- 文档收尾同步 `architecture.md` 的正式链路、目录级身份、读取优先级、事务与 R7 并发边界；
+  `version-download-and-launch.md` 的 Mod 更新时序与取消语义；`Implement.md`、`roadmap.md` 的能力边界；
+  `download-compatibility-audit.md` 的 A03/R6b 兼容入口复核；`mod-disabled-state-audit.md` 的
+  T1–T12 当前状态与配置结构。文档收尾未修改生产代码、测试代码、配置格式、Gradle 或语言资源。
+
+验证：本轮实际执行
+`./gradlew --configure-on-demand :CAMLBackend:test --rerun --tests '*ModStateLifecycleIntegrationTest' --tests '*InstanceModStateIntegrationTest' --tests '*ModUpdateTransactionTest' --tests '*ModToggleTransactionTest'`
+与前端关联回归；后端 XML 合计 278 tests / 0 failures / 0 errors / 16 skipped（16 项为既有
+`fileKey` 不可用假设跳过；当前 Linux 文件系统提供 `fileKey`，该路径由仓库外故障注入验证），前端 XML
+合计 46 tests / 0 failures / 0 errors / 0 skipped。
+具体为 `ModStateLifecycleIntegrationTest` 41、`InstanceModStateIntegrationTest` 97、
+`ModUpdateTransactionTest` 33、`ModToggleTransactionTest` 107（16 skipped）；前端
+`ArchitectureBoundaryTest` 13、`ManageInstancesModUpdateTest` 21、`ManagedModUpdateTest` 12。
+
+当时未实施：R7 实际物理资源身份与共享 NONE 目录互斥；CAMLdebt A04 公开兼容下载入口收拢；
+CAMLdebt A05 删除确认无生产调用的旧 Runner；通用下载调度与并行下载；批量 Mod 更新/删除；自动历史
+迁移的产品决策与生产触发链路；跨进程和断电恢复专项。
+
 ## 2026-12-21 P0-4.2 最终审核修复 R10–R13
 
 基线：`2528ed7`。

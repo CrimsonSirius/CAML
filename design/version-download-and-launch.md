@@ -170,10 +170,50 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
 - 重试与快照：任务内自动重试沿用原 `DownloadTaskSnapshot` 和原 `ContentInstallTarget`，设置变化只影响
   之后提交的新任务；手动重试创建新任务并重新捕获当前策略/目标。`onPlanRetry` 清理当前计划统计但
   不改变累计下载语义。
+- Mod 更新正式入口：管理页由 `ManageInstancesView` 生成 `ModUpdateRequest`（冻结的
+  `ContentInstallTarget`、当前基础文件名与显式 `ModFile`），经
+  `HomeViewModel.startModUpdate` → `DownloadsViewModel.startModUpdate` →
+  `ContentDownloadViewModel.startModUpdate` → `DownloadTaskRunner.startManaged` 登记受管任务。
+  `ContentDownloadViewModel` 用 `ModUpdateKey(target, currentFileName)` 复用同键非终态任务并防止重复
+  提交；执行令牌由 `DownloadTask.createManaged` 产生并由 `ManagedDownload` 交给工作体。该更新使用显式
+  `ModFile` 的地址与校验值，不捕获或重读 `DownloadTaskSnapshot`。页面关闭只移除观察关系，不取消真实
+  受管更新；页面重建后通过 `activeModUpdate` 恢复观察。成功更新按目标递增
+  `modUpdateGeneration`，页面扫描据此重新加载，避免旧扫描覆盖新结果。
+- 正式管理页 Mod 更新时序：
+  1. `ManageInstancesView` 从当前 `InstanceDetails` 与页面目标冻结 `ContentInstallTarget`，并解析待更新的
+     当前基础文件名和 `latestFile`。
+  2. `buildUpdateRequest` 构造不可变 `ModUpdateRequest`。
+  3. `ContentDownloadViewModel.startModUpdate` 检查同 `ModUpdateKey` 的活动任务，复用未终态任务；无活动
+     任务时在提交集合保护下创建新任务。
+  4. `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask` 与令牌；`FrontendServices` 登记
+     `activeManagedDownloads` 并提交到单线程 `downloadExecutor`。
+  5. worker 进入 `ManagedDownload.runWork`，通过 `Control.tryStart()` 从 `QUEUED` 进入 `RUNNING` 并取得
+     执行令牌。
+  6. 工作体调用 `BackendInstances.updateInstanceMod` 显式重载；后端校验文件名与令牌后获取实例锁。
+  7. 后端按隔离模式解析实际 `modsDirectory`（NONE/FULL，整合包强制 FULL），进入
+     `ModUpdateTransaction.execute`。
+  8. 下载前检查源文件唯一性、相关文件名无损往返、目标冲突、目标路径与取消令牌。
+  9. 在 `mods` 下创建 staging，调用 `ModService.downloadTo` 下载并执行下载层完整性校验；随后检查取消。
+  10. 复核源文件路径、大小、禁用状态、摘要和文件身份，备份旧源并验证备份，再复核目标与源。
+  11. 发布目标文件：同路径使用 `AtomicFiles.replace`，异名使用 `AtomicFiles.createOnly` 并删除旧源，
+      随后确认已发布目标身份。
+  12. 通过 `settingsService.replaceModStateForDirectory` 提交目录级 ENABLED/DISABLED 状态；目标已有显式
+      状态冲突时拒绝提交。
+  13. 正常返回后，`ManagedDownload` 将任务置为 `SUCCEEDED` 并在 FX 线程派发终态监听；活动任务被清理并
+      递增代次，页面重新扫描并刷新。
+  14. 发布或配置提交失败时，后端按所有权检查回滚目标与旧源，不完整回滚保留 staging；`ManagedDownload`
+      将取消类处理标记为 `CANCELLED`，其他独立错误标记为 `FAILED`，页面显示失败并刷新可重试状态。
+- 取消与终态：`RUNNING` 收到取消请求后进入 `CANCELLING`，只发送一次令牌取消和中断信号；工作体退出前
+  不派发终态。正常返回（包括已经进入提交段后完成写入）按 `SUCCEEDED` 处理，不会因迟到取消回滚已提交
+  结果；取消类异常为 `CANCELLED`，独立 HTTP/IO/校验/后端异常为 `FAILED`。失败后重试会创建新的任务和
+  新的有效令牌，不能复用已取消令牌。`FrontendServices` 关闭后抑制迟到的 FX 回调；页面 `dispose` 移除
+  观察关系并关闭页面作用域，但不取消真实受管更新，关闭后不会收到已失效作用域的更新。
 - 兼容入口：`DownloadsViewModel.downloadMod`、`downloadContent`、`installModpack` 返回
   `AsyncTaskHandle` 的旧入口仍保留，入口处捕获 `DownloadTaskSnapshot` 后经同一单线程 `downloadExecutor`
-  执行（不产生受管六态记录）；`InstanceContentViewModel.updateMod` 的 Mod 更新继续走 `runDownload`。
-  目录扫描使用独立 `directoryScanExecutor`，不与下载队列共用线程。
+  执行（不产生受管六态记录）；`InstanceContentViewModel.updateInstanceMod` 及
+  `HomeViewModel.updateInstanceMod` 转发也仍保留，继续走 `runDownload` 并调用后端旧重载（不捕获
+  `DownloadTaskSnapshot`，由后端在锁内创建取消令牌）。正式管理页不调用这些旧入口。目录扫描使用独立
+  `directoryScanExecutor`，不与下载队列共用线程。
 
 ## 6. 下载计划
 

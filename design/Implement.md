@@ -37,11 +37,26 @@ CAML 已覆盖一条可运行的完整链路：
 | Java | 扫描缓存、手动/禁用、托管下载、版本建议、最接近运行时；游戏自动选择排除启动器 JDK |
 | 实例 | 游戏位置、实例列表/详情、Mod/资源包/存档、实例账号、内容锁 |
 | 内容 | Modrinth/CurseForge 搜索/详情/依赖/下载、地图、Modpack |
+| Mod 状态与事务 | 目录级显式状态（规范化绝对 `modsDirectory` + 基础文件名）、NONE/FULL/整合包强制 FULL、旧 `disabledMods` 兼容与处理历史、启停与更新文件事务、失败回滚、匹配文件名无损往返校验；当前无自动迁移触发链路 |
 | 设置 | properties、窗口状态、游戏位置、并发、解压限制、语言、主题、Java |
 | 主题 | `coffee`/`night`、外部 CSS、迁移、默认 `night` |
 | 语言 | 11 种、生成器、四种回退模式、后端 `LanguageService` |
 | 日志 | 启动器 `latest.log`、失败归档；游戏 `latest.log`/`debug.log`、崩溃报告和 `hs_err_pid` 作为诊断证据 |
 | 更新 | GitHub latest、24 小时缓存、AUTO/MANUAL、提示遮罩；无更新包下载/自更新；AUR 发布后由用户通过 AUR helper 更新 |
+
+Mod 状态与更新事务的当前边界：
+
+- 管理页单个 Mod 更新已经进入 `DownloadTask` 受管六态任务；`ModUpdateRequest` 保存不可变请求，
+  `ContentInstallTarget` 冻结安装目标，`ModUpdateKey` 负责前端活动操作去重，页面重建后重新观察活动任务。
+- 目录级 Mod 状态已用于正式扫描、启停和更新；NONE/FULL 与整合包强制 FULL 使用实际目录身份。
+- 旧 `disabledMods` 继续按实例键兼容读取，`modStateMigrationHistory` 排除已处理记录；显式
+  `modStateSnapshot` 键可以覆盖配置层旧记录，但不会自动移除物理 `.disabled` 后缀。
+- 启停与更新均由正式文件事务接线，包含唯一候选检查、冲突保护、staging、身份复核与失败回滚；更新事务
+  不是断电原子数据库事务。
+- 已具备严格迁移规划、磁盘观察、收集与持久化基础设施，但 `ModStateMigrationCoordinator` 当前没有自动
+  生产触发链路，不能将旧配置描述为已自动迁移。
+- 详细实现和允许的边界见 [architecture.md](architecture.md#目录级-mod-状态身份) 与
+  [version-download-and-launch.md](version-download-and-launch.md#51-前端受管下载入口与目标快照)。
 
 ## 4. 前端能力
 
@@ -55,6 +70,9 @@ CAML 已覆盖一条可运行的完整链路：
 - ViewModel：`HomeViewModel` 启动、`InstancesViewModel` 实例路由、`DownloadsViewModel` 安装与任务、
   `SettingsViewModel` 设置、`AccountViewModel` 账号；`FrontendServices` 提供后端与线程池。
 - 任务：`AsyncTaskHandle`、`DownloadTask`、`DownloadTelemetry`。
+- 管理页单个 Mod 更新使用 `DownloadTask` 受管六态任务，页面重建后恢复活动任务观察；旧
+  `InstanceContentViewModel.updateInstanceMod`、`DownloadsViewModel.downloadMod`/`downloadContent`/
+  `installModpack` 等 `AsyncTaskHandle` 兼容入口仍保留，不与正式管理页混同。
 - 文本：`UiText` 只显示后端最终文案。
 - UI：CAMLUI 控件、主题令牌、缩放、焦点、任务中心。
 - 崩溃卡片：由 `MainView` 全局遮罩承载，跨页面显示并在语言重建后恢复；提供打开游戏日志、

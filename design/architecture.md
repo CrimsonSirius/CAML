@@ -226,10 +226,15 @@ BackendDownloads
   重新读取可变设置来确定目标或策略。
 - 真实触发点：`DownloadsView` → `DownloadsViewModel.startVersionInstall`/`startVersionInstallNow` →
   `VersionInstallViewModel`；`ModDetailView` → `ContentDetailViewModel.currentInstallTarget`/`installAtTarget`
-  → `DownloadsViewModel.startContentInstallAtTarget` → `ContentDownloadViewModel`；
-  `InstanceContentViewModel.updateInstanceMod` 与 `DownloadsViewModel.downloadMod`/`downloadContent`/
-  `installModpack` 兼容入口仍走 `runDownload`，但共享同一单线程下载队列并返回 `AsyncTaskHandle`，不产生
-  `DownloadTask` 六态记录。目录扫描使用独立 `TaskLane.DIRECTORY_SCAN`。
+  → `DownloadsViewModel.startContentInstallAtTarget` → `ContentDownloadViewModel`；管理页单个 Mod 更新走
+  `ManageInstancesView` → `HomeViewModel.startModUpdate` → `DownloadsViewModel.startModUpdate` →
+  `ContentDownloadViewModel.startModUpdate` → `DownloadTaskRunner.startManaged`，登记 `DownloadTask` 六态
+  受管任务。Mod 更新请求持有 `ModUpdateRequest` 与冻结的 `ContentInstallTarget`，但使用显式 `ModFile`
+  下载地址与校验值，不捕获或重读 `DownloadTaskSnapshot`。
+- 兼容入口：`InstanceContentViewModel.updateInstanceMod`（及 `HomeViewModel.updateInstanceMod` 转发）
+  与 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 仍走 `runDownload`，返回
+  `AsyncTaskHandle`，不产生 `DownloadTask` 六态记录；它们与受管任务共用单线程 `downloadExecutor`。
+  目录扫描使用独立 `TaskLane.DIRECTORY_SCAN`。
 - 取消决策：
 
 | 当前状态 | 取消入口 | token/执行动作 | 终态裁决 |
@@ -322,7 +327,117 @@ BackendLaunch
   （地图世界目录或整合包实例目录）；`downloadTo` 返回 `DownloadedFile`。
 - 地图仅 CurseForge，下载 ZIP 后解压到实例 `saves/<世界名>`。
 - Modrinth 依赖名批量查询；CurseForge 文件列表大分页、依赖名批量查询。
-- Mod 更新在实例锁内 staging，备份旧文件后替换，失败恢复。
+- Mod 启停与更新由目录级状态、文件事务和失败回滚共同管理，详见下文“目录级 Mod 状态身份”“状态读取优先级”
+  与“启停与更新事务边界”。
+
+#### 受管 Mod 更新链路
+
+管理页单个 Mod 更新的正式链路是：
+
+```text
+ManageInstancesView
+  → HomeViewModel.startModUpdate
+  → DownloadsViewModel.startModUpdate
+  → ContentDownloadViewModel.startModUpdate
+  → DownloadTaskRunner.startManaged
+  → ManagedDownload
+  → FrontendServices.startManagedDownload（单线程 downloadExecutor）
+  → BackendInstances.updateInstanceMod（显式重载）
+  → ModUpdateTransaction
+```
+
+- 页面每次扫描并应用详情时，以 `resolveInstallTarget(details)` 冻结规范化绝对游戏目录、实例 ID 与隔离
+  模式为 `ContentInstallTarget`；点击更新时由 `buildUpdateRequest` 构造不可变 `ModUpdateRequest`，同时
+  保存当前基础文件名与显式 `ModFile`。`ContentInstallTarget` 不持有 JavaFX 属性，也不会在后台重新读取
+  `LaunchSettings`。
+- `ContentDownloadViewModel` 以 `ModUpdateKey(ContentInstallTarget, currentFileName)` 维护活动任务与提交
+  去重：同键的非终态任务直接复用，终态任务先清理；提交期间使用 `submittingModUpdates` 防止重复登记。
+  这是前端活动操作身份，不是后端文件资源锁。
+- `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask`，`FrontendServices` 将任务加入
+  `activeManagedDownloads` 并提交到共享单线程 `downloadExecutor`。`ManagedDownload` 在 worker 内通过
+  `Control.tryStart()` 进入 `RUNNING`，并把 `DownloadTask.createManaged` 创建的执行令牌交给工作体。
+- 当前指定 `ModFile` 下载地址与校验值的 Mod 更新由 `ModService.downloadTo` 直接使用显式文件元数据，
+  不捕获 `DownloadTaskSnapshot`，也不在后台重新读取下载策略或来源设置。
+- `ManageInstancesView.dispose()` 只移除页面监听、关闭页面作用域并清理页面行与图标任务，不调用
+  `DownloadTask.cancel()`；真实受管更新继续运行。页面重建后通过
+  `HomeViewModel.activeModUpdate(target, currentFileName)` 找回活动任务并恢复观察。
+- 任务进入 `SUCCEEDED` 时，`ContentDownloadViewModel` 从活动映射移除任务并按目标递增
+  `modUpdateGeneration`；`ManageInstancesView` 在扫描和刷新前比较代次，发现更新已完成则重新加载，
+  避免旧扫描结果覆盖更新后的状态。应用关闭时 `MainViewModel` 先移除 Mod 观察，再由
+  `FrontendServices.shutdown()` 关闭下载通道并取消活动受管任务。
+
+#### 兼容下载与更新入口
+
+- `InstanceContentViewModel.updateInstanceMod` 与 `HomeViewModel.updateInstanceMod` 仍然存在，返回
+  `AsyncTaskHandle<ModDownloadResult>`，经 `FrontendServices.runDownload` 进入共享
+  `downloadExecutor`。该兼容链路调用 `BackendInstances.updateInstanceMod` 旧重载；调用方不提供取消令牌，
+  后端在获取实例锁后读取严格隔离设置并新建 `DownloadCancellationToken`。
+- `DownloadsViewModel.downloadMod`、`downloadContent`、`installModpack` 仍保留，分别转发到
+  `ContentDownloadViewModel` 的对应旧入口。它们入口处捕获 `DownloadTaskSnapshot`，通过
+  `runDownload` 返回 `AsyncTaskHandle`，不产生受管六态任务；普通内容下载、整合包安装和旧 Mod 更新
+  均共用同一条单线程下载队列。
+- 正式管理页的 Mod 更新使用 `startModUpdate` 受管路径，不使用上述旧入口。旧入口的收拢与清理属于
+  CAMLdebt A04/A05，不在 R6b 中删除；`DownloadTaskRunner.start` 当前没有生产调用方，仅保留在测试与后续
+  A05 范围内。
+
+#### 目录级 Mod 状态身份
+
+- 新的显式状态键由规范化绝对 `modsDirectory` 与不含禁用后缀的基础文件名 `baseFileName` 共同组成，
+  由 `ModStateKey`、`ModStateSnapshot` 和 `ModStateSettingsRepository` 共同维护。它不是旧的
+  `instanceKey`；`instanceKey` 继续只服务 `disabledMods` 历史兼容和账号绑定键。
+- NONE 的实际 Mod 目录是 `<game>/mods`；FULL 是 `<game>/versions/<instance>/mods`。实例版本目录存在
+  `.caml-modpack.json` 时，`GameDataLayout.effectiveIsolation` 强制使用 FULL，即使调用方传入 NONE。
+- 两个 NONE 实例共享游戏根目录下同一个真实 `mods` 目录，因此共享该目录的显式状态和物理文件；两个
+  FULL 实例各自使用独立目录身份；同一实例在 NONE/FULL 间切换时，两个目录的显式状态互不覆盖。
+- `toAbsolutePath().normalize()` 只是词法规范化，不等同于真实文件系统物理身份解析，不能消除符号链接
+  别名、挂载点别名、大小写别名或外部进程替换竞争；R7 需要单独设计共享目录的物理资源互斥。
+
+#### 状态读取优先级
+
+正式扫描、启停和更新通过 `SettingsService.configuredDisabledModsForDirectory` 组装配置层禁用集合，
+顺序如下：
+
+1. 读取旧 `disabledMods` 中当前 `instanceKey` 对应的记录；
+2. 扣除 `modStateMigrationHistory.processed` 中属于同一旧实例键的已处理项；
+3. 叠加当前规范化 `modsDirectory` 在 `modStateSnapshot` 中的显式状态：`DISABLED` 加入，`ENABLED` 移除；
+4. 磁盘扫描再以物理 `.disabled` 后缀（忽略大小写）决定最终禁用状态，即
+   `物理后缀 OR 配置层禁用`。
+
+因此，缺少状态键与存在显式 `ENABLED` 键不同：显式 `ENABLED` 会覆盖旧配置层禁用记录，但不会自动移除
+物理 `.disabled` 后缀。异名更新会通过 `replaceModStateForDirectory` 删除旧基础文件名的显式键并写入
+新基础文件名的最终状态；未处理旧记录在旧键移除后仍可能重新参与兼容读取，已处理历史记录不会重新参与。
+当前没有自动迁移旧 `disabledMods` 的正式触发链路，不能把旧记录描述为已自动迁移。目录级状态读取使用
+严格配置解析，损坏或不支持的旧记录、快照或历史会被拒绝；旧 `disabledMods` 普通读取入口保留其既有兼容
+语义。
+
+#### 启停与更新事务边界
+
+- `ModToggleTransaction` 要求当前线程已持有实例锁，解析实际 `modsDirectory`。它要求唯一文件候选，
+  拒绝符号链接、非普通文件、目标已存在和匹配但无法无损往返的文件名；源与目标状态一致时只提交目录级
+  配置。需要移动时先捕获源文件身份（`fileKey`、大小、SHA-256，缺少 `fileKey` 时使用硬链接身份凭据，
+  无法建立凭据则保守拒绝），用 `AtomicFiles.createOnly` 移动并确认身份，再调用
+  `setModDisabledForDirectory` 提交配置。配置或移动失败时按所有权检查回滚；回滚不完整或身份无法确认时
+  保留身份凭据和恢复资料，不执行无条件删除。
+- `ModUpdateTransaction` 在下载前检查唯一源文件、目标冲突、目标路径与取消令牌，并通过
+  `findRelatedModEntries` 对匹配候选执行文件名无损往返校验；无关的异常文件名不会阻止不相关的合法更新。
+  下载在 `mods` 下的 `.caml-mod-update-*` staging 目录执行，下载层沿用既有 SHA-1/MD5 完整性校验。
+  下载后复核源文件路径、大小、禁用状态、SHA-256 与 `fileKey`，备份旧源并校验备份摘要，发布前再次复核
+  源和目标。同路径替换使用 `AtomicFiles.replace`，异名更新使用 `AtomicFiles.createOnly` 后删除旧源，
+  随后通过 `replaceModStateForDirectory` 提交目录级状态。
+- 更新发布或配置提交失败时，回滚只处理能够确认所有权的已发布目标和旧源；配置提交失败时先设置
+  `cleanupStaging=false`，回滚不完整则保留 staging 和恢复资料供人工恢复。提交前存在取消检查边界，进入
+  发布与配置提交段后不再因取消请求回滚已提交结果。文件与配置更新是尽力原子与事务式回滚，不是支持
+  断电恢复的数据库式原子事务。
+
+#### 资源并发边界
+
+- `InstanceInstallLock` 当前按规范化 `gameDirectory + instanceId` 的实例身份协调，不是按实际
+  `modsDirectory` 协调。两个不同实例即使共享同一 NONE `mods` 目录，也持有不同实例锁，不能据此推断二者
+  已有统一物理资源互斥。
+- `ModUpdateKey` 只负责前端同一目标的去重与活动任务复用；共享单线程 `downloadExecutor` 只串行化当前
+  前端进程的下载工作，它们都不能替代后端的目录级资源锁。两个后端实例、直接后端 API 调用或其他进程仍
+  可能并发操作同一物理 Mod 文件。
+- 该问题登记为 R7；R6b 不宣称已完成共享 NONE 目录的物理资源身份解析或跨实例并发互斥。
 
 ### 7.6 设置、主题、语言、日志
 
