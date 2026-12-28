@@ -4,6 +4,10 @@
 > 审计基线：`943da5a3705455e977e2cb6d4ab23ec702b1b0d5`（PR #333）。
 > 本文是 A03-R6a 纯审计记录，不代表修复已经实现；R6b 仅给出建议范围。
 
+> 当前状态索引：本文第 1–12 节保留 R6a 历史实验、基线和原始结论；R6b 实际落地后的对照见
+> [R6b 实际落地结果与剩余边界](#r6b-实际落地结果与剩余边界)，正式实现说明见
+> [architecture.md](architecture.md#目录级-mod-状态身份)。
+
 ## 1. 审计基线和环境
 
 - 仓库基线：`943da5a3705455e977e2cb6d4ab23ec702b1b0d5`；正式工作区除本文新增外无改动。
@@ -281,10 +285,10 @@ git grep -nE 'ContentInstallTarget|ModUpdateKey' -- '*.java'
 
 | 操作 | 当前规则 | 位置 |
 |---|---|---|
-| 扫描 `enabled` | `suffixDisabled || configuredDisabled.contains(baseName)`；任一方标记即禁用 | `InstanceInspector.java:107-115` |
+| 扫描 `enabled` | `suffixDisabled \|\| configuredDisabled.contains(baseName)`；任一方标记即禁用 | `InstanceInspector.java:107-115` |
 | 查找真实文件 `modFile` | 先找启用文件，再找规范 `.disabled`，最后大小写不敏感查找 `.disabled` | `ContentFileResolver.java:74-86` |
 | 启停 | 先检查启用/禁用文件同时存在则抛 `IOException`；已处于目标状态也写配置；改名后写配置失败则回滚改名 | `BackendInstances.java:284-320` |
-| 更新 | `wasDisabled = 配置包含 oldBase || oldDisabledExisting != null`；两者任一成立都写入 `new.jar.disabled` | `BackendInstances.java:507-509` |
+| 更新 | `wasDisabled = 配置包含 oldBase \|\| oldDisabledExisting != null`；两者任一成立都写入 `new.jar.disabled` | `BackendInstances.java:507-509` |
 | 更新后清理 | `deleteOtherCandidates` 删除除目标外的所有候选路径（含旧启用/旧禁用文件） | `BackendInstances.java:131-137,498-526` |
 
 典型状态：
@@ -728,3 +732,75 @@ afterUpdate.disabledMods=[new.jar]
 - 未做多进程/高并发下两个 NONE 实例同时启停或更新的压力测试；仅依据锁实现判断风险。
 - 未验证任务调度器接入 R7 资源锁后的行为（尚未开始）和网络/崩溃中断下的迁移恢复。
 - 本轮只执行了只读临时探针和正式回归测试；修复 R6、R7 及迁移实现留给后续任务。
+
+## R6b 实际落地结果与剩余边界
+
+本节记录 R6b 完成后的实际实现边界，不替代前文 R6a 的历史实验记录。新显式状态由规范化绝对
+`modsDirectory` 与基础文件名组成，正式扫描、启停和更新均已接入；旧 `disabledMods` 仍作为兼容读取
+路径保留，当前没有自动迁移旧记录的正式触发链路。
+
+### T1–T12 当前状态对照
+
+| 编号 | 原始问题 | 当前实现策略 | 现有测试证据 | 已解决部分 | 仍受历史兼容或平台限制的部分 |
+|---|---|---|---|---|---|
+| T1 | NONE 禁用污染 FULL | 显式状态按实际 `modsDirectory + baseFileName` 持久化，NONE 与 FULL 使用不同目录键；旧 `disabledMods` 记录仍按实例键兼容但无法推断原隔离模式 | `ModStateLifecycleIntegrationTest#t11`、`#t12`、`#t13`、`#t36`；`InstanceModStateReadTest#t41`、`#t42` | 新的显式状态不再跨 NONE/FULL 目录污染；整合包强制 FULL | 未处理的旧实例级记录没有目录字段，仍可能作用于同实例两个目录；不自动迁移 |
+| T2 | FULL 禁用污染 NONE | 与 T1 相同，按实际目录分键读取显式状态；旧记录仅保留兼容优先级 | `ModStateLifecycleIntegrationTest#t11`、`#t12`、`#t36`；`InstanceModStateReadTest#t41`、`#t42` | 新的显式状态和正式扫描不再反向污染另一目录 | 旧实例键记录的原始隔离模式不可靠；保留兼容，不能宣称所有旧状态已迁移 |
+| T3 | 两个 NONE 实例共享同一物理文件且配置永久不一致 | 两个 NONE 实例解析到同一规范化 `modsDirectory`，共享显式目录状态和物理文件；正式扫描读取共享结果 | `ModStateLifecycleIntegrationTest#t07`、`#t08`、`#t36`；`InstanceModStateReadTest#t43`、`#t44` | 共享目录的状态共享跨 Backend 重建保持一致 | `InstanceInstallLock` 按实例身份加锁，两个 NONE 实例没有统一物理互斥；`ModUpdateKey` 仅前端目标去重；并发归 R7 |
+| T4 | 两个 FULL 实例需要独立状态 | 两个 FULL 实例使用各自规范化版本目录下的 `mods` 键；显式状态和物理目录均独立 | `ModStateLifecycleIntegrationTest#t09`、`#t10`、`#t36`；`InstanceModStateReadTest#t45` | 两个 FULL 实例的同名文件可独立启停和更新 | 符号链接、挂载点、大小写别名和外部替换仍未解析为物理身份；属于 R7 范围 |
+| T5 | 禁用后同名更新 | 更新目标是否为禁用由配置层禁用和物理 `.disabled` 后缀共同决定；同路径使用 `AtomicFiles.replace`，名称不变时保留禁用状态 | `ModStateLifecycleIntegrationTest#t02`；`ModUpdateTransactionTest#t02NormalSameNameUpdate`、`t03DisabledSuffixSourceStaysDisabled` | 同名更新完整保留物理后缀和目录级状态；发布前做身份与摘要复核 | 文件系统与配置仍不是断电原子事务；不完整回滚会把 staging 作为恢复资料保留 |
+| T6 | 禁用后异名更新 | 更新后通过 `replaceModStateForDirectory` 删除旧基础文件名键并写入新键；禁用目标使用 `.disabled` 后缀 | `ModStateLifecycleIntegrationTest#t01`、`#t04`、`#t05`、`#t33`；`ModUpdateTransactionTest#t01NormalDifferentNameUpdate`、`t11DifferentNamePersistFailureRestoresSourceAndRemovesTarget` | 异名更新正确迁移显式状态并清理旧键；失败可回滚旧源和已发布目标 | 未处理旧记录在旧显式键移除后仍可能重新参与兼容读取；不能描述为自动迁移 |
+| T7 | 磁盘启用但历史配置禁用 | 保留旧 `disabledMods` 配置禁用语义；显式 `ENABLED` 可覆盖配置层旧禁用，但物理 `.disabled` 后缀仍然优先 | `ModStateLifecycleIntegrationTest#t15`、`#t17`；`InstanceModStateReadTest#t50UnprocessedLegacyDisabledRecordKeepsJarDisabled`；`ModStateTogglePersistenceTest#t82`、`#t85` | 旧配置单独禁用仍被尊重；显式 ENABLED 可明确覆盖旧配置记录 | 旧记录仍实例级且没有自动迁移；物理后缀不会因显式 ENABLED 自动消失 |
+| T8 | 磁盘禁用但配置为空 | 扫描以物理 `.disabled` 后缀（忽略大小写）判定禁用；更新沿用实际后缀生成禁用目标 | `ModStateLifecycleIntegrationTest#t02`；`InstanceModStateReadTest#t48`；`ModStateTogglePersistenceTest#t86`；`ModUpdateTransactionTest#t03DisabledSuffixSourceStaysDisabled` | 磁盘启用/禁用后缀与更新结果一致，显式状态不覆盖物理后缀 | 平台大小写语义仍需按目标文件系统验证；当前只在本地 Linux 文件系统实测 |
+| T9 | 大小写 `.DISABLED` 后缀兼容 | `ContentFileResolver.isDisabled` 忽略大小写；启用以规范 `.jar` 恢复，禁用写入规范小写 `.jar.disabled`；匹配候选另做无损文件名往返校验 | `ModStateLifecycleIntegrationTest#t06`；`InstanceModStateReadTest#t49`；`ModUpdateTransactionTest#t138RawByteUppercaseDisabledSuffixRejected` | 合法大小写后缀兼容，规范化写入符合正式命名 | 真实 Windows 大小写不敏感环境未做实机验证；原始非法字节同显示名仍按 R4 保护拒绝 |
+| T10 | 同时存在启用与禁用文件 | 扫描仍返回两个同名 `InstanceMod` 条目且不写入；正式启停与更新要求唯一候选，遇到双文件冲突直接拒绝并保留两者 | `ModStateLifecycleIntegrationTest#t28DoubleFileConflictScanAndFixtureRepairThenUpdate`；`InstanceModStateReadTest#t51BothEnabledAndDisabledConflictFilesAreListedWithoutWrites`；`ModUpdateTransactionTest` 冲突用例 | 正式启停和更新不再删除或覆盖双文件，夹具移除冲突后可以恢复合法操作 | 扫描结果没有自动合并成唯一 Mod；UI 按文件名字典展示时仍存在同名覆盖风险 |
+| T11 | 整合包应强制 FULL | `GameDataLayout.effectiveIsolation` 检测 `.caml-modpack.json` 后强制 FULL；`InstanceLayout`、扫描、启停和更新统一使用版本目录 | `ModStateLifecycleIntegrationTest#t13`、`#t36`；`InstanceModStateReadTest#t40ModpackForcesFullDirectoryEvenWhenNoneRequested` | 即使显式传入 NONE，整合包操作仍落在 `versions/<instance>/mods`，根目录不变 | 未解决物理路径别名；旧记录无法推断原隔离模式的历史边界仍保留 |
+| T12 | 历史配置损坏、严格读取与迁移拒绝 | 旧普通读取 `SettingsService.disabledMods` 保留兼容语义（非法旧 JSON 读取为空，部分记录按可解码部分读取）；目录级严格读取 `configuredDisabledModsForDirectory` 与严格写入拒绝 PARTIAL/INVALID 旧记录、INVALID/UNSUPPORTED 快照或历史；迁移规划器对非法输入标记 BLOCKED | `InstanceModStateIntegrationTest#t63DuplicatePropertiesRejectedStrictly`、`#t64LegacyInvalidRejected`、`#t65LegacyPartialRejected`、`#t66SnapshotInvalidRejected`、`#t67SnapshotUnsupportedVersionRejected`、`#t68HistoryInvalidRejected`、`#t69HistoryUnsupportedVersionRejected`、`#t70GeneralSettingsStillQuarantineCorruptProperties`；`ModStateLifecycleIntegrationTest#t19`、`#t37`、`#t38`；`ModStatePersistenceTest`、`ModStateSnapshotCodecTest`、`ModStateMigrationPlannerTest` | 严格读取不再覆盖损坏配置；无效快照目录、相对目录和未处理损坏状态被明确拒绝；旧普通读取仍可兼容 | 旧普通读取入口、严格状态入口与迁移拒绝语义并不相同，不能混写；当前没有自动修复或自动迁移链路 |
+
+### 实际配置结构
+
+`settings.properties` 实际使用三个 Mod 相关属性。以下 JSON 均为 `Properties.load` 解码后的逻辑值；目录、
+实例键和文件名为虚构示例。
+
+- `disabledMods`：旧实例级兼容记录，结构是 `Map<instanceKey, List<baseFileName>>`，没有版本字段。示例
+  `legacyInstanceKey` 是对虚构 `/srv/caml-example/game\ninstance-a` 的 Base64URL 编码：
+
+```json
+{
+  "L3Nydi9jYW1sLWV4YW1wbGUvZ2FtZQppbnN0YW5jZS1h": ["old.jar"]
+}
+```
+
+- `modStateSnapshot`：目录级显式状态，`CURRENT_VERSION = 1`。根字段严格为 `version`、`entries`；每个条目
+  严格为 `modsDirectory`、`baseFileName`、`state`，其中 `state` 只能是 `ENABLED` 或 `DISABLED`。
+  `modsDirectory` 必须是规范化绝对路径，`baseFileName` 不含 `.disabled` 后缀：
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "modsDirectory": "/srv/caml-example/game/mods",
+      "baseFileName": "demo.jar",
+      "state": "DISABLED"
+    }
+  ]
+}
+```
+
+- `modStateMigrationHistory`：已处理旧记录的持久化凭据，`CURRENT_VERSION = 1`。根字段严格为 `version`、
+  `processed`；每个条目严格为 `legacyInstanceKey`、`legacyFileName`：
+
+```json
+{
+  "version": 1,
+  "processed": [
+    {
+      "legacyInstanceKey": "L3Nydi9jYW1sLWV4YW1wbGUvZ2FtZQppbnN0YW5jZS1h",
+      "legacyFileName": "old.jar"
+    }
+  ]
+}
+```
+
+当前严格持久化基础设施可以生成和校验上述结构，但生产代码没有调用
+`ModStateMigrationCoordinator.migrate` 的自动迁移触发点；不得把 R6b 描述为已完成旧状态自动迁移。

@@ -6,6 +6,9 @@
 > 测试平台：Arch Linux `7.3.9-zen1-1-zen` x86_64，Gradle Wrapper 9.8.2，JavaFX 25.0.3；桌面环境 `DISPLAY=:0`、`WAYLAND_DISPLAY=wayland-1`，界面测试由 `FxTestSupport` 调用 `Platform.startup`
 > 本步范围：只新增本文件；生产代码、测试代码、语言资源和设计文档均未修改
 
+> 后续状态索引：本文第 1–9 节保留 A01 审计时的基线、环境、统计、入口清单与结论，不改写为当前结果；
+> A03 与 R6b 落地后的兼容入口复核见[第 10 节](#10-a03-与-r6b-落地后的兼容入口复核)。
+
 ## 1. 结论摘要
 
 当前基线同时存在两条下载通道，二者共用 `FrontendServices.downloadExecutor` 的单线程队列，但完成任务、取消、关闭和页面所有权的语义不同：
@@ -411,3 +414,31 @@ git status --short
 - 文档与架构检查限制：仓库没有 `module-info.java`，公开可见性由 Java 修饰符和模块依赖决定；`ArchitectureBoundaryTest` 目前没有专门检查 `DownloadTaskPresentation` 无状态性和 `ContentInstallTarget` 不可变性的细粒度规则，不能把本清单中的代码事实表述为已由 ArchUnit 固化。
 
 本步结束，等待审核后进入下一任务书。
+
+## 10. A03 与 R6b 落地后的兼容入口复核
+
+> 复核日期：2026-12-29；复核基线：`7a2db310cae424cbe2b6ad467e9921f856c7e02b`（PR #391）。
+> 复核依据是当前 `CAMLBackend/src/main` 与 `CAMLFront/src/main` 的实际调用链；A01 第 1–9 节的历史记录
+> 保持不变。当前正式管理页的 Mod 更新已经走受管六态任务，旧入口仅作为兼容 API 与测试路径保留。
+
+| 类与方法 | A01 时状态 | 当前状态 | 当前正式调用方 | 返回类型 | 取消令牌来源 | 是否登记受管任务 | 后续归属 |
+|---|---|---|---|---|---|---|---|
+| `DownloadsViewModel.downloadMod` | 保留公共适配（旧下载通道） | 保留；未迁入受管六态 | 无正式页面调用；仅公共兼容 API/测试 | `AsyncTaskHandle<ModDownloadResult>` | 调用方传入 `DownloadCancellationToken`；入口捕获 `DownloadTaskSnapshot` 后走 `runDownload` | 否 | CAMLdebt A04 |
+| `DownloadsViewModel.downloadContent` | 保留公共适配（旧下载通道） | 保留；未迁入受管六态 | 无正式页面调用；仅公共兼容 API/测试 | `AsyncTaskHandle<ModDownloadResult>` | 调用方传入 `DownloadCancellationToken`；入口捕获 `DownloadTaskSnapshot` 后走 `runDownload` | 否 | CAMLdebt A04 |
+| `DownloadsViewModel.installModpack` | 保留公共适配（旧下载通道） | 保留；未迁入受管六态 | 无正式页面调用；仅公共兼容 API/测试 | `AsyncTaskHandle<ModDownloadResult>` | 调用方传入 `DownloadCancellationToken`；入口捕获 `DownloadTaskSnapshot` 后走 `runDownload` | 否 | CAMLdebt A04 |
+| `ContentDownloadViewModel` 对应旧入口（`downloadMod`、`downloadContent`、`installModpack`） | 保留公共适配（包内旧方法） | 保留三个 `context.runDownload` 调用点 | 仅由 `DownloadsViewModel` 三个公开旧入口转发 | `AsyncTaskHandle<ModDownloadResult>` | 调用方令牌；入口捕获 `DownloadTaskSnapshot` | 否 | CAMLdebt A04 |
+| `HomeViewModel.updateInstanceMod` | 管理页旧链（延后迁移） | 保留兼容转发；正式管理页已改用 `startModUpdate` | 无正式页面调用；公共兼容 API | `AsyncTaskHandle<ModDownloadResult>` | 调用方无令牌参数；后端旧重载在锁内新建 `DownloadCancellationToken` | 否 | CAMLdebt A04 |
+| `InstanceContentViewModel.updateInstanceMod` | 管理页旧链（延后迁移） | 保留；调用 `BackendInstances.updateInstanceMod` 旧重载 | `HomeViewModel.updateInstanceMod`（兼容转发） | `AsyncTaskHandle<ModDownloadResult>` | 调用方无令牌参数；后端旧重载新建令牌 | 否 | CAMLdebt A04 |
+| `HomeViewModel.startModUpdate` | 未实现（当时管理页仍走旧链） | 正式管理页入口；转发至 `DownloadsViewModel` | `ManageInstancesView` | `DownloadTask` | `DownloadTask.createManaged` 创建，`ManagedDownload` 传递 | 是 | R6b 正式链路 |
+| `DownloadsViewModel.startModUpdate` | 未实现 | 转发至 `ContentDownloadViewModel.startModUpdate` | `HomeViewModel.startModUpdate` | `DownloadTask` | 受管任务令牌 | 是 | R6b 正式链路 |
+| `ContentDownloadViewModel.startModUpdate` | 未实现 | 构造受管 Mod 更新任务，以 `ModUpdateKey` 去重 | `DownloadsViewModel.startModUpdate` | `DownloadTask` | `DownloadTask.createManaged` 创建并由 `ManagedDownload` 传递 | 是 | R6b 正式链路；R7 扩展物理互斥 |
+| `BackendInstances.updateInstanceMod` 旧重载 | 保留公共适配（旧签名） | 保留；在实例锁内读取 `configuredModIsolation()` 并新建令牌 | `InstanceContentViewModel.updateInstanceMod`（旧兼容链） | `ModDownloadResult` | 调用方不传入令牌；后端新建 `DownloadCancellationToken` | 否（后端执行入口） | 保留公共签名；A04 评估 |
+| `BackendInstances.updateInstanceMod` 显式重载 | 未列为正式管理页入口 | 正式更新重载；使用显式隔离模式与调用方令牌 | `ContentDownloadViewModel.startModUpdate` | `ModDownloadResult` | 调用方传入 `DownloadCancellationToken` | 否（由前端受管任务登记） | R6b 正式链路 |
+| `DownloadTaskRunner.start` | 内部方法可删（生产调用 0，测试调用 10） | 相同；生产调用 0，仅测试调用 10 | 无 | `DownloadTask` | 方法内创建 `DownloadCancellationToken`，通过 `AsyncTaskHandle` 取消 | 否 | CAMLdebt A05 |
+| `DownloadTaskRunner.startManaged` | 正式迁移基础设施 | 正式受管任务构造入口 | `ContentDownloadViewModel.startContentInstallWork`、`ContentDownloadViewModel.startModUpdate`、`VersionInstallViewModel` | `DownloadTask` | `DownloadTask.createManaged` / `Control.executionToken()` | 是 | R6b 正式链路 |
+
+当前生产 `runDownload` 调用点仍为 4 处：`ContentDownloadViewModel` 3 处（`downloadMod`、`downloadContent`、
+`installModpack` 的旧入口）及 `InstanceContentViewModel.updateInstanceMod` 1 处；`FrontendServices.runDownload`
+是声明和转发入口，不另计为业务调用。`DownloadsViewModel` 三个公开旧方法没有正式页面调用；正式管理页
+通过 `startModUpdate` 进入受管任务。`startManaged` 有 3 处生产调用，`DownloadTaskRunner.start` 生产调用为 0。
+上述旧入口在当前阶段均未删除，不能把正式页面写成仍在调用旧入口。
