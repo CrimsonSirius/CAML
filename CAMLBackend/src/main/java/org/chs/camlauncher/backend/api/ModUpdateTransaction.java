@@ -11,6 +11,7 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
@@ -165,13 +166,35 @@ final class ModUpdateTransaction {
         List<Path> matches = new ArrayList<>();
         try (DirectoryStream<Path> entries = Files.newDirectoryStream(modsDirectory)) {
             for (Path entry : entries) {
-                if (matchesModVariant(entry.getFileName().toString(), baseName)) {
-                    matches.add(entry);
+                Path name = entry.getFileName();
+                if (name == null) {
+                    throw new IOException("Mod 目录条目无法识别");
                 }
+                String text = name.toString();
+                if (!matchesModVariant(text, baseName)) {
+                    continue;
+                }
+                requireLosslessFileName(name, modsDirectory);
+                matches.add(entry);
             }
         }
         matches.sort(Comparator.comparing(path -> path.getFileName().toString()));
         return List.copyOf(matches);
+    }
+
+    private static void requireLosslessFileName(Path name, Path modsDirectory)
+            throws IOException {
+        String text = name.toString();
+        try {
+            Path roundTrip = name.getFileSystem().getPath(text);
+            if (!roundTrip.equals(name)
+                    || !roundTrip.toString().equals(text)) {
+                throw new IOException(
+                        "Mod 目录包含无法可靠识别的同名条目: " + modsDirectory);
+            }
+        } catch (InvalidPathException e) {
+            throw new IOException("Mod 文件名无法无损转换: " + text, e);
+        }
     }
 
     private static BasicFileAttributes requireRegularFileAttributes(Path path, String label)

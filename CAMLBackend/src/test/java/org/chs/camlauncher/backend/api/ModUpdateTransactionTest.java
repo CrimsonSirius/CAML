@@ -1,10 +1,13 @@
 package org.chs.camlauncher.backend.api;
 
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -797,6 +800,325 @@ class ModUpdateTransactionTest {
         assertEquals(1, stagingDirectories(mods).size());
     }
 
+    @Test
+    void t127UnsupportedRawByteEnabledCandidateRejected() throws Exception {
+        Path mods = modsDirectory(root.resolve("t127"));
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(raw, "foreign");
+        AtomicInteger reads = new AtomicInteger();
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        IOException thrown = assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "x-\uFFFD.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> {
+                            reads.incrementAndGet();
+                            return false;
+                        },
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertTrue(thrown.getMessage() != null && !thrown.getMessage().isBlank());
+        assertEquals(0, reads.get());
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("foreign", readText(raw));
+        assertFalse(Files.exists(mods.resolve("new.jar")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t128UnsupportedRawByteDisabledCandidateRejected() throws Exception {
+        Path mods = modsDirectory(root.resolve("t128"));
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar.disabled");
+        writeText(raw, "foreign-disabled");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "x-\uFFFD.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("foreign-disabled", readText(raw));
+        assertFalse(Files.exists(mods.resolve("new.jar")));
+        assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t129UnsupportedRawByteSameDisplayNameUpdateRejected() throws Exception {
+        Path mods = modsDirectory(root.resolve("t129"));
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(raw, "foreign");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "x-\uFFFD.jar",
+                        "x-\uFFFD.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("foreign", readText(raw));
+        assertFalse(Files.exists(mods.resolve("x-\uFFFD.jar")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t130LegalReplacementCharacterNameUpdateSucceeds() throws Exception {
+        Path mods = modsDirectory(root.resolve("t130"));
+        Path oldFile = mods.resolve("x-\uFFFD.jar");
+        writeText(oldFile, "old-mod");
+        Path name = oldFile.getFileName();
+        assertEquals(name, name.getFileSystem().getPath(name.toString()));
+        byte[] content = utf8("new-mod");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+        AtomicReference<Boolean> persistedDisabled = new AtomicReference<>();
+
+        Path target = ModUpdateTransaction.execute(
+                mods,
+                "x-\uFFFD.jar",
+                "new.jar",
+                new DownloadCancellationToken(),
+                () -> false,
+                destination -> {
+                    downloads.incrementAndGet();
+                    Files.write(destination, content);
+                },
+                disabled -> {
+                    persists.incrementAndGet();
+                    persistedDisabled.set(disabled);
+                });
+
+        assertEquals(mods.resolve("new.jar"), target);
+        assertEquals(1, downloads.get());
+        assertEquals(1, persists.get());
+        assertEquals(Boolean.FALSE, persistedDisabled.get());
+        assertFalse(Files.exists(oldFile));
+        assertArrayEquals(content, Files.readAllBytes(target));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t131LegalReplacementCharacterDisabledNameUpdateSucceeds() throws Exception {
+        Path mods = modsDirectory(root.resolve("t131"));
+        Path oldFile = mods.resolve("x-\uFFFD.jar.disabled");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        AtomicReference<Boolean> persistedDisabled = new AtomicReference<>();
+
+        Path target = ModUpdateTransaction.execute(
+                mods,
+                "x-\uFFFD.jar",
+                "new.jar",
+                new DownloadCancellationToken(),
+                () -> false,
+                destination -> Files.write(destination, content),
+                disabled -> persistedDisabled.set(disabled));
+
+        assertEquals(mods.resolve("new.jar.disabled"), target);
+        assertEquals(Boolean.TRUE, persistedDisabled.get());
+        assertFalse(Files.exists(oldFile));
+        assertArrayEquals(content, Files.readAllBytes(target));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t132SameDisplayNameLegitimateAndRawByteEntriesRejectUpdate() throws Exception {
+        Path mods = modsDirectory(root.resolve("t132"));
+        requireRawByteFileNameSupport(mods);
+        Path legitimate = mods.resolve("x-\uFFFD.jar");
+        Path raw = rawBytePath(mods, "x-%FF.jar");
+        writeText(legitimate, "legitimate");
+        writeText(raw, "foreign");
+
+        assertEquals(legitimate.getFileName().toString(), raw.getFileName().toString());
+        assertFalse(legitimate.getFileName().equals(raw.getFileName()));
+        assertEquals("legitimate", readText(legitimate));
+        assertEquals("foreign", readText(raw));
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "x-\uFFFD.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("legitimate", readText(legitimate));
+        assertEquals("foreign", readText(raw));
+        assertFalse(Files.exists(mods.resolve("new.jar")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t133UnrelatedRawByteEntryDoesNotBlockLegalUpdate() throws Exception {
+        Path mods = modsDirectory(root.resolve("t133"));
+        requireRawByteFileNameSupport(mods);
+        Path unrelated = rawBytePath(mods, "x-%FF.jar");
+        writeText(unrelated, "foreign");
+        Path oldFile = mods.resolve("normal.jar");
+        writeText(oldFile, "old-mod");
+        byte[] content = utf8("new-mod");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        Path target = ModUpdateTransaction.execute(
+                mods,
+                "normal.jar",
+                "new.jar",
+                new DownloadCancellationToken(),
+                () -> false,
+                destination -> {
+                    downloads.incrementAndGet();
+                    Files.write(destination, content);
+                },
+                disabled -> persists.incrementAndGet());
+
+        assertEquals(mods.resolve("new.jar"), target);
+        assertEquals(1, downloads.get());
+        assertEquals(1, persists.get());
+        assertFalse(Files.exists(oldFile));
+        assertArrayEquals(content, Files.readAllBytes(target));
+        assertEquals("foreign", readText(unrelated));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t135RawByteTargetCandidateRejectsRenameBeforeDownload() throws Exception {
+        Path mods = modsDirectory(root.resolve("t135"));
+        requireRawByteFileNameSupport(mods);
+        Path oldFile = mods.resolve("normal.jar");
+        writeText(oldFile, "old-mod");
+        Path rawTarget = rawBytePath(mods, "x-%FF.jar");
+        writeText(rawTarget, "foreign");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "normal.jar",
+                        "x-\uFFFD.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("old-mod", readText(oldFile));
+        assertEquals("foreign", readText(rawTarget));
+        assertFalse(Files.exists(mods.resolve("x-\uFFFD.jar")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t138RawByteUppercaseDisabledSuffixRejected() throws Exception {
+        Path mods = modsDirectory(root.resolve("t138"));
+        requireRawByteFileNameSupport(mods);
+        Path raw = rawBytePath(mods, "x-%FF.jar.DISABLED");
+        writeText(raw, "foreign-uppercase-disabled");
+        AtomicInteger downloads = new AtomicInteger();
+        AtomicInteger persists = new AtomicInteger();
+
+        assertThrows(IOException.class, () ->
+                ModUpdateTransaction.execute(
+                        mods,
+                        "x-\uFFFD.jar",
+                        "new.jar",
+                        new DownloadCancellationToken(),
+                        () -> false,
+                        destination -> {
+                            downloads.incrementAndGet();
+                            Files.writeString(destination, "new-mod", StandardCharsets.UTF_8);
+                        },
+                        disabled -> persists.incrementAndGet()));
+
+        assertEquals(0, downloads.get());
+        assertEquals(0, persists.get());
+        assertEquals("foreign-uppercase-disabled", readText(raw));
+        assertFalse(Files.exists(mods.resolve("new.jar")));
+        assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+        assertNoStaging(mods);
+    }
+
+    @Test
+    void t139CjkEmojiAndInternalSpaceNamesStillUpdate() throws Exception {
+        List<String> names = List.of("中文 模组.jar", "😀 测试.jar");
+        for (int index = 0; index < names.size(); index++) {
+            Path mods = modsDirectory(root.resolve("t139-" + index));
+            String name = names.get(index);
+            Path oldFile = mods.resolve(name);
+            writeText(oldFile, "old-mod");
+            byte[] content = utf8("new-mod-" + index);
+            AtomicInteger downloads = new AtomicInteger();
+            AtomicInteger persists = new AtomicInteger();
+
+            Path target = ModUpdateTransaction.execute(
+                    mods,
+                    name,
+                    "new.jar",
+                    new DownloadCancellationToken(),
+                    () -> false,
+                    destination -> {
+                        downloads.incrementAndGet();
+                        Files.write(destination, content);
+                    },
+                    disabled -> persists.incrementAndGet());
+
+            assertEquals(mods.resolve("new.jar"), target);
+            assertEquals(1, downloads.get());
+            assertEquals(1, persists.get());
+            assertFalse(Files.exists(oldFile));
+            assertArrayEquals(content, Files.readAllBytes(target));
+            assertNoStaging(mods);
+        }
+    }
+
     private void assertRuntimeExceptionRollback(boolean sameName) throws Exception {
         Path mods = Files.createDirectories(
                 root.resolve(sameName ? "runtime-same/mods" : "runtime-different/mods"));
@@ -827,6 +1149,23 @@ class ModUpdateTransactionTest {
 
     private static Path modsDirectory(Path root) throws IOException {
         return Files.createDirectories(root.resolve("mods"));
+    }
+
+    private static void requireRawByteFileNameSupport(Path mods) {
+        Assumptions.assumeFalse(
+                File.separatorChar == '\\',
+                "Windows 文件系统不支持不可无损的原始字节文件名");
+        Path raw = rawBytePath(mods, "probe-%FF.jar");
+        Path name = raw.getFileName();
+        Path decoded = name.getFileSystem().getPath(name.toString());
+        assertFalse(name.equals(decoded), "当前平台应保留不可无损原始字节文件名");
+        assertEquals(name.toString(), decoded.toString());
+    }
+
+    private static Path rawBytePath(Path directory, String rawSuffix) {
+        String base = directory.toUri().toASCIIString();
+        String separator = base.endsWith("/") ? "" : "/";
+        return Path.of(URI.create(base + separator + rawSuffix));
     }
 
     private static byte[] utf8(String value) {
