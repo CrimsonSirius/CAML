@@ -51,8 +51,9 @@ Mod 状态与更新事务的当前边界：
 - 目录级 Mod 状态已用于正式扫描、启停和更新；NONE/FULL 与整合包强制 FULL 使用实际目录身份。
 - 旧 `disabledMods` 继续按实例键兼容读取，`modStateMigrationHistory` 排除已处理记录；显式
   `modStateSnapshot` 键可以覆盖配置层旧记录，但不会自动移除物理 `.disabled` 后缀。
-- 启停与更新均由正式文件事务接线，包含唯一候选检查、冲突保护、staging、身份复核与失败回滚；更新事务
-  不是断电原子数据库事务。
+- 启停由 `ModToggleTransaction` 使用受保护的文件移动、身份复核与必要硬链接凭据；更新由
+  `ModUpdateTransaction` 使用 staging、唯一源备份、目标发布与失败回滚。两者不是同一套 staging 机制，
+  且文件与配置更新不是断电原子数据库事务。
 - 已具备严格迁移规划、磁盘观察、收集与持久化基础设施，但 `ModStateMigrationCoordinator` 当前没有自动
   生产触发链路，不能将旧配置描述为已自动迁移。
 - 详细实现和允许的边界见 [architecture.md](architecture.md#目录级-mod-状态身份) 与

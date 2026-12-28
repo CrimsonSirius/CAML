@@ -340,8 +340,14 @@ ManageInstancesView
   → DownloadsViewModel.startModUpdate
   → ContentDownloadViewModel.startModUpdate
   → DownloadTaskRunner.startManaged
-  → ManagedDownload
-  → FrontendServices.startManagedDownload（单线程 downloadExecutor）
+  → FrontendServices.startManagedDownload
+  → createManagedDownload
+  → new ManagedDownload
+  → bindCancelAction
+  → tasks.register
+  → submitManagedDownload
+  → downloadExecutor
+  → ManagedDownload.runWork
   → BackendInstances.updateInstanceMod（显式重载）
   → ModUpdateTransaction
 ```
@@ -353,9 +359,11 @@ ManageInstancesView
 - `ContentDownloadViewModel` 以 `ModUpdateKey(ContentInstallTarget, currentFileName)` 维护活动任务与提交
   去重：同键的非终态任务直接复用，终态任务先清理；提交期间使用 `submittingModUpdates` 防止重复登记。
   这是前端活动操作身份，不是后端文件资源锁。
-- `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask`，`FrontendServices` 将任务加入
-  `activeManagedDownloads` 并提交到共享单线程 `downloadExecutor`。`ManagedDownload` 在 worker 内通过
-  `Control.tryStart()` 进入 `RUNNING`，并把 `DownloadTask.createManaged` 创建的执行令牌交给工作体。
+- `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask` 和令牌后调用
+  `FrontendServices.startManagedDownload`；后者依次创建 `ManagedDownload`、绑定取消动作、登记任务、
+  加入 `activeManagedDownloads` 并提交到共享单线程 `downloadExecutor`。worker 内的
+  `ManagedDownload.runWork` 通过 `Control.tryStart()` 进入 `RUNNING`，并把
+  `DownloadTask.createManaged` 创建的执行令牌交给后端工作体。
 - 当前指定 `ModFile` 下载地址与校验值的 Mod 更新由 `ModService.downloadTo` 直接使用显式文件元数据，
   不捕获 `DownloadTaskSnapshot`，也不在后台重新读取下载策略或来源设置。
 - `ManageInstancesView.dispose()` 只移除页面监听、关闭页面作用域并清理页面行与图标任务，不调用
@@ -394,8 +402,7 @@ ManageInstancesView
 
 #### 状态读取优先级
 
-正式扫描、启停和更新通过 `SettingsService.configuredDisabledModsForDirectory` 组装配置层禁用集合，
-顺序如下：
+正式扫描通过 `SettingsService.configuredDisabledModsForDirectory` 组装目录级有效禁用集合，顺序如下：
 
 1. 读取旧 `disabledMods` 中当前 `instanceKey` 对应的记录；
 2. 扣除 `modStateMigrationHistory.processed` 中属于同一旧实例键的已处理项；
@@ -403,12 +410,15 @@ ManageInstancesView
 4. 磁盘扫描再以物理 `.disabled` 后缀（忽略大小写）决定最终禁用状态，即
    `物理后缀 OR 配置层禁用`。
 
-因此，缺少状态键与存在显式 `ENABLED` 键不同：显式 `ENABLED` 会覆盖旧配置层禁用记录，但不会自动移除
-物理 `.disabled` 后缀。异名更新会通过 `replaceModStateForDirectory` 删除旧基础文件名的显式键并写入
-新基础文件名的最终状态；未处理旧记录在旧键移除后仍可能重新参与兼容读取，已处理历史记录不会重新参与。
-当前没有自动迁移旧 `disabledMods` 的正式触发链路，不能把旧记录描述为已自动迁移。目录级状态读取使用
-严格配置解析，损坏或不支持的旧记录、快照或历史会被拒绝；旧 `disabledMods` 普通读取入口保留其既有兼容
-语义。
+更新使用上述有效禁用集合与物理 `.disabled` 后缀共同确定更新后的禁用状态；启停不调用
+`configuredDisabledModsForDirectory`，而由调用方明确传入目标禁用值，`ModToggleTransaction` 检查实际文件
+候选、按需移动文件，最终通过 `setModDisabledForDirectory` 提交显式状态。
+
+缺少状态键与存在显式 `ENABLED` 键不同：显式 `ENABLED` 会覆盖旧配置层禁用记录，但不会自动移除物理
+`.disabled` 后缀。异名更新会通过 `replaceModStateForDirectory` 删除旧基础文件名的显式键并写入新基础文件
+名的最终状态；未处理旧记录在旧键移除后仍可能重新参与兼容读取，已处理历史记录不会重新参与。当前没有
+自动迁移旧 `disabledMods` 的正式触发链路，不能把旧记录描述为已自动迁移。目录级状态读取使用严格配置
+解析，损坏或不支持的旧记录、快照或历史会被拒绝；旧 `disabledMods` 普通读取入口保留其既有兼容语义。
 
 #### 启停与更新事务边界
 
