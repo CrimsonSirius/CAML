@@ -20,6 +20,7 @@ import org.chs.camlauncher.backend.settings.SettingsService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -27,6 +28,7 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -385,18 +387,26 @@ class ModStateLifecycleIntegrationTest {
         new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
 
         try (CAMLBackend backend = backend(data, game)) {
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(sharedMods.resolve("shared.jar")));
             backend.instances().setModDisabled(game, "A", "shared.jar", true);
             assertDirectoryEntries(sharedMods, "shared.jar.disabled");
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(sharedMods.resolve("shared.jar.disabled")));
             assertSnapshotState(data, sharedMods, "shared.jar", "DISABLED");
         }
 
         try (CAMLBackend backend = backend(data, game)) {
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(sharedMods.resolve("shared.jar.disabled")));
             InstanceDetails details = backend.instances().inspectInstance(game, "B");
             assertEquals(sharedMods, details.modsDirectory());
             assertFalse(findMod(details, "shared.jar").enabled());
 
             backend.instances().setModDisabled(game, "B", "shared.jar", false);
             assertDirectoryEntries(sharedMods, "shared.jar");
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(sharedMods.resolve("shared.jar")));
             assertSnapshotState(data, sharedMods, "shared.jar", "ENABLED");
             assertTrue(new SettingsService(data)
                     .configuredDisabledModsForDirectory(game, "B", sharedMods).isEmpty());
@@ -406,6 +416,8 @@ class ModStateLifecycleIntegrationTest {
             assertScannedEnabled(restarted, game, "A", "shared.jar", true);
             assertScannedEnabled(restarted, game, "B", "shared.jar", true);
             assertDirectoryEntries(sharedMods, "shared.jar");
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(sharedMods.resolve("shared.jar")));
             assertEquals(Set.of(snapshotEntry(sharedMods, "shared.jar", "ENABLED")),
                     Set.copyOf(snapshotEntries(data)));
             assertNull(rawProperty(data, LEGACY_KEY));
@@ -869,12 +881,16 @@ class ModStateLifecycleIntegrationTest {
         byte[] version2 = utf8("version-2");
         try (TestServer server = new TestServer("/new.jar", version2)) {
             try (CAMLBackend backend = backend(data, game)) {
+                assertArrayEquals(utf8("version-1"),
+                        Files.readAllBytes(mods.resolve("old.jar")));
                 assertTrue(historyContains(data, game, "A", "old.jar"));
                 assertConfiguredDisabled(data, game, "A", mods, "old.jar", false);
                 assertScannedEnabled(backend, game, "A", "old.jar", true);
 
                 backend.instances().setModDisabled(game, "A", "old.jar", false);
                 assertDirectoryEntries(mods, "old.jar");
+                assertArrayEquals(utf8("version-1"),
+                        Files.readAllBytes(mods.resolve("old.jar")));
                 assertSnapshotState(data, mods, "old.jar", "ENABLED");
                 assertEquals(1, backupFiles(data).size());
 
@@ -883,6 +899,7 @@ class ModStateLifecycleIntegrationTest {
                         latestFile(server, "new.jar", version2), DownloadListener.NONE);
                 assertEquals(1, server.requests());
                 assertDirectoryEntries(mods, "new.jar");
+                assertArrayEquals(version2, Files.readAllBytes(mods.resolve("new.jar")));
                 assertEquals(Set.of(snapshotEntry(mods, "new.jar", "ENABLED")),
                         Set.copyOf(snapshotEntries(data)));
                 assertEquals(legacyBefore, rawProperty(data, LEGACY_KEY));
@@ -891,8 +908,11 @@ class ModStateLifecycleIntegrationTest {
             }
 
             writeMod(mods.resolve("old.jar"), "re-added");
+            assertArrayEquals(utf8("re-added"), Files.readAllBytes(mods.resolve("old.jar")));
             try (CAMLBackend restarted = backend(data, game)) {
                 assertDirectoryEntries(mods, "new.jar", "old.jar");
+                assertArrayEquals(version2, Files.readAllBytes(mods.resolve("new.jar")));
+                assertArrayEquals(utf8("re-added"), Files.readAllBytes(mods.resolve("old.jar")));
                 assertScannedEnabled(restarted, game, "A", "new.jar", true);
                 assertScannedEnabled(restarted, game, "A", "old.jar", true);
                 assertConfiguredDisabled(data, game, "A", mods, "old.jar", false);
@@ -922,22 +942,27 @@ class ModStateLifecycleIntegrationTest {
         String legacyBefore = rawProperty(data, LEGACY_KEY);
 
         try (CAMLBackend backend = backend(data, game)) {
+            assertArrayEquals(utf8("version-1"), Files.readAllBytes(mods.resolve("demo.jar")));
             assertScannedEnabled(backend, game, "A", "demo.jar", false);
             assertConfiguredDisabled(data, game, "A", mods, "demo.jar", true);
 
             backend.instances().setModDisabled(game, "A", "demo.jar", false);
             assertDirectoryEntries(mods, "demo.jar");
+            assertArrayEquals(utf8("version-1"), Files.readAllBytes(mods.resolve("demo.jar")));
             assertSnapshotState(data, mods, "demo.jar", "ENABLED");
             assertScannedEnabled(backend, game, "A", "demo.jar", true);
             assertConfiguredDisabled(data, game, "A", mods, "demo.jar", false);
 
             backend.instances().setModDisabled(game, "A", "demo.jar", true);
             assertDirectoryEntries(mods, "demo.jar.disabled");
+            assertArrayEquals(utf8("version-1"),
+                    Files.readAllBytes(mods.resolve("demo.jar.disabled")));
             assertSnapshotState(data, mods, "demo.jar", "DISABLED");
             assertScannedEnabled(backend, game, "A", "demo.jar", false);
 
             backend.instances().setModDisabled(game, "A", "demo.jar", false);
             assertDirectoryEntries(mods, "demo.jar");
+            assertArrayEquals(utf8("version-1"), Files.readAllBytes(mods.resolve("demo.jar")));
             assertSnapshotState(data, mods, "demo.jar", "ENABLED");
             assertScannedEnabled(backend, game, "A", "demo.jar", true);
             assertEquals(legacyBefore, rawProperty(data, LEGACY_KEY));
@@ -947,6 +972,7 @@ class ModStateLifecycleIntegrationTest {
 
         try (CAMLBackend restarted = backend(data, game)) {
             assertDirectoryEntries(mods, "demo.jar");
+            assertArrayEquals(utf8("version-1"), Files.readAllBytes(mods.resolve("demo.jar")));
             assertEquals(Set.of(snapshotEntry(mods, "demo.jar", "ENABLED")),
                     Set.copyOf(snapshotEntries(data)));
             assertConfiguredDisabled(data, game, "A", mods, "demo.jar", false);
@@ -1231,27 +1257,35 @@ class ModStateLifecycleIntegrationTest {
         byte[] secondHalf = Arrays.copyOfRange(
                 partialContent, partialContent.length / 2, partialContent.length);
         CountDownLatch releaseResponse = new CountDownLatch(1);
+        CountDownLatch handlerFinished = new CountDownLatch(1);
         AtomicInteger partialRequests = new AtomicInteger();
         AtomicReference<Throwable> partialFailure = new AtomicReference<>();
         HttpServer partialServer = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         partialServer.createContext("/partial.jar", exchange -> {
             partialRequests.incrementAndGet();
             try {
-                exchange.sendResponseHeaders(200, partialContent.length);
-                try (OutputStream output = exchange.getResponseBody()) {
-                    output.write(firstHalf);
-                    output.flush();
-                    if (!releaseResponse.await(5, TimeUnit.SECONDS)) {
-                        throw new IOException("timed out waiting to release response");
+                try {
+                    exchange.sendResponseHeaders(200, partialContent.length);
+                    try (OutputStream output = exchange.getResponseBody()) {
+                        output.write(firstHalf);
+                        output.flush();
+                        if (!releaseResponse.await(5, TimeUnit.SECONDS)) {
+                            throw new IOException("timed out waiting to release response");
+                        }
+                        output.write(secondHalf);
                     }
-                    output.write(secondHalf);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    partialFailure.compareAndSet(null, e);
+                } catch (IOException | RuntimeException e) {
+                    partialFailure.compareAndSet(null, e);
+                    exchange.close();
+                } catch (Error e) {
+                    partialFailure.compareAndSet(null, e);
+                    throw e;
                 }
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                partialFailure.compareAndSet(null, e);
-            } catch (IOException | RuntimeException e) {
-                partialFailure.compareAndSet(null, e);
-                exchange.close();
+            } finally {
+                handlerFinished.countDown();
             }
         });
         partialServer.start();
@@ -1285,6 +1319,8 @@ class ModStateLifecycleIntegrationTest {
                 releaseResponse.countDown();
                 ExecutionException failure = assertThrows(ExecutionException.class,
                         () -> future.get(10, TimeUnit.SECONDS));
+                assertTrue(handlerFinished.await(5, TimeUnit.SECONDS),
+                        "HTTP Handler 未在超时内结束");
                 assertInstanceOf(InterruptedException.class, failure.getCause());
                 assertTrue(maxDownloaded.get() > 0
                                 && maxDownloaded.get() <= firstHalf.length,
@@ -1315,7 +1351,16 @@ class ModStateLifecycleIntegrationTest {
         } finally {
             releaseResponse.countDown();
             executor.shutdownNow();
-            partialServer.stop(0);
+            try {
+                handlerFinished.await(5, TimeUnit.SECONDS);
+                if (!executor.awaitTermination(5, TimeUnit.SECONDS)) {
+                    executor.shutdownNow();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                partialServer.stop(0);
+            }
         }
     }
 
@@ -2173,11 +2218,118 @@ class ModStateLifecycleIntegrationTest {
         }
     }
 
+    @Test
+    void t37SnapshotRejectsNonCanonicalAbsoluteDirectory() throws Exception {
+        Path game = game("t37");
+        Path mods = rootMods(game);
+        Files.createDirectories(mods);
+        String rawDirectory = mods.resolve("branch").resolve("..").toString();
+        Path rawPath = Path.of(rawDirectory);
+        assertFalse(rawDirectory.equals(mods.toString()));
+        assertEquals(mods, rawPath.toAbsolutePath().normalize());
+        String snapshotJson = snapshotJson(rawDirectory, "demo.jar", "DISABLED");
+        Path data = data("t37");
+        writePropertiesVerified(data, Map.of(SNAPSHOT_KEY, snapshotJson));
+        String persistedSnapshot = rawProperty(data, SNAPSHOT_KEY);
+        assertEquals(snapshotJson, persistedSnapshot);
+        assertEquals(rawDirectory, JsonParser.parseString(persistedSnapshot).getAsJsonObject()
+                .getAsJsonArray("entries").get(0).getAsJsonObject()
+                .get("modsDirectory").getAsString());
+        byte[] configBefore = Files.readAllBytes(settingsFile(data));
+
+        assertThrows(AssertionError.class, () -> snapshotEntries(data));
+        assertThrows(IOException.class, () -> new SettingsService(data)
+                .configuredDisabledModsForDirectory(game, "A", mods));
+
+        assertArrayEquals(configBefore, Files.readAllBytes(settingsFile(data)));
+        assertNoTempArtifacts(data);
+    }
+
+    @Test
+    void t38SnapshotRejectsRelativeDirectory() throws Exception {
+        Path game = game("t38");
+        Path mods = rootMods(game);
+        Files.createDirectories(mods);
+        String rawDirectory = "relative/mods";
+        assertFalse(Path.of(rawDirectory).isAbsolute());
+        String snapshotJson = snapshotJson(rawDirectory, "demo.jar", "DISABLED");
+        Path data = data("t38");
+        writePropertiesVerified(data, Map.of(SNAPSHOT_KEY, snapshotJson));
+        String persistedSnapshot = rawProperty(data, SNAPSHOT_KEY);
+        assertEquals(snapshotJson, persistedSnapshot);
+        assertEquals(rawDirectory, JsonParser.parseString(persistedSnapshot).getAsJsonObject()
+                .getAsJsonArray("entries").get(0).getAsJsonObject()
+                .get("modsDirectory").getAsString());
+        byte[] configBefore = Files.readAllBytes(settingsFile(data));
+
+        assertThrows(AssertionError.class, () -> snapshotEntries(data));
+        assertThrows(IOException.class, () -> new SettingsService(data)
+                .configuredDisabledModsForDirectory(game, "A", mods));
+
+        assertArrayEquals(configBefore, Files.readAllBytes(settingsFile(data)));
+        assertNoTempArtifacts(data);
+    }
+
+    @Test
+    void t39SnapshotAcceptsCanonicalUnicodeAbsoluteDirectory() throws Exception {
+        Path game = root.resolve("t39 中文 😀 目录").resolve("game")
+                .toAbsolutePath().normalize();
+        Path mods = versionMods(game, "A");
+        Files.createDirectories(mods);
+        String rawDirectory = mods.toString();
+        String baseName = "测试😀 Mod.jar";
+        String snapshotJson = snapshotJson(rawDirectory, baseName, "ENABLED");
+        Path data = data("t39");
+        writePropertiesVerified(data, Map.of(
+                SNAPSHOT_KEY, snapshotJson,
+                ISOLATION_KEY, "full"));
+        String persistedSnapshot = rawProperty(data, SNAPSHOT_KEY);
+        assertEquals(snapshotJson, persistedSnapshot);
+        assertEquals(rawDirectory, JsonParser.parseString(persistedSnapshot).getAsJsonObject()
+                .getAsJsonArray("entries").get(0).getAsJsonObject()
+                .get("modsDirectory").getAsString());
+
+        List<SnapshotEntry> entries = snapshotEntries(data);
+        assertEquals(List.of(new SnapshotEntry(mods, baseName, "ENABLED")), entries);
+        assertTrue(new SettingsService(data)
+                .configuredDisabledModsForDirectory(game, "A", mods).isEmpty());
+        assertNoTempArtifacts(data);
+    }
+
+    @Test
+    void t40SnapshotAcceptsCanonicalBackslashCompatibleDirectory() throws Exception {
+        Path game = File.separatorChar == '\\'
+                ? root.resolve("t40").resolve("反斜杠").resolve("game")
+                : root.resolve("t40\\反斜杠").resolve("game");
+        game = game.toAbsolutePath().normalize();
+        Path mods = versionMods(game, "A");
+        Files.createDirectories(mods);
+        String rawDirectory = mods.toString();
+        String snapshotJson = snapshotJson(rawDirectory, "demo.jar", "DISABLED");
+        assertTrue(snapshotJson.contains(GSON.toJson(rawDirectory)),
+                "JSON 应保留并转义目录字符串: " + snapshotJson);
+        Path data = data("t40");
+        writePropertiesVerified(data, Map.of(
+                SNAPSHOT_KEY, snapshotJson,
+                ISOLATION_KEY, "full"));
+        assertEquals(snapshotJson, rawProperty(data, SNAPSHOT_KEY));
+
+        List<SnapshotEntry> entries = snapshotEntries(data);
+        assertEquals(1, entries.size());
+        assertEquals(rawDirectory, entries.getFirst().modsDirectory().toString());
+        assertEquals("demo.jar", entries.getFirst().baseFileName());
+        assertEquals("DISABLED", entries.getFirst().state());
+        assertEquals(Set.of("demo.jar"), new SettingsService(data)
+                .configuredDisabledModsForDirectory(game, "A", mods));
+        assertNoTempArtifacts(data);
+    }
+
     private record SnapshotEntry(Path modsDirectory, String baseFileName, String state) {
     }
 
     private static final class TestServer implements AutoCloseable {
         private final HttpServer server;
+        private final ExecutorService handlerExecutor;
         private final AtomicInteger requests = new AtomicInteger();
         private final AtomicReference<Throwable> handlerFailure = new AtomicReference<>();
 
@@ -2187,6 +2339,8 @@ class ModStateLifecycleIntegrationTest {
 
         TestServer(Map<String, byte[]> responses) throws IOException {
             server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            handlerExecutor = Executors.newCachedThreadPool();
+            server.setExecutor(handlerExecutor);
             for (Map.Entry<String, byte[]> response : responses.entrySet()) {
                 byte[] content = response.getValue();
                 server.createContext(response.getKey(), exchange -> {
@@ -2222,7 +2376,21 @@ class ModStateLifecycleIntegrationTest {
 
         @Override
         public void close() {
+            handlerExecutor.shutdown();
+            boolean terminated;
+            try {
+                terminated = handlerExecutor.awaitTermination(5, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                handlerExecutor.shutdownNow();
+                server.stop(0);
+                throw new AssertionError("等待 HTTP Handler 结束时被中断", e);
+            }
+            if (!terminated) {
+                handlerExecutor.shutdownNow();
+            }
             server.stop(0);
+            assertTrue(terminated, "HTTP Handler 未在超时内结束");
             assertNull(handlerFailure.get(), "HTTP Handler 异常: " + handlerFailure.get());
         }
     }
@@ -2427,6 +2595,19 @@ class ModStateLifecycleIntegrationTest {
         return nonCanonical;
     }
 
+    private static String snapshotJson(String rawDirectory, String baseFileName, String state) {
+        JsonObject root = new JsonObject();
+        root.addProperty("version", 1);
+        JsonArray entries = new JsonArray();
+        JsonObject entry = new JsonObject();
+        entry.addProperty("modsDirectory", rawDirectory);
+        entry.addProperty("baseFileName", baseFileName);
+        entry.addProperty("state", state);
+        entries.add(entry);
+        root.add("entries", entries);
+        return GSON.toJson(root);
+    }
+
     private static List<String> legacyFiles(Path data, Path game, String instance)
             throws IOException {
         String raw = rawProperty(data, LEGACY_KEY);
@@ -2473,9 +2654,7 @@ class ModStateLifecycleIntegrationTest {
         Set<String> seen = new LinkedHashSet<>();
         for (JsonElement element : entries) {
             JsonObject item = element.getAsJsonObject();
-            Path directory = Path.of(item.get("modsDirectory").getAsString())
-                    .toAbsolutePath()
-                    .normalize();
+            Path directory = requireCanonicalSnapshotDirectory(item);
             String baseName = item.get("baseFileName").getAsString();
             String state = item.get("state").getAsString();
             assertTrue("ENABLED".equals(state) || "DISABLED".equals(state),
@@ -2485,6 +2664,30 @@ class ModStateLifecycleIntegrationTest {
             result.add(new SnapshotEntry(directory, baseName, state));
         }
         return List.copyOf(result);
+    }
+
+    private static Path requireCanonicalSnapshotDirectory(JsonObject item) {
+        JsonElement rawElement = item.get("modsDirectory");
+        assertNotNull(rawElement, "快照条目缺少 modsDirectory");
+        assertTrue(rawElement.isJsonPrimitive() && rawElement.getAsJsonPrimitive().isString(),
+                "快照 modsDirectory 必须是 JSON 字符串");
+        String rawDirectory = rawElement.getAsString();
+        assertFalse(rawDirectory.isEmpty() || rawDirectory.isBlank(),
+                "快照 modsDirectory 不能为空或空白");
+        assertFalse(rawDirectory.indexOf('\0') >= 0,
+                "快照 modsDirectory 不能包含 NUL");
+        Path directory;
+        try {
+            directory = Path.of(rawDirectory);
+        } catch (InvalidPathException e) {
+            throw new AssertionError("快照 modsDirectory 无法构造 Path: " + rawDirectory, e);
+        }
+        assertTrue(directory.isAbsolute(),
+                "快照 modsDirectory 必须是绝对路径: " + rawDirectory);
+        Path normalized = directory.toAbsolutePath().normalize();
+        assertEquals(rawDirectory, normalized.toString(),
+                "持久化快照目录必须已经规范化: " + rawDirectory);
+        return normalized;
     }
 
     private static SnapshotEntry snapshotEntry(Path modsDirectory, String baseFileName,
