@@ -12,6 +12,8 @@ import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
 
 import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.FileAlreadyExistsException;
@@ -20,11 +22,14 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
+import java.util.UUID;
 
 /**
  * 普通 Mod 下载的独立暂存事务：预检、无目录锁下载、目录锁下复核并发布。
@@ -32,14 +37,10 @@ import java.util.Objects;
 final class ModDownloadTransaction {
     private static final Logger LOGGER = LogManager.getLogger(ModDownloadTransaction.class);
     private static final String STAGING_PREFIX = ".caml-mod-download-";
+    private static final String STAGING_MARKER_PREFIX = ".caml-mod-download-owner-";
     private static final String STAGED_FILE_NAME = "download.jar";
     private static final String IDENTITY_LINK_NAME = "target-identity";
-    private static final List<String> OWNED_STAGING_ENTRIES = List.of(
-            STAGED_FILE_NAME,
-            STAGED_FILE_NAME + ".part",
-            STAGED_FILE_NAME + ".part.json",
-            IDENTITY_LINK_NAME
-    );
+    private static final String STAGED_IDENTITY_PREFIX = "download-identity-";
 
     private ModDownloadTransaction() {
     }
@@ -60,7 +61,7 @@ final class ModDownloadTransaction {
             Object fileKey,
             long size,
             String sha256,
-            Path identityLink
+            OwnedIdentityLink identityLink
     ) {
         static TargetSnapshot absent(Path path) {
             return new TargetSnapshot(TargetState.ABSENT, path, null, 0, null, null);
@@ -70,12 +71,35 @@ final class ModDownloadTransaction {
             return new TargetSnapshot(TargetState.PRESENT, path, fileKey, size, sha256, null);
         }
 
-        TargetSnapshot withIdentityLink(Path link) {
+        TargetSnapshot withIdentityLink(OwnedIdentityLink link) {
             return new TargetSnapshot(state, path, fileKey, size, sha256, link);
         }
     }
 
-    private record StagingDirectory(Path path, Object fileKey) {
+    private record OwnedIdentityLink(
+            Path path,
+            Object linkFileKey,
+            long targetSize,
+            String targetSha256
+    ) {
+    }
+
+    private record StagingDirectory(
+            Path path,
+            Object fileKey,
+            Path markerPath,
+            String markerContent,
+            Object markerFileKey
+    ) {
+    }
+
+    private record StagedFileIdentity(
+            Path path,
+            Object fileKey,
+            long size,
+            Path identityLink,
+            Object identityLinkFileKey
+    ) {
     }
 
     private record DownloadPlan(StagingDirectory staging, TargetSnapshot snapshot) {
@@ -117,20 +141,22 @@ final class ModDownloadTransaction {
         token.throwIfCancelled();
 
         StagingDirectory staging = null;
+        StagedFileIdentity stagedIdentity = null;
+        TargetSnapshot snapshot = null;
         boolean published = false;
         Throwable failure = null;
         try {
             CacheHit cacheHit = null;
-            TargetSnapshot snapshot;
             try (ModDirectoryLock ignored = ModDirectoryLock.acquire(normalizedMods, token)) {
                 token.throwIfCancelled();
-                snapshot = inspectTarget(normalizedMods, expectedDestination, fileName, true);
-                if (snapshot.state() == TargetState.PRESENT
-                        && isCacheHit(snapshot, integrity, expectedSize)) {
-                    long total = expectedSize > 0 ? expectedSize : snapshot.size();
+                TargetSnapshot initial = inspectTarget(
+                        normalizedMods, expectedDestination, fileName, true);
+                if (initial.state() == TargetState.PRESENT
+                        && isCacheHit(initial, integrity, expectedSize)) {
+                    long total = expectedSize > 0 ? expectedSize : initial.size();
                     cacheHit = new CacheHit(total);
                 } else {
-                    DownloadPlan plan = prepareStaging(normalizedMods, snapshot);
+                    DownloadPlan plan = prepareStaging(normalizedMods, initial);
                     staging = plan.staging();
                     snapshot = plan.snapshot();
                 }
@@ -144,15 +170,21 @@ final class ModDownloadTransaction {
             Path stagedFile = staging.path().resolve(STAGED_FILE_NAME);
             token.throwIfCancelled();
             download.write(stagedFile);
+            stagedIdentity = captureStagedFile(stagedFile);
             token.throwIfCancelled();
+            verifyStagingDirectory(staging);
 
             token.throwIfCancelled();
             try (ModDirectoryLock ignored = ModDirectoryLock.acquire(normalizedMods, token)) {
                 token.throwIfCancelled();
+                verifyStagingDirectory(staging);
+                verifyStagedFileIdentity(stagedIdentity);
                 TargetSnapshot current = inspectTarget(
                         normalizedMods, expectedDestination, fileName, false);
                 verifySnapshotUnchanged(snapshot, current, expectedDestination);
                 verifyStagedFile(stagedFile, integrity, expectedSize);
+                verifyStagingDirectory(staging);
+                verifyStagedFileIdentity(stagedIdentity);
                 verifyFinalTargetIdentity(snapshot, expectedDestination);
                 token.throwIfCancelled();
                 if (snapshot.state() == TargetState.ABSENT) {
@@ -168,7 +200,13 @@ final class ModDownloadTransaction {
             throw thrown;
         } finally {
             if (staging != null) {
-                cleanupStaging(staging, failure, published);
+                cleanupStaging(
+                        staging,
+                        snapshot == null ? null : snapshot.identityLink(),
+                        stagedIdentity,
+                        expectedDestination,
+                        failure,
+                        published);
             }
         }
     }
@@ -179,7 +217,7 @@ final class ModDownloadTransaction {
         Path stagingPath = Files.createTempDirectory(modsDirectory, STAGING_PREFIX);
         StagingDirectory staging;
         try {
-            staging = new StagingDirectory(stagingPath, readDirectoryFileKey(stagingPath));
+            staging = captureStagingDirectory(stagingPath);
         } catch (IOException | RuntimeException | Error failure) {
             LOGGER.warn("无法确认新建下载暂存目录身份，保守保留: {}", stagingPath, failure);
             throw failure;
@@ -189,13 +227,85 @@ final class ModDownloadTransaction {
             if (frozen.state() == TargetState.PRESENT && frozen.fileKey() == null) {
                 Path identityLink = stagingPath.resolve(IDENTITY_LINK_NAME);
                 createIdentityLink(identityLink, frozen.path());
-                frozen = frozen.withIdentityLink(identityLink);
+                frozen = frozen.withIdentityLink(
+                        captureOwnedIdentityLink(identityLink, frozen));
             }
             return new DownloadPlan(staging, frozen);
         } catch (IOException | RuntimeException | Error failure) {
-            cleanupStaging(staging, failure, false);
+            cleanupStaging(staging, null, null, null, failure, false);
             throw failure;
         }
+    }
+
+    private static StagingDirectory captureStagingDirectory(Path stagingPath) throws IOException {
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    stagingPath, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取下载暂存目录身份: " + stagingPath, failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isDirectory()) {
+            throw new IOException("下载暂存路径不是目录: " + stagingPath);
+        }
+        Object fileKey = attributes.fileKey();
+        if (fileKey != null) {
+            return new StagingDirectory(stagingPath, fileKey, null, null, null);
+        }
+
+        Path markerPath = stagingPath.resolve(STAGING_MARKER_PREFIX + UUID.randomUUID());
+        String markerContent = UUID.randomUUID().toString();
+        byte[] contentBytes = markerContent.getBytes(StandardCharsets.UTF_8);
+        try {
+            Files.write(markerPath, contentBytes,
+                    StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法创建下载暂存目录所有权标记: " + markerPath, failure);
+        }
+        BasicFileAttributes markerAttributes = readRegularFileAttributes(
+                markerPath, "下载暂存目录所有权标记");
+        if (markerAttributes.size() != contentBytes.length
+                || !Arrays.equals(contentBytes, readBounded(markerPath, contentBytes.length))) {
+            throw new IOException("下载暂存目录所有权标记不完整: " + markerPath);
+        }
+        return new StagingDirectory(
+                stagingPath,
+                null,
+                markerPath,
+                markerContent,
+                markerAttributes.fileKey());
+    }
+
+    private static StagedFileIdentity captureStagedFile(Path stagedFile) throws IOException {
+        BasicFileAttributes attributes = readRegularFileAttributes(
+                stagedFile, "Mod 下载暂存文件");
+        long size = attributes.size();
+        Object fileKey = attributes.fileKey();
+        if (fileKey != null) {
+            return new StagedFileIdentity(stagedFile, fileKey, size, null, null);
+        }
+
+        Path identityLink = stagedFile.resolveSibling(
+                STAGED_IDENTITY_PREFIX + UUID.randomUUID());
+        try {
+            Files.createLink(identityLink, stagedFile);
+        } catch (UnsupportedOperationException failure) {
+            throw new IOException("文件系统不支持硬链接，无法建立 Mod 下载暂存文件身份凭据: "
+                    + stagedFile, failure);
+        } catch (FileSystemException failure) {
+            if (isHardLinkUnsupported(failure)) {
+                throw new IOException("文件系统不支持硬链接，无法建立 Mod 下载暂存文件身份凭据: "
+                        + stagedFile, failure);
+            }
+            throw failure;
+        }
+        BasicFileAttributes linkAttributes = readRegularFileAttributes(
+                identityLink, "Mod 下载暂存文件身份凭据");
+        if (linkAttributes.size() != size || !Files.isSameFile(identityLink, stagedFile)) {
+            throw new IOException("Mod 下载暂存文件身份凭据与暂存文件不一致: " + identityLink);
+        }
+        return new StagedFileIdentity(
+                stagedFile, null, size, identityLink, linkAttributes.fileKey());
     }
 
     private static TargetSnapshot inspectTarget(
@@ -435,24 +545,55 @@ final class ModDownloadTransaction {
             }
             return;
         }
-        Path identityLink = expected.identityLink();
+        OwnedIdentityLink identityLink = expected.identityLink();
         if (identityLink == null) {
             throw new IOException("缺少 Mod 目标身份凭据: " + destination);
         }
-        BasicFileAttributes linkAttributes;
-        try {
-            linkAttributes = Files.readAttributes(
-                    identityLink, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (NoSuchFileException missing) {
-            throw new IOException("Mod 目标身份凭据已消失: " + identityLink, missing);
-        } catch (IOException | SecurityException failure) {
-            throw new IOException("无法读取 Mod 目标身份凭据: " + identityLink, failure);
+        BasicFileAttributes linkAttributes = readRegularFileAttributes(
+                identityLink.path(), "Mod 目标身份凭据");
+        if (identityLink.linkFileKey() != null
+                && (linkAttributes.fileKey() == null
+                || !identityLink.linkFileKey().equals(linkAttributes.fileKey()))) {
+            throw new IOException("Mod 目标身份凭据不可信: " + identityLink.path());
         }
-        if (linkAttributes.isSymbolicLink() || !linkAttributes.isRegularFile()) {
-            throw new IOException("Mod 目标身份凭据不可信: " + identityLink);
-        }
-        if (!Files.isSameFile(identityLink, destination)) {
+        if (linkAttributes.size() != expected.size()
+                || !Files.isSameFile(identityLink.path(), destination)) {
             throw new IOException("Mod 目标文件身份在发布前发生变化: " + destination);
+        }
+    }
+
+    private static void verifyStagingDirectory(StagingDirectory staging) throws IOException {
+        if (!verifyStagingOwnership(staging)) {
+            throw new IOException("Mod 下载暂存目录不存在: " + staging.path());
+        }
+    }
+
+    private static void verifyStagedFileIdentity(StagedFileIdentity identity) throws IOException {
+        BasicFileAttributes attributes = readRegularFileAttributes(
+                identity.path(), "Mod 下载暂存文件");
+        if (attributes.size() != identity.size()) {
+            throw new IOException("Mod 下载暂存文件大小发生变化: " + identity.path());
+        }
+        if (identity.fileKey() != null) {
+            if (attributes.fileKey() == null
+                    || !identity.fileKey().equals(attributes.fileKey())) {
+                throw new IOException("Mod 下载暂存文件身份发生变化: " + identity.path());
+            }
+            return;
+        }
+        if (identity.identityLink() == null) {
+            throw new IOException("缺少 Mod 下载暂存文件身份凭据: " + identity.path());
+        }
+        BasicFileAttributes linkAttributes = readRegularFileAttributes(
+                identity.identityLink(), "Mod 下载暂存文件身份凭据");
+        if (identity.identityLinkFileKey() != null
+                && (linkAttributes.fileKey() == null
+                || !identity.identityLinkFileKey().equals(linkAttributes.fileKey()))) {
+            throw new IOException("Mod 下载暂存文件身份凭据已变化: " + identity.identityLink());
+        }
+        if (linkAttributes.size() != identity.size()
+                || !Files.isSameFile(identity.identityLink(), identity.path())) {
+            throw new IOException("Mod 下载暂存文件身份发生变化: " + identity.path());
         }
     }
 
@@ -488,20 +629,7 @@ final class ModDownloadTransaction {
         }
     }
 
-    private static Object readDirectoryFileKey(Path directory) throws IOException {
-        try {
-            BasicFileAttributes attributes = Files.readAttributes(
-                    directory, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attributes.isSymbolicLink() || !attributes.isDirectory()) {
-                throw new IOException("下载暂存路径不是目录: " + directory);
-            }
-            return attributes.fileKey();
-        } catch (IOException | SecurityException failure) {
-            throw new IOException("无法读取下载暂存目录身份: " + directory, failure);
-        }
-    }
-
-    private static void createIdentityLink(Path identityLink, Path target) throws IOException {
+    static void createIdentityLink(Path identityLink, Path target) throws IOException {
         try {
             Files.createLink(identityLink, target);
         } catch (UnsupportedOperationException failure) {
@@ -514,22 +642,36 @@ final class ModDownloadTransaction {
             }
             throw failure;
         }
-        try {
-            BasicFileAttributes attributes = Files.readAttributes(
-                    identityLink, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attributes.isSymbolicLink() || !attributes.isRegularFile()
-                    || !Files.isSameFile(identityLink, target)) {
-                throw new IOException("Mod 目标身份凭据与目标不一致: " + identityLink);
-            }
-        } catch (IOException | SecurityException failure) {
-            if (failure instanceof IOException io) {
-                throw io;
-            }
-            throw new IOException("无法验证 Mod 目标身份凭据: " + identityLink, failure);
+        readRegularFileAttributes(identityLink, "Mod 目标身份凭据");
+        if (!Files.isSameFile(identityLink, target)) {
+            throw new IOException("Mod 目标身份凭据与目标不一致: " + identityLink);
         }
     }
 
-    private static boolean isHardLinkUnsupported(FileSystemException failure) {
+    private static OwnedIdentityLink captureOwnedIdentityLink(
+            Path identityLink,
+            TargetSnapshot snapshot
+    ) throws IOException {
+        BasicFileAttributes before = readRegularFileAttributes(
+                identityLink, "Mod 目标身份凭据");
+        if (before.size() != snapshot.size()
+                || !HashVerifier.sha256(identityLink).equals(snapshot.sha256())) {
+            throw new IOException("Mod 目标身份凭据与目标内容不一致: " + identityLink);
+        }
+        BasicFileAttributes after = readRegularFileAttributes(
+                identityLink, "Mod 目标身份凭据");
+        if (after.size() != before.size()
+                || identityChanged(before.fileKey(), after.fileKey())) {
+            throw new IOException("Mod 目标身份凭据在建立期间发生变化: " + identityLink);
+        }
+        return new OwnedIdentityLink(
+                identityLink, before.fileKey(), snapshot.size(), snapshot.sha256());
+    }
+
+    static boolean isHardLinkUnsupported(FileSystemException failure) {
+        if (failure.getClass() != FileSystemException.class) {
+            return false;
+        }
         String reason = failure.getReason();
         if (reason == null || reason.isBlank()) {
             return false;
@@ -543,6 +685,40 @@ final class ModDownloadTransaction {
                  "invalid function." -> true;
             default -> false;
         };
+    }
+
+    private static BasicFileAttributes readRegularFileAttributes(Path path, String label)
+            throws IOException {
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            throw new IOException(label + "不存在: " + path, missing);
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取" + label + "属性: " + path, failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isRegularFile()) {
+            throw new IOException(label + "不是普通文件: " + path);
+        }
+        return attributes;
+    }
+
+    private static byte[] readBounded(Path path, int expectedLength) throws IOException {
+        try (InputStream input = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+            byte[] buffer = new byte[expectedLength + 1];
+            int total = 0;
+            while (total < buffer.length) {
+                int read = input.read(buffer, total, buffer.length - total);
+                if (read < 0) {
+                    break;
+                }
+                total += read;
+            }
+            return Arrays.copyOf(buffer, total);
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取下载暂存目录所有权标记: " + path, failure);
+        }
     }
 
     private static boolean isSameFileIfPresent(Path first, Path second) throws IOException {
@@ -567,6 +743,9 @@ final class ModDownloadTransaction {
 
     private static void cleanupStaging(
             StagingDirectory staging,
+            OwnedIdentityLink ownedTargetLink,
+            StagedFileIdentity stagedIdentity,
+            Path destination,
             Throwable primary,
             boolean afterPublish
     ) {
@@ -574,8 +753,61 @@ final class ModDownloadTransaction {
             if (!verifyStagingOwnership(staging)) {
                 return;
             }
-            deleteKnownStagingEntries(staging.path());
-            Files.deleteIfExists(staging.path());
+            List<Path> entries = listStagingEntries(staging.path());
+            List<Path> deletable = new ArrayList<>();
+            List<Path> retained = new ArrayList<>();
+            for (Path entry : entries) {
+                String name = entry.getFileName() == null ? "" : entry.getFileName().toString();
+                if (STAGED_FILE_NAME.equals(name)) {
+                    if (isStagedFileOwned(stagedIdentity)) {
+                        deletable.add(entry);
+                    } else {
+                        retained.add(entry);
+                        LOGGER.warn("Mod 下载暂存文件无法确认归属，保守保留: {}", entry);
+                    }
+                } else if (IDENTITY_LINK_NAME.equals(name)) {
+                    if (isOwnedIdentityLink(ownedTargetLink)) {
+                        deletable.add(entry);
+                    } else {
+                        retained.add(entry);
+                        LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
+                    }
+                } else if (staging.markerPath() != null && entry.equals(staging.markerPath())) {
+                    // 目录所有权标记保留到最终目录复核完成后再删除。
+                } else if (stagedIdentity != null
+                        && stagedIdentity.identityLink() != null
+                        && entry.equals(stagedIdentity.identityLink())) {
+                    if (isOwnedStagedIdentityLink(stagedIdentity, destination, afterPublish)) {
+                        deletable.add(entry);
+                    } else {
+                        retained.add(entry);
+                        LOGGER.warn("Mod 下载暂存文件身份凭据无法确认归属，保守保留: {}", entry);
+                    }
+                } else {
+                    retained.add(entry);
+                    LOGGER.warn("Mod 下载暂存目录包含非本次任务拥有条目，保守保留: {}", entry);
+                }
+            }
+            for (Path entry : deletable) {
+                Files.deleteIfExists(entry);
+            }
+            if (retained.isEmpty()) {
+                if (!verifyStagingOwnership(staging)) {
+                    return;
+                }
+                List<Path> remaining = listStagingEntries(staging.path());
+                boolean onlyOwnedMarker = remaining.isEmpty()
+                        || (staging.markerPath() != null && remaining.size() == 1
+                        && remaining.getFirst().equals(staging.markerPath()));
+                if (!onlyOwnedMarker) {
+                    LOGGER.warn("Mod 下载暂存目录仍包含未知条目，保守保留: {}", staging.path());
+                    return;
+                }
+                if (staging.markerPath() != null) {
+                    Files.deleteIfExists(staging.markerPath());
+                }
+                Files.deleteIfExists(staging.path());
+            }
         } catch (IOException | RuntimeException failure) {
             if (afterPublish) {
                 LOGGER.warn("Mod 下载已发布，但暂存清理失败，保守保留: {}",
@@ -601,18 +833,140 @@ final class ModDownloadTransaction {
         if (attributes.isSymbolicLink() || !attributes.isDirectory()) {
             throw new IOException("下载暂存目录已被替换: " + staging.path());
         }
-        if (staging.fileKey() != null
-                && (attributes.fileKey() == null
-                || !staging.fileKey().equals(attributes.fileKey()))) {
-            throw new IOException("下载暂存目录身份已变化: " + staging.path());
+        if (staging.fileKey() != null) {
+            if (attributes.fileKey() == null
+                    || !staging.fileKey().equals(attributes.fileKey())) {
+                throw new IOException("下载暂存目录身份已变化: " + staging.path());
+            }
+            return true;
         }
+        verifyStagingMarker(staging);
         return true;
     }
 
-    private static void deleteKnownStagingEntries(Path stagingDirectory) throws IOException {
-        List<Path> entries;
+    private static void verifyStagingMarker(StagingDirectory staging) throws IOException {
+        if (staging.markerPath() == null || staging.markerContent() == null) {
+            throw new IOException("缺少下载暂存目录身份凭据: " + staging.path());
+        }
+        BasicFileAttributes attributes = readRegularFileAttributes(
+                staging.markerPath(), "下载暂存目录身份凭据");
+        if (staging.markerFileKey() != null
+                && (attributes.fileKey() == null
+                || !staging.markerFileKey().equals(attributes.fileKey()))) {
+            throw new IOException("下载暂存目录身份凭据已变化: " + staging.markerPath());
+        }
+        byte[] expected = staging.markerContent().getBytes(StandardCharsets.UTF_8);
+        if (attributes.size() != expected.length
+                || !Arrays.equals(expected, readBounded(staging.markerPath(), expected.length))) {
+            throw new IOException("下载暂存目录身份凭据内容不一致: " + staging.markerPath());
+        }
+    }
+
+    private static boolean isStagedFileOwned(StagedFileIdentity stagedIdentity) throws IOException {
+        if (stagedIdentity == null) {
+            return false;
+        }
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    stagedIdentity.path(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return false;
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取 Mod 下载暂存文件属性: " + stagedIdentity.path(),
+                    failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isRegularFile()
+                || attributes.size() != stagedIdentity.size()) {
+            return false;
+        }
+        if (stagedIdentity.fileKey() != null) {
+            return attributes.fileKey() != null
+                    && stagedIdentity.fileKey().equals(attributes.fileKey());
+        }
+        if (stagedIdentity.identityLink() == null) {
+            return false;
+        }
+        BasicFileAttributes linkAttributes;
+        try {
+            linkAttributes = Files.readAttributes(
+                    stagedIdentity.identityLink(), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return false;
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取 Mod 下载暂存文件身份凭据: "
+                    + stagedIdentity.identityLink(), failure);
+        }
+        if (linkAttributes.isSymbolicLink() || !linkAttributes.isRegularFile()
+                || linkAttributes.size() != stagedIdentity.size()) {
+            return false;
+        }
+        if (stagedIdentity.identityLinkFileKey() != null
+                && (linkAttributes.fileKey() == null
+                || !stagedIdentity.identityLinkFileKey().equals(linkAttributes.fileKey()))) {
+            return false;
+        }
+        return isSameFileIfPresent(stagedIdentity.identityLink(), stagedIdentity.path());
+    }
+
+    private static boolean isOwnedIdentityLink(OwnedIdentityLink owned) throws IOException {
+        if (owned == null || owned.linkFileKey() == null) {
+            return false;
+        }
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    owned.path(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return false;
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取 Mod 目标身份凭据属性: " + owned.path(), failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isRegularFile()
+                || attributes.size() != owned.targetSize()) {
+            return false;
+        }
+        return attributes.fileKey() != null && owned.linkFileKey().equals(attributes.fileKey());
+    }
+
+    private static boolean isOwnedStagedIdentityLink(
+            StagedFileIdentity stagedIdentity,
+            Path destination,
+            boolean afterPublish
+    ) throws IOException {
+        if (stagedIdentity == null || stagedIdentity.identityLink() == null) {
+            return false;
+        }
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    stagedIdentity.identityLink(), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return false;
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取 Mod 下载暂存文件身份凭据属性: "
+                    + stagedIdentity.identityLink(), failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isRegularFile()
+                || attributes.size() != stagedIdentity.size()) {
+            return false;
+        }
+        if (stagedIdentity.identityLinkFileKey() != null) {
+            return attributes.fileKey() != null
+                    && stagedIdentity.identityLinkFileKey().equals(attributes.fileKey());
+        }
+        Path comparison = afterPublish ? destination : stagedIdentity.path();
+        if (comparison == null) {
+            return false;
+        }
+        return isSameFileIfPresent(stagedIdentity.identityLink(), comparison);
+    }
+
+    private static List<Path> listStagingEntries(Path stagingDirectory) throws IOException {
+        List<Path> entries = new ArrayList<>();
         try (DirectoryStream<Path> stream = Files.newDirectoryStream(stagingDirectory)) {
-            entries = new ArrayList<>();
             for (Path entry : stream) {
                 entries.add(entry);
             }
@@ -622,29 +976,7 @@ final class ModDownloadTransaction {
         } catch (IOException | SecurityException failure) {
             throw new IOException("无法枚举下载暂存目录: " + stagingDirectory, failure);
         }
-        for (Path entry : entries) {
-            String name = entry.getFileName() == null ? "" : entry.getFileName().toString();
-            if (!OWNED_STAGING_ENTRIES.contains(name)) {
-                throw new IOException("下载暂存目录包含非本次任务条目，保守保留: " + entry);
-            }
-        }
-        for (String name : OWNED_STAGING_ENTRIES) {
-            Path entry = stagingDirectory.resolve(name);
-            BasicFileAttributes attributes;
-            try {
-                attributes = Files.readAttributes(
-                        entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            } catch (NoSuchFileException missing) {
-                continue;
-            } catch (IOException | SecurityException failure) {
-                throw new IOException("无法读取下载暂存条目属性: " + entry, failure);
-            }
-            if (attributes.isSymbolicLink() || attributes.isRegularFile()) {
-                Files.deleteIfExists(entry);
-            } else {
-                throw new IOException("下载暂存条目类型异常，保守保留: " + entry);
-            }
-        }
+        return entries;
     }
 
     private static void suppressDistinct(Throwable primary, Throwable secondary) {

@@ -17,8 +17,10 @@ import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModSource;
 import org.chs.camlauncher.backend.mod.source.CurseForgeClient;
 import org.chs.camlauncher.backend.mod.source.ModrinthClient;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+import org.opentest4j.TestAbortedException;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -27,14 +29,20 @@ import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.AccessDeniedException;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -51,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -227,6 +236,7 @@ class ModDownloadTransactionTest {
         Path game = game("t09");
         Path mods = Files.createDirectories(game.resolve("mods"));
         Path external = Files.write(root.resolve("t09-external.bin"), FIRST_CONTENT);
+        requireSymbolicLinks(root.resolve("capability-symlink-t09"));
         Files.createSymbolicLink(mods.resolve("demo.jar"), external);
         try (TestHttpServer server = new TestHttpServer()) {
             server.route("/demo.jar", OTHER_CONTENT, false);
@@ -247,6 +257,7 @@ class ModDownloadTransactionTest {
     void t10DanglingTargetSymlinkIsRejected() throws Exception {
         Path game = game("t10");
         Path mods = Files.createDirectories(game.resolve("mods"));
+        requireSymbolicLinks(root.resolve("capability-symlink-t10"));
         Files.createSymbolicLink(mods.resolve("demo.jar"), mods.resolve("missing.jar"));
         try (TestHttpServer server = new TestHttpServer()) {
             server.route("/demo.jar", OTHER_CONTENT, false);
@@ -266,6 +277,7 @@ class ModDownloadTransactionTest {
     void t11ModsDirectorySymlinkIsRejected() throws Exception {
         Path game = game("t11");
         Path externalMods = Files.createDirectories(root.resolve("t11-external"));
+        requireSymbolicLinks(root.resolve("capability-symlink-t11"));
         Files.createSymbolicLink(game.resolve("mods"), externalMods);
         try (TestHttpServer server = new TestHttpServer()) {
             server.route("/demo.jar", OTHER_CONTENT, false);
@@ -322,6 +334,7 @@ class ModDownloadTransactionTest {
     void t16MultipleDisabledVariantsAreRejected() throws Exception {
         Path game = game("t16");
         Path mods = Files.createDirectories(game.resolve("mods"));
+        requireDistinctDisabledCaseEntries(root.resolve("capability-case-t16"));
         Files.write(mods.resolve("demo.jar.disabled"), OLD_CONTENT);
         Files.write(mods.resolve("demo.jar.DISABLED"), FIRST_CONTENT);
         try (TestHttpServer server = new TestHttpServer()) {
@@ -365,6 +378,7 @@ class ModDownloadTransactionTest {
         Path game = game("t18");
         Path mods = Files.createDirectories(game.resolve("mods"));
         Path external = Files.write(root.resolve("t18-external.bin"), FIRST_CONTENT);
+        requireSymbolicLinks(root.resolve("capability-symlink-t18"));
         Files.createSymbolicLink(mods.resolve("demo.jar.disabled"), external);
         try (TestHttpServer server = new TestHttpServer()) {
             server.route("/demo.jar", OTHER_CONTENT, false);
@@ -633,6 +647,7 @@ class ModDownloadTransactionTest {
         Path mods = Files.createDirectories(game.resolve("mods"));
         Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
         Path external = Files.write(root.resolve("t28-external.bin"), OLD_CONTENT);
+        requireSymbolicLinks(root.resolve("capability-symlink-t28"));
         ExecutorService workers = Executors.newSingleThreadExecutor();
         try (TestHttpServer server = new TestHttpServer()) {
             Route route = server.route("/demo.jar", OTHER_CONTENT, true);
@@ -1121,6 +1136,1340 @@ class ModDownloadTransactionTest {
                 shutdown(workers);
             }
         }
+    }
+
+    @Test
+    void t52ReplacedStagingDirectoryIsRejectedAndForeignPreserved() throws Exception {
+        Path game = game("t52");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t52");
+                Files.move(staging, saved);
+                Path foreignDirectory = Files.createDirectory(staging);
+                Path originalDownloaded = saved.resolve("download.jar");
+                Path foreignFile = foreignDirectory.resolve("download.jar");
+                Files.createLink(foreignFile, originalDownloaded);
+                assertTrue(Files.isRegularFile(originalDownloaded));
+                assertEquals(fileKey(originalDownloaded), fileKey(foreignFile));
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")), "不得发布外来文件");
+                assertTrue(Files.isDirectory(foreignDirectory), "外来目录必须保留");
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(foreignFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(originalDownloaded));
+                assertEquals(List.of("download.jar"), entryNames(foreignDirectory));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t52bForeignDownloadWithDifferentIdentityIsRejectedAndPreserved() throws Exception {
+        Path game = game("t52b");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t52b");
+                Files.move(staging, saved);
+                Path foreignDirectory = Files.createDirectory(staging);
+                Path foreignFile = Files.write(
+                        foreignDirectory.resolve("download.jar"), OTHER_CONTENT);
+                Path originalDownloaded = saved.resolve("download.jar");
+                assertTrue(Files.isRegularFile(originalDownloaded));
+                Object originalKey = fileKey(originalDownloaded);
+                Object foreignKey = fileKey(foreignFile);
+                if (originalKey != null || foreignKey != null) {
+                    assertFalse(Objects.equals(originalKey, foreignKey),
+                            "独立外来文件应具有不同 fileKey");
+                }
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")), "不得发布外来文件");
+                assertTrue(Files.isDirectory(foreignDirectory), "外来目录必须保留");
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(foreignFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(originalDownloaded));
+                assertEquals(List.of("download.jar"), entryNames(foreignDirectory));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t55StagedFileReplacedBySameContentDifferentIdentityIsRejected() throws Exception {
+        Path game = game("t55");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Object beforeKey = fileKey(stagedFile);
+                Path saved = Files.move(stagedFile, staging.resolve("saved-download.jar"));
+                Path replacement = Files.write(stagedFile, OTHER_CONTENT);
+                Object afterKey = fileKey(replacement);
+                if (beforeKey != null || afterKey != null) {
+                    assertFalse(Objects.equals(beforeKey, afterKey),
+                            "测试夹具未产生不同 fileKey");
+                }
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(replacement));
+                assertEquals(List.of("download.jar", "saved-download.jar"),
+                        entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t56StagedFileReplacedByDifferentContentIsRejectedAndPreserved() throws Exception {
+        Path game = game("t56");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t56.jar"));
+                Path replacement = Files.write(stagedFile, FIRST_CONTENT);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(replacement));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t61StagedFileReplacedThenCancelledPreservesForeign() throws Exception {
+        Path game = game("t61");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game, token));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t61.jar"));
+                Path replacement = Files.write(stagedFile, OTHER_CONTENT);
+                token.cancel();
+                held.close();
+                held = null;
+
+                assertInstanceOf(InterruptedException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(replacement));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t63ForeignTargetIdentityIsNotDeleted() throws Exception {
+        Path game = game("t63");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path foreign = Files.write(staging.resolve("target-identity"),
+                        utf8("foreign-identity"));
+                held.close();
+                held = null;
+
+                ModDownloadResult result = future.get(15, TimeUnit.SECONDS);
+                assertEquals(mods.resolve("demo.jar"), result.path());
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(mods.resolve("demo.jar")));
+                assertArrayEquals(utf8("foreign-identity"), Files.readAllBytes(foreign));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("target-identity"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t68ForeignPartMetadataAfterDownloadCancelIsNotDeleted() throws Exception {
+        Path game = game("t68");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game, token));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path foreign = Files.write(staging.resolve("download.jar.part.json"),
+                        utf8("foreign-part-metadata"));
+                token.cancel();
+                held.close();
+                held = null;
+
+                assertInstanceOf(InterruptedException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertArrayEquals(utf8("foreign-part-metadata"), Files.readAllBytes(foreign));
+                assertFalse(Files.exists(staging.resolve("download.jar")),
+                        "本次任务下载文件应被清理");
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("download.jar.part.json"), entryNames(staging));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t51NormalStagingDirectoryIdentityRecheckSucceeds() throws Exception {
+        Path game = game("t51");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t53StagingDirectoryReplacedBySymlinkIsRejected() throws Exception {
+        Path game = game("t53");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        requireSymbolicLinks(root.resolve("capability-symlink-t53"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t53");
+                Files.move(staging, saved);
+                Files.createSymbolicLink(staging, saved);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isSymbolicLink(staging));
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(saved.resolve("download.jar")));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t54StagingDirectoryRemovedAndRecreatedEmptyIsRejected() throws Exception {
+        Path game = game("t54");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t54");
+                Files.move(staging, saved);
+                Files.createDirectory(staging);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertEquals(List.of(), entryNames(staging));
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(saved.resolve("download.jar")));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t57StagedFileReplacedBySameLengthDifferentContentIsRejected() throws Exception {
+        Path game = game("t57");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", SAME_LENGTH_A, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", SAME_LENGTH_A), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t57.jar"));
+                Path replacement = Files.write(stagedFile, SAME_LENGTH_B);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertArrayEquals(SAME_LENGTH_A, Files.readAllBytes(saved));
+                assertArrayEquals(SAME_LENGTH_B, Files.readAllBytes(replacement));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t58StagedFileReplacedByDirectoryIsRejected() throws Exception {
+        Path game = game("t58");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t58.jar"));
+                Files.createDirectory(stagedFile);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isDirectory(stagedFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t59StagedFileReplacedBySymlinkIsRejected() throws Exception {
+        Path game = game("t59");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path external = Files.write(root.resolve("t59-external.bin"), OTHER_CONTENT);
+        requireSymbolicLinks(root.resolve("capability-symlink-t59"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t59.jar"));
+                Files.createSymbolicLink(stagedFile, external);
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isSymbolicLink(stagedFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(external));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t60StagedFileReplacedByDanglingSymlinkIsRejected() throws Exception {
+        Path game = game("t60");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        requireSymbolicLinks(root.resolve("capability-symlink-t60"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t60.jar"));
+                Files.createSymbolicLink(stagedFile, mods.resolve("missing-t60.jar"));
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isSymbolicLink(stagedFile));
+                assertFalse(Files.exists(stagedFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t62StagedFileReplacedBySymlinkThenCancelledPreservesLink() throws Exception {
+        Path game = game("t62");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path external = Files.write(root.resolve("t62-external.bin"), OTHER_CONTENT);
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        requireSymbolicLinks(root.resolve("capability-symlink-t62"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game, token));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path stagedFile = staging.resolve("download.jar");
+                Path saved = Files.move(stagedFile, mods.resolve("saved-download-t62.jar"));
+                Files.createSymbolicLink(stagedFile, external);
+                token.cancel();
+                held.close();
+                held = null;
+
+                assertInstanceOf(InterruptedException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isSymbolicLink(stagedFile));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(external));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(saved));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("download.jar"), entryNames(staging));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t67ForeignPartAppearingAfterDownloadIsNotDeleted() throws Exception {
+        Path game = game("t67");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path foreign = Files.write(staging.resolve("download.jar.part"),
+                        utf8("foreign-part"));
+                held.close();
+                held = null;
+
+                ModDownloadResult result = future.get(15, TimeUnit.SECONDS);
+                assertEquals(mods.resolve("demo.jar"), result.path());
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(mods.resolve("demo.jar")));
+                assertArrayEquals(utf8("foreign-part"), Files.readAllBytes(foreign));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("download.jar.part"), entryNames(staging));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t69UnknownStagingDirectoryEntryIsPreserved() throws Exception {
+        Path game = game("t69");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path foreignDir = Files.createDirectory(staging.resolve("foreign-dir"));
+                Path foreignFile = Files.write(foreignDir.resolve("keep.txt"), FIRST_CONTENT);
+                held.close();
+                held = null;
+
+                ModDownloadResult result = future.get(15, TimeUnit.SECONDS);
+                assertEquals(mods.resolve("demo.jar"), result.path());
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(mods.resolve("demo.jar")));
+                assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(foreignFile));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(List.of("foreign-dir"), entryNames(staging));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t65CreateIdentityLinkExistingTargetPropagatesFileAlreadyExistsException()
+            throws Exception {
+        Path base = Files.createDirectories(root.resolve("t65"));
+        Path target = Files.write(base.resolve("target.jar"), FIRST_CONTENT);
+        Path existing = Files.write(base.resolve("target-identity"), OTHER_CONTENT);
+
+        FileAlreadyExistsException failure = assertThrows(
+                FileAlreadyExistsException.class,
+                () -> ModDownloadTransaction.createIdentityLink(existing, target));
+
+        assertEquals(FileAlreadyExistsException.class, failure.getClass());
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(existing));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(target));
+    }
+
+    @Test
+    void t76FileSystemExceptionUnsupportedReasonIsClassifiedTrue() {
+        assertTrue(ModDownloadTransaction.isHardLinkUnsupported(
+                new FileSystemException("source", "target", "Operation not supported")));
+        assertTrue(ModDownloadTransaction.isHardLinkUnsupported(
+                new FileSystemException("source", "target", "Function not implemented")));
+    }
+
+    @Test
+    void t77AccessDeniedWithUnsupportedReasonIsClassifiedFalse() {
+        FileSystemException failure = new AccessDeniedException(
+                "source", "target", "Operation not supported");
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void t78FileAlreadyExistsWithUnsupportedReasonIsClassifiedFalse() {
+        FileSystemException failure = new FileAlreadyExistsException(
+                "source", "target", "Operation not supported");
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void t79NoSuchFileWithUnsupportedReasonIsClassifiedFalse() {
+        FileSystemException failure = new NoSuchFileException(
+                "source", "target", "Operation not supported");
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void t80UnsupportedPathWithOrdinaryReasonIsClassifiedFalse() {
+        FileSystemException failure = new FileSystemException(
+                "/tmp/unsupported-path", null, "Input/output error");
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(failure));
+    }
+
+    @Test
+    void t81BlankAndUnknownReasonAreClassifiedFalse() {
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(
+                new FileSystemException("source", "target", "   ")));
+        assertFalse(ModDownloadTransaction.isHardLinkUnsupported(
+                new FileSystemException("source", "target", "Unknown reason")));
+    }
+
+    @Test
+    void t82SymlinkProbeSucceedsWhenSupported() throws Exception {
+        Path parent = Files.createDirectories(root.resolve("t82"));
+        requireSymbolicLinks(parent);
+        assertEquals(List.of(), entryNames(parent));
+    }
+
+    @Test
+    void t83SymlinkProbeAccessDeniedSkipsConditionally() throws Exception {
+        Path parent = Files.createDirectories(root.resolve("t83"));
+        assertThrows(TestAbortedException.class, () -> ensureSymbolicLinkSupport(
+                parent,
+                (link, target) -> {
+                    throw new AccessDeniedException(link.toString());
+                }));
+        assertEquals(List.of(), entryNames(parent));
+    }
+
+    @Test
+    void t84SymlinkProbeOrdinaryIOExceptionIsNotSkipped() throws Exception {
+        Path parent = Files.createDirectories(root.resolve("t84"));
+        IOException expected = new IOException("ordinary symlink probe failure");
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> ensureSymbolicLinkSupport(parent, (link, target) -> {
+                    throw expected;
+                }));
+
+        assertSame(expected, thrown);
+        assertEquals(List.of(), entryNames(parent));
+    }
+
+    @Test
+    void t85CaseSensitiveProbeDetectsDistinctEntries() throws Exception {
+        Path probe = Files.createDirectories(root.resolve("t85"));
+        requireDistinctDisabledCaseEntries(probe);
+        assertTrue(hasDistinctDisabledCaseEntries(probe));
+        assertEquals(2, entryNames(probe).size());
+    }
+
+    @Test
+    void t86CaseInsensitiveCapabilityIsDetectedFromDirectoryEnumeration() throws Exception {
+        Path probe = Files.createDirectories(root.resolve("t86"));
+        Files.write(probe.resolve("demo.jar.disabled"), OLD_CONTENT);
+        Files.write(probe.resolve("demo.jar.DISABLED"), FIRST_CONTENT);
+
+        if (hasDistinctDisabledCaseEntries(probe)) {
+            assertEquals(2, entryNames(probe).size());
+        } else {
+            assertEquals(1, entryNames(probe).size(),
+                    "大小写不敏感文件系统只能保留一个真实目录条目");
+        }
+    }
+
+    @Test
+    void t64ReplacedTargetIdentityIsNotDeleted() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t64"));
+        Path game = game("t64");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path identity = staging.resolve("target-identity");
+                assertTrue(Files.isRegularFile(identity), "目标 fileKey 缺失时应创建身份凭据");
+                Path saved = Files.move(identity,
+                        mods.resolve("saved-target-identity-t64"));
+                Path replacement = Files.write(identity, utf8("foreign-identity"));
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertArrayEquals(FIRST_CONTENT,
+                        Files.readAllBytes(mods.resolve("demo.jar")));
+                assertArrayEquals(utf8("foreign-identity"), Files.readAllBytes(replacement));
+                assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(saved));
+                assertTrue(Files.isRegularFile(replacement));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t66TargetIdentityIsCleanedAfterLegalReplace() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t66"));
+        Path game = game("t66");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t70MissingDirectoryFileKeyNormalDownloadSucceeds() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t70"));
+        Path game = game("t70");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t71MissingDirectoryFileKeyReplacedDirectoryIsRejected() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t71"));
+        Path game = game("t71");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t71");
+                Files.move(staging, saved);
+                Path foreignDirectory = Files.createDirectory(staging);
+                Path foreignFile = foreignDirectory.resolve("download.jar");
+                Files.createLink(foreignFile, saved.resolve("download.jar"));
+                try (Stream<Path> savedEntries = Files.list(saved)) {
+                    for (Path entry : savedEntries.toList()) {
+                        String name = entry.getFileName().toString();
+                        if (name.startsWith("download-identity-")) {
+                            Files.createLink(foreignDirectory.resolve(name), entry);
+                        }
+                    }
+                }
+                held.close();
+                held = null;
+
+                assertInstanceOf(IOException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isDirectory(foreignDirectory));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(foreignFile));
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(saved.resolve("download.jar")));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t72MissingDirectoryFileKeyReplacedDirectoryCancelPreservesForeign() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t72"));
+        Path game = game("t72");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        DownloadCancellationToken token = new DownloadCancellationToken();
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            Route route = server.route("/demo.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                Future<ModDownloadResult> future = workers.submit(() -> download(service(),
+                        file(server, "/demo.jar", "demo.jar", OTHER_CONTENT), game, token));
+                held = holdCommitWindow(mods, route);
+                Path staging = singleStagingDirectory(mods);
+                Path saved = mods.resolve("saved-staging-t72");
+                Files.move(staging, saved);
+                Path foreignDirectory = Files.createDirectory(staging);
+                Path foreignFile = foreignDirectory.resolve("download.jar");
+                Files.createLink(foreignFile, saved.resolve("download.jar"));
+                try (Stream<Path> savedEntries = Files.list(saved)) {
+                    for (Path entry : savedEntries.toList()) {
+                        String name = entry.getFileName().toString();
+                        if (name.startsWith("download-identity-")) {
+                            Files.createLink(foreignDirectory.resolve(name), entry);
+                        }
+                    }
+                }
+                token.cancel();
+                held.close();
+                held = null;
+
+                assertInstanceOf(InterruptedException.class, awaitFailure(future, 15));
+                assertFalse(Files.exists(mods.resolve("demo.jar")));
+                assertTrue(Files.isDirectory(foreignDirectory));
+                assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(foreignFile));
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(saved.resolve("download.jar")));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                route.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    @Test
+    void t73MissingTargetFileKeyHardLinkProtectionIsPreserved() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t73"));
+        Path game = game("t73");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t74MissingStagedFileKeyHardLinkIdentityIsPreserved() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t74"));
+        requireHardLinks(root.resolve("capability-hardlink-t74"));
+        Path game = game("t74");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t75MissingAllFileKeysNormalPathSucceeds() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t75"));
+        Path game = game("t75");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            ModDownloadResult result = download(service(), file(server, "/demo.jar",
+                    "demo.jar", OTHER_CONTENT), game, new DownloadCancellationToken());
+
+            assertEquals(mods.resolve("demo.jar"), result.path());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t75bMissingFileKeyHardLinkUnsupportedConservativelyRejects() throws Exception {
+        requireNoFileKey(root.resolve("capability-nofilekey-t75b"));
+        requireNoHardLinks(root.resolve("capability-hardlink-t75b"));
+        Path game = game("t75b");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/demo.jar", OTHER_CONTENT, false);
+            server.start();
+
+            assertThrows(IOException.class, () -> download(service(), file(server,
+                    "/demo.jar", "demo.jar", OTHER_CONTENT), game,
+                    new DownloadCancellationToken()));
+
+            assertFalse(Files.exists(mods.resolve("demo.jar")));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t87NormalDownloadSerialReplaceAndCacheHitRemainValid() throws Exception {
+        Path game = game("t87");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/first.jar", FIRST_CONTENT, false);
+            server.route("/other.jar", OTHER_CONTENT, false);
+            server.start();
+
+            download(service(), file(server, "/first.jar", "demo.jar", FIRST_CONTENT),
+                    game, new DownloadCancellationToken());
+            assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(1, server.totalRequests());
+
+            download(service(), file(server, "/other.jar", "demo.jar", OTHER_CONTENT),
+                    game, new DownloadCancellationToken());
+            assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(mods.resolve("demo.jar")));
+            assertEquals(2, server.totalRequests());
+
+            download(service(), file(server, "/other.jar", "demo.jar", OTHER_CONTENT),
+                    game, new DownloadCancellationToken());
+            assertEquals(2, server.totalRequests(), "缓存命中不得发出 HTTP 请求");
+            assertEquals(List.of("demo.jar"), entryNames(mods));
+            assertEquals(0, lockReferenceCount(mods));
+        }
+    }
+
+    @Test
+    void t89PrimaryAndCleanupFailurePreserveIdentityAndSuppressed() throws Exception {
+        Path mods = Files.createDirectories(root.resolve("t89").resolve("mods"));
+        Path destination = mods.resolve("demo.jar");
+        IOException expected = new IOException("stage failure t89");
+        AtomicReference<Path> stagingRef = new AtomicReference<>();
+
+        IOException thrown = assertThrows(IOException.class,
+                () -> ModDownloadTransaction.execute(
+                        mods,
+                        destination,
+                        "demo.jar",
+                        "Demo",
+                        DownloadIntegrity.of(HashVerifier.sha1(OTHER_CONTENT), null),
+                        OTHER_CONTENT.length,
+                        DownloadListener.NONE,
+                        new DownloadCancellationToken(),
+                        staged -> {
+                            Path staging = staged.getParent();
+                            stagingRef.set(staging);
+                            Files.move(staging, mods.resolve("t89-saved-staging"));
+                            Files.createDirectory(staging);
+                            throw expected;
+                        }));
+
+        assertSame(expected, thrown);
+        assertTrue(expected.getSuppressed().length >= 1,
+                "暂存目录被替换时清理冲突应作为 suppressed 保留");
+        for (Throwable suppressed : expected.getSuppressed()) {
+            assertFalse(suppressed == expected, "不得自抑制");
+        }
+        assertFalse(Files.exists(destination));
+        assertTrue(Files.isDirectory(stagingRef.get()));
+        assertEquals(0, lockReferenceCount(mods));
+    }
+
+    @Test
+    void t90RepeatedSuccessRejectCancelAndCleanupFailureLeaveNoLeaks() throws Exception {
+        Path game = game("t90");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path otherStaging = Files.createDirectories(
+                mods.resolve(".caml-mod-download-other-task"));
+        Path otherFile = Files.write(otherStaging.resolve("download.jar"), FIRST_CONTENT);
+        ExecutorService workers = Executors.newSingleThreadExecutor();
+        ModDirectoryLock held = null;
+        try (TestHttpServer server = new TestHttpServer()) {
+            server.route("/ok.jar", OTHER_CONTENT, false);
+            Route cancelled = server.route("/cancel.jar", FIRST_CONTENT, true);
+            Route slow = server.route("/slow.jar", OTHER_CONTENT, true);
+            server.start();
+            try {
+                download(service(), file(server, "/ok.jar", "ok.jar", OTHER_CONTENT),
+                        game, new DownloadCancellationToken());
+                assertEquals(0, lockReferenceCount(mods));
+
+                Files.write(mods.resolve("reject.jar.disabled"), FIRST_CONTENT);
+                assertThrows(IOException.class, () -> download(service(), file(server,
+                        "/ok.jar", "reject.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                assertEquals(0, lockReferenceCount(mods));
+
+                DownloadCancellationToken token = new DownloadCancellationToken();
+                Future<ModDownloadResult> cancelledFuture = workers.submit(() -> download(
+                        service(), file(server, "/cancel.jar", "cancel.jar", FIRST_CONTENT),
+                        game, token));
+                assertTrue(cancelled.awaitRequest(10, TimeUnit.SECONDS));
+                token.cancel();
+                cancelled.release();
+                assertInstanceOf(InterruptedException.class,
+                        awaitFailure(cancelledFuture, 15));
+                assertEquals(0, lockReferenceCount(mods));
+
+                Future<ModDownloadResult> slowFuture = workers.submit(() -> download(service(),
+                        file(server, "/slow.jar", "slow.jar", OTHER_CONTENT), game,
+                        new DownloadCancellationToken()));
+                held = holdCommitWindow(mods, slow);
+                Path staging = stagingDirectoryOtherThan(mods, otherStaging);
+                assertTrue(Files.isRegularFile(staging.resolve("download.jar")),
+                        "慢下载暂存文件尚未完成");
+                Path foreign = Files.write(staging.resolve("foreign.tmp"), FIRST_CONTENT);
+                held.close();
+                held = null;
+                ModDownloadResult slowResult = slowFuture.get(15, TimeUnit.SECONDS);
+                assertEquals(mods.resolve("slow.jar"), slowResult.path());
+                assertArrayEquals(OTHER_CONTENT,
+                        Files.readAllBytes(mods.resolve("slow.jar")));
+                assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(foreign));
+                assertTrue(Files.isDirectory(staging));
+                assertEquals(0, lockReferenceCount(mods));
+                assertDirectoryLockFree(mods);
+
+                assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(otherFile));
+                assertTrue(Files.isDirectory(otherStaging));
+            } finally {
+                cancelled.release();
+                slow.release();
+                if (held != null) {
+                    held.close();
+                }
+                shutdown(workers);
+            }
+        }
+    }
+
+    private ModDirectoryLock holdCommitWindow(Path mods, Route route) throws Exception {
+        assertTrue(route.awaitRequest(10, TimeUnit.SECONDS), "下载未进入 HTTP");
+        ModDirectoryLock held = ModDirectoryLock.acquire(mods);
+        route.release();
+        try {
+            assertTrue(awaitLockReferenceCount(mods, 2, 5, TimeUnit.SECONDS),
+                    "下载任务未登记等待提交目录锁");
+            boolean stagedDownloadReady;
+            try (Stream<Path> entries = Files.list(mods)) {
+                stagedDownloadReady = entries.anyMatch(entry -> Files.isDirectory(entry)
+                        && entry.getFileName().toString().startsWith(".caml-mod-download-")
+                        && Files.isRegularFile(entry.resolve("download.jar")));
+            }
+            assertTrue(stagedDownloadReady, "暂存文件尚未完成下载");
+            return held;
+        } catch (Throwable failure) {
+            held.close();
+            if (failure instanceof Exception exception) {
+                throw exception;
+            }
+            throw (Error) failure;
+        }
+    }
+
+    private static Object fileKey(Path path) throws IOException {
+        return Files.readAttributes(
+                path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS).fileKey();
+    }
+
+    private static void requireNoFileKey(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        Path probe = Files.writeString(
+                probeDirectory.resolve("filekey-probe"), "probe", StandardCharsets.UTF_8);
+        BasicFileAttributes attributes = Files.readAttributes(
+                probe, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        Assumptions.assumeTrue(fileKeyForTest(attributes) == null,
+                "当前平台提供 fileKey，缺失路径通过仓库外隔离副本故障注入验证");
+    }
+
+    private static Object fileKeyForTest(BasicFileAttributes attributes) {
+        return attributes.fileKey();
+    }
+
+    private static void requireHardLinks(Path probeDirectory) throws IOException {
+        try {
+            createHardLinkProbe(probeDirectory);
+        } catch (UnsupportedOperationException failure) {
+            Assumptions.assumeTrue(false, "当前平台不支持硬链接");
+        } catch (FileSystemException failure) {
+            if (ModDownloadTransaction.isHardLinkUnsupported(failure)) {
+                Assumptions.assumeTrue(false, "当前平台不支持硬链接: " + failure.getReason());
+            }
+            throw failure;
+        }
+    }
+
+    private static void requireNoHardLinks(Path probeDirectory) throws IOException {
+        try {
+            createHardLinkProbe(probeDirectory);
+        } catch (UnsupportedOperationException failure) {
+            return;
+        } catch (FileSystemException failure) {
+            if (ModDownloadTransaction.isHardLinkUnsupported(failure)) {
+                return;
+            }
+            throw failure;
+        }
+        Assumptions.assumeTrue(false,
+                "当前平台支持硬链接，需在隔离副本注入不支持场景");
+    }
+
+    private static void createHardLinkProbe(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        Path source = Files.writeString(
+                probeDirectory.resolve("hardlink-source"), "probe", StandardCharsets.UTF_8);
+        Path link = probeDirectory.resolve("hardlink-link");
+        try {
+            Files.createLink(link, source);
+            assertTrue(Files.isSameFile(source, link));
+        } finally {
+            Files.deleteIfExists(link);
+            Files.deleteIfExists(source);
+        }
+    }
+
+    private static Path stagingDirectoryOtherThan(Path modsDirectory, Path excluded)
+            throws IOException {
+        try (Stream<Path> entries = Files.list(modsDirectory)) {
+            List<Path> staging = entries
+                    .filter(Files::isDirectory)
+                    .filter(path -> path.getFileName().toString()
+                            .startsWith(".caml-mod-download-"))
+                    .filter(path -> !path.equals(excluded))
+                    .toList();
+            assertEquals(1, staging.size(), "应恰好存在一个本次下载暂存目录");
+            return staging.getFirst();
+        }
+    }
+
+    private static void requireSymbolicLinks(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        ensureSymbolicLinkSupport(probeDirectory,
+                (link, target) -> Files.createSymbolicLink(link, target));
+    }
+
+    private static void ensureSymbolicLinkSupport(
+            Path parent,
+            SymlinkCreator creator
+    ) throws IOException {
+        Path probeDirectory = Files.createTempDirectory(parent, ".symlink-probe-");
+        Path probeTarget = probeDirectory.resolve("probe-target");
+        Path probeLink = probeDirectory.resolve("probe-link");
+        try {
+            Files.writeString(probeTarget, "probe", StandardCharsets.UTF_8);
+            try {
+                creator.create(probeLink, probeTarget);
+            } catch (UnsupportedOperationException failure) {
+                Assumptions.assumeTrue(false,
+                        "文件系统不支持符号链接: " + failure.getMessage());
+                return;
+            } catch (AccessDeniedException failure) {
+                Assumptions.assumeTrue(false,
+                        "当前平台不允许创建符号链接: " + failure.getMessage());
+                return;
+            } catch (SecurityException failure) {
+                Assumptions.assumeTrue(false,
+                        "平台安全策略禁止创建符号链接: " + failure.getMessage());
+                return;
+            } catch (FileAlreadyExistsException failure) {
+                throw failure;
+            } catch (FileSystemException failure) {
+                if (isKnownSymlinkUnsupportedReason(failure.getReason())) {
+                    Assumptions.assumeTrue(false,
+                            "当前平台或文件系统不支持符号链接: " + failure.getReason());
+                    return;
+                }
+                throw failure;
+            }
+            assertTrue(Files.isSymbolicLink(probeLink));
+        } finally {
+            Files.deleteIfExists(probeLink);
+            Files.deleteIfExists(probeTarget);
+            Files.deleteIfExists(probeDirectory);
+        }
+    }
+
+    private static boolean isKnownSymlinkUnsupportedReason(String reason) {
+        if (reason == null) {
+            return false;
+        }
+        return switch (reason.strip().toLowerCase(Locale.ROOT)) {
+            case "operation not permitted",
+                 "operation not supported",
+                 "function not implemented",
+                 "a required privilege is not held by the client",
+                 "a required privilege is not held by the client.",
+                 "the request is not supported",
+                 "the request is not supported." -> true;
+            default -> false;
+        };
+    }
+
+    private static void requireDistinctDisabledCaseEntries(Path probeDirectory)
+            throws IOException {
+        Files.createDirectories(probeDirectory);
+        Files.write(probeDirectory.resolve("demo.jar.disabled"), OLD_CONTENT);
+        Files.write(probeDirectory.resolve("demo.jar.DISABLED"), FIRST_CONTENT);
+        if (!hasDistinctDisabledCaseEntries(probeDirectory)) {
+            Assumptions.assumeTrue(false,
+                    "当前平台文件系统大小写不敏感，无法构造两个不同禁用变体条目");
+        }
+    }
+
+    private static boolean hasDistinctDisabledCaseEntries(Path directory) throws IOException {
+        List<String> names;
+        try (Stream<Path> entries = Files.list(directory)) {
+            names = entries.map(path -> path.getFileName().toString()).toList();
+        }
+        return names.contains("demo.jar.disabled")
+                && names.contains("demo.jar.DISABLED");
+    }
+
+    @FunctionalInterface
+    private interface SymlinkCreator {
+        void create(Path link, Path target) throws IOException;
     }
 
     private void assertDisabledVariantBlocks(String name, String variantName) throws Exception {
