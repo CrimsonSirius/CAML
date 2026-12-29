@@ -204,6 +204,22 @@ public final class ModService {
                     gameDirectory, instance, isolationMode, type);
             Path destination = SafePaths.resolveChild(
                     contentDirectory, file.fileName(), type.directoryName() + " file");
+            if (type == ModContentType.MOD) {
+                DownloadIntegrity integrity = downloadIntegrity(file);
+                Path downloaded = ModDownloadTransaction.execute(
+                        contentDirectory,
+                        destination,
+                        file.fileName(),
+                        file.name(),
+                        integrity,
+                        file.size(),
+                        listener,
+                        token,
+                        stagingDestination -> downloadFile(
+                                file, stagingDestination, listener, token));
+                LOGGER.info("Mod 下载完成: {} -> {}", file.name(), downloaded);
+                return new DownloadedFile(downloaded, file);
+            }
             DownloadedFile downloaded = downloadTo(file, destination, listener, token);
             String contentType = switch (type) {
                 case MOD -> "Mod";
@@ -239,10 +255,7 @@ public final class ModService {
         if (!file.hasDownloadUri()) {
             throw new BackendException(BackendError.of("mod.error.downloadUrlMissing", file.name()));
         }
-        DownloadIntegrity integrity = DownloadIntegrity.of(file.sha1(), file.md5());
-        if (!integrity.hasAny()) {
-            throw new BackendException(BackendError.of("mod.error.hashMissing", file.name()));
-        }
+        DownloadIntegrity integrity = downloadIntegrity(file);
         Map<String, String> headers = file.source() == ModSource.CURSEFORGE
                 ? curseForge.downloadHeaders()
                 : Map.of();
@@ -253,6 +266,14 @@ public final class ModService {
                 integrity.validator(file.name()),
                 token
         );
+    }
+
+    private static DownloadIntegrity downloadIntegrity(ModFile file) throws BackendException {
+        DownloadIntegrity integrity = DownloadIntegrity.of(file.sha1(), file.md5());
+        if (!integrity.hasAny()) {
+            throw new BackendException(BackendError.of("mod.error.hashMissing", file.name()));
+        }
+        return integrity;
     }
 
     private ModDownloadResult downloadWorld(
