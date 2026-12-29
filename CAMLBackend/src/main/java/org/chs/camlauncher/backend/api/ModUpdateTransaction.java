@@ -5,6 +5,7 @@ import org.apache.logging.log4j.Logger;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.instance.content.ContentFileResolver;
+import org.chs.camlauncher.backend.instance.install.ModDirectoryLock;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 
 import java.io.IOException;
@@ -77,61 +78,77 @@ final class ModUpdateTransaction {
             StageDownload download,
             PersistState persist
     ) throws IOException, InterruptedException {
-        ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
-        ContentFileResolver.disabledPath(modsDirectory, oldBase, "disabled mod file");
-        ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
-        ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file");
-        ModUpdateSource source = resolveUpdateSource(modsDirectory, oldBase);
-        validateUpdateTarget(modsDirectory, oldBase, newBase);
-        boolean wasDisabled = configuredDisabled.read() || source.disabled();
-        Path target = wasDisabled
-                ? ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file")
-                : ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
-        validateTargetPath(source, target);
-        token.throwIfCancelled();
+        ModUpdateSource source;
+        Path target;
+        boolean configuredDisabledBefore;
+        boolean wasDisabled;
+        try (ModDirectoryLock ignored = ModDirectoryLock.acquire(modsDirectory, token)) {
+            ContentFileResolver.enabledPath(modsDirectory, oldBase, "mod file");
+            ContentFileResolver.disabledPath(modsDirectory, oldBase, "disabled mod file");
+            ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+            ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file");
+            source = resolveUpdateSource(modsDirectory, oldBase);
+            validateUpdateTarget(modsDirectory, oldBase, newBase);
+            configuredDisabledBefore = configuredDisabled.read();
+            wasDisabled = configuredDisabledBefore || source.disabled();
+            target = wasDisabled
+                    ? ContentFileResolver.disabledPath(modsDirectory, newBase, "disabled mod file")
+                    : ContentFileResolver.enabledPath(modsDirectory, newBase, "mod file");
+            validateTargetPath(source, target);
+            token.throwIfCancelled();
+        }
         Path staging = Files.createTempDirectory(modsDirectory, ".caml-mod-update-");
         boolean cleanupStaging = true;
         try {
             Path stagedFile = staging.resolve("download.jar");
             download.write(stagedFile);
             token.throwIfCancelled();
-            ModUpdateSource confirmed = verifyUpdateSourceUnchanged(
-                    modsDirectory, oldBase, newBase, target, source);
-            Path backup = backupUpdateSource(confirmed, staging.resolve("backup"));
-            token.throwIfCancelled();
-            verifyUpdateBackup(backup, source);
-            PublishedModFile published = capturePublishedModFile(stagedFile);
-            token.throwIfCancelled();
-            boolean inPlaceReplace = target.equals(confirmed.path());
-            confirmed = verifyUpdateSourceUnchanged(
-                    modsDirectory, oldBase, newBase, target, source);
-            token.throwIfCancelled();
+            try (ModDirectoryLock ignored = ModDirectoryLock.acquire(modsDirectory, token)) {
+                token.throwIfCancelled();
+                boolean configuredDisabledNow = configuredDisabled.read();
+                if (configuredDisabledNow != configuredDisabledBefore) {
+                    throw new IOException(
+                            "Mod 启停状态在下载期间发生变化，请重新尝试更新: "
+                                    + modsDirectory.resolve(oldBase));
+                }
+                ModUpdateSource confirmed = verifyUpdateSourceUnchanged(
+                        modsDirectory, oldBase, newBase, target, source);
+                Path backup = backupUpdateSource(confirmed, staging.resolve("backup"));
+                token.throwIfCancelled();
+                verifyUpdateBackup(backup, source);
+                PublishedModFile published = capturePublishedModFile(stagedFile);
+                token.throwIfCancelled();
+                boolean inPlaceReplace = target.equals(confirmed.path());
+                confirmed = verifyUpdateSourceUnchanged(
+                        modsDirectory, oldBase, newBase, target, source);
+                token.throwIfCancelled();
 
-            boolean targetPublished = false;
-            boolean sourceDeleted = false;
-            try {
-                if (inPlaceReplace) {
-                    AtomicFiles.replace(stagedFile, target);
-                    targetPublished = true;
-                    published = confirmPublishedTarget(target, published);
-                } else {
-                    AtomicFiles.createOnly(stagedFile, target);
-                    targetPublished = true;
-                    published = confirmPublishedTarget(target, published);
-                    Files.delete(confirmed.path());
-                    sourceDeleted = true;
-                }
-                persist.write(wasDisabled);
-            } catch (IOException | RuntimeException | Error e) {
-                cleanupStaging = false;
+                boolean targetPublished = false;
+                boolean sourceDeleted = false;
                 try {
-                    cleanupStaging = rollbackModUpdate(
-                            confirmed, backup, target, inPlaceReplace, targetPublished,
-                            sourceDeleted, published, e);
-                } catch (IOException | RuntimeException | Error rollbackFailure) {
-                    suppressDistinct(e, rollbackFailure);
+                    if (inPlaceReplace) {
+                        AtomicFiles.replace(stagedFile, target);
+                        targetPublished = true;
+                        published = confirmPublishedTarget(target, published);
+                    } else {
+                        AtomicFiles.createOnly(stagedFile, target);
+                        targetPublished = true;
+                        published = confirmPublishedTarget(target, published);
+                        Files.delete(confirmed.path());
+                        sourceDeleted = true;
+                    }
+                    persist.write(wasDisabled);
+                } catch (IOException | RuntimeException | Error e) {
+                    cleanupStaging = false;
+                    try {
+                        cleanupStaging = rollbackModUpdate(
+                                confirmed, backup, target, inPlaceReplace, targetPublished,
+                                sourceDeleted, published, e);
+                    } catch (IOException | RuntimeException | Error rollbackFailure) {
+                        suppressDistinct(e, rollbackFailure);
+                    }
+                    throw e;
                 }
-                throw e;
             }
 
             return target;

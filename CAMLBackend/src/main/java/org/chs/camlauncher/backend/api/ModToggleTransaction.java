@@ -6,6 +6,7 @@ import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.instance.content.ContentFileResolver;
 import org.chs.camlauncher.backend.instance.content.InstanceInspector;
 import org.chs.camlauncher.backend.instance.install.InstanceInstallLock;
+import org.chs.camlauncher.backend.instance.install.ModDirectoryLock;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.instance.name.InstanceNameRules;
 import org.chs.camlauncher.backend.io.AtomicFiles;
@@ -62,7 +63,7 @@ final class ModToggleTransaction {
             boolean disabled,
             VersionIsolationMode isolationMode,
             SettingsService settingsService
-    ) throws IOException {
+    ) throws IOException, InterruptedException {
         Objects.requireNonNull(settingsService, "settingsService");
         execute(gameDirectory, instanceId, baseFileName, disabled, isolationMode,
                 (modsDirectory, name, value) -> settingsService.setModDisabledForDirectory(
@@ -76,7 +77,7 @@ final class ModToggleTransaction {
             boolean disabled,
             VersionIsolationMode isolationMode,
             PersistState persistState
-    ) throws IOException {
+    ) throws IOException, InterruptedException {
         Path normalizedGameDirectory = Objects.requireNonNull(gameDirectory, "gameDirectory")
                 .toAbsolutePath()
                 .normalize();
@@ -91,46 +92,48 @@ final class ModToggleTransaction {
 
         Path modsDirectory = InstanceInspector.dataDirectory(
                 normalizedGameDirectory, instance, isolationMode).resolve("mods");
-        ContentFileResolver.enabledPath(modsDirectory, baseFileName, "mod file");
-        ContentFileResolver.disabledPath(modsDirectory, baseFileName, "disabled mod file");
+        try (ModDirectoryLock ignored = ModDirectoryLock.acquire(modsDirectory)) {
+            ContentFileResolver.enabledPath(modsDirectory, baseFileName, "mod file");
+            ContentFileResolver.disabledPath(modsDirectory, baseFileName, "disabled mod file");
 
-        UniqueCandidate candidate = resolveUniqueCandidate(modsDirectory, baseFileName);
-        Path source = candidate.path();
-        String sourceName = source.getFileName().toString();
-        boolean sourceDisabled = !sourceName.equals(baseFileName);
-        boolean needsMove = sourceDisabled != disabled;
-        if (!needsMove) {
-            persistState.write(modsDirectory, baseFileName, disabled);
-            return;
-        }
-
-        Path target = disabled
-                ? ContentFileResolver.disabledPath(
-                        modsDirectory, baseFileName, "disabled mod file")
-                : ContentFileResolver.enabledPath(modsDirectory, baseFileName, "mod file");
-        ModFileIdentity identity = captureIdentity(source);
-        boolean moved = false;
-        try {
-            verifyMovePreconditions(
-                    modsDirectory, baseFileName, source, target, identity);
-            AtomicFiles.createOnly(source, target);
-            moved = true;
-            confirmMovedIdentity(target, identity);
-            persistState.write(modsDirectory, baseFileName, disabled);
-        } catch (IOException | RuntimeException | Error failure) {
-            boolean rollbackComplete = true;
-            if (moved) {
-                rollbackComplete = rollbackMove(source, target, identity, failure);
+            UniqueCandidate candidate = resolveUniqueCandidate(modsDirectory, baseFileName);
+            Path source = candidate.path();
+            String sourceName = source.getFileName().toString();
+            boolean sourceDisabled = !sourceName.equals(baseFileName);
+            boolean needsMove = sourceDisabled != disabled;
+            if (!needsMove) {
+                persistState.write(modsDirectory, baseFileName, disabled);
+                return;
             }
-            cleanupCredentialsAfterFailure(
-                    source, target, identity, failure, rollbackComplete);
-            closeChannelAfterFailure(identity, failure);
-            throw failure;
-        }
-        try {
-            cleanupCredentialsAfterCommit(target, identity);
-        } finally {
-            closeChannelAfterCommit(identity);
+
+            Path target = disabled
+                    ? ContentFileResolver.disabledPath(
+                            modsDirectory, baseFileName, "disabled mod file")
+                    : ContentFileResolver.enabledPath(modsDirectory, baseFileName, "mod file");
+            ModFileIdentity identity = captureIdentity(source);
+            boolean moved = false;
+            try {
+                verifyMovePreconditions(
+                        modsDirectory, baseFileName, source, target, identity);
+                AtomicFiles.createOnly(source, target);
+                moved = true;
+                confirmMovedIdentity(target, identity);
+                persistState.write(modsDirectory, baseFileName, disabled);
+            } catch (IOException | RuntimeException | Error failure) {
+                boolean rollbackComplete = true;
+                if (moved) {
+                    rollbackComplete = rollbackMove(source, target, identity, failure);
+                }
+                cleanupCredentialsAfterFailure(
+                        source, target, identity, failure, rollbackComplete);
+                closeChannelAfterFailure(identity, failure);
+                throw failure;
+            }
+            try {
+                cleanupCredentialsAfterCommit(target, identity);
+            } finally {
+                closeChannelAfterCommit(identity);
+            }
         }
     }
 

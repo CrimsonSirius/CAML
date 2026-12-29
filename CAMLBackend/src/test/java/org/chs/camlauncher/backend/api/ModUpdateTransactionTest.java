@@ -64,7 +64,7 @@ class ModUpdateTransactionTest {
         assertEquals(mods.resolve("new.jar"), target);
         assertFalse(Files.exists(oldFile));
         assertArrayEquals(content, Files.readAllBytes(target));
-        assertEquals(1, reads.get());
+        assertEquals(2, reads.get());
         assertEquals(1, downloads.get());
         assertEquals(1, persists.get());
         assertEquals(Boolean.FALSE, persistedDisabled.get());
@@ -531,8 +531,8 @@ class ModUpdateTransactionTest {
                 });
 
         assertEquals(target, result);
-        assertEquals(List.of("read", "download", "persist"), events);
-        assertEquals(1, reads.get());
+        assertEquals(List.of("read", "download", "read", "persist"), events);
+        assertEquals(2, reads.get());
         assertEquals(1, downloads.get());
         assertEquals(1, persists.get());
         assertNoStaging(mods);
