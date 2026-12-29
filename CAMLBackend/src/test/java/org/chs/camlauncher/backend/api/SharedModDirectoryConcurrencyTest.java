@@ -34,6 +34,7 @@ import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -58,6 +59,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -748,6 +750,7 @@ class SharedModDirectoryConcurrencyTest {
 
     @Test
     void s20UpdateRollbackDoesNotLetOtherInstanceEnterCommitSection() throws Exception {
+        IOException expectedFailure = new IOException("persist failure s20");
         byte[] newA = utf8("new-a");
         byte[] newB = utf8("new-b");
         Fixture fixture = noneFixture("s20", files(
@@ -756,6 +759,8 @@ class SharedModDirectoryConcurrencyTest {
         CountDownLatch aPersistEntered = new CountDownLatch(1);
         CountDownLatch releaseAPersist = new CountDownLatch(1);
         CountDownLatch bReadEntered = new CountDownLatch(1);
+        CountDownLatch probeAttempted = new CountDownLatch(1);
+        AtomicBoolean aPersistReleased = new AtomicBoolean();
         AtomicBoolean bObservedIntermediate = new AtomicBoolean();
         AtomicBoolean probeStopped = new AtomicBoolean();
         AtomicReference<Throwable> failureA = new AtomicReference<>();
@@ -771,7 +776,7 @@ class SharedModDirectoryConcurrencyTest {
                         disabled -> {
                             aPersistEntered.countDown();
                             awaitPersistRelease(releaseAPersist);
-                            throw new IOException("persist failure s20");
+                            throw expectedFailure;
                         });
             } catch (Throwable thrown) {
                 failureA.set(thrown);
@@ -801,64 +806,88 @@ class SharedModDirectoryConcurrencyTest {
             while (!probeStopped.get()) {
                 try (ModDirectoryLock ignored = ModDirectoryLock.acquire(
                         fixture.mods(), Duration.ZERO)) {
+                    if (!aPersistReleased.get()) {
+                        failureProbe.compareAndSet(null, new AssertionError(
+                                "A 的持久化回调尚未释放，probe 却取得目录锁"));
+                    }
+                    probeAttempted.countDown();
                     if (Files.exists(fixture.mods().resolve("a-new.jar"))
                             || !Files.exists(fixture.mods().resolve("a.jar"))) {
                         bObservedIntermediate.set(true);
                     }
                 } catch (InstallationLockTimeoutException expected) {
+                    probeAttempted.countDown();
                     Thread.onSpinWait();
                 } catch (Throwable thrown) {
                     failureProbe.set(thrown);
+                    probeAttempted.countDown();
                     return;
                 }
             }
         }, "s20-probe");
         try {
             threadA.start();
-            assertTrue(aPersistEntered.await(10, TimeUnit.SECONDS));
-            probe.start();
+            assertTrue(aPersistEntered.await(10, TimeUnit.SECONDS),
+                    "A 未进入更新持久化回调");
+            assertEquals(1, lockReferenceCount(fixture.mods()),
+                    "A 应已持有目录锁");
             threadB.start();
             assertTrue(awaitLockReferenceCount(
-                    fixture.mods(), 2, 5, TimeUnit.SECONDS));
-            assertFalse(bReadEntered.await(200, TimeUnit.MILLISECONDS));
-        } finally {
+                            fixture.mods(), 2, 5, TimeUnit.SECONDS),
+                    "B 应在 probe 启动前登记为目录锁等待者");
+            assertEquals(1L, bReadEntered.getCount(),
+                    "B 不得越过 A 持有的目录锁");
+            probe.start();
+            assertTrue(probeAttempted.await(10, TimeUnit.SECONDS),
+                    "probe 未实际尝试获取目录锁");
+            assertNull(failureProbe.get(),
+                    "probe 在 A 释放持久化回调前取得目录锁或发生异常");
+            aPersistReleased.set(true);
             releaseAPersist.countDown();
-            threadA.join(5000);
-            threadB.join(5000);
+            awaitThreadTermination(threadA, "s20-a");
+            awaitThreadTermination(threadB, "s20-b");
             probeStopped.set(true);
-            probe.join(5000);
-            if (threadA.isAlive()) {
-                threadA.interrupt();
-            }
-            if (threadB.isAlive()) {
-                threadB.interrupt();
-            }
-            if (probe.isAlive()) {
-                probe.interrupt();
-            }
+            awaitThreadTermination(probe, "s20-probe");
+        } finally {
+            probeStopped.set(true);
+            aPersistReleased.set(true);
+            releaseAPersist.countDown();
+            awaitThreadTermination(threadA, "s20-a");
+            awaitThreadTermination(threadB, "s20-b");
+            awaitThreadTermination(probe, "s20-probe");
         }
-        assertInstanceOf(IOException.class, failureA.get());
+        assertSame(expectedFailure, failureA.get());
+        assertEquals(0, expectedFailure.getSuppressed().length);
         assertNull(failureB.get());
         assertNull(failureProbe.get());
         assertFalse(bObservedIntermediate.get(),
                 "回滚完成前另一实例不得观察到半完成状态");
         assertEquals(List.of("a.jar", "b-new.jar"), entryNames(fixture.mods()));
+        assertFalse(Files.exists(fixture.mods().resolve("a-new.jar")));
+        assertFalse(Files.exists(fixture.mods().resolve("b.jar")));
         assertArrayEquals(OLD_CONTENT,
                 Files.readAllBytes(fixture.mods().resolve("a.jar")));
         assertArrayEquals(newB,
                 Files.readAllBytes(fixture.mods().resolve("b-new.jar")));
         assertNoUpdateStaging(fixture.mods());
         assertDirectoryLockFree(fixture.mods());
+        assertEquals(0, lockReferenceCount(fixture.mods()));
     }
 
     @Test
     void s21ToggleRollbackDoesNotLetOtherInstanceEnterCommitSection() throws Exception {
-        Fixture fixture = noneFixtureWithMod("s21", "demo.jar", OLD_CONTENT);
+        IOException expectedFailure = new IOException("persist failure s21");
+        Fixture fixture = noneFixture("s21", files(
+                "demo.jar", OLD_CONTENT,
+                "other.jar", OTHER_CONTENT));
         SettingsService settings = new SettingsService(fixture.data());
+        String initialDemoState = explicitState(
+                fixture.data(), fixture.mods(), "demo.jar");
         CountDownLatch aPersistEntered = new CountDownLatch(1);
         CountDownLatch releaseAPersist = new CountDownLatch(1);
         CountDownLatch bPersistEntered = new CountDownLatch(1);
         AtomicBoolean bObservedIntermediate = new AtomicBoolean();
+        AtomicReference<String> bIntermediateDetail = new AtomicReference<>();
         AtomicReference<Throwable> failureA = new AtomicReference<>();
         AtomicReference<Throwable> failureB = new AtomicReference<>();
         Thread threadA = new Thread(() -> {
@@ -869,7 +898,7 @@ class SharedModDirectoryConcurrencyTest {
                         (mods, name, disabled) -> {
                             aPersistEntered.countDown();
                             awaitPersistRelease(releaseAPersist);
-                            throw new IOException("persist failure s21");
+                            throw expectedFailure;
                         });
             } catch (Throwable thrown) {
                 failureA.set(thrown);
@@ -878,13 +907,14 @@ class SharedModDirectoryConcurrencyTest {
         Thread threadB = new Thread(() -> {
             try {
                 executeToggleLocked(
-                        fixture.game(), "B", "demo.jar", false,
+                        fixture.game(), "B", "other.jar", false,
                         VersionIsolationMode.NONE,
                         (mods, name, disabled) -> {
                             bPersistEntered.countDown();
-                            if (Files.exists(fixture.mods().resolve("demo.jar.disabled"))
-                                    || !Files.exists(fixture.mods().resolve("demo.jar"))) {
+                            String intermediate = s21IntermediateState(fixture.mods());
+                            if (intermediate != null) {
                                 bObservedIntermediate.set(true);
+                                bIntermediateDetail.compareAndSet(null, intermediate);
                             }
                             settings.setModDisabledForDirectory(mods, name, disabled);
                         });
@@ -894,33 +924,50 @@ class SharedModDirectoryConcurrencyTest {
         }, "s21-b");
         try {
             threadA.start();
-            assertTrue(aPersistEntered.await(10, TimeUnit.SECONDS));
+            assertTrue(aPersistEntered.await(10, TimeUnit.SECONDS),
+                    "A 未进入启停持久化回调");
+            assertEquals(1, lockReferenceCount(fixture.mods()),
+                    "A 应已持有目录锁");
             threadB.start();
             assertTrue(awaitLockReferenceCount(
-                    fixture.mods(), 2, 5, TimeUnit.SECONDS));
-            assertFalse(bPersistEntered.await(200, TimeUnit.MILLISECONDS));
+                            fixture.mods(), 2, 5, TimeUnit.SECONDS),
+                    "B 应登记为目录锁等待者");
+            assertEquals(1L, bPersistEntered.getCount(),
+                    "B 不得越过 A 持有的目录锁");
+            releaseAPersist.countDown();
+            awaitThreadTermination(threadA, "s21-a");
+            awaitThreadTermination(threadB, "s21-b");
         } finally {
             releaseAPersist.countDown();
-            threadA.join(5000);
-            threadB.join(5000);
-            if (threadA.isAlive()) {
-                threadA.interrupt();
-            }
-            if (threadB.isAlive()) {
-                threadB.interrupt();
-            }
+            awaitThreadTermination(threadA, "s21-a");
+            awaitThreadTermination(threadB, "s21-b");
         }
-        assertInstanceOf(IOException.class, failureA.get());
+        assertSame(expectedFailure, failureA.get());
+        assertEquals(0, expectedFailure.getSuppressed().length);
         assertNull(failureB.get());
         assertFalse(bObservedIntermediate.get(),
-                "启停回滚完成前另一实例不得观察到半完成状态");
-        assertEquals(List.of("demo.jar"), entryNames(fixture.mods()));
+                "启停回滚完成前另一实例不得观察到半完成状态"
+                        + (bIntermediateDetail.get() == null
+                        ? ""
+                        : ": " + bIntermediateDetail.get()));
+        assertEquals(List.of("demo.jar", "other.jar"), entryNames(fixture.mods()));
+        assertFalse(Files.exists(fixture.mods().resolve("demo.jar.disabled")));
+        assertFalse(Files.exists(fixture.mods().resolve("other.jar.disabled")));
         assertArrayEquals(OLD_CONTENT,
                 Files.readAllBytes(fixture.mods().resolve("demo.jar")));
+        assertArrayEquals(OTHER_CONTENT,
+                Files.readAllBytes(fixture.mods().resolve("other.jar")));
+        String finalDemoState = explicitState(
+                fixture.data(), fixture.mods(), "demo.jar");
+        assertEquals(initialDemoState, finalDemoState,
+                "A 的失败操作不得改变 demo.jar 的显式状态");
+        assertFalse("DISABLED".equals(finalDemoState),
+                "A 的失败操作不得持久化 DISABLED");
         assertEquals("ENABLED", explicitState(
-                fixture.data(), fixture.mods(), "demo.jar"));
+                fixture.data(), fixture.mods(), "other.jar"));
         assertNoUpdateStaging(fixture.mods());
         assertDirectoryLockFree(fixture.mods());
+        assertEquals(0, lockReferenceCount(fixture.mods()));
     }
 
     @Test
@@ -1992,6 +2039,38 @@ class SharedModDirectoryConcurrencyTest {
             Thread.currentThread().interrupt();
             throw new IOException("等待释放持久化回调被中断", e);
         }
+    }
+
+    private static void awaitThreadTermination(Thread thread, String name)
+            throws InterruptedException {
+        thread.join(TimeUnit.SECONDS.toMillis(10));
+        if (thread.isAlive()) {
+            thread.interrupt();
+            thread.join(TimeUnit.SECONDS.toMillis(5));
+        }
+        assertFalse(thread.isAlive(), name + " 线程未在超时内退出");
+    }
+
+    private static String s21IntermediateState(Path modsDirectory) throws IOException {
+        Path enabled = modsDirectory.resolve("demo.jar");
+        Path disabled = modsDirectory.resolve("demo.jar.disabled");
+        Path other = modsDirectory.resolve("other.jar");
+        if (Files.exists(disabled)) {
+            return "demo.jar.disabled 存在";
+        }
+        if (!Files.isRegularFile(enabled)) {
+            return "demo.jar 不存在";
+        }
+        if (!Arrays.equals(OLD_CONTENT, Files.readAllBytes(enabled))) {
+            return "demo.jar 内容发生变化";
+        }
+        if (!Files.isRegularFile(other)) {
+            return "other.jar 不存在";
+        }
+        if (!Arrays.equals(OTHER_CONTENT, Files.readAllBytes(other))) {
+            return "other.jar 内容发生变化";
+        }
+        return null;
     }
 
     private static void shutdown(ExecutorService executor) throws InterruptedException {
