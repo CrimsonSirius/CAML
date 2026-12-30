@@ -24,6 +24,8 @@ import org.opentest4j.TestAbortedException;
 
 import java.io.IOException;
 import java.io.OutputStream;
+import java.lang.reflect.Constructor;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -3014,6 +3016,312 @@ class ModDownloadTransactionTest {
         }
     }
 
+    @Test
+    void t126PrimaryCredentialReplacedByDifferentContentIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t126");
+        Path saved = state.window().game().resolve("saved-primary-t126.jar");
+        Files.move(state.window().primary(), saved);
+        byte[] foreign = utf8("foreign-primary-t126");
+        Files.write(state.window().primary(), foreign);
+        Object foreignKey = fileKey(state.window().primary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(foreign, Files.readAllBytes(state.window().primary()));
+        assertEquals(foreignKey, fileKey(state.window().primary()));
+        assertTrue(Files.isSameFile(state.window().auxiliary(), saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t127PrimaryCredentialReplacedBySameContentDifferentObjectIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t127");
+        Path saved = state.window().game().resolve("saved-primary-t127.jar");
+        Files.move(state.window().primary(), saved);
+        Files.write(state.window().primary(), FIRST_CONTENT);
+        Object foreignKey = fileKey(state.window().primary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().primary()));
+        assertEquals(foreignKey, fileKey(state.window().primary()));
+        assertFalse(Files.isSameFile(state.window().primary(), state.window().auxiliary()));
+        assertTrue(Files.isSameFile(state.window().auxiliary(), saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t128AuxiliaryCredentialReplacedByDifferentContentIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t128");
+        Path saved = state.window().game().resolve("saved-auxiliary-t128.jar");
+        Files.move(state.window().auxiliary(), saved);
+        byte[] foreign = utf8("foreign-auxiliary-t128");
+        Files.write(state.window().auxiliary(), foreign);
+        Object foreignKey = fileKey(state.window().auxiliary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(foreign, Files.readAllBytes(state.window().auxiliary()));
+        assertEquals(foreignKey, fileKey(state.window().auxiliary()));
+        assertTrue(Files.isSameFile(state.window().primary(), saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t129AuxiliaryCredentialReplacedBySameContentDifferentObjectIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t129");
+        Path saved = state.window().game().resolve("saved-auxiliary-t129.jar");
+        Files.move(state.window().auxiliary(), saved);
+        Files.write(state.window().auxiliary(), FIRST_CONTENT);
+        Object foreignKey = fileKey(state.window().auxiliary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().auxiliary()));
+        assertEquals(foreignKey, fileKey(state.window().auxiliary()));
+        assertFalse(Files.isSameFile(state.window().primary(), state.window().auxiliary()));
+        assertTrue(Files.isSameFile(state.window().primary(), saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t130PrimaryCredentialReplacedByDirectoryIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t130");
+        Path saved = state.window().game().resolve("saved-primary-t130.jar");
+        Files.move(state.window().primary(), saved);
+        Files.createDirectory(state.window().primary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertTrue(Files.isDirectory(state.window().primary()));
+        assertTrue(Files.isRegularFile(state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t131AuxiliaryCredentialReplacedByDirectoryIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t131");
+        Path saved = state.window().game().resolve("saved-auxiliary-t131.jar");
+        Files.move(state.window().auxiliary(), saved);
+        Files.createDirectory(state.window().auxiliary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertTrue(Files.isDirectory(state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(state.window().primary()));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t132PrimaryCredentialReplacedBySymlinkPreservesLinkAndExternalTarget()
+            throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t132"));
+        DualCleanupState state = prepareDualCleanupState("t132");
+        Path saved = state.window().game().resolve("saved-primary-t132.jar");
+        Path external = Files.write(
+                state.window().game().resolve("external-t132.jar"), OTHER_CONTENT);
+        Files.move(state.window().primary(), saved);
+        Files.createSymbolicLink(state.window().primary(), external);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertTrue(Files.isSymbolicLink(state.window().primary()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(external));
+        assertTrue(Files.isRegularFile(saved));
+        assertTrue(Files.isRegularFile(state.window().auxiliary()));
+    }
+
+    @Test
+    void t133AuxiliaryCredentialReplacedByDanglingSymlinkIsPreserved() throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t133"));
+        DualCleanupState state = prepareDualCleanupState("t133");
+        Path saved = state.window().game().resolve("saved-auxiliary-t133.jar");
+        Path dangling = state.window().game().resolve("missing-t133.jar");
+        Files.move(state.window().auxiliary(), saved);
+        Files.createSymbolicLink(state.window().auxiliary(), dangling);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertTrue(Files.isSymbolicLink(state.window().auxiliary()));
+        assertFalse(Files.exists(dangling));
+        assertTrue(Files.isRegularFile(saved));
+        assertTrue(Files.isRegularFile(state.window().primary()));
+    }
+
+    @Test
+    void t134MovedPrimaryCredentialIsNotDeletedWithUnknownPath() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t134");
+        Path saved = state.window().game().resolve("saved-primary-t134.jar");
+        Files.move(state.window().primary(), saved);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertFalse(Files.exists(state.window().primary()));
+        assertTrue(Files.isRegularFile(saved));
+        assertTrue(Files.isRegularFile(state.window().auxiliary()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t135MovedAuxiliaryCredentialIsNotDeletedWithUnknownPath() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t135");
+        Path saved = state.window().game().resolve("saved-auxiliary-t135.jar");
+        Files.move(state.window().auxiliary(), saved);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertFalse(Files.exists(state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(saved));
+        assertTrue(Files.isRegularFile(state.window().primary()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
+    @Test
+    void t136ExpiredPrimaryDecisionDoesNotDeleteReplacement() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t136");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path saved = state.window().game().resolve("saved-primary-t136.jar");
+        Files.move(state.window().primary(), saved);
+        byte[] foreign = utf8("foreign-primary-t136");
+        Files.write(state.window().primary(), foreign);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(foreign, Files.readAllBytes(state.window().primary()));
+        assertTrue(Files.isRegularFile(state.window().auxiliary()));
+    }
+
+    @Test
+    void t137ExpiredAuxiliaryDecisionDoesNotDeleteReplacement() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t137");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path saved = state.window().game().resolve("saved-auxiliary-t137.jar");
+        Files.move(state.window().auxiliary(), saved);
+        byte[] foreign = utf8("foreign-auxiliary-t137");
+        Files.write(state.window().auxiliary(), foreign);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(foreign, Files.readAllBytes(state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(state.window().primary()));
+    }
+
+    @Test
+    void t138PostEnumerationPrimaryReplacementIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t138");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path saved = state.window().game().resolve("saved-primary-t138.jar");
+        Files.move(state.window().primary(), saved);
+        Files.write(state.window().primary(), FIRST_CONTENT);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().primary()));
+        assertFalse(Files.isSameFile(state.window().primary(), state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(saved));
+    }
+
+    @Test
+    void t139PostEnumerationAuxiliaryReplacementIsPreserved() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t139");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path saved = state.window().game().resolve("saved-auxiliary-t139.jar");
+        Files.move(state.window().auxiliary(), saved);
+        Files.write(state.window().auxiliary(), FIRST_CONTENT);
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().auxiliary()));
+        assertFalse(Files.isSameFile(state.window().primary(), state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(saved));
+    }
+
+    @Test
+    void t140SingleCredentialFileKeyChangeBeforeDeleteIsRejected() throws Exception {
+        requireTargetKeyUnavailablePrimaryAvailable(root.resolve("capability-nofilekey-t140"));
+        requireHardLinks(root.resolve("capability-hardlink-t140"));
+        Path game = game("t140");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path target = Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
+        Path staging = Files.createDirectory(
+                mods.resolve(".caml-mod-download-" + UUID.randomUUID()));
+        Object stagingDirectory = invokePrivateStatic(
+                "captureStagingDirectory", new Class<?>[]{Path.class}, staging);
+        Path primary = staging.resolve("target-identity");
+        Files.createLink(primary, target);
+        Object owned = newOwnedIdentityLink(
+                primary, fileKey(primary), null, null,
+                FIRST_CONTENT.length, HashVerifier.sha256(primary));
+        Object cleanupPlan = invokePrivateStatic(
+                "decideIdentityCredentialCleanup",
+                new Class<?>[]{ownedIdentityLinkClass(), Path.class},
+                owned, target);
+        assertTrue(cleanupPlanDeletesPrimary(cleanupPlan));
+        invokePrivateStatic(
+                "listStagingEntries", new Class<?>[]{Path.class}, staging);
+        Path saved = game.resolve("saved-primary-t140.jar");
+        Files.move(primary, saved);
+        Files.write(primary, FIRST_CONTENT);
+        Object foreignKey = fileKey(primary);
+
+        invokePrivateStatic(
+                "deleteOwnedIdentityCredentials",
+                new Class<?>[]{stagingDirectoryClass(), ownedIdentityLinkClass(),
+                        Path.class, identityCredentialCleanupClass()},
+                stagingDirectory, owned, target, cleanupPlan);
+
+        assertEquals(foreignKey, fileKey(primary));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(primary));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(target));
+    }
+
+    @Test
+    void t141BrokenDualRelationWithSameContentDoesNotDeleteForeignFiles() throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t141");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path savedPrimary = state.window().game().resolve("saved-primary-t141.jar");
+        Path savedAuxiliary = state.window().game().resolve("saved-auxiliary-t141.jar");
+        Files.move(state.window().primary(), savedPrimary);
+        Files.move(state.window().auxiliary(), savedAuxiliary);
+        Files.write(state.window().primary(), FIRST_CONTENT);
+        Files.write(state.window().auxiliary(), FIRST_CONTENT);
+        Object primaryKey = fileKey(state.window().primary());
+        Object auxiliaryKey = fileKey(state.window().auxiliary());
+
+        invokeDeleteOwnedCredentials(state);
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().primary()));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(state.window().auxiliary()));
+        assertEquals(primaryKey, fileKey(state.window().primary()));
+        assertEquals(auxiliaryKey, fileKey(state.window().auxiliary()));
+        assertFalse(Files.isSameFile(state.window().primary(), state.window().auxiliary()));
+        assertTrue(Files.isRegularFile(savedPrimary));
+        assertTrue(Files.isRegularFile(savedAuxiliary));
+    }
+
+    @Test
+    void t142StagingOwnershipChangeDuringFinalRevalidationPreservesCredentials()
+            throws Exception {
+        DualCleanupState state = prepareDualCleanupState("t142");
+        assertCleanupPlanDeletesBoth(state.cleanupPlan());
+        Path savedStaging = state.window().game().resolve("saved-staging-t142");
+        Files.move(state.window().staging(), savedStaging);
+        Path staging = Files.createDirectory(state.window().staging());
+        Path primary = Files.write(staging.resolve("target-identity"), FIRST_CONTENT);
+        Path auxiliary = Files.write(
+                staging.resolve(state.window().auxiliary().getFileName()), OTHER_CONTENT);
+
+        assertThrows(IOException.class, () -> invokeDeleteOwnedCredentials(state));
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(primary));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(auxiliary));
+        assertTrue(Files.isDirectory(savedStaging));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
+    }
+
     private ModDirectoryLock holdCommitWindow(Path mods, Route route) throws Exception {
         assertTrue(route.awaitRequest(10, TimeUnit.SECONDS), "下载未进入 HTTP");
         ModDirectoryLock held = ModDirectoryLock.acquire(mods);
@@ -3060,6 +3368,14 @@ class ModDownloadTransactionTest {
     ) {
     }
 
+    private record DualCleanupState(
+            DualCredentialWindow window,
+            Object stagingDirectory,
+            Object ownedIdentityLink,
+            Object cleanupPlan
+    ) {
+    }
+
     @FunctionalInterface
     private interface CredentialMutation {
         void apply(DualCredentialWindow window) throws Exception;
@@ -3068,6 +3384,134 @@ class ModDownloadTransactionTest {
     @FunctionalInterface
     private interface FailureAssertion {
         void verify(Throwable failure, DualCredentialWindow window) throws Exception;
+    }
+
+    private DualCleanupState prepareDualCleanupState(String name) throws Exception {
+        requireAllFileKeysUnavailable(root.resolve("capability-nofilekey-" + name));
+        requireHardLinks(root.resolve("capability-hardlink-" + name));
+        Path game = game(name);
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path target = Files.write(mods.resolve("demo.jar"), FIRST_CONTENT);
+        Path staging = Files.createDirectory(
+                mods.resolve(".caml-mod-download-" + UUID.randomUUID()));
+        Object stagingDirectory = invokePrivateStatic(
+                "captureStagingDirectory", new Class<?>[]{Path.class}, staging);
+        Path primary = staging.resolve("target-identity");
+        Path auxiliary = staging.resolve("target-identity-aux-" + UUID.randomUUID());
+        Files.createLink(primary, target);
+        Files.createLink(auxiliary, primary);
+        Files.move(target, game.resolve("saved-old-target-" + name + ".jar"));
+        Files.write(target, OTHER_CONTENT);
+        String sha256 = HashVerifier.sha256(primary);
+        Object owned = newOwnedIdentityLink(
+                primary, null, auxiliary, null, FIRST_CONTENT.length, sha256);
+        Object cleanupPlan = invokePrivateStatic(
+                "decideIdentityCredentialCleanup",
+                new Class<?>[]{ownedIdentityLinkClass(), Path.class},
+                owned, target);
+        assertCleanupPlanDeletesBoth(cleanupPlan);
+        invokePrivateStatic(
+                "listStagingEntries", new Class<?>[]{Path.class}, staging);
+        assertEquals(sha256, HashVerifier.sha256(primary),
+                "摘要完成后的旧凭据内容应仍与目标快照一致");
+        return new DualCleanupState(
+                new DualCredentialWindow(game, mods, staging, target, primary, auxiliary),
+                stagingDirectory,
+                owned,
+                cleanupPlan);
+    }
+
+    private static Object invokeDeleteOwnedCredentials(DualCleanupState state) throws Exception {
+        return invokePrivateStatic(
+                "deleteOwnedIdentityCredentials",
+                new Class<?>[]{
+                        stagingDirectoryClass(),
+                        ownedIdentityLinkClass(),
+                        Path.class,
+                        identityCredentialCleanupClass()
+                },
+                state.stagingDirectory(),
+                state.ownedIdentityLink(),
+                state.window().target(),
+                state.cleanupPlan());
+    }
+
+    private static Object newOwnedIdentityLink(
+            Path primary,
+            Object primaryFileKey,
+            Path auxiliary,
+            Object auxiliaryFileKey,
+            long targetSize,
+            String targetSha256
+    ) throws Exception {
+        Constructor<?> constructor = ownedIdentityLinkClass().getDeclaredConstructor(
+                Path.class, Object.class, Path.class, Object.class, long.class, String.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(
+                primary, primaryFileKey, auxiliary, auxiliaryFileKey, targetSize, targetSha256);
+    }
+
+    private static void assertCleanupPlanDeletesBoth(Object cleanupPlan) throws Exception {
+        assertTrue(cleanupPlanDeletesPrimary(cleanupPlan),
+                "初步清理决定应允许删除主凭据");
+        assertTrue(cleanupPlanDeletesAuxiliary(cleanupPlan),
+                "初步清理决定应允许删除辅助凭据");
+    }
+
+    private static boolean cleanupPlanDeletesPrimary(Object cleanupPlan) throws Exception {
+        return invokeBooleanAccessor(cleanupPlan, "deletePrimary");
+    }
+
+    private static boolean cleanupPlanDeletesAuxiliary(Object cleanupPlan) throws Exception {
+        return invokeBooleanAccessor(cleanupPlan, "deleteAuxiliary");
+    }
+
+    private static boolean invokeBooleanAccessor(Object target, String name) throws Exception {
+        Method method = target.getClass().getDeclaredMethod(name);
+        method.setAccessible(true);
+        return (boolean) method.invoke(target);
+    }
+
+    private static Object invokePrivateStatic(
+            String name,
+            Class<?>[] parameterTypes,
+            Object... arguments
+    ) throws Exception {
+        Method method = ModDownloadTransaction.class.getDeclaredMethod(name, parameterTypes);
+        method.setAccessible(true);
+        try {
+            return method.invoke(null, arguments);
+        } catch (InvocationTargetException failure) {
+            Throwable cause = failure.getCause();
+            if (cause instanceof Exception exception) {
+                throw exception;
+            }
+            if (cause instanceof Error error) {
+                throw error;
+            }
+            throw failure;
+        }
+    }
+
+    private static Class<?> stagingDirectoryClass() throws ClassNotFoundException {
+        return nestedTransactionClass("StagingDirectory");
+    }
+
+    private static Class<?> ownedIdentityLinkClass() throws ClassNotFoundException {
+        return nestedTransactionClass("OwnedIdentityLink");
+    }
+
+    private static Class<?> identityCredentialCleanupClass() throws ClassNotFoundException {
+        return nestedTransactionClass("IdentityCredentialCleanup");
+    }
+
+    private static Class<?> nestedTransactionClass(String simpleName) throws ClassNotFoundException {
+        for (Class<?> nested : ModDownloadTransaction.class.getDeclaredClasses()) {
+            if (nested.getSimpleName().equals(simpleName)) {
+                return nested;
+            }
+        }
+        throw new ClassNotFoundException(simpleName);
     }
 
     private static StagingCredentials captureStagingCredentials(Path staging) throws IOException {

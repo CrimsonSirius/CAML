@@ -105,10 +105,35 @@ final class ModDownloadTransaction {
     ) {
     }
 
+    private enum IdentityCredentialBasis {
+        NONE,
+        PRIMARY_FILE_KEY,
+        DESTINATION_IDENTITY,
+        ORIGINAL_DIGEST
+    }
+
     private record IdentityCredentialCleanup(
             boolean deletePrimary,
-            boolean deleteAuxiliary
+            boolean deleteAuxiliary,
+            IdentityCredentialBasis basis
     ) {
+        static IdentityCredentialCleanup none() {
+            return new IdentityCredentialCleanup(
+                    false, false, IdentityCredentialBasis.NONE);
+        }
+
+        boolean hasDeletions() {
+            return deletePrimary || deleteAuxiliary;
+        }
+    }
+
+    private record IdentityCredentialDeletion(
+            boolean primaryDeleted,
+            boolean auxiliaryDeleted
+    ) {
+        static IdentityCredentialDeletion none() {
+            return new IdentityCredentialDeletion(false, false);
+        }
     }
 
     private record DownloadPlan(StagingDirectory staging, TargetSnapshot snapshot) {
@@ -956,6 +981,7 @@ final class ModDownloadTransaction {
             List<Path> entries = listStagingEntries(staging.path());
             List<Path> deletable = new ArrayList<>();
             List<Path> retained = new ArrayList<>();
+            List<Path> credentialEntries = new ArrayList<>();
             for (Path entry : entries) {
                 String name = entry.getFileName() == null ? "" : entry.getFileName().toString();
                 if (STAGED_FILE_NAME.equals(name)) {
@@ -966,21 +992,11 @@ final class ModDownloadTransaction {
                         LOGGER.warn("Mod 下载暂存文件无法确认归属，保守保留: {}", entry);
                     }
                 } else if (ownedTargetLink != null && entry.equals(ownedTargetLink.path())) {
-                    if (credentialCleanup.deletePrimary()) {
-                        deletable.add(entry);
-                    } else {
-                        retained.add(entry);
-                        LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
-                    }
+                    credentialEntries.add(entry);
                 } else if (ownedTargetLink != null
                         && ownedTargetLink.auxiliaryPath() != null
                         && entry.equals(ownedTargetLink.auxiliaryPath())) {
-                    if (credentialCleanup.deleteAuxiliary()) {
-                        deletable.add(entry);
-                    } else {
-                        retained.add(entry);
-                        LOGGER.warn("Mod 下载目标辅助身份条目无法确认归属，保守保留: {}", entry);
-                    }
+                    credentialEntries.add(entry);
                 } else if (IDENTITY_LINK_NAME.equals(name)) {
                     retained.add(entry);
                     LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
@@ -998,6 +1014,32 @@ final class ModDownloadTransaction {
                 } else {
                     retained.add(entry);
                     LOGGER.warn("Mod 下载暂存目录包含非本次任务拥有条目，保守保留: {}", entry);
+                }
+            }
+            if (ownedTargetLink != null && credentialCleanup.hasDeletions()
+                    && credentialCleanup.basis() == IdentityCredentialBasis.ORIGINAL_DIGEST) {
+                try {
+                    if (!HashVerifier.sha256(ownedTargetLink.path())
+                            .equals(ownedTargetLink.targetSha256())) {
+                        LOGGER.warn("Mod 目标双身份凭据指向的旧文件内容已变化，保守保留: primary={}，auxiliary={}",
+                                ownedTargetLink.path(), ownedTargetLink.auxiliaryPath());
+                        credentialCleanup = IdentityCredentialCleanup.none();
+                    }
+                } catch (NoSuchFileException missing) {
+                    credentialCleanup = IdentityCredentialCleanup.none();
+                }
+            }
+            IdentityCredentialDeletion credentialDeletion = deleteOwnedIdentityCredentials(
+                    staging, ownedTargetLink, destination, credentialCleanup);
+            if (ownedTargetLink != null) {
+                for (Path entry : credentialEntries) {
+                    boolean deleted = entry.equals(ownedTargetLink.path())
+                            ? credentialDeletion.primaryDeleted()
+                            : credentialDeletion.auxiliaryDeleted();
+                    if (!deleted) {
+                        retained.add(entry);
+                        LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
+                    }
                 }
             }
             for (Path entry : deletable) {
@@ -1127,7 +1169,7 @@ final class ModDownloadTransaction {
             Path destination
     ) throws IOException {
         if (owned == null) {
-            return new IdentityCredentialCleanup(false, false);
+            return IdentityCredentialCleanup.none();
         }
         if (owned.linkFileKey() != null) {
             BasicFileAttributes primary = readRegularFileOrNull(owned.path());
@@ -1135,10 +1177,13 @@ final class ModDownloadTransaction {
                     && primary.size() == owned.targetSize()
                     && primary.fileKey() != null
                     && owned.linkFileKey().equals(primary.fileKey());
-            return new IdentityCredentialCleanup(trusted, false);
+            return trusted
+                    ? new IdentityCredentialCleanup(
+                            true, false, IdentityCredentialBasis.PRIMARY_FILE_KEY)
+                    : IdentityCredentialCleanup.none();
         }
         if (owned.auxiliaryPath() == null) {
-            return new IdentityCredentialCleanup(false, false);
+            return IdentityCredentialCleanup.none();
         }
         BasicFileAttributes primary = readRegularFileOrNull(owned.path());
         BasicFileAttributes auxiliary = readRegularFileOrNull(owned.auxiliaryPath());
@@ -1149,18 +1194,11 @@ final class ModDownloadTransaction {
         if (primaryValid && auxiliaryValid
                 && isSameFileIfPresent(owned.path(), owned.auxiliaryPath())) {
             if (destination != null && isSameFileIfPresent(owned.path(), destination)) {
-                return new IdentityCredentialCleanup(true, true);
+                return new IdentityCredentialCleanup(
+                        true, true, IdentityCredentialBasis.DESTINATION_IDENTITY);
             }
-            try {
-                if (HashVerifier.sha256(owned.path()).equals(owned.targetSha256())) {
-                    return new IdentityCredentialCleanup(true, true);
-                }
-            } catch (NoSuchFileException missing) {
-                return new IdentityCredentialCleanup(false, false);
-            }
-            LOGGER.warn("Mod 目标双身份凭据指向的旧文件内容已变化，保守保留: primary={}，auxiliary={}",
-                    owned.path(), owned.auxiliaryPath());
-            return new IdentityCredentialCleanup(false, false);
+            return new IdentityCredentialCleanup(
+                    true, true, IdentityCredentialBasis.ORIGINAL_DIGEST);
         }
         boolean deletePrimary = primaryValid
                 && destination != null
@@ -1168,7 +1206,102 @@ final class ModDownloadTransaction {
         boolean deleteAuxiliary = auxiliaryValid
                 && destination != null
                 && isSameFileIfPresent(owned.auxiliaryPath(), destination);
-        return new IdentityCredentialCleanup(deletePrimary, deleteAuxiliary);
+        if (!deletePrimary && !deleteAuxiliary) {
+            return IdentityCredentialCleanup.none();
+        }
+        return new IdentityCredentialCleanup(
+                deletePrimary, deleteAuxiliary, IdentityCredentialBasis.DESTINATION_IDENTITY);
+    }
+
+    private static IdentityCredentialDeletion deleteOwnedIdentityCredentials(
+            StagingDirectory staging,
+            OwnedIdentityLink owned,
+            Path destination,
+            IdentityCredentialCleanup cleanup
+    ) throws IOException {
+        if (owned == null || cleanup == null || !cleanup.hasDeletions()) {
+            return IdentityCredentialDeletion.none();
+        }
+        if (!verifyStagingOwnership(staging)) {
+            LOGGER.warn("下载暂存目录已不在本次任务控制下，保守保留目标身份凭据: primary={}，auxiliary={}",
+                    owned.path(), owned.auxiliaryPath());
+            return IdentityCredentialDeletion.none();
+        }
+        boolean deletePrimary = cleanup.deletePrimary();
+        boolean deleteAuxiliary = cleanup.deleteAuxiliary();
+        boolean trusted;
+        switch (cleanup.basis()) {
+            case PRIMARY_FILE_KEY -> trusted = !deleteAuxiliary
+                    && deletePrimary
+                    && isTrustedIdentityCredential(
+                            owned.path(), owned.linkFileKey(), owned.targetSize());
+            case DESTINATION_IDENTITY -> trusted = isTrustedDestinationCleanup(
+                    owned, destination, deletePrimary, deleteAuxiliary);
+            case ORIGINAL_DIGEST -> trusted = deletePrimary && deleteAuxiliary
+                    && areTrustedDualCredentials(owned);
+            case NONE -> trusted = false;
+            default -> trusted = false;
+        }
+        if (!trusted) {
+            LOGGER.warn("Mod 目标身份凭据最终身份复核失败，保守保留: primary={}，auxiliary={}",
+                    owned.path(), owned.auxiliaryPath());
+            return IdentityCredentialDeletion.none();
+        }
+        boolean primaryDeleted = false;
+        boolean auxiliaryDeleted = false;
+        if (deletePrimary) {
+            Files.delete(owned.path());
+            primaryDeleted = true;
+        }
+        if (deleteAuxiliary) {
+            Files.delete(owned.auxiliaryPath());
+            auxiliaryDeleted = true;
+        }
+        return new IdentityCredentialDeletion(primaryDeleted, auxiliaryDeleted);
+    }
+
+    private static boolean isTrustedDestinationCleanup(
+            OwnedIdentityLink owned,
+            Path destination,
+            boolean deletePrimary,
+            boolean deleteAuxiliary
+    ) throws IOException {
+        if (destination == null) {
+            return false;
+        }
+        if (deletePrimary && !isTrustedIdentityCredential(
+                owned.path(), owned.linkFileKey(), owned.targetSize())) {
+            return false;
+        }
+        if (deleteAuxiliary && !isTrustedIdentityCredential(
+                owned.auxiliaryPath(), owned.auxiliaryFileKey(), owned.targetSize())) {
+            return false;
+        }
+        if (deletePrimary && !isSameFileIfPresent(owned.path(), destination)) {
+            return false;
+        }
+        if (deleteAuxiliary && !isSameFileIfPresent(owned.auxiliaryPath(), destination)) {
+            return false;
+        }
+        return !deleteAuxiliary || !deletePrimary
+                || isSameFileIfPresent(owned.path(), owned.auxiliaryPath());
+    }
+
+    private static boolean areTrustedDualCredentials(OwnedIdentityLink owned) throws IOException {
+        return isTrustedIdentityCredential(
+                        owned.path(), owned.linkFileKey(), owned.targetSize())
+                && isTrustedIdentityCredential(
+                        owned.auxiliaryPath(), owned.auxiliaryFileKey(), owned.targetSize())
+                && isSameFileIfPresent(owned.path(), owned.auxiliaryPath());
+    }
+
+    private static boolean isTrustedIdentityCredential(
+            Path path,
+            Object expectedFileKey,
+            long expectedSize
+    ) throws IOException {
+        return matchesIdentityCredential(
+                readRegularFileOrNull(path), expectedFileKey, expectedSize);
     }
 
     private static boolean matchesIdentityCredential(
