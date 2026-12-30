@@ -40,6 +40,7 @@ final class ModDownloadTransaction {
     private static final String STAGING_MARKER_PREFIX = ".caml-mod-download-owner-";
     private static final String STAGED_FILE_NAME = "download.jar";
     private static final String IDENTITY_LINK_NAME = "target-identity";
+    private static final String IDENTITY_AUXILIARY_PREFIX = "target-identity-aux-";
     private static final String STAGED_IDENTITY_PREFIX = "download-identity-";
 
     private ModDownloadTransaction() {
@@ -79,6 +80,8 @@ final class ModDownloadTransaction {
     private record OwnedIdentityLink(
             Path path,
             Object linkFileKey,
+            Path auxiliaryPath,
+            Object auxiliaryFileKey,
             long targetSize,
             String targetSha256
     ) {
@@ -99,6 +102,12 @@ final class ModDownloadTransaction {
             long size,
             Path identityLink,
             Object identityLinkFileKey
+    ) {
+    }
+
+    private record IdentityCredentialCleanup(
+            boolean deletePrimary,
+            boolean deleteAuxiliary
     ) {
     }
 
@@ -225,10 +234,7 @@ final class ModDownloadTransaction {
         try {
             TargetSnapshot frozen = snapshot;
             if (frozen.state() == TargetState.PRESENT && frozen.fileKey() == null) {
-                Path identityLink = stagingPath.resolve(IDENTITY_LINK_NAME);
-                createIdentityLink(identityLink, frozen.path());
-                frozen = frozen.withIdentityLink(
-                        captureOwnedIdentityLink(identityLink, frozen));
+                frozen = frozen.withIdentityLink(establishOwnedIdentityLink(stagingPath, frozen));
             }
             return new DownloadPlan(staging, frozen);
         } catch (IOException | RuntimeException | Error failure) {
@@ -551,14 +557,36 @@ final class ModDownloadTransaction {
         }
         BasicFileAttributes linkAttributes = readRegularFileAttributes(
                 identityLink.path(), "Mod 目标身份凭据");
-        if (identityLink.linkFileKey() != null
-                && (linkAttributes.fileKey() == null
-                || !identityLink.linkFileKey().equals(linkAttributes.fileKey()))) {
-            throw new IOException("Mod 目标身份凭据不可信: " + identityLink.path());
+        if (linkAttributes.size() != expected.size()) {
+            throw new IOException("Mod 目标身份凭据大小不一致: " + identityLink.path());
         }
-        if (linkAttributes.size() != expected.size()
-                || !Files.isSameFile(identityLink.path(), destination)) {
-            throw new IOException("Mod 目标文件身份在发布前发生变化: " + destination);
+        if (identityLink.linkFileKey() != null) {
+            if (linkAttributes.fileKey() == null
+                    || !identityLink.linkFileKey().equals(linkAttributes.fileKey())) {
+                throw new IOException("Mod 目标身份凭据不可信: " + identityLink.path());
+            }
+            if (!Files.isSameFile(identityLink.path(), destination)) {
+                throw new IOException("Mod 目标文件身份在发布前发生变化: " + destination);
+            }
+            return;
+        }
+        if (identityLink.auxiliaryPath() == null) {
+            throw new IOException("缺少 Mod 目标辅助身份凭据: " + destination);
+        }
+        BasicFileAttributes auxiliaryAttributes = readRegularFileAttributes(
+                identityLink.auxiliaryPath(), "Mod 辅助身份凭据");
+        if (auxiliaryAttributes.size() != expected.size()) {
+            throw new IOException("Mod 辅助身份凭据大小不一致: " + identityLink.auxiliaryPath());
+        }
+        if (identityLink.auxiliaryFileKey() != null
+                && (auxiliaryAttributes.fileKey() == null
+                || !identityLink.auxiliaryFileKey().equals(auxiliaryAttributes.fileKey()))) {
+            throw new IOException("Mod 辅助身份凭据不可信: " + identityLink.auxiliaryPath());
+        }
+        if (!Files.isSameFile(identityLink.path(), identityLink.auxiliaryPath())
+                || !Files.isSameFile(identityLink.path(), destination)
+                || !Files.isSameFile(identityLink.auxiliaryPath(), destination)) {
+            throw new IOException("Mod 目标身份凭据关系在发布前发生变化: " + destination);
         }
     }
 
@@ -648,24 +676,178 @@ final class ModDownloadTransaction {
         }
     }
 
-    private static OwnedIdentityLink captureOwnedIdentityLink(
-            Path identityLink,
+    private static OwnedIdentityLink establishOwnedIdentityLink(
+            Path stagingPath,
             TargetSnapshot snapshot
     ) throws IOException {
-        BasicFileAttributes before = readRegularFileAttributes(
+        Path primaryLink = stagingPath.resolve(IDENTITY_LINK_NAME);
+        createIdentityLink(primaryLink, snapshot.path());
+        BasicFileAttributes primaryAttributes;
+        try {
+            primaryAttributes = readRegularFileAttributes(primaryLink, "Mod 目标身份凭据");
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanupPartialPrimary(primaryLink, snapshot.path(), failure);
+            throw failure;
+        }
+        if (primaryAttributes.fileKey() != null) {
+            return captureOwnedIdentityLink(primaryLink, null, snapshot);
+        }
+        Path auxiliaryLink = stagingPath.resolve(IDENTITY_AUXILIARY_PREFIX + UUID.randomUUID());
+        createAuxiliaryIdentityLink(primaryLink, auxiliaryLink, snapshot.path());
+        try {
+            return captureOwnedIdentityLink(primaryLink, auxiliaryLink, snapshot);
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanupTrustedDualCredentials(primaryLink, auxiliaryLink, snapshot.path(), failure);
+            throw failure;
+        }
+    }
+
+    static void createAuxiliaryIdentityLink(
+            Path primaryLink,
+            Path auxiliaryLink,
+            Path target
+    ) throws IOException {
+        try {
+            Files.createLink(auxiliaryLink, primaryLink);
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanupPartialPrimary(primaryLink, target, failure);
+            throw failure;
+        }
+        try {
+            BasicFileAttributes primaryAttributes = readRegularFileAttributes(
+                    primaryLink, "Mod 目标身份凭据");
+            BasicFileAttributes auxiliaryAttributes = readRegularFileAttributes(
+                    auxiliaryLink, "Mod 辅助身份凭据");
+            if (primaryAttributes.size() != auxiliaryAttributes.size()
+                    || !Files.isSameFile(primaryLink, auxiliaryLink)
+                    || !Files.isSameFile(primaryLink, target)
+                    || !Files.isSameFile(auxiliaryLink, target)) {
+                throw new IOException("Mod 目标身份凭据关系不一致: " + primaryLink
+                        + "，auxiliary=" + auxiliaryLink);
+            }
+        } catch (IOException | RuntimeException | Error failure) {
+            cleanupTrustedDualCredentials(primaryLink, auxiliaryLink, target, failure);
+            throw failure;
+        }
+    }
+
+    private static void cleanupPartialPrimary(Path primaryLink, Path target, Throwable primary) {
+        try {
+            if (!isTrustedPartialPrimary(primaryLink, target)) {
+                LOGGER.warn("无法确认部分初始化 Mod 主身份凭据归属，保守保留: {}", primaryLink);
+                return;
+            }
+            Files.deleteIfExists(primaryLink);
+        } catch (IOException | RuntimeException | Error cleanupFailure) {
+            suppressDistinct(primary, cleanupFailure);
+            LOGGER.warn("无法安全清理部分初始化 Mod 主身份凭据: {}", primaryLink, cleanupFailure);
+        }
+    }
+
+    private static boolean isTrustedPartialPrimary(Path primaryLink, Path target) throws IOException {
+        BasicFileAttributes primaryAttributes = readRegularFileOrNull(primaryLink);
+        BasicFileAttributes targetAttributes = readRegularFileOrNull(target);
+        if (primaryAttributes == null || targetAttributes == null
+                || primaryAttributes.size() != targetAttributes.size()) {
+            return false;
+        }
+        return Files.isSameFile(primaryLink, target);
+    }
+
+    private static void cleanupTrustedDualCredentials(
+            Path primaryLink,
+            Path auxiliaryLink,
+            Path target,
+            Throwable primary
+    ) {
+        try {
+            if (!areTrustedDualCredentials(primaryLink, auxiliaryLink, target)) {
+                LOGGER.warn("无法确认部分初始化 Mod 双身份凭据归属，保守保留: primary={}，auxiliary={}",
+                        primaryLink, auxiliaryLink);
+                return;
+            }
+            Files.deleteIfExists(auxiliaryLink);
+            Files.deleteIfExists(primaryLink);
+        } catch (IOException | RuntimeException | Error cleanupFailure) {
+            suppressDistinct(primary, cleanupFailure);
+            LOGGER.warn("无法安全清理部分初始化 Mod 双身份凭据: primary={}，auxiliary={}",
+                    primaryLink, auxiliaryLink, cleanupFailure);
+        }
+    }
+
+    private static boolean areTrustedDualCredentials(
+            Path primaryLink,
+            Path auxiliaryLink,
+            Path target
+    ) throws IOException {
+        BasicFileAttributes primaryAttributes = readRegularFileOrNull(primaryLink);
+        BasicFileAttributes auxiliaryAttributes = readRegularFileOrNull(auxiliaryLink);
+        BasicFileAttributes targetAttributes = readRegularFileOrNull(target);
+        if (primaryAttributes == null || auxiliaryAttributes == null || targetAttributes == null
+                || primaryAttributes.size() != auxiliaryAttributes.size()
+                || primaryAttributes.size() != targetAttributes.size()) {
+            return false;
+        }
+        return Files.isSameFile(primaryLink, auxiliaryLink)
+                && Files.isSameFile(primaryLink, target)
+                && Files.isSameFile(auxiliaryLink, target);
+    }
+
+    private static OwnedIdentityLink captureOwnedIdentityLink(
+            Path identityLink,
+            Path auxiliaryLink,
+            TargetSnapshot snapshot
+    ) throws IOException {
+        BasicFileAttributes primaryBefore = readRegularFileAttributes(
                 identityLink, "Mod 目标身份凭据");
-        if (before.size() != snapshot.size()
-                || !HashVerifier.sha256(identityLink).equals(snapshot.sha256())) {
+        if (primaryBefore.size() != snapshot.size()
+                || !Files.isSameFile(identityLink, snapshot.path())) {
             throw new IOException("Mod 目标身份凭据与目标内容不一致: " + identityLink);
         }
-        BasicFileAttributes after = readRegularFileAttributes(
+        Object primaryFileKey = primaryBefore.fileKey();
+        BasicFileAttributes auxiliaryBefore = null;
+        Object auxiliaryFileKey = null;
+        if (primaryFileKey == null) {
+            if (auxiliaryLink == null) {
+                throw new IOException("缺少 Mod 目标辅助身份凭据: " + identityLink);
+            }
+            auxiliaryBefore = readRegularFileAttributes(auxiliaryLink, "Mod 辅助身份凭据");
+            if (auxiliaryBefore.size() != snapshot.size()
+                    || !Files.isSameFile(identityLink, auxiliaryLink)
+                    || !Files.isSameFile(auxiliaryLink, snapshot.path())) {
+                throw new IOException("Mod 目标辅助身份凭据关系不一致: " + auxiliaryLink);
+            }
+            auxiliaryFileKey = auxiliaryBefore.fileKey();
+        } else if (auxiliaryLink != null) {
+            throw new IOException("目标身份 fileKey 可用时不得创建辅助凭据: " + auxiliaryLink);
+        }
+        if (!HashVerifier.sha256(identityLink).equals(snapshot.sha256())) {
+            throw new IOException("Mod 目标身份凭据与目标内容不一致: " + identityLink);
+        }
+        BasicFileAttributes primaryAfter = readRegularFileAttributes(
                 identityLink, "Mod 目标身份凭据");
-        if (after.size() != before.size()
-                || identityChanged(before.fileKey(), after.fileKey())) {
+        if (primaryAfter.size() != primaryBefore.size()
+                || identityChanged(primaryBefore.fileKey(), primaryAfter.fileKey())
+                || !Files.isSameFile(identityLink, snapshot.path())) {
             throw new IOException("Mod 目标身份凭据在建立期间发生变化: " + identityLink);
         }
+        if (auxiliaryBefore != null) {
+            BasicFileAttributes auxiliaryAfter = readRegularFileAttributes(
+                    auxiliaryLink, "Mod 辅助身份凭据");
+            if (auxiliaryAfter.size() != primaryAfter.size()
+                    || identityChanged(auxiliaryBefore.fileKey(), auxiliaryAfter.fileKey())
+                    || !Files.isSameFile(identityLink, auxiliaryLink)
+                    || !Files.isSameFile(auxiliaryLink, snapshot.path())) {
+                throw new IOException("Mod 目标辅助身份凭据在建立期间发生变化: " + auxiliaryLink);
+            }
+        }
         return new OwnedIdentityLink(
-                identityLink, before.fileKey(), snapshot.size(), snapshot.sha256());
+                identityLink,
+                primaryFileKey,
+                auxiliaryLink,
+                auxiliaryFileKey,
+                snapshot.size(),
+                snapshot.sha256());
     }
 
     static boolean isHardLinkUnsupported(FileSystemException failure) {
@@ -700,6 +882,22 @@ final class ModDownloadTransaction {
         }
         if (attributes.isSymbolicLink() || !attributes.isRegularFile()) {
             throw new IOException(label + "不是普通文件: " + path);
+        }
+        return attributes;
+    }
+
+    private static BasicFileAttributes readRegularFileOrNull(Path path) throws IOException {
+        BasicFileAttributes attributes;
+        try {
+            attributes = Files.readAttributes(
+                    path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        } catch (NoSuchFileException missing) {
+            return null;
+        } catch (IOException | SecurityException failure) {
+            throw new IOException("无法读取 Mod 身份凭据属性: " + path, failure);
+        }
+        if (attributes.isSymbolicLink() || !attributes.isRegularFile()) {
+            return null;
         }
         return attributes;
     }
@@ -753,6 +951,8 @@ final class ModDownloadTransaction {
             if (!verifyStagingOwnership(staging)) {
                 return;
             }
+            IdentityCredentialCleanup credentialCleanup =
+                    decideIdentityCredentialCleanup(ownedTargetLink, destination);
             List<Path> entries = listStagingEntries(staging.path());
             List<Path> deletable = new ArrayList<>();
             List<Path> retained = new ArrayList<>();
@@ -765,13 +965,25 @@ final class ModDownloadTransaction {
                         retained.add(entry);
                         LOGGER.warn("Mod 下载暂存文件无法确认归属，保守保留: {}", entry);
                     }
-                } else if (IDENTITY_LINK_NAME.equals(name)) {
-                    if (isOwnedIdentityLink(ownedTargetLink)) {
+                } else if (ownedTargetLink != null && entry.equals(ownedTargetLink.path())) {
+                    if (credentialCleanup.deletePrimary()) {
                         deletable.add(entry);
                     } else {
                         retained.add(entry);
                         LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
                     }
+                } else if (ownedTargetLink != null
+                        && ownedTargetLink.auxiliaryPath() != null
+                        && entry.equals(ownedTargetLink.auxiliaryPath())) {
+                    if (credentialCleanup.deleteAuxiliary()) {
+                        deletable.add(entry);
+                    } else {
+                        retained.add(entry);
+                        LOGGER.warn("Mod 下载目标辅助身份条目无法确认归属，保守保留: {}", entry);
+                    }
+                } else if (IDENTITY_LINK_NAME.equals(name)) {
+                    retained.add(entry);
+                    LOGGER.warn("Mod 下载目标身份条目无法确认归属，保守保留: {}", entry);
                 } else if (staging.markerPath() != null && entry.equals(staging.markerPath())) {
                     // 目录所有权标记保留到最终目录复核完成后再删除。
                 } else if (stagedIdentity != null
@@ -910,24 +1122,67 @@ final class ModDownloadTransaction {
         return isSameFileIfPresent(stagedIdentity.identityLink(), stagedIdentity.path());
     }
 
-    private static boolean isOwnedIdentityLink(OwnedIdentityLink owned) throws IOException {
-        if (owned == null || owned.linkFileKey() == null) {
+    private static IdentityCredentialCleanup decideIdentityCredentialCleanup(
+            OwnedIdentityLink owned,
+            Path destination
+    ) throws IOException {
+        if (owned == null) {
+            return new IdentityCredentialCleanup(false, false);
+        }
+        if (owned.linkFileKey() != null) {
+            BasicFileAttributes primary = readRegularFileOrNull(owned.path());
+            boolean trusted = primary != null
+                    && primary.size() == owned.targetSize()
+                    && primary.fileKey() != null
+                    && owned.linkFileKey().equals(primary.fileKey());
+            return new IdentityCredentialCleanup(trusted, false);
+        }
+        if (owned.auxiliaryPath() == null) {
+            return new IdentityCredentialCleanup(false, false);
+        }
+        BasicFileAttributes primary = readRegularFileOrNull(owned.path());
+        BasicFileAttributes auxiliary = readRegularFileOrNull(owned.auxiliaryPath());
+        boolean primaryValid = matchesIdentityCredential(
+                primary, owned.linkFileKey(), owned.targetSize());
+        boolean auxiliaryValid = matchesIdentityCredential(
+                auxiliary, owned.auxiliaryFileKey(), owned.targetSize());
+        if (primaryValid && auxiliaryValid
+                && isSameFileIfPresent(owned.path(), owned.auxiliaryPath())) {
+            if (destination != null && isSameFileIfPresent(owned.path(), destination)) {
+                return new IdentityCredentialCleanup(true, true);
+            }
+            try {
+                if (HashVerifier.sha256(owned.path()).equals(owned.targetSha256())) {
+                    return new IdentityCredentialCleanup(true, true);
+                }
+            } catch (NoSuchFileException missing) {
+                return new IdentityCredentialCleanup(false, false);
+            }
+            LOGGER.warn("Mod 目标双身份凭据指向的旧文件内容已变化，保守保留: primary={}，auxiliary={}",
+                    owned.path(), owned.auxiliaryPath());
+            return new IdentityCredentialCleanup(false, false);
+        }
+        boolean deletePrimary = primaryValid
+                && destination != null
+                && isSameFileIfPresent(owned.path(), destination);
+        boolean deleteAuxiliary = auxiliaryValid
+                && destination != null
+                && isSameFileIfPresent(owned.auxiliaryPath(), destination);
+        return new IdentityCredentialCleanup(deletePrimary, deleteAuxiliary);
+    }
+
+    private static boolean matchesIdentityCredential(
+            BasicFileAttributes attributes,
+            Object expectedFileKey,
+            long expectedSize
+    ) {
+        if (attributes == null || attributes.size() != expectedSize) {
             return false;
         }
-        BasicFileAttributes attributes;
-        try {
-            attributes = Files.readAttributes(
-                    owned.path(), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (NoSuchFileException missing) {
-            return false;
-        } catch (IOException | SecurityException failure) {
-            throw new IOException("无法读取 Mod 目标身份凭据属性: " + owned.path(), failure);
+        if (expectedFileKey == null) {
+            return true;
         }
-        if (attributes.isSymbolicLink() || !attributes.isRegularFile()
-                || attributes.size() != owned.targetSize()) {
-            return false;
-        }
-        return attributes.fileKey() != null && owned.linkFileKey().equals(attributes.fileKey());
+        return attributes.fileKey() != null && expectedFileKey.equals(attributes.fileKey());
     }
 
     private static boolean isOwnedStagedIdentityLink(
