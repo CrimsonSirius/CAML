@@ -34,6 +34,7 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -933,6 +934,38 @@ class SharedModDownloadConcurrencyTest {
             }
         }
         assertEquals(0, lockReferenceCount(mods));
+    }
+
+    @Test
+    void c19RepeatedOrdinaryReplacementsLeaveNoStagingOrCredentials() throws Exception {
+        Fixture fixture = noneFixture("c19", files("new.jar", FIRST_CONTENT));
+        try (TestHttpServer server = new TestHttpServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data(), fixture.game()))) {
+            server.route("/other.jar", OTHER_CONTENT, false);
+            server.route("/first.jar", FIRST_CONTENT, false);
+            server.start();
+
+            byte[] current = FIRST_CONTENT;
+            for (int index = 1; index <= 4; index++) {
+                byte[] expected = index % 2 == 1 ? OTHER_CONTENT : FIRST_CONTENT;
+                String path = index % 2 == 1 ? "/other.jar" : "/first.jar";
+                assertFalse(Arrays.equals(current, expected),
+                        "交替替换内容必须与当前目标不同，避免缓存命中");
+                ModFile file = modFile(server.uri(path), "new.jar", expected);
+                ModDownloadResult result = backend.downloads().downloadMod(
+                        file, fixture.game(), "A", VersionIsolationMode.NONE,
+                        DownloadListener.NONE, new DownloadCancellationToken());
+
+                assertEquals(fixture.mods().resolve("new.jar"), result.path());
+                assertArrayEquals(expected,
+                        Files.readAllBytes(fixture.mods().resolve("new.jar")));
+                assertEquals(List.of("new.jar"), entryNames(fixture.mods()),
+                        "连续替换不得残留暂存目录或身份凭据");
+                assertEquals(0, lockReferenceCount(fixture.mods()));
+                current = expected;
+            }
+        }
     }
 
     private void runMissingTargetRace(String name, boolean releaseAFirst) throws Exception {
