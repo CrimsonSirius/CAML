@@ -1042,9 +1042,8 @@ final class ModDownloadTransaction {
                     }
                 }
             }
-            for (Path entry : deletable) {
-                Files.deleteIfExists(entry);
-            }
+            deleteOwnedStagingEntries(
+                    staging, stagedIdentity, destination, afterPublish, deletable);
             if (retained.isEmpty()) {
                 if (!verifyStagingOwnership(staging)) {
                     return;
@@ -1071,6 +1070,44 @@ final class ModDownloadTransaction {
             } else {
                 LOGGER.warn("Mod 下载暂存清理失败，保守保留: {}", staging.path(), failure);
             }
+        }
+    }
+
+    private static void deleteOwnedStagingEntries(
+            StagingDirectory staging,
+            StagedFileIdentity stagedIdentity,
+            Path destination,
+            boolean afterPublish,
+            List<Path> deletable
+    ) throws IOException {
+        if (deletable.isEmpty()) {
+            return;
+        }
+        if (!verifyStagingOwnership(staging)) {
+            return;
+        }
+        if (stagedIdentity == null) {
+            LOGGER.warn("Mod 下载暂存文件身份信息缺失，保守保留: {}", staging.path());
+            return;
+        }
+        boolean trusted = true;
+        for (Path entry : deletable) {
+            if (entry.equals(stagedIdentity.path())) {
+                trusted &= isStagedFileOwned(stagedIdentity);
+            } else if (stagedIdentity.identityLink() != null
+                    && entry.equals(stagedIdentity.identityLink())) {
+                trusted &= isOwnedStagedIdentityLink(
+                        stagedIdentity, destination, afterPublish);
+            } else {
+                trusted = false;
+            }
+        }
+        if (!trusted) {
+            LOGGER.warn("Mod 下载暂存文件或身份凭据已变化，保守保留: {}", staging.path());
+            return;
+        }
+        for (Path entry : deletable) {
+            Files.delete(entry);
         }
     }
 
