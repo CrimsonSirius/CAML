@@ -1455,7 +1455,7 @@ class SharedModDirectoryConcurrencyTest {
                         }));
         assertEquals("persist failure s32", failure.getMessage());
         assertFalse(Files.exists(fixture.mods().resolve("demo.jar")));
-        assertFalse(Files.exists(fixture.mods().resolve("demo.jar.disabled")));
+        assertEquals(List.of("demo.jar.DISABLED"), entryNames(fixture.mods()));
         assertTrue(Files.isRegularFile(fixture.mods().resolve("demo.jar.DISABLED")));
         assertArrayEquals(OLD_CONTENT,
                 Files.readAllBytes(fixture.mods().resolve("demo.jar.DISABLED")));
