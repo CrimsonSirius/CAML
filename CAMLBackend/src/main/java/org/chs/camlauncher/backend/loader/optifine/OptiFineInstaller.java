@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
+import org.chs.camlauncher.backend.instance.install.ModDirectoryLock;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryReadLease;
 import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
@@ -349,22 +350,40 @@ public final class OptiFineInstaller {
         Objects.requireNonNull(token, "token");
         Objects.requireNonNull(pending, "pending");
         Objects.requireNonNull(afterLibraryCommit, "afterLibraryCommit");
-        token.throwIfCancelled();
-        libraryTransaction.materialize();
-        ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
-        token.throwIfCancelled();
-        pending.publishIfNeeded();
-        libraryTransaction.commit();
-        afterLibraryCommit.run();
+        ModDirectoryLock publicationLock = null;
         try {
-            InstalledVersion published = stage.commit(installed);
-            pending.markCommitted();
-            return published;
-        } catch (IOException | RuntimeException | Error e) {
-            if (stage.isCommitted()) {
-                pending.markCommitted();
+            token.throwIfCancelled();
+            if (pending.requiresSharedDirectoryLock()
+                    && libraryTransaction.holdsWriteLock()) {
+                throw new IllegalStateException(
+                        "共享库写锁已持有时不能反向获取 Mod 目录锁");
             }
-            throw e;
+            publicationLock = pending.acquirePublicationLock(token);
+            token.throwIfCancelled();
+            libraryTransaction.materialize();
+            ExternalLoaderInstaller.verifyInstalledLibraries("OptiFine", installed);
+            token.throwIfCancelled();
+            pending.publishIfNeeded();
+            libraryTransaction.commit();
+            afterLibraryCommit.run();
+            try {
+                InstalledVersion published = stage.commit(installed);
+                pending.markCommitted();
+                return published;
+            } catch (IOException | RuntimeException | Error e) {
+                if (stage.isCommitted()) {
+                    pending.markCommitted();
+                }
+                throw e;
+            }
+        } finally {
+            try {
+                pending.close();
+            } finally {
+                if (publicationLock != null) {
+                    publicationLock.close();
+                }
+            }
         }
     }
 

@@ -2,8 +2,10 @@ package org.chs.camlauncher.backend.loader.optifine;
 
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.error.BackendError;
 import org.chs.camlauncher.backend.error.BackendException;
+import org.chs.camlauncher.backend.instance.install.ModDirectoryLock;
 import org.chs.camlauncher.backend.io.AtomicFiles;
 import org.chs.camlauncher.backend.io.DurableFiles;
 import org.chs.camlauncher.backend.io.SafePaths;
@@ -143,6 +145,18 @@ final class PendingOptiFineMod implements AutoCloseable {
         } finally {
             lock.unlock();
         }
+    }
+
+    boolean requiresSharedDirectoryLock() {
+        return target != null;
+    }
+
+    ModDirectoryLock acquirePublicationLock(DownloadCancellationToken token)
+            throws IOException, InterruptedException {
+        if (!requiresSharedDirectoryLock()) {
+            return null;
+        }
+        return ModDirectoryLock.acquire(target.getParent(), token);
     }
 
     void markCommitted() {
