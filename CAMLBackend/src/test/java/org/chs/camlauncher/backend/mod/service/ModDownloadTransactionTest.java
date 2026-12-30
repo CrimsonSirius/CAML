@@ -41,6 +41,8 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFileAttributeView;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -3322,6 +3324,281 @@ class ModDownloadTransactionTest {
         assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(state.window().target()));
     }
 
+    @Test
+    void t156ReplacedDownloadIdentityDifferentContentIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t156", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t156");
+        Files.move(fixture.identityLink(), saved);
+        byte[] foreign = utf8("unrelated data");
+        Files.write(fixture.identityLink(), foreign);
+        Object foreignKey = fileKey(fixture.identityLink());
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertArrayEquals(foreign, Files.readAllBytes(fixture.identityLink()));
+        assertEquals(foreignKey, fileKey(fixture.identityLink()));
+        assertFalse(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertTrue(Files.isSameFile(saved, fixture.target()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t157ReplacedDownloadIdentitySameContentDifferentObjectIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t157", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t157");
+        Files.move(fixture.identityLink(), saved);
+        Files.write(fixture.identityLink(), OTHER_CONTENT);
+        Object foreignKey = fileKey(fixture.identityLink());
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.identityLink()));
+        assertEquals(foreignKey, fileKey(fixture.identityLink()));
+        assertFalse(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertTrue(Files.isSameFile(saved, fixture.target()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t158ReplacedDownloadIdentityDirectoryIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t158", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t158");
+        Files.move(fixture.identityLink(), saved);
+        Files.createDirectory(fixture.identityLink());
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertTrue(Files.isDirectory(fixture.identityLink()));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t159ReplacedDownloadIdentitySymlinkIsPreserved() throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t159"));
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t159", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t159");
+        Path external = Files.write(
+                fixture.game().resolve("external-t159.jar"), OTHER_CONTENT);
+        Files.move(fixture.identityLink(), saved);
+        Files.createSymbolicLink(fixture.identityLink(), external);
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertTrue(Files.isSymbolicLink(fixture.identityLink()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(external));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t160ReplacedDownloadIdentityDanglingSymlinkIsPreserved() throws Exception {
+        requireSymbolicLinks(root.resolve("capability-symlink-t160"));
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t160", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t160");
+        Path dangling = fixture.game().resolve("missing-t160.jar");
+        Files.move(fixture.identityLink(), saved);
+        Files.createSymbolicLink(fixture.identityLink(), dangling);
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertTrue(Files.isSymbolicLink(fixture.identityLink()));
+        assertFalse(Files.exists(dangling));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t161MovedDownloadIdentityIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t161", true, false);
+        Path saved = fixture.game().resolve("saved-identity-t161");
+        Files.move(fixture.identityLink(), saved);
+
+        invokeDeleteOwnedStagingEntries(fixture, List.of(fixture.identityLink()));
+
+        assertFalse(Files.exists(fixture.identityLink()));
+        assertTrue(Files.isRegularFile(saved));
+        assertTrue(Files.isSameFile(saved, fixture.target()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t162ChangedStagingDirectoryPreservesForeignEntries() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t162", true, false);
+        Path savedStaging = fixture.game().resolve("saved-staging-t162");
+        Files.move(fixture.staging(), savedStaging);
+        Path replaced = Files.createDirectory(fixture.staging());
+        Files.createLink(fixture.identityLink(), fixture.target());
+        Files.createLink(fixture.downloadJar(), fixture.target());
+
+        assertThrows(IOException.class, () -> invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink())));
+
+        assertTrue(Files.isDirectory(replaced));
+        assertTrue(Files.isDirectory(savedStaging));
+        assertTrue(Files.isSameFile(fixture.identityLink(), fixture.target()));
+        assertTrue(Files.isSameFile(fixture.downloadJar(), fixture.target()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.identityLink()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.downloadJar()));
+        assertArrayEquals(OTHER_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t163ReplacedDownloadJarDifferentContentIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t163", false, false);
+        Path saved = fixture.game().resolve("saved-download-t163");
+        Files.move(fixture.downloadJar(), saved);
+        byte[] foreign = utf8("unrelated data");
+        Files.write(fixture.downloadJar(), foreign);
+
+        invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink()));
+
+        assertArrayEquals(foreign, Files.readAllBytes(fixture.downloadJar()));
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertTrue(Files.isSameFile(fixture.identityLink(), saved));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t164ReplacedDownloadJarSameContentDifferentObjectIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t164", false, false);
+        Path saved = fixture.game().resolve("saved-download-t164");
+        Files.move(fixture.downloadJar(), saved);
+        Files.write(fixture.downloadJar(), FIRST_CONTENT);
+        Object foreignKey = fileKey(fixture.downloadJar());
+
+        invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink()));
+
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(fixture.downloadJar()));
+        assertEquals(foreignKey, fileKey(fixture.downloadJar()));
+        assertFalse(Files.isSameFile(fixture.downloadJar(), fixture.identityLink()));
+        assertTrue(Files.isSameFile(fixture.identityLink(), saved));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t165ReplacedUnpublishedDownloadIdentityIsPreserved() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t165", false, false);
+        Path saved = fixture.game().resolve("saved-identity-t165");
+        Files.move(fixture.identityLink(), saved);
+        byte[] foreign = utf8("unrelated data");
+        Files.write(fixture.identityLink(), foreign);
+
+        invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink()));
+
+        assertTrue(Files.isRegularFile(fixture.downloadJar()));
+        assertArrayEquals(foreign, Files.readAllBytes(fixture.identityLink()));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t166UnpublishedDualEntriesAreCleanedNormally() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t166", false, false);
+
+        invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink()));
+
+        assertFalse(Files.exists(fixture.downloadJar()));
+        assertFalse(Files.exists(fixture.identityLink()));
+        List<String> remaining = entryNames(fixture.staging());
+        assertFalse(remaining.contains("download.jar"));
+        assertTrue(remaining.stream().noneMatch(name -> name.startsWith("download-identity-")));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t167BrokenCredentialRelationDuringCancelPreservesForeign() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t167", false, false);
+        Path saved = fixture.game().resolve("saved-identity-t167");
+        Files.move(fixture.identityLink(), saved);
+
+        invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink()));
+
+        assertTrue(Files.isRegularFile(fixture.downloadJar()));
+        assertFalse(Files.exists(fixture.identityLink()));
+        assertTrue(Files.isRegularFile(saved));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t168FinalIdentityReadIOExceptionPreservesExceptionSemantics() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t168", false, false);
+        Path unreadable = fixture.staging().resolve("x".repeat(300));
+        Object unreadableIdentity = newStagedFileIdentity(
+                unreadable, null, FIRST_CONTENT.length, null, null);
+
+        assertThrows(IOException.class, () -> invokePrivateStatic(
+                "deleteOwnedStagingEntries",
+                new Class<?>[]{stagingDirectoryClass(), stagedFileIdentityClass(),
+                        Path.class, boolean.class, List.class},
+                fixture.stagingDirectory(), unreadableIdentity, fixture.target(), false,
+                List.of(unreadable)));
+
+        Path game = game("t168-cleanup");
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path staging = Files.createDirectory(
+                mods.resolve(".caml-mod-download-" + UUID.randomUUID()));
+        Path markerDirectory = Files.createDirectory(
+                staging.resolve(".caml-mod-download-owner-" + UUID.randomUUID()));
+        Object stagingDirectory = newStagingDirectory(
+                staging, null, markerDirectory, UUID.randomUUID().toString(), null);
+        IOException primary = new IOException("primary t168");
+        invokePrivateStatic(
+                "cleanupStaging",
+                new Class<?>[]{stagingDirectoryClass(), ownedIdentityLinkClass(),
+                        stagedFileIdentityClass(), Path.class, Throwable.class, boolean.class},
+                stagingDirectory, null, null, mods.resolve("demo.jar"), primary, false);
+        assertEquals(1, primary.getSuppressed().length);
+        assertInstanceOf(IOException.class, primary.getSuppressed()[0]);
+        assertFalse(primary.getSuppressed()[0] == primary);
+    }
+
+    @Test
+    void t169FirstDeleteFailureDoesNotDeleteSecondEntry() throws Exception {
+        requirePosixDeletionDenied(root.resolve("capability-posix-delete-t169"));
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t169", false, false);
+        var original = Files.getPosixFilePermissions(fixture.staging());
+        IOException failure = null;
+        try {
+            Files.setPosixFilePermissions(
+                    fixture.staging(), PosixFilePermissions.fromString("r-x------"));
+            failure = assertThrows(IOException.class, () -> invokeDeleteOwnedStagingEntries(
+                    fixture, List.of(fixture.downloadJar(), fixture.identityLink())));
+        } finally {
+            Files.setPosixFilePermissions(fixture.staging(), original);
+        }
+
+        assertTrue(failure != null, "删除失败应保留异常");
+        assertTrue(Files.isRegularFile(fixture.downloadJar()));
+        assertTrue(Files.isRegularFile(fixture.identityLink()));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
+    @Test
+    void t170ChangedStagingDirectoryMarkerOwnershipPreservesForeign() throws Exception {
+        StagingCleanupFixture fixture = prepareStagingCleanupFixture("t170", false, true);
+        Path savedStaging = fixture.game().resolve("saved-staging-t170");
+        Files.move(fixture.staging(), savedStaging);
+        Path replaced = Files.createDirectory(fixture.staging());
+        Files.write(fixture.downloadJar(), FIRST_CONTENT);
+        Files.createLink(fixture.identityLink(), fixture.downloadJar());
+
+        assertThrows(IOException.class, () -> invokeDeleteOwnedStagingEntries(
+                fixture, List.of(fixture.downloadJar(), fixture.identityLink())));
+
+        assertTrue(Files.isDirectory(replaced));
+        assertTrue(Files.isDirectory(savedStaging));
+        assertTrue(Files.isSameFile(fixture.downloadJar(), fixture.identityLink()));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(fixture.downloadJar()));
+        assertArrayEquals(FIRST_CONTENT, Files.readAllBytes(fixture.identityLink()));
+        assertArrayEquals(OLD_CONTENT, Files.readAllBytes(fixture.target()));
+    }
+
     private ModDirectoryLock holdCommitWindow(Path mods, Route route) throws Exception {
         assertTrue(route.awaitRequest(10, TimeUnit.SECONDS), "下载未进入 HTTP");
         ModDirectoryLock held = ModDirectoryLock.acquire(mods);
@@ -3376,6 +3653,19 @@ class ModDownloadTransactionTest {
     ) {
     }
 
+    private record StagingCleanupFixture(
+            Path game,
+            Path mods,
+            Path staging,
+            Path target,
+            Path downloadJar,
+            Path identityLink,
+            Object stagingDirectory,
+            Object stagedIdentity,
+            boolean afterPublish
+    ) {
+    }
+
     @FunctionalInterface
     private interface CredentialMutation {
         void apply(DualCredentialWindow window) throws Exception;
@@ -3419,6 +3709,130 @@ class ModDownloadTransactionTest {
                 stagingDirectory,
                 owned,
                 cleanupPlan);
+    }
+
+    private StagingCleanupFixture prepareStagingCleanupFixture(
+            String name,
+            boolean afterPublish,
+            boolean markerBased
+    ) throws Exception {
+        requireHardLinks(root.resolve("capability-hardlink-" + name));
+        Path game = game(name);
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        Path target = Files.write(
+                mods.resolve("demo.jar"), afterPublish ? OTHER_CONTENT : OLD_CONTENT);
+        Path staging = Files.createDirectory(
+                mods.resolve(".caml-mod-download-" + UUID.randomUUID()));
+        Object stagingDirectory;
+        if (markerBased) {
+            Path markerPath = staging.resolve(
+                    ".caml-mod-download-owner-" + UUID.randomUUID());
+            String markerContent = UUID.randomUUID().toString();
+            Files.writeString(markerPath, markerContent, StandardCharsets.UTF_8);
+            stagingDirectory = newStagingDirectory(
+                    staging, null, markerPath, markerContent, null);
+        } else {
+            stagingDirectory = invokePrivateStatic(
+                    "captureStagingDirectory", new Class<?>[]{Path.class}, staging);
+        }
+        Path downloadJar = staging.resolve("download.jar");
+        Path identityLink = staging.resolve(
+                "download-identity-" + UUID.randomUUID());
+        byte[] stagedContent;
+        if (afterPublish) {
+            stagedContent = OTHER_CONTENT;
+            Files.createLink(identityLink, target);
+        } else {
+            stagedContent = FIRST_CONTENT;
+            Files.write(downloadJar, stagedContent);
+            Files.createLink(identityLink, downloadJar);
+        }
+        Object stagedIdentity = newStagedFileIdentity(
+                downloadJar, null, stagedContent.length, identityLink, null);
+        return new StagingCleanupFixture(
+                game,
+                mods,
+                staging,
+                target,
+                downloadJar,
+                identityLink,
+                stagingDirectory,
+                stagedIdentity,
+                afterPublish);
+    }
+
+    private static void invokeDeleteOwnedStagingEntries(
+            StagingCleanupFixture fixture,
+            List<Path> deletable
+    ) throws Exception {
+        invokePrivateStatic(
+                "deleteOwnedStagingEntries",
+                new Class<?>[]{
+                        stagingDirectoryClass(),
+                        stagedFileIdentityClass(),
+                        Path.class,
+                        boolean.class,
+                        List.class
+                },
+                fixture.stagingDirectory(),
+                fixture.stagedIdentity(),
+                fixture.target(),
+                fixture.afterPublish(),
+                deletable);
+    }
+
+    private static Object newStagingDirectory(
+            Path path,
+            Object fileKey,
+            Path markerPath,
+            String markerContent,
+            Object markerFileKey
+    ) throws Exception {
+        Constructor<?> constructor = stagingDirectoryClass().getDeclaredConstructor(
+                Path.class, Object.class, Path.class, String.class, Object.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(path, fileKey, markerPath, markerContent, markerFileKey);
+    }
+
+    private static Object newStagedFileIdentity(
+            Path path,
+            Object fileKey,
+            long size,
+            Path identityLink,
+            Object identityLinkFileKey
+    ) throws Exception {
+        Constructor<?> constructor = stagedFileIdentityClass().getDeclaredConstructor(
+                Path.class, Object.class, long.class, Path.class, Object.class);
+        constructor.setAccessible(true);
+        return constructor.newInstance(
+                path, fileKey, size, identityLink, identityLinkFileKey);
+    }
+
+    private static void requirePosixDeletionDenied(Path probeDirectory) throws IOException {
+        Files.createDirectories(probeDirectory);
+        if (!Files.getFileStore(probeDirectory)
+                .supportsFileAttributeView(PosixFileAttributeView.class)) {
+            Assumptions.assumeTrue(false, "当前平台不支持 POSIX 权限，无法构造删除失败场景");
+            return;
+        }
+        Path probe = Files.createDirectory(
+                probeDirectory.resolve("probe-" + UUID.randomUUID()));
+        Path file = Files.write(probe.resolve("file"), FIRST_CONTENT);
+        var original = Files.getPosixFilePermissions(probe);
+        try {
+            Files.setPosixFilePermissions(
+                    probe, PosixFilePermissions.fromString("r-x------"));
+            try {
+                Files.delete(file);
+                Assumptions.assumeTrue(false, "当前用户可绕过只读目录限制，无法构造删除失败场景");
+            } catch (AccessDeniedException expected) {
+                // 能力确认。
+            }
+        } finally {
+            Files.setPosixFilePermissions(probe, original);
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(probe);
+        }
     }
 
     private static Object invokeDeleteOwnedCredentials(DualCleanupState state) throws Exception {
@@ -3495,6 +3909,10 @@ class ModDownloadTransactionTest {
 
     private static Class<?> stagingDirectoryClass() throws ClassNotFoundException {
         return nestedTransactionClass("StagingDirectory");
+    }
+
+    private static Class<?> stagedFileIdentityClass() throws ClassNotFoundException {
+        return nestedTransactionClass("StagedFileIdentity");
     }
 
     private static Class<?> ownedIdentityLinkClass() throws ClassNotFoundException {
