@@ -395,6 +395,7 @@ public class FrontendServices {
         return newTask(
                 operation,
                 adapter.completion(),
+                adapter.afterRemoval(),
                 adapter.futureTask(),
                 whileDownloadChannelOpen(onSuccess),
                 whileDownloadChannelOpen(onError),
@@ -460,8 +461,16 @@ public class FrontendServices {
                                            Future<?> running, Consumer<T> onSuccess,
                                            Consumer<String> onError, boolean fatal,
                                            FailureMode failureMode) {
+        return newTask(operation, completion, completion, running, onSuccess, onError,
+                fatal, failureMode);
+    }
+
+    private <T> AsyncTaskHandle<T> newTask(String operation, CompletableFuture<T> completion,
+                                           CompletionStage<T> notifications, Future<?> running,
+                                           Consumer<T> onSuccess, Consumer<String> onError,
+                                           boolean fatal, FailureMode failureMode) {
         AsyncTaskHandle<T> task = new AsyncTaskHandle<>(completion, running);
-        completion.whenComplete((value, failure) -> {
+        notifications.whenComplete((value, failure) -> {
             if (task.isCancelled()) {
                 return;
             }

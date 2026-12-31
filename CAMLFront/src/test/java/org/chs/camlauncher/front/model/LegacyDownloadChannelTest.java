@@ -33,11 +33,14 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -280,6 +283,292 @@ class LegacyDownloadChannelTest {
         assertFalse(failureHandle.isCancelled());
         assertEquals(1, successCalls.get());
         assertEquals(1, errorCalls.get());
+    }
+
+    @Test
+    void completedLegacyFailureIsRemovedBeforeErrorTranslation() {
+        assertAll("完成后再触发关闭",
+                () -> assertCompletedLegacyFailureIsRemovedBeforeTranslation(false),
+                () -> assertCompletedLegacyFailureIsRemovedBeforeTranslation(true));
+    }
+
+    @Test
+    void shutdownSnapshotDoesNotInterruptCompletedLegacyFailureTranslation() {
+        assertAll("关闭快照迟到取消",
+                () -> assertShutdownSnapshotDoesNotInterruptCompletedLegacyFailureTranslation(false),
+                () -> assertShutdownSnapshotDoesNotInterruptCompletedLegacyFailureTranslation(true));
+    }
+
+    private void assertCompletedLegacyFailureIsRemovedBeforeTranslation(boolean viaLane) throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch mayThrow = new CountDownLatch(1);
+        TranslationGate errorTranslation = new TranslationGate();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger logs = new AtomicInteger();
+        AtomicReference<Throwable> workerFailure = new AtomicReference<>();
+        AtomicReference<Throwable> shutdownFailure = new AtomicReference<>();
+        services.setLogSink(log -> logs.incrementAndGet());
+
+        AsyncTaskHandle<String> handle;
+        boolean doneAtTranslation = false;
+        boolean cancelledAtTranslation = false;
+        int workCallsAtTranslation = 0;
+        int activeLegacyAtTranslation = -1;
+        int activeManagedAtTranslation = -1;
+        boolean terminated;
+        boolean shutdownInvoked = false;
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(uiProvider(key -> {
+            if ("error.unknown".equals(key)) {
+                errorTranslation.pauseOnce();
+            }
+            return "translated-" + key;
+        }))) {
+            try {
+                handle = submitLegacy(services, viaLane, "legacy-completed-failure", () -> {
+                    workCalls.incrementAndGet();
+                    try {
+                        if (!mayThrow.await(30, TimeUnit.SECONDS)) {
+                            IOException timeout = new IOException("timed out waiting to fail");
+                            workerFailure.compareAndSet(null, timeout);
+                            throw timeout;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        workerFailure.compareAndSet(null, interrupted);
+                        throw interrupted;
+                    }
+                    throw new IOException("controlled completed failure");
+                }, value -> successCalls.incrementAndGet(), message -> errorCalls.incrementAndGet());
+                assertNotNull(handle, entryName(viaLane) + " 应返回非空句柄");
+                mayThrow.countDown();
+                assertTrue(errorTranslation.entered.await(5, TimeUnit.SECONDS),
+                        entryName(viaLane) + " 错误翻译未进入屏障");
+
+                doneAtTranslation = handle.isDone();
+                cancelledAtTranslation = handle.isCancelled();
+                workCallsAtTranslation = workCalls.get();
+                activeLegacyAtTranslation = services.activeLegacyDownloadCount();
+                activeManagedAtTranslation = services.activeManagedDownloadCount();
+
+                try {
+                    shutdownInvoked = true;
+                    services.shutdown();
+                } catch (Throwable failure) {
+                    shutdownFailure.set(failure);
+                } finally {
+                    errorTranslation.release();
+                }
+                terminated = executor.awaitTermination(5, TimeUnit.SECONDS);
+                onFxThread(() -> null);
+            } finally {
+                mayThrow.countDown();
+                errorTranslation.release();
+                if (!shutdownInvoked) {
+                    services.shutdown();
+                }
+            }
+        }
+
+        AsyncTaskHandle<String> finalHandle = handle;
+        boolean finalTerminated = terminated;
+        int finalWorkCalls = workCalls.get();
+        int finalSuccessCalls = successCalls.get();
+        int finalErrorCalls = errorCalls.get();
+        int finalLogs = logs.get();
+        int finalTranslationInterrupts = errorTranslation.interrupts.get();
+        int finalActiveLegacy = services.activeLegacyDownloadCount();
+        int finalActiveManaged = services.activeManagedDownloadCount();
+        int observedWorkCalls = workCallsAtTranslation;
+        int observedActiveLegacy = activeLegacyAtTranslation;
+        int observedActiveManaged = activeManagedAtTranslation;
+        boolean observedDone = doneAtTranslation;
+        boolean observedCancelled = cancelledAtTranslation;
+
+        assertAll(entryName(viaLane),
+                () -> assertTrue(observedDone, "错误翻译期间句柄应已完成"),
+                () -> assertFalse(observedCancelled, "错误翻译期间句柄不应已取消"),
+                () -> assertEquals(1, observedWorkCalls, "错误翻译期间工作体调用次数"),
+                () -> assertEquals(0, observedActiveLegacy, "错误翻译期间旧任务登记数"),
+                () -> assertEquals(0, observedActiveManaged, "错误翻译期间受管任务登记数"),
+                () -> assertEquals(0, finalTranslationInterrupts, "错误翻译期间有效中断次数"),
+                () -> assertEquals(1, finalLogs, "关闭后错误日志次数"),
+                () -> assertEquals(0, finalSuccessCalls, "关闭后成功回调次数"),
+                () -> assertEquals(0, finalErrorCalls, "关闭后错误回调次数"),
+                () -> assertTrue(finalTerminated, "关闭后下载执行器应真实终止"),
+                () -> assertTrue(finalHandle.isDone(), "最终句柄应完成"),
+                () -> assertFalse(finalHandle.isCancelled(), "最终句柄不应取消"),
+                () -> assertEquals(1, finalWorkCalls, "最终工作体调用次数"),
+                () -> assertEquals(0, finalActiveLegacy, "最终旧任务登记数"),
+                () -> assertEquals(0, finalActiveManaged, "最终受管任务登记数"),
+                () -> assertFalse(errorTranslation.timedOut.get(), "错误翻译屏障超时"),
+                () -> assertNull(errorTranslation.failure.get(), "错误翻译意外失败"),
+                () -> assertNull(workerFailure.get(), "工作体意外失败"),
+                () -> assertNull(shutdownFailure.get(), "关闭意外失败"));
+    }
+
+    private void assertShutdownSnapshotDoesNotInterruptCompletedLegacyFailureTranslation(boolean viaLane)
+            throws Exception {
+        ExecutorService executor = newTestDownloadExecutor();
+        FrontendServices services = openServices(executor);
+        CountDownLatch workerEntered = new CountDownLatch(1);
+        CountDownLatch mayThrow = new CountDownLatch(1);
+        TranslationGate managedCancellationTranslation = new TranslationGate();
+        TranslationGate errorTranslation = new TranslationGate();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger managedWorkCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger logs = new AtomicInteger();
+        AtomicReference<Throwable> workerFailure = new AtomicReference<>();
+        AtomicReference<Throwable> shutdownFailure = new AtomicReference<>();
+        services.setLogSink(log -> logs.incrementAndGet());
+
+        DownloadTask.Managed queuedManaged = managed("r1-2-queued-" + viaLane);
+        AsyncTaskHandle<String> handle;
+        boolean shutdownThreadAlive = true;
+        Throwable shutdownFailureBeforeTranslationRelease = null;
+        boolean doneAtTranslation = false;
+        boolean cancelledAtTranslation = false;
+        int activeLegacyAtTranslation = -1;
+        int activeManagedAtSnapshot = -1;
+        int managedWorkCallsAtSnapshot = -1;
+        boolean terminated;
+        Thread shutdownThread = new Thread(() -> {
+            try {
+                services.shutdown();
+            } catch (Throwable failure) {
+                shutdownFailure.set(failure);
+            }
+        }, "r1-2-legacy-shutdown-" + viaLane);
+        boolean shutdownStarted = false;
+        try (UiTextTestProviderScope ignored = UiTextTestProviderScope.install(uiProvider(key -> {
+            if ("download.progress.cancelledHint".equals(key)) {
+                managedCancellationTranslation.pauseOnce();
+            } else if ("error.unknown".equals(key)) {
+                errorTranslation.pauseOnce();
+            }
+            return "translated-" + key;
+        }))) {
+            try {
+                handle = submitLegacy(services, viaLane, "legacy-snapshot-failure", () -> {
+                    workCalls.incrementAndGet();
+                    workerEntered.countDown();
+                    try {
+                        if (!mayThrow.await(30, TimeUnit.SECONDS)) {
+                            IOException timeout = new IOException("timed out waiting to fail");
+                            workerFailure.compareAndSet(null, timeout);
+                            throw timeout;
+                        }
+                    } catch (InterruptedException interrupted) {
+                        workerFailure.compareAndSet(null, interrupted);
+                        throw interrupted;
+                    }
+                    throw new IOException("controlled completed failure");
+                }, value -> successCalls.incrementAndGet(), message -> errorCalls.incrementAndGet());
+                assertNotNull(handle, entryName(viaLane) + " 应返回非空句柄");
+                assertTrue(workerEntered.await(5, TimeUnit.SECONDS),
+                        entryName(viaLane) + " 旧任务未进入工作体");
+
+                FrontendServices.Submission submission = services.submitDownloadTask(
+                        "r1-2-managed-" + viaLane, queuedManaged.control(), () -> {
+                            managedWorkCalls.incrementAndGet();
+                            return "unexpected";
+                        }, value -> { }, message -> { });
+                assertEquals(FrontendServices.Submission.ACCEPTED, submission);
+                assertEquals(DownloadTaskState.QUEUED, queuedManaged.task().state());
+
+                shutdownStarted = true;
+                shutdownThread.start();
+                assertTrue(managedCancellationTranslation.entered.await(5, TimeUnit.SECONDS),
+                        entryName(viaLane) + " 完整关闭未进入受管取消翻译阶段");
+                activeManagedAtSnapshot = services.activeManagedDownloadCount();
+                managedWorkCallsAtSnapshot = managedWorkCalls.get();
+
+                mayThrow.countDown();
+                assertTrue(errorTranslation.entered.await(5, TimeUnit.SECONDS),
+                        entryName(viaLane) + " 旧任务错误翻译未进入屏障");
+                doneAtTranslation = handle.isDone();
+                cancelledAtTranslation = handle.isCancelled();
+                activeLegacyAtTranslation = services.activeLegacyDownloadCount();
+
+                managedCancellationTranslation.release();
+                shutdownThread.join(5_000);
+                shutdownThreadAlive = shutdownThread.isAlive();
+                shutdownFailureBeforeTranslationRelease = shutdownFailure.get();
+                errorTranslation.release();
+            } finally {
+                mayThrow.countDown();
+                managedCancellationTranslation.release();
+                errorTranslation.release();
+                if (shutdownStarted) {
+                    shutdownThread.join(5_000);
+                } else {
+                    services.shutdown();
+                }
+            }
+
+            terminated = executor.awaitTermination(5, TimeUnit.SECONDS);
+            onFxThread(() -> null);
+        }
+
+        AsyncTaskHandle<String> finalHandle = handle;
+        boolean finalShutdownThreadAlive = shutdownThreadAlive;
+        Throwable finalShutdownFailureBeforeRelease = shutdownFailureBeforeTranslationRelease;
+        boolean finalTerminated = terminated;
+        int finalWorkCalls = workCalls.get();
+        int finalManagedWorkCalls = managedWorkCalls.get();
+        int finalSuccessCalls = successCalls.get();
+        int finalErrorCalls = errorCalls.get();
+        int finalLogs = logs.get();
+        int finalTranslationInterrupts = errorTranslation.interrupts.get();
+        int finalActiveLegacy = services.activeLegacyDownloadCount();
+        int finalActiveManaged = services.activeManagedDownloadCount();
+        int observedActiveManaged = activeManagedAtSnapshot;
+        int observedManagedWorkCalls = managedWorkCallsAtSnapshot;
+        boolean observedDone = doneAtTranslation;
+        boolean observedCancelled = cancelledAtTranslation;
+        int observedActiveLegacy = activeLegacyAtTranslation;
+
+        assertAll(entryName(viaLane),
+                () -> assertEquals(1, observedActiveManaged, "快照取得时受管任务登记数"),
+                () -> assertEquals(0, observedManagedWorkCalls, "快照取得时受管工作体调用次数"),
+                () -> assertTrue(observedDone, "错误翻译期间旧句柄应已完成"),
+                () -> assertFalse(observedCancelled, "错误翻译期间旧句柄不应已取消"),
+                () -> assertEquals(0, observedActiveLegacy, "错误翻译期间旧任务登记数"),
+                () -> assertFalse(finalShutdownThreadAlive, "关闭线程应在释放旧翻译前退出"),
+                () -> assertNull(finalShutdownFailureBeforeRelease, "关闭线程不应失败"),
+                () -> assertEquals(0, finalTranslationInterrupts, "旧任务错误翻译有效中断次数"),
+                () -> assertEquals(1, finalLogs, "关闭后错误日志次数"),
+                () -> assertEquals(0, finalSuccessCalls, "成功回调次数"),
+                () -> assertEquals(0, finalErrorCalls, "错误回调次数"),
+                () -> assertEquals(1, finalWorkCalls, "旧工作体调用次数"),
+                () -> assertEquals(0, finalManagedWorkCalls, "受管工作体调用次数"),
+                () -> assertEquals(DownloadTaskState.CANCELLED, queuedManaged.task().state(), "受管任务最终状态"),
+                () -> assertEquals(0, finalActiveManaged, "最终受管任务登记数"),
+                () -> assertEquals(0, finalActiveLegacy, "最终旧任务登记数"),
+                () -> assertTrue(finalTerminated, "完整关闭后下载执行器应真实终止"),
+                () -> assertTrue(finalHandle.isDone(), "最终旧句柄应完成"),
+                () -> assertFalse(finalHandle.isCancelled(), "最终旧句柄不应取消"),
+                () -> assertFalse(managedCancellationTranslation.timedOut.get(), "受管取消翻译屏障超时"),
+                () -> assertNull(managedCancellationTranslation.failure.get(), "受管取消翻译意外失败"),
+                () -> assertFalse(errorTranslation.timedOut.get(), "旧错误翻译屏障超时"),
+                () -> assertNull(errorTranslation.failure.get(), "旧错误翻译意外失败"),
+                () -> assertNull(workerFailure.get(), "工作体意外失败"),
+                () -> assertNull(shutdownFailure.get(), "关闭意外失败"));
+    }
+
+    private static <T> AsyncTaskHandle<T> submitLegacy(FrontendServices services, boolean viaLane,
+                                                        String operation, FrontendServices.IoSupplier<T> supplier,
+                                                        Consumer<T> onSuccess, Consumer<String> onError) {
+        return viaLane
+                ? services.run(FrontendServices.TaskLane.DOWNLOAD, operation, supplier, onSuccess, onError)
+                : services.runDownload(operation, supplier, onSuccess, onError);
+    }
+
+    private static String entryName(boolean viaLane) {
+        return viaLane ? "run(TaskLane.DOWNLOAD)" : "runDownload";
     }
 
     private void assertQueuedLegacyCallbackSuppressedAfterShutdown(boolean fail) throws Exception {
@@ -687,6 +976,42 @@ class LegacyDownloadChannelTest {
                 return locale;
             }
         };
+    }
+
+    private static final class TranslationGate {
+        private final CountDownLatch entered = new CountDownLatch(1);
+        private final CountDownLatch releaseLatch = new CountDownLatch(1);
+        private final AtomicBoolean paused = new AtomicBoolean();
+        private final AtomicBoolean timedOut = new AtomicBoolean();
+        private final AtomicInteger interrupts = new AtomicInteger();
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        private void pauseOnce() {
+            if (!paused.compareAndSet(false, true)) {
+                return;
+            }
+            entered.countDown();
+            try {
+                if (!releaseLatch.await(30, TimeUnit.SECONDS)) {
+                    timedOut.set(true);
+                    IllegalStateException timeout =
+                            new IllegalStateException("timed out waiting to release translation");
+                    failure.compareAndSet(null, timeout);
+                    throw timeout;
+                }
+            } catch (InterruptedException interrupted) {
+                interrupts.incrementAndGet();
+                Thread.currentThread().interrupt();
+                IllegalStateException interruptedFailure =
+                        new IllegalStateException("translation interrupted", interrupted);
+                failure.compareAndSet(null, interruptedFailure);
+                throw interruptedFailure;
+            }
+        }
+
+        private void release() {
+            releaseLatch.countDown();
+        }
     }
 
     private static final class PausingCancelExecutor extends ThreadPoolExecutor {

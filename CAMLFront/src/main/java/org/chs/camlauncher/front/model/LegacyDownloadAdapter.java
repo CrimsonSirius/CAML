@@ -2,6 +2,7 @@ package org.chs.camlauncher.front.model;
 
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.RejectedExecutionException;
 
@@ -17,6 +18,7 @@ final class LegacyDownloadAdapter<T> extends DownloadChannel.Entry {
     private final DownloadChannel channel;
     private final FrontendServices.IoSupplier<T> supplier;
     private final CompletableFuture<T> completion;
+    private final CompletionStage<T> afterRemoval;
     private final FutureTask<Void> futureTask;
     private boolean started;
     private boolean startDenied;
@@ -29,7 +31,8 @@ final class LegacyDownloadAdapter<T> extends DownloadChannel.Entry {
         this.completion = new CompletableFuture<>();
         this.futureTask = Objects.requireNonNull(
                 futureTaskFactory.create(this::run), "futureTask");
-        this.completion.whenComplete((value, failure) -> channel.remove(this));
+        this.afterRemoval = this.completion.whenComplete(
+                (value, failure) -> channel.remove(this));
     }
 
     static FutureTask<Void> newFutureTask(Runnable runnable) {
@@ -38,6 +41,10 @@ final class LegacyDownloadAdapter<T> extends DownloadChannel.Entry {
 
     CompletableFuture<T> completion() {
         return completion;
+    }
+
+    CompletionStage<T> afterRemoval() {
+        return afterRemoval;
     }
 
     @Override
@@ -84,8 +91,8 @@ final class LegacyDownloadAdapter<T> extends DownloadChannel.Entry {
             cancelled = true;
             cancelFuture = !startDenied;
         }
-        completion.cancel(false);
-        if (cancelFuture) {
+        boolean cancelledCompletion = completion.cancel(false);
+        if (cancelledCompletion && cancelFuture) {
             futureTask.cancel(true);
         }
     }
