@@ -34,11 +34,15 @@ import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileSystemException;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
@@ -57,6 +61,7 @@ import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -1322,6 +1327,7 @@ class OptiFineSharedModConcurrencyTest {
         ExecutorService installWorker = Executors.newSingleThreadExecutor();
         Future<ModDownloadResult> downloadFuture = null;
         Future<InstalledVersion> installFuture = null;
+        Path identityWitness = null;
         try (LocalModServer server = new LocalModServer();
              CAMLBackend backend = new CAMLBackend(
                      new BackendConfig(fixture.data, fixture.game))) {
@@ -1339,6 +1345,13 @@ class OptiFineSharedModConcurrencyTest {
             InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
             assertTrue(Files.isRegularFile(target));
             assertTrue(Files.isDirectory(published.versionDirectory()));
+            BasicFileAttributes publishedAttributes = readRegularFileAttributes(target);
+            Object publishedFileKey = publishedAttributes.fileKey();
+            long publishedSize = publishedAttributes.size();
+            byte[] expectedContent = utf8("optifine-mod-c23");
+            assertArrayEquals(expectedContent, Files.readAllBytes(target));
+            identityWitness = createIdentityWitness(
+                    target, publishedFileKey, root.resolve("c23-witness"));
 
             route.release();
             Future<ModDownloadResult> failedDownload = downloadFuture;
@@ -1346,8 +1359,8 @@ class OptiFineSharedModConcurrencyTest {
                     ExecutionException.class, () -> failedDownload.get(15, TimeUnit.SECONDS));
             assertInstanceOf(IOException.class, downloadFailure.getCause());
             assertEquals(1, server.requests.get());
-            assertEquals("optifine-mod-c23",
-                    Files.readString(target, StandardCharsets.UTF_8));
+            assertPublishedTargetIdentity(
+                    target, publishedFileKey, publishedSize, expectedContent, identityWitness);
             assertEquals(List.of(FILE_NAME), entryNames(fixture.mods));
             assertTrue(Files.isDirectory(fixture.game.resolve("versions/A")));
             assertFalse(hasOptiFineTempFile(fixture.game));
@@ -1355,6 +1368,9 @@ class OptiFineSharedModConcurrencyTest {
         } finally {
             settleWorker(downloadWorker, downloadFuture);
             settleWorker(installWorker, installFuture);
+            if (identityWitness != null) {
+                Files.deleteIfExists(identityWitness);
+            }
         }
     }
 
@@ -1368,6 +1384,7 @@ class OptiFineSharedModConcurrencyTest {
         ExecutorService installWorker = Executors.newSingleThreadExecutor();
         Future<ModDownloadResult> updateFuture = null;
         Future<InstalledVersion> installFuture = null;
+        Path identityWitness = null;
         try (LocalModServer server = new LocalModServer();
              CAMLBackend backend = new CAMLBackend(
                      new BackendConfig(fixture.data, fixture.game))) {
@@ -1386,6 +1403,13 @@ class OptiFineSharedModConcurrencyTest {
             InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
             assertTrue(Files.isRegularFile(target));
             assertTrue(Files.isDirectory(published.versionDirectory()));
+            BasicFileAttributes publishedAttributes = readRegularFileAttributes(target);
+            Object publishedFileKey = publishedAttributes.fileKey();
+            long publishedSize = publishedAttributes.size();
+            byte[] expectedContent = utf8("optifine-mod-c24");
+            assertArrayEquals(expectedContent, Files.readAllBytes(target));
+            identityWitness = createIdentityWitness(
+                    target, publishedFileKey, root.resolve("c24-witness"));
 
             route.release();
             Future<ModDownloadResult> failedUpdate = updateFuture;
@@ -1395,8 +1419,8 @@ class OptiFineSharedModConcurrencyTest {
             assertEquals(1, server.requests.get());
             assertArrayEquals(OLD_CONTENT,
                     Files.readAllBytes(fixture.mods.resolve("old.jar")));
-            assertEquals("optifine-mod-c24",
-                    Files.readString(target, StandardCharsets.UTF_8));
+            assertPublishedTargetIdentity(
+                    target, publishedFileKey, publishedSize, expectedContent, identityWitness);
             assertEquals("ENABLED", explicitState(fixture.data, fixture.mods, "old.jar"));
             assertNull(explicitState(fixture.data, fixture.mods, FILE_NAME));
             assertEquals(List.of(FILE_NAME, "old.jar"), entryNames(fixture.mods));
@@ -1406,6 +1430,9 @@ class OptiFineSharedModConcurrencyTest {
         } finally {
             settleWorker(updateWorker, updateFuture);
             settleWorker(installWorker, installFuture);
+            if (identityWitness != null) {
+                Files.deleteIfExists(identityWitness);
+            }
         }
     }
 
@@ -1490,6 +1517,73 @@ class OptiFineSharedModConcurrencyTest {
         try (Stream<Path> entries = Files.list(directory)) {
             return entries.map(path -> path.getFileName().toString()).sorted().toList();
         }
+    }
+
+    private static BasicFileAttributes readRegularFileAttributes(Path target) throws IOException {
+        BasicFileAttributes attributes = Files.readAttributes(
+                target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        assertTrue(attributes.isRegularFile(), "目标必须是普通文件: " + target);
+        return attributes;
+    }
+
+    private static Path createIdentityWitness(
+            Path target, Object fileKey, Path witnessDirectory
+    ) throws IOException {
+        if (fileKey != null) {
+            return null;
+        }
+        Files.createDirectories(witnessDirectory);
+        Path witness = witnessDirectory.resolve("witness-" + UUID.randomUUID());
+        try {
+            Files.createLink(witness, target);
+            return witness;
+        } catch (UnsupportedOperationException unsupported) {
+            return null;
+        } catch (FileSystemException unsupported) {
+            if (isHardLinkUnsupported(unsupported)) {
+                return null;
+            }
+            throw unsupported;
+        }
+    }
+
+    private static void assertPublishedTargetIdentity(
+            Path target,
+            Object expectedFileKey,
+            long expectedSize,
+            byte[] expectedContent,
+            Path identityWitness
+    ) throws IOException {
+        BasicFileAttributes finalAttributes = readRegularFileAttributes(target);
+        assertEquals(expectedSize, finalAttributes.size(), "正式目标大小不得变化");
+        assertArrayEquals(expectedContent, Files.readAllBytes(target), "正式目标内容不得变化");
+        if (expectedFileKey != null) {
+            assertNotNull(finalAttributes.fileKey(), "正式目标最终 fileKey 必须可读");
+            assertEquals(expectedFileKey, finalAttributes.fileKey(),
+                    "正式目标不得被同内容不同身份的文件替换");
+        } else if (identityWitness != null) {
+            assertTrue(Files.isSameFile(target, identityWitness),
+                    "正式目标必须仍与发布时见证硬链接指向同一文件");
+        }
+    }
+
+    private static boolean isHardLinkUnsupported(FileSystemException failure) {
+        if (failure.getClass() != FileSystemException.class) {
+            return false;
+        }
+        String reason = failure.getReason();
+        if (reason == null || reason.isBlank()) {
+            return false;
+        }
+        return switch (reason.strip().toLowerCase(Locale.ROOT)) {
+            case "operation not supported",
+                 "not supported",
+                 "function not implemented",
+                 "the request is not supported.",
+                 "incorrect function.",
+                 "invalid function." -> true;
+            default -> false;
+        };
     }
 
     private static VersionInfo manifest(String id) {

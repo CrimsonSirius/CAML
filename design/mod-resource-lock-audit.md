@@ -394,8 +394,14 @@ R7-A 的 T15 核心并发缺陷已在 R7-B1 关闭；T16–T30 的历史问题�
 |---|---|---|---|---|---|
 | Mod 启停 | `BackendInstances.setModDisabled` → `ModToggleTransaction.execute` | 外层 `InstanceInstallLock` 内、解析实际 `modsDirectory` 后 | 文件移动/配置写入或回滚完成后的 try-with-resources 退出 | 无网络 | 候选解析、无移动配置提交、物理移动、配置提交及失败回滚均在目录锁内 |
 | Mod 更新 | `BackendInstances.updateInstanceMod` → `ModUpdateTransaction.execute` | 预检一次、下载完成后提交前再次获取 | 预检结束释放；提交/回滚结束释放 | 只持实例锁，释放目录锁执行 `ModService.downloadTo` | 下载后重读有效禁用状态、复核源/目标/身份、发布、配置提交与回滚均在目录锁内 |
-| 普通 MOD 下载 | `BackendDownloads.downloadMod`/`downloadContent(MOD)` → `ModService.downloadInternal` → `ModDownloadTransaction.execute` | 预检一次、下载完成后提交前再次获取 | 预检结束释放；提交/失败清理阶段按事务边界释放 | 只持实例锁，释放目录锁执行 HTTP | 目标快照复核、身份凭据复核、发布与失败清理；缓存命中在预检目录锁内直接返回 |
+| 普通 MOD 下载 | `BackendDownloads.downloadMod`/`downloadContent(MOD)` → `ModService.downloadInternal` → `ModDownloadTransaction.execute` | 预检一次、下载完成后提交前再次获取 | 预检结束释放；提交目录锁释放后由外层 `finally` 执行暂存清理 | 只持实例锁，释放目录锁执行 HTTP | 提交目录锁内完成目标快照/身份凭据复核与发布；`prepareStaging` 内部失败清理在预检目录锁内执行，外层 `finally` 的 `cleanupStaging` 在提交目录锁释放后执行并依靠暂存目录/文件所有权复核保护；预检目录锁内检查目标与缓存并保存缓存命中结果，释放目录锁后调用进度监听器，再返回正式目标路径 |
 | OptiFine 共享发布 | `OptiFineInstaller.completeInstallation` → `PendingOptiFineMod.acquirePublicationLock` / `publishIfNeeded` | 提交阶段、实例锁与共享库事务已建立之后、`materialize` 之前 | `finally` 中 `pending.close()` 回滚/保留完成后释放 | 下载与 installer 进程在进入提交阶段前完成，不持目录锁 | 共享库 materialize/verify、共享 Mod 发布、共享库 commit、`afterLibraryCommit`、版本提交、失败回滚均在目录锁内；FULL/Standalone/Legacy Forge/noop 不获取根 `mods` 锁 |
+
+普通 MOD 下载的清理边界不能笼统归为锁内或锁外：`prepareStaging` 内部捕获失败后调用的
+`cleanupStaging` 发生在预检目录锁内；`execute` 外层 `finally` 的 `cleanupStaging` 发生在提交目录锁
+释放之后，依靠已有暂存目录及文件所有权复核保护清理，而不是继续持有目录锁。缓存命中同样不在目录锁内
+直接返回：预检目录锁内检查目标和缓存并保存命中结果，释放目录锁后调用进度监听器，再返回正式目标路径；
+该时序由 `ModDownloadTransactionTest#t42CacheHitProgressCallbackRunsWithoutDirectoryLock` 验证。
 
 ### 锁身份与固定顺序
 
@@ -441,6 +447,8 @@ R7-A 的 T15 核心并发缺陷已在 R7-B1 关闭；T16–T30 的历史问题�
   下载/更新恢复后不因无关 OptiFine 文件失败。
 - `#c23`、`#c24`：OptiFine 在下载/更新网络暂停期间抢先发布同名目标，普通下载和更新均在提交前复核拒绝，
   保留 OptiFine 文件与旧源状态，无 staging/凭据残留。
+- `ManageInstancesModUpdateTest#c32`：两个 FULL 实例各自使用独立的实际 `mods` 目录；B 页面执行的是禁用
+  （`old.jar → old.jar.disabled`），不是启用，且不被 A 正在进行的更新阻塞；两边的文件与显式状态保持独立。
 - C25/C26（仓库外隔离副本）：在 `acquirePublicationLock` 后、立即 `token.throwIfCancelled()` 前插入确定性
   暂停点；token 取消后工作线程抛出 `InterruptedException`，`materialize` 调用计数保持 0，目标/版本未发布，
   `afterLibraryCommit` 未执行，临时文件清理、目录锁归零；仅删除该立即检查的变异使 `materialize` 调用计数

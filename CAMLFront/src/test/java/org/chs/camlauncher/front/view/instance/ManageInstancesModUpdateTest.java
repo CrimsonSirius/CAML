@@ -61,6 +61,7 @@ import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HexFormat;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
@@ -1231,7 +1232,7 @@ class ManageInstancesModUpdateTest {
                 assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
                 assertEquals(DownloadTaskState.RUNNING, task.state());
                 disposeOnFx(viewA);
-                assertTrue(updateObservations(viewA).isEmpty());
+                assertEquals(0, updateObservationCountOnFx(viewA));
                 assertFalse(task.isTerminal(), "页面关闭不得取消真实受管更新");
 
                 InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
@@ -1258,9 +1259,9 @@ class ManageInstancesModUpdateTest {
                 assertEquals(List.of("old.jar"), entryNames(mods));
                 assertEquals(1, server.count("/new.jar"));
                 assertEquals(0, taskListenerCount(task));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
-                assertTrue(updateObservations(viewA).isEmpty());
-                assertTrue(updateObservations(viewB).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
+                assertEquals(0, updateObservationCountOnFx(viewA));
+                assertEquals(0, updateObservationCountOnFx(viewB));
                 assertEquals(0, lockReferenceCount(mods));
             } finally {
                 releaseResponse.countDown();
@@ -1319,9 +1320,9 @@ class ManageInstancesModUpdateTest {
                 assertEquals(List.of("old.jar.disabled"), entryNames(mods));
                 assertEquals(1, server.count("/new.jar"));
                 assertEquals(0, taskListenerCount(task));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
-                assertTrue(updateObservations(viewA).isEmpty());
-                assertTrue(updateObservations(viewB).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
+                assertEquals(0, updateObservationCountOnFx(viewA));
+                assertEquals(0, updateObservationCountOnFx(viewB));
                 assertEquals(0, lockReferenceCount(mods));
             } finally {
                 releaseResponse.countDown();
@@ -1370,7 +1371,7 @@ class ManageInstancesModUpdateTest {
                 assertEquals(DownloadTaskState.QUEUED, taskB.state(),
                         "单线程 downloadExecutor 下第二个实例任务应排队");
                 assertEquals(0, server.count("/b-new.jar"));
-                assertEquals(2, activeModUpdates(env.downloads).size());
+                assertEquals(2, activeUpdateCountOnFx(env.downloads));
                 assertEquals(List.of("A", "B"), env.home.queryTargets.stream()
                         .map(ContentInstallTarget::instanceId).toList());
                 assertEquals(2, env.home.queryTargets.stream().distinct().count());
@@ -1390,13 +1391,13 @@ class ManageInstancesModUpdateTest {
                 assertNull(explicitState(data, mods, "b-new.jar"));
                 assertNull(explicitState(data, mods, "old.jar"));
                 assertEquals(List.of("a-new.jar"), entryNames(mods));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
-                assertTrue(updateListeners(env.downloads).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
+                assertEquals(0, updateListenerCountOnFx(env.downloads));
                 assertEquals(0, taskListenerCount(taskA));
                 assertEquals(0, taskListenerCount(taskB));
-                assertTrue(updateObservations(viewA).isEmpty());
-                assertTrue(updateObservations(viewB).isEmpty());
-                assertFalse(updateButton(viewB, "old.jar").isDisabled());
+                assertEquals(0, updateObservationCountOnFx(viewA));
+                assertEquals(0, updateObservationCountOnFx(viewB));
+                assertFalse(updateButtonDisabledOnFx(viewB, "old.jar"));
                 assertEquals(0, lockReferenceCount(mods));
             } finally {
                 releaseResponse.countDown();
@@ -1437,6 +1438,9 @@ class ManageInstancesModUpdateTest {
                 DownloadTask taskA = awaitSingleDownloadTask(env);
                 assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
                 assertEquals(DownloadTaskState.RUNNING, taskA.state());
+                assertEquals(1, env.services.workInvocationCount(taskA),
+                        "A 进入 HTTP 时工作体应恰好调用一次");
+                assertFalse(taskA.isCancellationRequested());
 
                 InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
                 viewB = openView(env, game, "B", detailsB,
@@ -1444,25 +1448,48 @@ class ManageInstancesModUpdateTest {
                 clickUpdate(viewB);
                 DownloadTask taskB = awaitLastTask(env);
                 assertEquals(DownloadTaskState.QUEUED, taskB.state());
-                assertTrue(onFxThread(taskB::cancel));
-                awaitTerminal(taskB);
-                assertEquals(DownloadTaskState.CANCELLED, taskB.state());
-                assertEquals(0, server.count("/b-new.jar"));
-                assertEquals(1, activeModUpdates(env.downloads).size());
+                assertEquals(0, env.services.workInvocationCount(taskB),
+                        "B 排队时工作体不得执行");
+                AtomicInteger terminalNotifications = new AtomicInteger();
+                Runnable terminalListener = terminalNotifications::incrementAndGet;
+                taskB.addListener(terminalListener);
+                try {
+                    assertTrue(onFxThread(taskB::cancel));
+                    assertFalse(onFxThread(taskB::cancel));
+                    awaitTerminal(taskB);
+                    assertEquals(DownloadTaskState.CANCELLED, taskB.state());
+                    assertTrue(taskB.isCancellationRequested());
+                    assertFalse(taskA.isCancellationRequested());
+                    assertEquals(1, terminalNotifications.get(),
+                            "B 的终态监听器应恰好执行一次");
+                    assertEquals(0, server.count("/b-new.jar"));
+                    assertEquals(0, env.services.workInvocationCount(taskB));
+                    assertEquals(1, activeUpdateCountOnFx(env.downloads));
+                } finally {
+                    taskB.removeListener(terminalListener);
+                }
                 disposeOnFx(viewB);
 
                 reopenedB = openView(env, game, "B", detailsB,
                         List.of(updateAvailable("old.jar", latestB)));
                 assertEquals(2, onFxThread(() -> env.downloads.downloadTasks().size()));
-                assertEquals(1, activeModUpdates(env.downloads).size());
+                assertEquals(1, activeUpdateCountOnFx(env.downloads));
                 assertEquals(0, server.count("/b-new.jar"));
-                assertFalse(updateButton(reopenedB, "old.jar").isDisabled());
+                assertFalse(updateButtonDisabledOnFx(reopenedB, "old.jar"));
 
                 releaseResponse.countDown();
                 awaitTerminal(taskA);
                 assertEquals(DownloadTaskState.SUCCEEDED, taskA.state());
-                assertEquals(1, server.count("/a-new.jar"));
+                assertFalse(taskA.isCancellationRequested());
+                CountDownLatch sentinelDone = new CountDownLatch(1);
+                env.services.runDownload("c30-sentinel", () -> null,
+                        ignored -> sentinelDone.countDown(), null);
+                assertTrue(sentinelDone.await(5, TimeUnit.SECONDS),
+                        "同 downloadExecutor 哨兵任务必须在超时内完成");
+                assertEquals(0, env.services.workInvocationCount(taskB),
+                        "排队位置处理完成后 B 工作体仍不得执行");
                 assertEquals(0, server.count("/b-new.jar"));
+                assertEquals(1, server.count("/a-new.jar"));
                 assertEquals("c30-a",
                         Files.readString(mods.resolve("a-new.jar"), StandardCharsets.UTF_8));
                 assertEquals("c30-old",
@@ -1470,12 +1497,12 @@ class ManageInstancesModUpdateTest {
                 assertFalse(Files.exists(mods.resolve("b-new.jar")));
                 assertEquals("ENABLED", explicitState(data, mods, "a-new.jar"));
                 assertEquals(List.of("a-new.jar", "old.jar"), entryNames(mods));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
-                assertTrue(updateListeners(env.downloads).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
+                assertEquals(0, updateListenerCountOnFx(env.downloads));
                 assertEquals(0, taskListenerCount(taskA));
                 assertEquals(0, taskListenerCount(taskB));
-                assertTrue(updateObservations(viewA).isEmpty());
-                assertTrue(updateObservations(reopenedB).isEmpty());
+                assertEquals(0, updateObservationCountOnFx(viewA));
+                assertEquals(0, updateObservationCountOnFx(reopenedB));
                 assertEquals(0, lockReferenceCount(mods));
             } finally {
                 releaseResponse.countDown();
@@ -1552,9 +1579,9 @@ class ManageInstancesModUpdateTest {
                 if (!env.home.updateRequests.isEmpty()) {
                     completeLatestUpdates(env, List.of());
                 }
-                assertTrue(updateButton(retryView, "new.jar").isDisabled());
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
-                assertTrue(updateObservations(retryView).isEmpty());
+                assertTrue(updateButtonDisabledOnFx(retryView, "new.jar"));
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
+                assertEquals(0, updateObservationCountOnFx(retryView));
                 assertEquals(0, lockReferenceCount(mods));
             } finally {
                 releaseResponse.countDown();
@@ -1626,7 +1653,7 @@ class ManageInstancesModUpdateTest {
                 assertTrue(finalA.mods().getFirst().enabled());
                 assertEquals(0, lockReferenceCount(modsA));
                 assertEquals(0, lockReferenceCount(modsB));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
                 assertEquals(0, taskListenerCount(task));
                 assertEquals(1, server.count("/new.jar"));
             } finally {
@@ -1664,15 +1691,15 @@ class ManageInstancesModUpdateTest {
                 assertEquals(DownloadTaskState.RUNNING, task.state());
 
                 view2 = openView(env, game, "target", details, updates);
-                assertEquals(1, updateObservations(view2).size());
-                assertTrue(updateButton(view2, "old.jar").isDisabled());
-                CamlButton disposedButton = updateButton(view1, "old.jar");
+                assertEquals(1, updateObservationCountOnFx(view2));
+                assertTrue(updateButtonDisabledOnFx(view2, "old.jar"));
+                CamlButton disposedButton = updateButtonOnFx(view1, "old.jar");
                 disposeOnFx(view1);
-                String statusAfterDispose = statusLabel(view1).getText();
-                boolean disposedButtonState = disposedButton.isDisabled();
-                assertTrue(updateObservations(view1).isEmpty());
+                String statusAfterDispose = statusTextOnFx(view1);
+                boolean disposedButtonState = buttonDisabledOnFx(disposedButton);
+                assertEquals(0, updateObservationCountOnFx(view1));
                 assertFalse(task.isTerminal());
-                assertEquals(1, updateObservations(view2).size());
+                assertEquals(1, updateObservationCountOnFx(view2));
                 assertEquals(2, taskListenerCount(task));
 
                 releaseResponse.countDown();
@@ -1684,11 +1711,11 @@ class ManageInstancesModUpdateTest {
                 if (!env.home.updateRequests.isEmpty()) {
                     completeLatestUpdates(env, List.of());
                 }
-                assertEquals(statusAfterDispose, statusLabel(view1).getText());
-                assertEquals(disposedButtonState, disposedButton.isDisabled());
-                assertTrue(updateObservations(view2).isEmpty());
+                assertEquals(statusAfterDispose, statusTextOnFx(view1));
+                assertEquals(disposedButtonState, buttonDisabledOnFx(disposedButton));
+                assertEquals(0, updateObservationCountOnFx(view2));
                 assertEquals(0, taskListenerCount(task));
-                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertEquals(0, activeUpdateCountOnFx(env.downloads));
                 assertEquals("c33-new",
                         Files.readString(mods.resolve("new.jar"), StandardCharsets.UTF_8));
                 assertFalse(Files.exists(mods.resolve("old.jar")));
@@ -1977,6 +2004,36 @@ class ManageInstancesModUpdateTest {
         return (CamlButton) invokeMethod(row, "updateButton");
     }
 
+    private static CamlButton updateButtonOnFx(ManageInstancesView view, String fileName)
+            throws Exception {
+        return onFxThread(() -> updateButton(view, fileName));
+    }
+
+    private static boolean updateButtonDisabledOnFx(ManageInstancesView view, String fileName)
+            throws Exception {
+        return onFxThread(() -> updateButton(view, fileName).isDisabled());
+    }
+
+    private static boolean buttonDisabledOnFx(ButtonBase button) throws Exception {
+        return onFxThread(button::isDisabled);
+    }
+
+    private static String statusTextOnFx(ManageInstancesView view) throws Exception {
+        return onFxThread(() -> statusLabel(view).getText());
+    }
+
+    private static int updateObservationCountOnFx(ManageInstancesView view) throws Exception {
+        return onFxThread(() -> updateObservations(view).size());
+    }
+
+    private static int activeUpdateCountOnFx(DownloadsViewModel viewModel) throws Exception {
+        return onFxThread(() -> activeModUpdates(viewModel).size());
+    }
+
+    private static int updateListenerCountOnFx(DownloadsViewModel viewModel) throws Exception {
+        return onFxThread(() -> updateListeners(viewModel).size());
+    }
+
     private static Label statusLabel(ManageInstancesView view) {
         return (Label) readField(view, "statusLabel");
     }
@@ -2115,6 +2172,7 @@ class ManageInstancesModUpdateTest {
         private final AtomicBoolean gate = new AtomicBoolean();
         private final CountDownLatch interrupted = new CountDownLatch(1);
         private final CountDownLatch release = new CountDownLatch(1);
+        private final Map<DownloadTask, AtomicInteger> workCalls = new IdentityHashMap<>();
 
         private GatedFrontendServices(CAMLBackend backend) {
             super(backend);
@@ -2132,15 +2190,30 @@ class ManageInstancesModUpdateTest {
             release.countDown();
         }
 
+        private void recordWorkInvocation(DownloadTask task) {
+            synchronized (workCalls) {
+                workCalls.computeIfAbsent(task, ignored -> new AtomicInteger()).incrementAndGet();
+            }
+        }
+
+        private int workInvocationCount(DownloadTask task) {
+            synchronized (workCalls) {
+                AtomicInteger count = workCalls.get(task);
+                return count == null ? 0 : count.get();
+            }
+        }
+
         @Override
         public <T> DownloadTask startManagedDownload(
                 DownloadTask.Managed managed, String operation, IoSupplier<T> supplier,
                 Consumer<T> onSuccess, Consumer<String> onError,
                 Consumer<DownloadTask> onStarted, Consumer<DownloadTask> register) {
+            DownloadTask task = managed.task();
             IoSupplier<T> effective = supplier;
             if (gate.get()) {
                 IoSupplier<T> delegate = supplier;
                 effective = () -> {
+                    recordWorkInvocation(task);
                     try {
                         return delegate.get();
                     } catch (InterruptedException failure) {
@@ -2150,6 +2223,12 @@ class ManageInstancesModUpdateTest {
                         holdAfterInterrupt(failure);
                         throw failure;
                     }
+                };
+            } else {
+                IoSupplier<T> delegate = supplier;
+                effective = () -> {
+                    recordWorkInvocation(task);
+                    return delegate.get();
                 };
             }
             return super.startManagedDownload(managed, operation, effective,

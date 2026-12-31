@@ -30,11 +30,13 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -87,10 +89,14 @@ class ModResourceLockIntegrationTest {
             CountDownLatch holderAcquired = new CountDownLatch(1);
             CountDownLatch releaseHolder = new CountDownLatch(1);
             AtomicReference<Throwable> holderFailure = new AtomicReference<>();
+            AtomicReference<ReentrantLock> processLockRef = new AtomicReference<>();
             Thread holder = new Thread(() -> {
                 try (InstanceInstallLock ignored = InstanceInstallLock.acquire(game, "A")) {
+                    processLockRef.set((ReentrantLock) readField(ignored, "processLock"));
                     holderAcquired.countDown();
-                    releaseHolder.await(10, TimeUnit.SECONDS);
+                    if (!releaseHolder.await(15, TimeUnit.SECONDS)) {
+                        throw new AssertionError("等待释放实例锁超时");
+                    }
                 } catch (Throwable failure) {
                     holderFailure.set(failure);
                 }
@@ -112,13 +118,20 @@ class ModResourceLockIntegrationTest {
             try {
                 holder.start();
                 assertTrue(holderAcquired.await(5, TimeUnit.SECONDS));
+                ReentrantLock processLock = processLockRef.get();
+                assertNotNull(processLock, "持有者必须保存实际 processLock");
+                assertTrue(processLock.isLocked(), "持有者应持有实际实例锁");
                 worker.start();
                 assertTrue(workerStarted.await(5, TimeUnit.SECONDS));
-                assertTrue(awaitWaiting(worker, 5, TimeUnit.SECONDS),
-                        "实例 A 的更新线程应等待实例锁");
+                assertTrue(awaitQueued(processLock, worker, 5, TimeUnit.SECONDS),
+                        "实例 A 的更新线程应进入真实实例锁等待队列");
 
                 token.cancel();
                 assertTrue(worker.isAlive(), "仅 token 取消不得唤醒等待实例锁的线程");
+                assertTrue(processLock.hasQueuedThread(worker),
+                        "仅 token 取消后 worker 仍应保持在实例锁等待队列");
+                assertTrue(processLock.isLocked(), "仅 token 取消不得释放持有者实例锁");
+                assertTrue(holder.isAlive(), "仅 token 取消不得结束持有者线程");
                 assertEquals(0, server.requests.get(), "等待实例锁时不得进入 HTTP");
                 assertArrayEquals(OLD_CONTENT, Files.readAllBytes(mods.resolve("old.jar")));
 
@@ -128,6 +141,7 @@ class ModResourceLockIntegrationTest {
                 assertFalse(holder.isAlive());
                 assertFalse(worker.isAlive());
                 assertNull(holderFailure.get());
+                assertFalse(processLock.hasQueuedThread(worker));
                 assertInstanceOf(InterruptedException.class, workerFailure.get(),
                         "实例锁释放后必须重新检查 token 并拒绝提交");
                 assertEquals(0, server.requests.get());
@@ -172,10 +186,14 @@ class ModResourceLockIntegrationTest {
             CountDownLatch holderAcquired = new CountDownLatch(1);
             CountDownLatch releaseHolder = new CountDownLatch(1);
             AtomicReference<Throwable> holderFailure = new AtomicReference<>();
+            AtomicReference<ReentrantLock> processLockRef = new AtomicReference<>();
             Thread holder = new Thread(() -> {
                 try (InstanceInstallLock ignored = InstanceInstallLock.acquire(game, "A")) {
+                    processLockRef.set((ReentrantLock) readField(ignored, "processLock"));
                     holderAcquired.countDown();
-                    releaseHolder.await(10, TimeUnit.SECONDS);
+                    if (!releaseHolder.await(15, TimeUnit.SECONDS)) {
+                        throw new AssertionError("等待释放实例锁超时");
+                    }
                 } catch (Throwable failure) {
                     holderFailure.set(failure);
                 }
@@ -196,15 +214,21 @@ class ModResourceLockIntegrationTest {
             try {
                 holder.start();
                 assertTrue(holderAcquired.await(5, TimeUnit.SECONDS));
+                ReentrantLock processLock = processLockRef.get();
+                assertNotNull(processLock, "持有者必须保存实际 processLock");
+                assertTrue(processLock.isLocked(), "持有者应持有实际实例锁");
                 worker.start();
                 assertTrue(workerStarted.await(5, TimeUnit.SECONDS));
-                assertTrue(awaitWaiting(worker, 5, TimeUnit.SECONDS),
-                        "实例 A 的更新线程应等待实例锁");
+                assertTrue(awaitQueued(processLock, worker, 5, TimeUnit.SECONDS),
+                        "实例 A 的更新线程应进入真实实例锁等待队列");
 
                 worker.interrupt();
                 worker.join(5000);
                 assertFalse(worker.isAlive(), "物理中断后等待实例锁的线程必须退出");
                 assertInstanceOf(InterruptedException.class, workerFailure.get());
+                assertFalse(processLock.hasQueuedThread(worker),
+                        "物理中断后 worker 必须从实例锁等待队列移除");
+                assertTrue(processLock.isLocked(), "等待线程退出时持有者仍应持锁");
                 assertEquals(0, server.requests.get());
                 assertArrayEquals(OLD_CONTENT, Files.readAllBytes(mods.resolve("old.jar")));
                 assertFalse(Files.exists(mods.resolve("new.jar")));
@@ -243,12 +267,12 @@ class ModResourceLockIntegrationTest {
         return field.get(target);
     }
 
-    private static boolean awaitWaiting(Thread thread, long timeout, TimeUnit unit) {
+    private static boolean awaitQueued(
+            ReentrantLock lock, Thread thread, long timeout, TimeUnit unit
+    ) {
         long deadline = System.nanoTime() + unit.toNanos(timeout);
         while (System.nanoTime() - deadline < 0) {
-            Thread.State state = thread.getState();
-            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING
-                    || state == Thread.State.BLOCKED) {
+            if (lock.hasQueuedThread(thread)) {
                 return true;
             }
             if (!thread.isAlive()) {
@@ -256,7 +280,7 @@ class ModResourceLockIntegrationTest {
             }
             Thread.onSpinWait();
         }
-        return false;
+        return lock.hasQueuedThread(thread);
     }
 
     private static List<String> entryNames(Path directory) throws IOException {
