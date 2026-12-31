@@ -533,9 +533,10 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 
 ### A04-R1 回归证据补强
 
-- **MOD 排队契约**：T12 用 `ExecutorBlocker` 占用单线程下载通道，分别在阻塞期间提交 `downloadMod` 和
-  `downloadContent(MOD)`；首个句柄未完成且 HTTP 为 0，释放后两次请求各执行一次、两个文件内容正确且无可见
-  `DownloadTask`。该用例只证明旧 MOD 入口的排队与完成契约，不将直接 URL 下载成功解释为并发度策略冻结。
+- **MOD 排队契约**：T12 用 `ExecutorBlocker` 占用单线程下载通道，阻塞期间提交 `downloadMod`；修改设置并
+  释放阻塞；等待首个任务完成后，再提交 `downloadContent(MOD)`。首个句柄未完成且 HTTP 为 0，释放后两次请求
+  各执行一次、两个文件内容正确且无可见 `DownloadTask`。该用例只证明旧 MOD 入口的排队与完成契约，不将直接
+  URL 下载成功解释为并发度策略冻结。
 - **WORLD 解压限制快照冻结**：T12b 在排队前设置解压限制 `maxEntries=2`，提交含 `level.dat`、`extra.dat`
   两个普通条目的 WORLD ZIP 后、释放阻塞前改为 `maxEntries=1`。首个任务仍按提交时快照成功安装到
   `game/saves/one`；随后提交的同内容 ZIP 以 `mod.error.worldArchiveInvalid` 失败，`saves` 仅保留 `one`
@@ -550,3 +551,70 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
   `DownloadTaskRunner.start`/`Start` 或两类关闭语义。
 - A05 负责清理确认无生产调用的 `DownloadTaskRunner.start` 与 `DownloadTaskRunner.Start` 等内部旧适配；
   A06 才负责统一底层物理提交/下载通道。A04 的兼容入口与现有 `AsyncTaskHandle` 契约保留到 A06 实施前。
+
+## 13. A05 旧 DownloadTaskRunner 移除与测试证据迁移（2026-12-31）
+
+> A05 实际起点：`7725e14a815937a738a19b880102689c8f6e2041`（PR #407，分支 `namelessgod2008`）。
+> 本节记录 A05 等价清理；A01 第 1–9 节、第 10–11 节及第 12 节历史内容保留。
+
+### 调用方数量与删除范围
+
+- 删除前：`DownloadTaskRunner.start` 生产调用 0 处，测试调用 10 处且全部位于 `DownloadTaskRunnerTest`；
+  `DownloadTaskRunner.startManaged` 生产调用 3 处：`ContentDownloadViewModel` 2 处（内容安装与实例 Mod 更新）及
+  `VersionInstallViewModel` 1 处（版本安装）。
+- 删除后：`DownloadTaskRunner.start` 与 `DownloadTaskRunner.Start<T>` 不再存在；旧测试调用为 0；生产
+  `startManaged` 调用点仍为 3 处；`AsyncTaskHandle`、旧 `runDownload`、`LegacyDownloadRun` 及 A04 的 3 个
+  `runDownload` 业务调用点保持不变。
+- 删除内容：`Start<T>`、旧 `start(Spec, Start<T>, ...)`、`completeAndRun`、`failAndRun`、
+  `runTerminalWrite`、`runCallback`、`rethrowCombined`、`rethrow` 及仅旧实现使用的 `AsyncTaskHandle`、
+  `DownloadTelemetry`、`ErrorText` 导入。
+- 保留内容：`Spec`、`Work<T>`、`DownloadTaskList tasks`、构造器、`startManaged`、`DownloadTask.createManaged`、
+  `Control.executionToken()`、`tasks::register` 与 `services.startManagedDownload` 调用；`startManaged` 方法体未变。
+
+### 十个旧用例迁移映射
+
+| 旧用例 | 新测试类与方法 | 迁移说明 |
+|---|---|---|
+| T01 `successCompletesTaskAndRunsCallbacksInOrder` | `DownloadTaskRunnerTest#successCompletesTaskAndRunsTerminalListenerBeforeSuccessCallback` | 用 `WorkerGate` 控制工作体；终态监听器先于成功业务回调，回调时状态为 SUCCEEDED |
+| T02 `failureMarksTaskFailedAndForwardsMessage` | `DownloadTaskRunnerTest#failureMarksTaskFailedAndForwardsManagedMessage` | 受控工作体失败；使用真实 `ErrorText.translate` 消息；失败回调时状态为 FAILED |
+| T03 `synchronousStartFailureMarksTaskFailedAndDoesNotStart` | `DownloadTaskRunnerTest#registrationFailureMarksTaskFailedAndDoesNotStart`；`ManagedDownloadExecutionTest#startManagedDownloadDistinguishesSyncSubmissionFailureFromExecutorRejection` | 注册失败保留原异常并清理；普通同步提交异常重抛原对象；执行器拒绝保持独立 REJECTED 语义 |
+| T04 `startedCallbackFailureLeavesRunningTaskRegistered` | `DownloadTaskRunnerTest#startedCallbackFailureLeavesAcceptedTaskRunning` | 提交已受理；`onStarted` 抛出保留原异常，任务保持 RUNNING 并最终正常成功 |
+| T05 `alreadyCancelledHandleMarksTaskCancelledWithoutStartedCallback` | `DownloadTaskRunnerTest#registrationCancellationAndShutdownMapToManagedCancellation` | 映射为登记监听器提交前取消与服务关闭后提交；均为 CANCELLED、无工作体/onStarted/业务回调 |
+| T06 `terminalListenerFailureDoesNotSuppressSuccessCallback` | `DownloadTaskRunnerTest#terminalListenerFailureDoesNotSuppressSuccessCallback`；`ManagedDownloadRunnerTest#managedTerminalListenerFailureDoesNotSuppressSuccessCallback` | FX 异步异常捕获确认监听器异常 identity；后续监听器与成功回调仍执行 |
+| T07 `terminalListenerFailureDoesNotSuppressErrorCallback` | `DownloadTaskRunnerTest#terminalListenerFailureDoesNotSuppressErrorCallback` | 工作体失败 + 监听器异常；保留受管失败消息，错误回调仍执行，监听器异常异步传播 |
+| T08 `businessCallbackFailureDoesNotRewriteSuccessfulState` | `DownloadTaskRunnerTest#businessCallbackFailureDoesNotRewriteSuccessfulState`；`ManagedDownloadRunnerTest#managedSuccessCallbackFailureDoesNotRewriteSuccessfulState` | 成功回调抛异常后任务保持 SUCCEEDED；异步捕获必须收到原异常，不再接受条件式断言 |
+| T09 `listenerAndBusinessFailuresPreserveBothExceptions` | `DownloadTaskRunnerTest#listenerAndBusinessFailuresPreserveBothExceptions` | 监听器 A 为主异常、业务 B 恰好一次 suppressed；追加同一异常对象不自我 suppressed 场景 |
+| T10 `terminalListenerErrorStillRunsBusinessCallbackAndPropagates` | `DownloadTaskRunnerTest#terminalListenerErrorStillRunsBusinessCallbackAndPropagates` | AssertionError 监听器仍执行业务回调；追加监听器 RuntimeException + 业务 AssertionError 的 Error 优先/suppressed 场景 |
+
+### 旧同步协议与受管异步协议差异
+
+- 旧 `start` 可在调用线程同步执行业务回调，业务成功可能早于 `onStarted`；受管 `startManaged` 创建
+  `DownloadTask.Managed`，经单线程 `downloadExecutor` 异步执行，提交被接受后才调用 `onStarted`，终态经 FX 线程
+  交付，终态监听器先于成功/失败业务回调。
+- 受管同步提交失败由 `FrontendServices.startManagedDownload` 清理并重抛原异常；执行器
+  `RejectedExecutionException` 走独立拒绝分支，任务 FAILED、错误回调执行而不重抛。旧“已取消句柄”协议映射为
+  登记监听器取消和关闭后提交两种真实受管场景。
+- 受管终态监听器与业务回调异常在 FX 线程经默认异常处理器传播；`ManagedDownload.rethrowCombined` 保持
+  Error 优先、RuntimeException/Error 组合 suppressed，以及同一异常对象不自我 suppressed 的规则。
+
+### 异常捕获与兼容能力保留
+
+- 迁移后的异常测试使用 `UncaughtCapture`：设置默认异常处理器、有界 `CountDownLatch.await`、断言异常对象
+  identity、数量与 suppressed，并在 `close()`/`finally` 恢复原处理器；已删除
+  `ManagedDownloadRunnerTest` 与 `ManagedDownloadExecutionTest` 的条件式 `if (uncaught != null)` 断言。
+- 独立 `DownloadTask` 公共构造器、原始 token、`attach`、`complete`、`fail`、`markCancelled` 及受管拒绝规则继续
+  由 `DownloadTaskTest` 覆盖（T11–T20）；A05 未修改 `DownloadTask`、`DownloadTelemetry` 或受管状态机。
+- `AsyncTaskHandle` 与旧 `runDownload`/`LegacyDownloadRun` 继续服务公共兼容入口；A04 的 3 个生产
+  `runDownload` 业务调用点不变。A06 尚未执行，底层物理提交/下载通道仍待后续统一。
+
+### 反向变异结果
+
+- M1：监听器异常阻断业务回调 → `DownloadTaskRunnerTest#terminalListenerFailureDoesNotSuppressSuccessCallback`
+  与 `#terminalListenerFailureDoesNotSuppressErrorCallback` 失败。
+- M2：吞掉业务回调异常 → `#businessCallbackFailureDoesNotRewriteSuccessfulState` 失败（异步异常等待未命中）。
+- M3：移除 `rethrowCombined` 的 suppressed 合并 → `#listenerAndBusinessFailuresPreserveBothExceptions` 失败
+  （期望 1 个 suppressed，实际 0）。
+- M4：吞掉监听器 AssertionError 且仍执行业务回调 → `#terminalListenerErrorStillRunsBusinessCallbackAndPropagates`
+  失败（异步异常等待未命中）。
+- M5：恢复正确实现后，隔离副本 `DownloadTaskRunnerTest`、`ManagedDownloadRunnerTest`、
+  `ManagedDownloadExecutionTest` 共 62 项全部通过；正式仓库未保留变异或插桩。

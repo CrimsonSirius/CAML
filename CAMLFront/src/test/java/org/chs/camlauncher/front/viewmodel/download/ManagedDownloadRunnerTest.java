@@ -309,10 +309,8 @@ class ManagedDownloadRunnerTest {
         AtomicInteger remainingListeners = new AtomicInteger();
         AtomicInteger successCalls = new AtomicInteger();
         AtomicInteger errorCalls = new AtomicInteger();
-        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-        AtomicReference<Throwable> uncaught = new AtomicReference<>();
-        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> uncaught.set(error));
-        try {
+        RuntimeException listenerFailure = new RuntimeException("listener failure");
+        try (UncaughtCapture uncaught = new UncaughtCapture()) {
             DownloadTask task = onFxThread(() -> runner.startManaged(
                     services,
                     spec("listener-failure"),
@@ -331,7 +329,7 @@ class ManagedDownloadRunnerTest {
                     message -> errorCalls.incrementAndGet(),
                     startedTask -> {
                         startedTask.addListener(() -> {
-                            throw new IllegalStateException("listener failure");
+                            throw listenerFailure;
                         });
                         startedTask.addListener(remainingListeners::incrementAndGet);
                     }));
@@ -339,14 +337,16 @@ class ManagedDownloadRunnerTest {
             assertTrue(workerEntered.await(5, TimeUnit.SECONDS));
             releaseWorker.countDown();
             assertTrue(success.await(5, TimeUnit.SECONDS));
+            assertTrue(uncaught.await(5, TimeUnit.SECONDS),
+                    "listener failure was not reported");
             onFxThread(() -> null);
             assertEquals(DownloadTaskState.SUCCEEDED, task.state());
             assertEquals(1, remainingListeners.get());
             assertEquals(1, successCalls.get());
             assertEquals(0, errorCalls.get());
+            assertSame(listenerFailure, uncaught.failure());
             assertEquals(0, services.activeManagedDownloadCount());
         } finally {
-            Thread.setDefaultUncaughtExceptionHandler(previous);
             releaseWorker.countDown();
         }
     }
@@ -360,10 +360,7 @@ class ManagedDownloadRunnerTest {
         AtomicInteger successCalls = new AtomicInteger();
         AtomicInteger errorCalls = new AtomicInteger();
         IllegalStateException callbackFailure = new IllegalStateException("callback failed");
-        Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
-        AtomicReference<Throwable> uncaught = new AtomicReference<>();
-        Thread.setDefaultUncaughtExceptionHandler((thread, error) -> uncaught.set(error));
-        try {
+        try (UncaughtCapture uncaught = new UncaughtCapture()) {
             DownloadTask task = onFxThread(() -> runner.startManaged(
                     services,
                     spec("callback-failure"),
@@ -379,16 +376,14 @@ class ManagedDownloadRunnerTest {
                     }));
 
             assertTrue(callback.await(5, TimeUnit.SECONDS));
+            assertTrue(uncaught.await(5, TimeUnit.SECONDS),
+                    "callback failure was not reported");
             onFxThread(() -> null);
             assertEquals(DownloadTaskState.SUCCEEDED, task.state());
             assertEquals(1, successCalls.get());
             assertEquals(0, errorCalls.get());
             assertEquals(0, services.activeManagedDownloadCount());
-            if (uncaught.get() != null) {
-                assertSame(callbackFailure, uncaught.get());
-            }
-        } finally {
-            Thread.setDefaultUncaughtExceptionHandler(previous);
+            assertSame(callbackFailure, uncaught.failure());
         }
     }
 
@@ -433,5 +428,32 @@ class ManagedDownloadRunnerTest {
     private static DownloadTaskRunner.Spec spec(String subject) {
         return new DownloadTaskRunner.Spec(
                 "download.progress.title", new Object[]{subject}, subject);
+    }
+
+    private static final class UncaughtCapture implements AutoCloseable {
+        private final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        private final CountDownLatch reported = new CountDownLatch(1);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+
+        private UncaughtCapture() {
+            Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+                failure.compareAndSet(null, error);
+                reported.countDown();
+            });
+        }
+
+        private boolean await(long timeout, TimeUnit unit) throws InterruptedException {
+            return reported.await(timeout, unit);
+        }
+
+        private Throwable failure() {
+            return failure.get();
+        }
+
+        @Override
+        public void close() {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
     }
 }
