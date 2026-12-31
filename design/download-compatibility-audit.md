@@ -442,3 +442,32 @@ git status --short
 是声明和转发入口，不另计为业务调用。`DownloadsViewModel` 三个公开旧方法没有正式页面调用；正式管理页
 通过 `startModUpdate` 进入受管任务。`startManaged` 有 3 处生产调用，`DownloadTaskRunner.start` 生产调用为 0。
 上述旧入口在当前阶段均未删除，不能把正式页面写成仍在调用旧入口。
+
+## 11. R7-C 完成后的兼容入口复核（2026-12-31）
+
+> 复核基线：`e4b8b5bb89ea41b9c64a2083db52082b484a9066`（PR #403）；扫描范围为
+> `CAMLFront/src/main`、`CAMLFront/src/test`、`CAMLBackend/src/main` 与 `CAMLBackend/src/test`。
+> 本节只记录扫描结果与边界，不实施 A04/A05 迁移。
+
+| 入口 | 公开性 | 当前生产调用次数与调用方 | 当前测试调用次数 | 是否走受管任务/返回类型 | 取消令牌与策略捕获 | 后续归属 |
+|---|---|---|---|---|---|---|
+| `DownloadsViewModel.downloadMod` | public | 仅自身转发至 `ContentDownloadViewModel`；无正式页面调用 | 3 次（`InstanceInstallRefreshTest`） | 否；返回 `AsyncTaskHandle<ModDownloadResult>`，走 `runDownload` | 调用方传入 `DownloadCancellationToken`；入口捕获 `DownloadTaskSnapshot` | A04 |
+| `DownloadsViewModel.downloadContent` | public | 仅自身转发；无正式页面调用 | 0 次 | 否；`AsyncTaskHandle`，走 `runDownload` | 调用方令牌；入口捕获快照 | A04 |
+| `DownloadsViewModel.installModpack` | public | 仅自身转发；无正式页面调用 | 0 次 | 否；`AsyncTaskHandle`，走 `runDownload` | 调用方令牌；入口捕获快照 | A04 |
+| `ContentDownloadViewModel` 三个对应旧入口 | 包内 | 3 处 `context.runDownload` 调用点，仅由上述三个公开方法转发 | 通过上述调用间接覆盖 | 否；`AsyncTaskHandle` | 调用方令牌；入口捕获快照 | A04 |
+| `HomeViewModel.updateInstanceMod` | public | 仅转发至 `InstanceContentViewModel`；无生产调用方 | 0 次 | 否；`AsyncTaskHandle` | 无令牌参数；后端旧重载在锁内新建令牌 | A04 |
+| `InstanceContentViewModel.updateInstanceMod` | 包内 | 由 `HomeViewModel.updateInstanceMod` 兼容转发调用 1 处 | 间接 0 次直接调用 | 否；`AsyncTaskHandle`，走 `runDownload` | 无令牌参数；调用 `BackendInstances.updateInstanceMod` 旧重载 | A04 |
+| `DownloadTaskRunner.start` | 包内 | 0 次 | 10 次（`DownloadTaskRunnerTest`） | 否；返回 `DownloadTask` 但仅经旧 `AsyncTaskHandle` 通道，不登记 `DownloadTask.createManaged` 受管状态机 | 方法内创建 `DownloadCancellationToken`，并绑定 `AsyncTaskHandle` 取消 | A05 |
+| `DownloadTaskRunner.Start<T>` | 包内嵌套接口 | 0 次独立实现；仅 `DownloadTaskRunner.start` 形参引用 | 10 个测试 lambda（`DownloadTaskRunnerTest`） | 否；旧 `start` 适配回调 | 由 `DownloadTaskRunner.start` 传入 `DownloadCancellationToken` | A05 |
+| `DownloadTaskRunner.startManaged` | 包内 | 3 次：`VersionInstallViewModel` 1、`ContentDownloadViewModel.startContentInstallWork` 1、`ContentDownloadViewModel.startModUpdate` 1 | 9 次（`DownloadTaskIntegrationTest` 1、`ManagedDownloadRunnerTest` 8） | 是；创建并登记受管 `DownloadTask.Managed` | `DownloadTask.createManaged` 创建令牌，`ManagedDownload` 传递 | R6b 正式链路 |
+
+- 当前生产 `runDownload` 业务调用点仍为 4 处：`ContentDownloadViewModel` 的 `downloadMod`/`downloadContent`/
+  `installModpack` 各 1 处，以及 `InstanceContentViewModel.updateInstanceMod` 1 处；`FrontendServices.runDownload`
+  自身声明不计为业务调用。
+- R7 的 `ModDirectoryLock` 只补齐后端四条正式写入链路的共享 Mod 目录互斥，不改变上述入口的调度语义、公共
+  签名或下载策略捕获位置。旧入口与正式受管任务仍共用单线程 `downloadExecutor`；单线程队列不能代替后端
+  目录锁，后端目录锁也不会使它们并行。
+- 建议后续 A04 先迁移 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 与
+  `HomeViewModel.updateInstanceMod`/`InstanceContentViewModel.updateInstanceMod` 到受管任务和显式
+  `ContentInstallTarget`；确认无调用后再由 A05 删除 `DownloadTaskRunner.start` 和 `DownloadTaskRunner.Start`。
+  截至本阶段，这些兼容 API 均未删除。

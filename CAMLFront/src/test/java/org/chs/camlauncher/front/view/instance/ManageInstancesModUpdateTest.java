@@ -15,6 +15,7 @@ import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceMod;
 import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
+import org.chs.camlauncher.backend.instance.install.ModDirectoryLock;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.mod.model.ModFile;
 import org.chs.camlauncher.backend.mod.model.ModSource;
@@ -47,6 +48,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -61,6 +63,7 @@ import java.util.Collection;
 import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
+import java.util.Properties;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -72,6 +75,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -1198,6 +1203,504 @@ class ManageInstancesModUpdateTest {
         }
     }
 
+    @Test
+    void c27ClosedUpdatePageDoesNotCancelAndOtherPageEnablesSharedMod() throws Exception {
+        byte[] content = "c27-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-c27");
+            Path mods = Files.createDirectories(game.resolve("mods"));
+            Files.writeString(mods.resolve("old.jar"), "c27-old", StandardCharsets.UTF_8);
+            Path data = tempDirectory.resolve("data-c27");
+            SettingsService settings = new SettingsService(data);
+            settings.setVersionIsolationMode(VersionIsolationMode.NONE);
+            settings.setModDisabledForDirectory(mods, "old.jar", true);
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            try (TestEnv env = openEnv("c27", game,
+                    VersionIsolationMode.NONE, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("old.jar", latest)));
+                clickUpdate(viewA);
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, task.state());
+                disposeOnFx(viewA);
+                assertTrue(updateObservations(viewA).isEmpty());
+                assertFalse(task.isTerminal(), "页面关闭不得取消真实受管更新");
+
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewB = openView(env, game, "B", detailsB, List.of());
+                clickToggle(viewB);
+                assertTrue(env.home.toggleCompleted.await(5, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertEquals(1, env.home.setDisabledCalls.get());
+                assertEquals("ENABLED", explicitState(data, mods, "old.jar"));
+                assertTrue(Files.isRegularFile(mods.resolve("old.jar")));
+                assertFalse(Files.exists(mods.resolve("old.jar.disabled")));
+
+                releaseResponse.countDown();
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.FAILED, task.state());
+                assertFalse(task.snapshot().failureMessage() == null
+                        || task.snapshot().failureMessage().isBlank());
+                assertEquals("c27-old",
+                        Files.readString(mods.resolve("old.jar"), StandardCharsets.UTF_8));
+                assertEquals("ENABLED", explicitState(data, mods, "old.jar"));
+                assertNull(explicitState(data, mods, "new.jar"));
+                assertFalse(Files.exists(mods.resolve("new.jar")));
+                assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+                assertEquals(List.of("old.jar"), entryNames(mods));
+                assertEquals(1, server.count("/new.jar"));
+                assertEquals(0, taskListenerCount(task));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertTrue(updateObservations(viewA).isEmpty());
+                assertTrue(updateObservations(viewB).isEmpty());
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+            }
+        }
+    }
+
+    @Test
+    void c28RunningUpdateIsRejectedAfterOtherPageDisablesSharedMod() throws Exception {
+        byte[] content = "c28-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-c28");
+            Path mods = Files.createDirectories(game.resolve("mods"));
+            Files.writeString(mods.resolve("old.jar"), "c28-old", StandardCharsets.UTF_8);
+            Path data = tempDirectory.resolve("data-c28");
+            new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            try (TestEnv env = openEnv("c28", game,
+                    VersionIsolationMode.NONE, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("old.jar", latest)));
+                clickUpdate(viewA);
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, task.state());
+
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewB = openView(env, game, "B", detailsB, List.of());
+                clickToggle(viewB);
+                assertTrue(env.home.toggleCompleted.await(5, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertTrue(Files.isRegularFile(mods.resolve("old.jar.disabled")));
+                assertFalse(Files.exists(mods.resolve("old.jar")));
+                assertEquals("DISABLED", explicitState(data, mods, "old.jar"));
+                assertFalse(task.isTerminal());
+
+                releaseResponse.countDown();
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.FAILED, task.state());
+                assertTrue(Files.isRegularFile(mods.resolve("old.jar.disabled")));
+                assertEquals("c28-old", Files.readString(
+                        mods.resolve("old.jar.disabled"), StandardCharsets.UTF_8));
+                assertEquals("DISABLED", explicitState(data, mods, "old.jar"));
+                assertFalse(Files.exists(mods.resolve("old.jar")));
+                assertFalse(Files.exists(mods.resolve("new.jar")));
+                assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+                assertEquals(List.of("old.jar.disabled"), entryNames(mods));
+                assertEquals(1, server.count("/new.jar"));
+                assertEquals(0, taskListenerCount(task));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertTrue(updateObservations(viewA).isEmpty());
+                assertTrue(updateObservations(viewB).isEmpty());
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+            }
+        }
+    }
+
+    @Test
+    void c29QueuedSecondInstanceUpdateDoesNotOverwriteSuccessfulSharedSourceUpdate()
+            throws Exception {
+        byte[] contentA = "c29-a".getBytes(StandardCharsets.UTF_8);
+        byte[] contentB = "c29-b".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/a-new.jar", contentA, requestStarted, releaseResponse);
+            server.serve("/b-new.jar", contentB);
+            server.start();
+            Path game = tempDirectory.resolve("game-c29");
+            Path mods = Files.createDirectories(game.resolve("mods"));
+            Files.writeString(mods.resolve("old.jar"), "c29-old", StandardCharsets.UTF_8);
+            Path data = tempDirectory.resolve("data-c29");
+            new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
+            ModFile latestA = modFile(server.base() + "/a-new.jar", "a-new.jar", contentA);
+            ModFile latestB = modFile(server.base() + "/b-new.jar", "b-new.jar", contentB);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            try (TestEnv env = openEnv("c29", game,
+                    VersionIsolationMode.NONE, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("old.jar", latestA)));
+                clickUpdate(viewA);
+                DownloadTask taskA = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, taskA.state());
+                disposeOnFx(viewA);
+
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewB = openView(env, game, "B", detailsB,
+                        List.of(updateAvailable("old.jar", latestB)));
+                clickUpdate(viewB);
+                DownloadTask taskB = awaitLastTask(env);
+                assertEquals(DownloadTaskState.QUEUED, taskB.state(),
+                        "单线程 downloadExecutor 下第二个实例任务应排队");
+                assertEquals(0, server.count("/b-new.jar"));
+                assertEquals(2, activeModUpdates(env.downloads).size());
+                assertEquals(List.of("A", "B"), env.home.queryTargets.stream()
+                        .map(ContentInstallTarget::instanceId).toList());
+                assertEquals(2, env.home.queryTargets.stream().distinct().count());
+
+                releaseResponse.countDown();
+                awaitTerminal(taskA);
+                awaitTerminal(taskB);
+                assertEquals(DownloadTaskState.SUCCEEDED, taskA.state());
+                assertEquals(DownloadTaskState.FAILED, taskB.state());
+                assertEquals(1, server.count("/a-new.jar"));
+                assertEquals(0, server.count("/b-new.jar"));
+                assertEquals("c29-a",
+                        Files.readString(mods.resolve("a-new.jar"), StandardCharsets.UTF_8));
+                assertFalse(Files.exists(mods.resolve("b-new.jar")));
+                assertFalse(Files.exists(mods.resolve("old.jar")));
+                assertEquals("ENABLED", explicitState(data, mods, "a-new.jar"));
+                assertNull(explicitState(data, mods, "b-new.jar"));
+                assertNull(explicitState(data, mods, "old.jar"));
+                assertEquals(List.of("a-new.jar"), entryNames(mods));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertTrue(updateListeners(env.downloads).isEmpty());
+                assertEquals(0, taskListenerCount(taskA));
+                assertEquals(0, taskListenerCount(taskB));
+                assertTrue(updateObservations(viewA).isEmpty());
+                assertTrue(updateObservations(viewB).isEmpty());
+                assertFalse(updateButton(viewB, "old.jar").isDisabled());
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+            }
+        }
+    }
+
+    @Test
+    void c30CancelledQueuedSecondInstanceUpdateDoesNotRunOrAffectRunningUpdate()
+            throws Exception {
+        byte[] contentA = "c30-a".getBytes(StandardCharsets.UTF_8);
+        byte[] contentB = "c30-b".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/a-new.jar", contentA, requestStarted, releaseResponse);
+            server.serve("/b-new.jar", contentB);
+            server.start();
+            Path game = tempDirectory.resolve("game-c30");
+            Path mods = Files.createDirectories(game.resolve("mods"));
+            Files.writeString(mods.resolve("a.jar"), "c30-a-old", StandardCharsets.UTF_8);
+            Files.writeString(mods.resolve("old.jar"), "c30-old", StandardCharsets.UTF_8);
+            Path data = tempDirectory.resolve("data-c30");
+            new SettingsService(data).setVersionIsolationMode(VersionIsolationMode.NONE);
+            ModFile latestA = modFile(server.base() + "/a-new.jar", "a-new.jar", contentA);
+            ModFile latestB = modFile(server.base() + "/b-new.jar", "b-new.jar", contentB);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            ManageInstancesView reopenedB = null;
+            try (TestEnv env = openEnv("c30", game,
+                    VersionIsolationMode.NONE, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("a.jar", latestA)));
+                clickUpdate(viewA, "a.jar");
+                DownloadTask taskA = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, taskA.state());
+
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewB = openView(env, game, "B", detailsB,
+                        List.of(updateAvailable("old.jar", latestB)));
+                clickUpdate(viewB);
+                DownloadTask taskB = awaitLastTask(env);
+                assertEquals(DownloadTaskState.QUEUED, taskB.state());
+                assertTrue(onFxThread(taskB::cancel));
+                awaitTerminal(taskB);
+                assertEquals(DownloadTaskState.CANCELLED, taskB.state());
+                assertEquals(0, server.count("/b-new.jar"));
+                assertEquals(1, activeModUpdates(env.downloads).size());
+                disposeOnFx(viewB);
+
+                reopenedB = openView(env, game, "B", detailsB,
+                        List.of(updateAvailable("old.jar", latestB)));
+                assertEquals(2, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(1, activeModUpdates(env.downloads).size());
+                assertEquals(0, server.count("/b-new.jar"));
+                assertFalse(updateButton(reopenedB, "old.jar").isDisabled());
+
+                releaseResponse.countDown();
+                awaitTerminal(taskA);
+                assertEquals(DownloadTaskState.SUCCEEDED, taskA.state());
+                assertEquals(1, server.count("/a-new.jar"));
+                assertEquals(0, server.count("/b-new.jar"));
+                assertEquals("c30-a",
+                        Files.readString(mods.resolve("a-new.jar"), StandardCharsets.UTF_8));
+                assertEquals("c30-old",
+                        Files.readString(mods.resolve("old.jar"), StandardCharsets.UTF_8));
+                assertFalse(Files.exists(mods.resolve("b-new.jar")));
+                assertEquals("ENABLED", explicitState(data, mods, "a-new.jar"));
+                assertEquals(List.of("a-new.jar", "old.jar"), entryNames(mods));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertTrue(updateListeners(env.downloads).isEmpty());
+                assertEquals(0, taskListenerCount(taskA));
+                assertEquals(0, taskListenerCount(taskB));
+                assertTrue(updateObservations(viewA).isEmpty());
+                assertTrue(updateObservations(reopenedB).isEmpty());
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+                disposeOnFx(reopenedB);
+            }
+        }
+    }
+
+    @Test
+    void c31RetryAfterSharedStateConflictUsesFreshTaskAndEnabledState() throws Exception {
+        byte[] content = "c31-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-c31");
+            Path mods = Files.createDirectories(game.resolve("mods"));
+            Files.writeString(mods.resolve("old.jar"), "c31-old", StandardCharsets.UTF_8);
+            Path data = tempDirectory.resolve("data-c31");
+            SettingsService settings = new SettingsService(data);
+            settings.setVersionIsolationMode(VersionIsolationMode.NONE);
+            settings.setModDisabledForDirectory(mods, "old.jar", true);
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            ManageInstancesView retryView = null;
+            try (TestEnv env = openEnv("c31", game,
+                    VersionIsolationMode.NONE, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("old.jar", latest)));
+                clickUpdate(viewA);
+                DownloadTask failed = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewB = openView(env, game, "B", detailsB, List.of());
+                clickToggle(viewB);
+                assertTrue(env.home.toggleCompleted.await(5, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertEquals("ENABLED", explicitState(data, mods, "old.jar"));
+
+                releaseResponse.countDown();
+                awaitTerminal(failed);
+                assertEquals(DownloadTaskState.FAILED, failed.state());
+                assertEquals("c31-old",
+                        Files.readString(mods.resolve("old.jar"), StandardCharsets.UTF_8));
+
+                InstanceDetails afterFailure = env.backend.instances()
+                        .inspectInstance(game, "A");
+                retryView = openView(env, game, "A", afterFailure,
+                        List.of(updateAvailable("old.jar", latest)));
+                clickUpdate(retryView);
+                DownloadTask retry = awaitLastTask(env);
+                assertTrue(retry != failed, "重试不得复用已终态失败任务");
+                awaitTerminal(retry);
+                assertEquals(DownloadTaskState.SUCCEEDED, retry.state());
+                assertEquals(2, onFxThread(() -> env.downloads.downloadTasks().size()));
+                assertEquals(2, server.count("/new.jar"));
+                assertEquals("c31-new",
+                        Files.readString(mods.resolve("new.jar"), StandardCharsets.UTF_8));
+                assertFalse(Files.exists(mods.resolve("new.jar.disabled")));
+                assertFalse(Files.exists(mods.resolve("old.jar")));
+                assertEquals("ENABLED", explicitState(data, mods, "new.jar"));
+                assertNull(explicitState(data, mods, "old.jar"));
+                assertEquals(List.of("new.jar"), entryNames(mods));
+
+                InstanceDetails afterRetry = env.backend.instances()
+                        .inspectInstance(game, "A");
+                completeLatestInspect(env, afterRetry);
+                if (!env.home.updateRequests.isEmpty()) {
+                    completeLatestUpdates(env, List.of());
+                }
+                assertTrue(updateButton(retryView, "new.jar").isDisabled());
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertTrue(updateObservations(retryView).isEmpty());
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+                disposeOnFx(retryView);
+            }
+        }
+    }
+
+    @Test
+    void c32FullInstancePagesKeepIndependentModsAndDoNotBlockEachOther() throws Exception {
+        byte[] content = "c32-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-c32");
+            Path modsA = modsDirectory(game, "A", VersionIsolationMode.FULL);
+            Path modsB = modsDirectory(game, "B", VersionIsolationMode.FULL);
+            Path data = tempDirectory.resolve("data-c32");
+            Files.writeString(game.resolve("versions/A/A.json"), "{}", StandardCharsets.UTF_8);
+            Files.writeString(game.resolve("versions/B/B.json"), "{}", StandardCharsets.UTF_8);
+            Files.writeString(modsA.resolve("old.jar"), "c32-a-old", StandardCharsets.UTF_8);
+            Files.writeString(modsB.resolve("old.jar"), "c32-b-old", StandardCharsets.UTF_8);
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ManageInstancesView viewA = null;
+            ManageInstancesView viewB = null;
+            try (TestEnv env = openEnv("c32", game,
+                    VersionIsolationMode.FULL, "A")) {
+                InstanceDetails detailsA = env.backend.instances().inspectInstance(game, "A");
+                InstanceDetails detailsB = env.backend.instances().inspectInstance(game, "B");
+                viewA = openView(env, game, "A", detailsA,
+                        List.of(updateAvailable("old.jar", latest)));
+                viewB = openView(env, game, "B", detailsB, List.of());
+                clickUpdate(viewA);
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, task.state());
+
+                clickToggle(viewB);
+                assertTrue(env.home.toggleCompleted.await(5, TimeUnit.SECONDS));
+                onFxThread(() -> null);
+                assertTrue(Files.isRegularFile(modsB.resolve("old.jar.disabled")));
+                assertFalse(Files.exists(modsB.resolve("old.jar")));
+                assertEquals("c32-b-old", Files.readString(
+                        modsB.resolve("old.jar.disabled"), StandardCharsets.UTF_8));
+                assertTrue(Files.isRegularFile(modsA.resolve("old.jar")));
+                assertFalse(task.isTerminal(), "FULL 实例 B 的启停不得被实例 A 阻塞");
+
+                releaseResponse.countDown();
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                assertEquals("c32-new",
+                        Files.readString(modsA.resolve("new.jar"), StandardCharsets.UTF_8));
+                assertFalse(Files.exists(modsA.resolve("old.jar")));
+                assertEquals(List.of("new.jar"), entryNames(modsA));
+                assertEquals(List.of("old.jar.disabled"), entryNames(modsB));
+                assertEquals("c32-b-old", Files.readString(
+                        modsB.resolve("old.jar.disabled"), StandardCharsets.UTF_8));
+                InstanceDetails finalA = env.backend.instances().inspectInstance(game, "A");
+                InstanceDetails finalB = env.backend.instances().inspectInstance(game, "B");
+                assertEquals(List.of("new.jar"), finalA.mods().stream()
+                        .map(InstanceMod::fileName).toList());
+                assertEquals(List.of("old.jar"), finalB.mods().stream()
+                        .map(InstanceMod::fileName).toList());
+                assertFalse(finalB.mods().getFirst().enabled());
+                assertTrue(finalA.mods().getFirst().enabled());
+                assertEquals(0, lockReferenceCount(modsA));
+                assertEquals(0, lockReferenceCount(modsB));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertEquals(0, taskListenerCount(task));
+                assertEquals(1, server.count("/new.jar"));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(viewA);
+                disposeOnFx(viewB);
+            }
+        }
+    }
+
+    @Test
+    void c33DisposedPageKeepsNoObserversAndOtherPageTracksLateCompletion() throws Exception {
+        byte[] content = "c33-new".getBytes(StandardCharsets.UTF_8);
+        CountDownLatch requestStarted = new CountDownLatch(1);
+        CountDownLatch releaseResponse = new CountDownLatch(1);
+        try (TestServer server = new TestServer()) {
+            server.serveBlocked("/new.jar", content, requestStarted, releaseResponse);
+            server.start();
+            Path game = tempDirectory.resolve("game-c33");
+            Path mods = modsDirectory(game, "target", VersionIsolationMode.FULL);
+            Files.writeString(mods.resolve("old.jar"), "c33-old", StandardCharsets.UTF_8);
+            ModFile latest = modFile(server.base() + "/new.jar", "new.jar", content);
+            ManageInstancesView view1 = null;
+            ManageInstancesView view2 = null;
+            try (TestEnv env = openEnv("c33", game,
+                    VersionIsolationMode.FULL, "target")) {
+                InstanceDetails details = env.backend.instances()
+                        .inspectInstance(game, "target");
+                List<InstanceModUpdate> updates =
+                        List.of(updateAvailable("old.jar", latest));
+                view1 = openView(env, game, "target", details, updates);
+                clickUpdate(view1);
+                DownloadTask task = awaitSingleDownloadTask(env);
+                assertTrue(requestStarted.await(5, TimeUnit.SECONDS));
+                assertEquals(DownloadTaskState.RUNNING, task.state());
+
+                view2 = openView(env, game, "target", details, updates);
+                assertEquals(1, updateObservations(view2).size());
+                assertTrue(updateButton(view2, "old.jar").isDisabled());
+                CamlButton disposedButton = updateButton(view1, "old.jar");
+                disposeOnFx(view1);
+                String statusAfterDispose = statusLabel(view1).getText();
+                boolean disposedButtonState = disposedButton.isDisabled();
+                assertTrue(updateObservations(view1).isEmpty());
+                assertFalse(task.isTerminal());
+                assertEquals(1, updateObservations(view2).size());
+                assertEquals(2, taskListenerCount(task));
+
+                releaseResponse.countDown();
+                awaitTerminal(task);
+                assertEquals(DownloadTaskState.SUCCEEDED, task.state());
+                InstanceDetails after = env.backend.instances()
+                        .inspectInstance(game, "target");
+                completeLatestInspect(env, after);
+                if (!env.home.updateRequests.isEmpty()) {
+                    completeLatestUpdates(env, List.of());
+                }
+                assertEquals(statusAfterDispose, statusLabel(view1).getText());
+                assertEquals(disposedButtonState, disposedButton.isDisabled());
+                assertTrue(updateObservations(view2).isEmpty());
+                assertEquals(0, taskListenerCount(task));
+                assertTrue(activeModUpdates(env.downloads).isEmpty());
+                assertEquals("c33-new",
+                        Files.readString(mods.resolve("new.jar"), StandardCharsets.UTF_8));
+                assertFalse(Files.exists(mods.resolve("old.jar")));
+                assertEquals(0, lockReferenceCount(mods));
+            } finally {
+                releaseResponse.countDown();
+                disposeOnFx(view1);
+                disposeOnFx(view2);
+            }
+        }
+    }
+
     private TestEnv openEnv(String name, Path game, VersionIsolationMode mode,
                             String selectedInstance) throws Exception {
         LaunchSettings settings = new LaunchSettings(
@@ -1404,6 +1907,67 @@ class ManageInstancesModUpdateTest {
             return HexFormat.of().formatHex(digest.digest(content));
         } catch (Exception error) {
             throw new IllegalStateException(error);
+        }
+    }
+
+    private static void clickToggle(ManageInstancesView view) throws Exception {
+        onFxThread(() -> {
+            ToggleButton toggle = findToggle((Node) readField(view, "modsList"));
+            assertNotNull(toggle, "missing mod toggle");
+            toggle.fire();
+            return null;
+        });
+    }
+
+    private static void disposeOnFx(ManageInstancesView view) throws Exception {
+        if (view != null) {
+            onFxThread(() -> {
+                view.dispose();
+                return null;
+            });
+        }
+    }
+
+    private static List<String> entryNames(Path directory) throws IOException {
+        try (var entries = Files.list(directory)) {
+            return entries.map(path -> path.getFileName().toString()).sorted().toList();
+        }
+    }
+
+    private static String explicitState(Path data, Path modsDirectory, String baseFileName)
+            throws IOException {
+        Properties properties = new Properties();
+        Path settingsFile = data.resolve("settings.properties");
+        if (!Files.exists(settingsFile)) {
+            return null;
+        }
+        try (InputStream input = Files.newInputStream(settingsFile)) {
+            properties.load(input);
+        }
+        String raw = properties.getProperty("modStateSnapshot");
+        if (raw == null || raw.isBlank()) {
+            return null;
+        }
+        Matcher entry = Pattern.compile(
+                "\\{\"modsDirectory\":\"(?:[^\"\\\\]|\\\\.)*\","
+                        + "\"baseFileName\":\"([^\"]+)\",\"state\":\"([^\"]+)\"\\}")
+                .matcher(raw);
+        while (entry.find()) {
+            if (baseFileName.equals(entry.group(1))) {
+                return entry.group(2);
+            }
+        }
+        return null;
+    }
+
+    private static int lockReferenceCount(Path modsDirectory) {
+        try {
+            Method method = ModDirectoryLock.class.getDeclaredMethod(
+                    "referenceCount", Path.class);
+            method.setAccessible(true);
+            return (Integer) method.invoke(null, modsDirectory);
+        } catch (ReflectiveOperationException failure) {
+            throw new AssertionError("无法查询 ModDirectoryLock 引用计数", failure);
         }
     }
 

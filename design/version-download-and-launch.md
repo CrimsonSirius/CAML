@@ -179,6 +179,21 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
   `ModFile` 的地址与校验值，不捕获或重读 `DownloadTaskSnapshot`。页面关闭只移除观察关系，不取消真实
   受管更新；页面重建后通过 `activeModUpdate` 恢复观察。成功更新按目标递增
   `modUpdateGeneration`，页面扫描据此重新加载，避免旧扫描覆盖新结果。
+- 资源保护分工：前端 `ModUpdateKey` 与单线程 `downloadExecutor` 只承担业务任务去重和排队；
+  `settingsExecutor` 独立执行启停，因此同一进程内更新与启停仍可同时到达后端。共享 Mod 目录的最终互斥由
+  同 JVM 的 `ModDirectoryLock` 承担，键为规范化绝对实际 `modsDirectory`；它不提供跨进程或完整物理别名
+  解析。普通 MOD 下载经 `ModService → ModDownloadTransaction` 使用同一目录锁，OptiFine NONE 共享发布经
+  `PendingOptiFineMod.acquirePublicationLock` 使用同一目录锁；下载网络阶段和等待提交阶段不持有目录锁。
+- 普通 MOD 下载与更新一样分为预检、网络、提交三段：预检在目录锁下确认目标并准备独立 staging，网络阶段
+  仅保留实例锁，下载完成后重新获取目录锁、复核目标身份/冲突并发布。发布失败按所有权清理 staging；
+  `ModDownloadTransaction` 的身份凭据（`target-identity`、`target-identity-aux-*`、`download-identity-*`）
+  只在归属可确认时清理。更新与普通下载在目标相同或目录相同的情况下由目录锁串行化，过期事务拒绝覆盖新
+  目标或新配置。
+- OptiFine 共享发布仅在 NONE 隔离且目标位于根 `mods` 时获取目录锁；锁顺序为
+  `InstanceInstallLock` → `ModDirectoryLock` → `SharedLibraryTransaction` 写锁 →
+  `PendingOptiFineMod` 条纹锁。`afterLibraryCommit` 回调、版本目录提交和失败回滚均在目录锁内完成；
+  已持有共享库写锁时快速拒绝反向获取目录锁。FULL、Standalone、Legacy Forge 与 noop 路径不获取根
+  `mods` 目录锁。
 - 正式管理页 Mod 更新时序：
   1. `ManageInstancesView` 从当前 `InstanceDetails` 与页面目标冻结 `ContentInstallTarget`，并解析待更新的
      当前基础文件名和 `latestFile`。
@@ -191,10 +206,12 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
      执行令牌。
   6. 工作体调用 `BackendInstances.updateInstanceMod` 显式重载；后端校验文件名与令牌后获取实例锁。
   7. 后端按隔离模式解析实际 `modsDirectory`（NONE/FULL，整合包强制 FULL），进入
-     `ModUpdateTransaction.execute`。
-  8. 下载前检查源文件唯一性、相关文件名无损往返、目标冲突、目标路径与取消令牌。
-  9. 在 `mods` 下创建 staging，调用 `ModService.downloadTo` 下载并执行下载层完整性校验；随后检查取消。
-  10. 复核源文件路径、大小、禁用状态、摘要和文件身份，备份旧源并验证备份，再复核目标与源。
+     `ModUpdateTransaction.execute`；预检阶段获取实际目录的 `ModDirectoryLock`，完成预检后释放。
+  8. 在目录锁下检查源文件唯一性、相关文件名无损往返、目标冲突、目标路径、当前配置状态与取消令牌。
+  9. 保持实例锁但不持有目录锁，在 `mods` 下创建 staging，调用 `ModService.downloadTo` 下载并执行下载层
+     完整性校验；下载结束后重新获取 `ModDirectoryLock`。
+  10. 在目录锁下重读有效禁用状态并比较下载前快照，复核源文件路径、大小、禁用状态、摘要和文件身份，
+      备份旧源并验证备份，再复核目标与源；配置变化时拒绝并清理 staging。
   11. 发布目标文件：同路径更新使用 `AtomicFiles.replace` 并确认已发布身份；异名更新严格按
       `AtomicFiles.createOnly` → `targetPublished = true` → `confirmPublishedTarget` →
       `Files.delete(confirmed.path())` → `sourceDeleted = true` → `persist.write` 执行，且
@@ -203,8 +220,9 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
       状态冲突时拒绝提交。
   13. 正常返回后，`ManagedDownload` 将任务置为 `SUCCEEDED` 并在 FX 线程派发终态监听；活动任务被清理并
       递增代次，页面重新扫描并刷新。
-  14. 发布或配置提交失败时，后端按所有权检查回滚目标与旧源，不完整回滚保留 staging；`ManagedDownload`
-      将取消类处理标记为 `CANCELLED`，其他独立错误标记为 `FAILED`，页面显示失败并刷新可重试状态。
+  14. 发布或配置提交失败时，后端在仍持有目录锁时按所有权检查回滚目标与旧源，不完整回滚保留 staging；
+      `ManagedDownload` 将取消类处理标记为 `CANCELLED`，其他独立错误标记为 `FAILED`，页面显示失败并
+      刷新可重试状态。
 - 取消与终态：`RUNNING` 收到取消请求后进入 `CANCELLING`，只发送一次令牌取消和中断信号；工作体退出前
   不派发终态。正常返回（包括已经进入提交段后完成写入）按 `SUCCEEDED` 处理，不会因迟到取消回滚已提交
   结果；取消类异常为 `CANCELLED`，独立 HTTP/IO/校验/后端异常为 `FAILED`。失败后重试会创建新的任务和

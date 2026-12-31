@@ -367,3 +367,105 @@ R7-B 建议设计对任务书问题的回答：
 - 未实施任何 R7-B 资源锁、通用下载调度器或自动历史迁移；本审计只提供建议。
 - 现有技术债：`InstanceInstallLock.PROCESS_LOCKS` 使用静态 `ConcurrentHashMap` 登记且没有回收；若未来目录锁沿用该模式而不使用引用计数，可能同样增长。`ModService` 普通 `ModContentType.MOD` 下载仍使用目标同目录 `.part`，与同目录其他写入者共享临时文件命名空间。
 - 本轮正式仓库定向回归实际执行：`CAMLBackend` 7 个指定测试类合计 351 tests / 0 failures / 0 errors / 16 skipped（16 项为 `ModToggleTransactionTest` 既有 `fileKey` 不可用假设）；`CAMLFront` 3 个指定测试类合计 46 tests / 0 failures / 0 errors / 0 skipped。本轮未重跑全量测试。
+
+## R7-C 最终验收与问题闭环
+
+> 验收日期：2026-12-31；实际基线：`e4b8b5bb89ea41b9c64a2083db52082b484a9066`（PR #403，分支
+> `namelessgod2008`）。以上 R7-A 审计内容保留为历史记录；本节记录 R7-B1、R7-B2、R7-B3 落地后的当前
+> 生产事实、R7-C 验收结果与剩余边界。本轮只在 Linux x86_64 / JDK 25 实际执行测试，未重跑 Windows CI、
+> 未运行真实客户端 Smoke。
+
+### 阶段关系
+
+```text
+R7-A（只读审计与隔离复现）
+  → R7-B1（ModDirectoryLock、Mod 启停与更新互斥）
+  → R7-B2（普通 MOD 下载事务接入共享目录锁、fileKey/硬链接退出与清理加固）
+  → R7-B3（OptiFine NONE 共享发布与回滚接入 ModDirectoryLock）
+  → R7-C（最终验收、直接竞争测试、JavaFX 双实例页面、文档收尾）
+```
+
+R7-A 的 T15 核心并发缺陷已在 R7-B1 关闭；T16–T30 的历史问题在本节逐项给出当前证据。原始审计中
+“R7 未实施、仅建议”的结论已被 R7-B 生产实现取代，但原始失败证据和历史边界不删除。
+
+### 四条正式写入链路
+
+| 链路 | 实际调用链 | 目录锁获取点 | 目录锁释放点 | 网络阶段 | 提交/回滚阶段 |
+|---|---|---|---|---|---|
+| Mod 启停 | `BackendInstances.setModDisabled` → `ModToggleTransaction.execute` | 外层 `InstanceInstallLock` 内、解析实际 `modsDirectory` 后 | 文件移动/配置写入或回滚完成后的 try-with-resources 退出 | 无网络 | 候选解析、无移动配置提交、物理移动、配置提交及失败回滚均在目录锁内 |
+| Mod 更新 | `BackendInstances.updateInstanceMod` → `ModUpdateTransaction.execute` | 预检一次、下载完成后提交前再次获取 | 预检结束释放；提交/回滚结束释放 | 只持实例锁，释放目录锁执行 `ModService.downloadTo` | 下载后重读有效禁用状态、复核源/目标/身份、发布、配置提交与回滚均在目录锁内 |
+| 普通 MOD 下载 | `BackendDownloads.downloadMod`/`downloadContent(MOD)` → `ModService.downloadInternal` → `ModDownloadTransaction.execute` | 预检一次、下载完成后提交前再次获取 | 预检结束释放；提交/失败清理阶段按事务边界释放 | 只持实例锁，释放目录锁执行 HTTP | 目标快照复核、身份凭据复核、发布与失败清理；缓存命中在预检目录锁内直接返回 |
+| OptiFine 共享发布 | `OptiFineInstaller.completeInstallation` → `PendingOptiFineMod.acquirePublicationLock` / `publishIfNeeded` | 提交阶段、实例锁与共享库事务已建立之后、`materialize` 之前 | `finally` 中 `pending.close()` 回滚/保留完成后释放 | 下载与 installer 进程在进入提交阶段前完成，不持目录锁 | 共享库 materialize/verify、共享 Mod 发布、共享库 commit、`afterLibraryCommit`、版本提交、失败回滚均在目录锁内；FULL/Standalone/Legacy Forge/noop 不获取根 `mods` 锁 |
+
+### 锁身份与固定顺序
+
+- `ModDirectoryLock` 身份为 `modsDirectory.toAbsolutePath().normalize()`；同游戏两个 NONE 实例同锁，两个
+  FULL 实例不同锁，NONE 与强制 FULL 整合包不同锁，含 `.`/`..` 的等价词法路径同锁；不同游戏目录不互相
+  阻塞。注册表按引用计数回收，支持同线程重入、迟到关闭幂等、超时、物理中断与取消令牌感知等待。
+- 当前固定顺序为：`InstanceInstallLock` → `ModDirectoryLock` →
+  `SharedLibraryTransaction` 写锁 → `PendingOptiFineMod` 条纹锁；`SettingsStore.writeLock` 为最内层。
+  未发现目录锁 → 实例锁、设置锁 → 目录锁、条纹锁 → 目录锁的实际反向依赖；OptiFine 在已持有共享库写锁
+  时通过 `holdsWriteLock()` 检查快速拒绝再获取目录锁。
+- `ModDirectoryLock` 不是跨进程锁，也不解析符号链接、挂载点或大小写别名；`ContentInstallTarget`/`ModUpdateKey` 与
+  单线程 `downloadExecutor` 仍是前端业务身份/调度边界，不替代后端资源互斥。
+
+### T15–T30 当前闭环
+
+| 原编号 | 历史问题 | 当前保护机制 | 测试类及方法 | 实际结果 | 是否关闭 |
+|---|---|---|---|---|---|
+| T15 | 配置禁用与下载期间另一实例启用交错，更新覆盖 B 的 ENABLED | `ModUpdateTransaction` 提交前在目录锁下重读 `configuredDisabled` 并与下载前快照比较，变化即拒绝；源/目标/备份复核 | `SharedModDirectoryConcurrencyTest#s03`、`#s04`、`#s05`、`#s36`；`ManageInstancesModUpdateTest#c27`、`#c31` | 0 失败；B 成功、A 拒绝、文件/状态保持、重试继承 ENABLED、锁归零 | 是 |
+| T16 | 同实例更新与启停越过 | `InstanceInstallLock` 仍按实例串行化，目录锁在实例锁内 | `SharedModDirectoryConcurrencyTest#s07` | 通过；启停在更新完成前不越过实例锁 | 是 |
+| T17 | 两个 NONE 更新期间物理禁用改名 | 提交前目录锁下重读配置并复核源路径/身份 | `SharedModDirectoryConcurrencyTest#s06` | 通过；旧源禁用改名后更新拒绝且无残留 | 是 |
+| T18 | 两个 NONE 同源异目标交叉更新 | 提交目录锁串行化、`createOnly` 与所有权回滚 | `SharedModDirectoryConcurrencyTest#s08`（A/B 双向各一轮） | 通过；单一提交者，失败方不删除胜者目标 | 是 |
+| T19 | 两个 NONE 异源同目标交叉更新 | 目录锁下目标冲突复核与 `createOnly` | `SharedModDirectoryConcurrencyTest#s09`（A/B 双向各一轮） | 通过；失败方保留源文件，胜者结果与返回路径一致 | 是 |
+| T20 | 更新与普通 MOD 下载竞争 | 两事务共享 `ModDirectoryLock`，目标快照/身份复核 | `SharedModDownloadConcurrencyTest#c01`、`#c02`、`#c09`；`OptiFineSharedModConcurrencyTest#c23`、`#c24` | 通过；无提示覆盖被拒绝 | 是 |
+| T21 | 两个 NONE 同时/反向启停 | 启停事务统一获取目录锁，`AtomicFiles.createOnly` + 身份凭据回滚 | `SharedModDirectoryConcurrencyTest#s13`、`#s14`、`#s15` | 通过；同目标/相反目标最终物理后缀与快照一致 | 是 |
+| T22 | 同目录不同目标更新 | 下载可并行进入，提交由目录锁串行化 | `SharedModDirectoryConcurrencyTest#s10` | 通过；两文件及快照均正确 | 是 |
+| T23 | 两个 FULL 实例同名文件 | 目录锁身份按实际目录，FULL 实例各自加锁 | `SharedModDirectoryConcurrencyTest#s11`；`SharedModDownloadConcurrencyTest#c11`；`ManageInstancesModUpdateTest#c32` | 通过；互不阻塞、文件/状态独立 | 是 |
+| T24 | NONE 与整合包强制 FULL | `effectiveIsolation` 强制 FULL，锁身份不同 | `SharedModDirectoryConcurrencyTest#s12`；`SharedModDownloadConcurrencyTest#c12` | 通过；根 mods 与版本 mods 无额外阻塞 | 是 |
+| T25 | 等价 `.`/`..` 路径 | `toAbsolutePath().normalize()` 作为目录锁/状态/实例键 | `ModDirectoryLockTest#l03`；`SharedModDirectoryConcurrencyTest#s34`；`OptiFineSharedModConcurrencyTest#o02AndO03...` | 通过；词法等价路径共享同一锁 | 是 |
+| T26 | 更新中扫描一致性 | 保留无共享读锁；扫描忽略 staging 目录，提交中间状态不保证强一致 | `SharedModDirectoryConcurrencyTest#s36`；仓库外 C35 插桩实验 | 通过（按明确边界关闭）；扫描不变更文件或配置，可观察中间视图 | 是（保留边界） |
+| T27 | 等目录锁/实例锁取消与中断 | 目录锁支持 token/中断；实例锁只支持物理中断，token 取消需等释放后再检查 | `ModDirectoryLockTest#l12`–`#l15`；`SharedModDirectoryConcurrencyTest#s27`–`#s29`；`OptiFineSharedModConcurrencyTest#o36`、`#o37`；`ModResourceLockIntegrationTest#c41*` | 通过；目录锁行为精确，实例锁边界已记录 | 是（保留边界） |
+| T28 | 失败后合法重试 | 失败路径释放目录/实例/配置锁并清理正常 staging | `SharedModDirectoryConcurrencyTest#s04`、`#s30`；`SharedModDownloadConcurrencyTest#c14`；`OptiFineSharedModConcurrencyTest#o25` | 通过；失败后可重试且无累积残留 | 是 |
+| T29 | 真实 JavaFX 双实例页面操作 | 管理页真实按钮/受管任务/Backend/本地 HTTP；页面关闭仅解除观察 | `ManageInstancesModUpdateTest#c27`–`#c33` | 通过；A 关闭不取消任务，B 启停/更新按真实链路竞争 | 是 |
+| T30 | 独立 `SettingsService` 边界 | 每个 `SettingsService` 独立 `SettingsStore` 与 `writeLock`；正常生产由 `SingleInstanceLock` 限制数据目录 | `ModResourceLockIntegrationTest#c36...`；`SettingsStoreStrictTest#t58`、`#t74`–`#t76`；`BackendSingleInstanceTest` | 通过；不把独立锁描述为共享 | 是（保留边界） |
+
+### OptiFine 直接竞争与取消证据
+
+- `OptiFineSharedModConcurrencyTest#c17`、`#c18`：OptiFine 在 `afterLibraryCommit` 持锁时，真实
+  `updateInstanceMod` 在预检阶段登记目录锁等待且 HTTP 请求数为 0；安装成功/失败回滚完成后 B 才继续。
+  C18 保留原异常对象，回滚发生在目录锁释放前，B 的 `new.jar` 合法成功。
+- `#c19`、`#c20`：OptiFine 持锁/失败回滚期间，真实 `BackendDownloads.downloadMod` 等待同一目录锁，
+  HTTP 请求数为 0；回滚后 B 的独立 `other.jar` 成功且不误删 OptiFine 文件。
+- `#c21`、`#c22`：普通下载与 Mod 更新在 HTTP 阶段目录锁引用为 0，OptiFine 可在其网络暂停期间完成发布；
+  下载/更新恢复后不因无关 OptiFine 文件失败。
+- `#c23`、`#c24`：OptiFine 在下载/更新网络暂停期间抢先发布同名目标，普通下载和更新均在提交前复核拒绝，
+  保留 OptiFine 文件与旧源状态，无 staging/凭据残留。
+- C25/C26（仓库外隔离副本）：在 `acquirePublicationLock` 后、立即 `token.throwIfCancelled()` 前插入确定性
+  暂停点；token 取消后工作线程抛出 `InterruptedException`，`materialize` 调用计数保持 0，目标/版本未发布，
+  `afterLibraryCommit` 未执行，临时文件清理、目录锁归零；仅删除该立即检查的变异使 `materialize` 调用计数
+  变为 1，测试识别回归。正式仓库无任何暂停钩子。
+
+### 读取一致性、取消与平台边界
+
+- 读取一致性：`InstanceInspector`/`inspectInstance` 不获取共享读锁；`SharedModDirectoryConcurrencyTest#s36`
+  在更新 HTTP 暂停时扫描只看到旧 Mod、不列出 `.caml-mod-update-*` 或临时文件；隔离副本 C35 在异名更新
+  `createOnly` 后/删除旧源前和删除旧源后/配置提交前分别执行真实扫描，分别观察 `[old.jar, new.jar.disabled]`
+  与 `[new.jar.disabled]`，扫描前后目录条目与 `settings.properties` 字节未变化；最终配置与文件一致。
+- 取消/中断：目录锁 `acquire` 在仅 `token.cancel()` 时无需物理中断即可退出，物理中断保留线程中断标志；
+  超时、迟到旧句柄关闭不得破坏新锁代。实例锁 `InstanceInstallLock` 仍不支持 token 感知等待，仅物理中断
+  可立即唤醒；释放实例锁后调用方会再次检查 token，C41 测试确认不会进入 HTTP。`ModToggleTransaction` /
+  `ModUpdateTransaction` 在已有实例锁外层进入目录锁，未扩大网络阶段锁范围。
+- 平台能力：Linux 当前提供真实 `fileKey`、硬链接、符号链接和大小写敏感路径；Windows 大小写不敏感断言
+  已由 `e4b8b5b`（PR #403）修正为实际目录条目精确比较，但本轮未在 Windows 实机重跑。fileKey 缺失、
+  硬链接不可用和大小写敏感能力相关的既有条件跳过保持原有严格假设，不新增永久跳过；仓库外环境 B–F
+  仅用于覆盖当前 Linux 无法自然构造的路径，不等同于真实 Windows CI。
+
+### 剩余限制与后续路线
+
+- 已接受边界：不提供跨 JVM/跨进程共享 Mod 文件锁；不解析完整符号链接、挂载点与大小写别名；不提供强一致
+  读取快照；不同 `SettingsService` 的 `writeLock` 不共享；外部进程在最终复核和系统调用之间的 TOCTOU
+  窗口仍在；未运行真实客户端 Smoke。
+- R7-C 未发现新的生产阻断缺陷，未修改 `src/main`；验收结论为 R7 可在“同 JVM、规范化目录范围”关闭。
+  下一阶段建议进入 CAMLdebt A04（公开兼容下载入口收拢到受管任务），随后 A05 清理确认无生产调用的
+  `DownloadTaskRunner.start`/`Start`；本轮不开始 A04、A05 或 P0-4.3。

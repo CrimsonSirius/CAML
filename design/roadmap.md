@@ -1,6 +1,6 @@
 # CAML 未实现能力清单
 
-> 唯一未来能力清单；最后核对：2026-12-29。
+> 唯一未来能力清单；最后核对：2026-12-31。
 > 执行优先级与验收状态见本地工作文档 `TODO.md`，当前风险见本地工作文档 `DANGER.md`
 > （两者列在 `.gitignore` 中，不随仓库分发，因此这里不提供相对链接）。
 
@@ -61,7 +61,7 @@
 | 受管下载任务生命周期与展示 | 完成 | 普通版本安装、整合包安装、内容详情安装和管理页单个 Mod 更新已接入 `DownloadTask` 六态状态机、单一终态与 FX 交付；`DownloadTaskSnapshot` 与 `ContentInstallTarget` 分别冻结下载策略和安装目标，管理页 Mod 更新使用显式 `ModFile` 而不重读下载策略 |
 | 目录级 Mod 状态与启停/更新事务 | 完成 | 显式状态以规范化绝对 `modsDirectory` + 基础文件名持久化；旧 `disabledMods` 兼容保留，`modStateMigrationHistory` 排除已处理记录；正式扫描、启停、更新已接线，跨重启生命周期测试覆盖 T01–T40 |
 | 下载/安装任务调度隔离 | 部分 | 后端支持实例锁；前端目录扫描已独立单线程；受管路径覆盖版本安装、整合包安装、内容详情安装与管理页单个 Mod 更新；`InstanceContentViewModel.updateInstanceMod` 及 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 等旧入口仍使用 `runDownload` 和 `AsyncTaskHandle`；受管与旧下载共用同一个单线程 `downloadExecutor`，未实现跨任务并行、持久队列或跨进程恢复 |
-| 共享 NONE 目录物理资源互斥（R7） | 未开始 | `InstanceInstallLock` 按实例身份协调，两个 NONE 实例可共享同一实际 `mods` 目录但没有统一资源锁；`ModUpdateKey` 与单线程 `downloadExecutor` 不能替代后端物理互斥 |
+| 共享 NONE 目录物理资源互斥（R7） | 已完成（同 JVM、规范化目录范围） | `ModDirectoryLock` 以规范化绝对 `modsDirectory` 协调启停、Mod 更新、普通 MOD 下载与 OptiFine NONE 共享发布的提交阶段；网络阶段释放目录锁，同 JVM 多 Backend 共享该锁；跨进程、符号链接/挂载点别名与强一致读快照仍不在范围内 |
 | 公开兼容下载入口收拢（CAMLdebt A04） | 未开始 | `DownloadsViewModel` 三个旧入口及 `InstanceContentViewModel.updateInstanceMod` 等兼容入口仍保留；正式管理页已不使用旧 Mod 更新链 |
 | 无用旧 Runner 清理（CAMLdebt A05） | 未开始 | `DownloadTaskRunner.start` 当前无生产调用、仅测试调用；必须在确认生产调用为零且兼容测试迁移后删除 |
 | 通用下载调度与并行下载 | 未开始 | 当前受管与旧下载共用单线程 `downloadExecutor`；未实现通用调度器、持久队列或跨任务并行 |

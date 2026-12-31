@@ -397,8 +397,9 @@ ManageInstancesView
   `.caml-modpack.json` 时，`GameDataLayout.effectiveIsolation` 强制使用 FULL，即使调用方传入 NONE。
 - 两个 NONE 实例共享游戏根目录下同一个真实 `mods` 目录，因此共享该目录的显式状态和物理文件；两个
   FULL 实例各自使用独立目录身份；同一实例在 NONE/FULL 间切换时，两个目录的显式状态互不覆盖。
-- `toAbsolutePath().normalize()` 只是词法规范化，不等同于真实文件系统物理身份解析，不能消除符号链接
-  别名、挂载点别名、大小写别名或外部进程替换竞争；R7 需要单独设计共享目录的物理资源互斥。
+- `toAbsolutePath().normalize()` 只是词法规范化，不等同于真实文件系统物理身份解析；R7 的
+  `ModDirectoryLock` 以该规范化路径作为同 JVM 内共享 Mod 写入互斥键，但不消除符号链接、挂载点、大小写
+  别名或外部进程替换竞争。
 
 #### 状态读取优先级
 
@@ -427,13 +428,15 @@ ManageInstancesView
   配置。需要移动时先捕获源文件身份（`fileKey`、大小、SHA-256，缺少 `fileKey` 时使用硬链接身份凭据，
   无法建立凭据则保守拒绝），用 `AtomicFiles.createOnly` 移动并确认身份，再调用
   `setModDisabledForDirectory` 提交配置。配置或移动失败时按所有权检查回滚；回滚不完整或身份无法确认时
-  保留身份凭据和恢复资料，不执行无条件删除。
+  保留身份凭据和恢复资料，不执行无条件删除。`ModDirectoryLock` 在外层实例锁内覆盖候选解析、无移动
+  配置提交、物理移动与失败回滚；`SettingsStore.writeLock` 位于最内层。
 - `ModUpdateTransaction` 在下载前检查唯一源文件、目标冲突、目标路径与取消令牌，并通过
   `findRelatedModEntries` 对匹配候选执行文件名无损往返校验；无关的异常文件名不会阻止不相关的合法更新。
   下载在 `mods` 下的 `.caml-mod-update-*` staging 目录执行，下载层沿用既有 SHA-1/MD5 完整性校验。
   下载后复核源文件路径、大小、禁用状态、SHA-256 与 `fileKey`，备份旧源并校验备份摘要，发布前再次复核
   源和目标。同路径替换使用 `AtomicFiles.replace`，异名更新使用 `AtomicFiles.createOnly` 后删除旧源，
-  随后通过 `replaceModStateForDirectory` 提交目录级状态。
+  随后通过 `replaceModStateForDirectory` 提交目录级状态。预检在目录锁内完成，随后释放目录锁执行下载；
+  下载结束后重新获取目录锁，重读有效禁用状态并复核源、目标、身份和取消令牌，再在锁内发布与回滚。
 - 更新发布或配置提交失败时，回滚只处理能够确认所有权的已发布目标和旧源；配置提交失败时先设置
   `cleanupStaging=false`，回滚不完整则保留 staging 和恢复资料供人工恢复。提交前存在取消检查边界，进入
   发布与配置提交段后不再因取消请求回滚已提交结果。文件与配置更新是尽力原子与事务式回滚，不是支持
@@ -441,13 +444,26 @@ ManageInstancesView
 
 #### 资源并发边界
 
-- `InstanceInstallLock` 当前按规范化 `gameDirectory + instanceId` 的实例身份协调，不是按实际
-  `modsDirectory` 协调。两个不同实例即使共享同一 NONE `mods` 目录，也持有不同实例锁，不能据此推断二者
-  已有统一物理资源互斥。
-- `ModUpdateKey` 只负责前端同一目标的去重与活动任务复用；共享单线程 `downloadExecutor` 只串行化当前
-  前端进程的下载工作，它们都不能替代后端的目录级资源锁。两个后端实例、直接后端 API 调用或其他进程仍
-  可能并发操作同一物理 Mod 文件。
-- 该问题登记为 R7；R6b 不宣称已完成共享 NONE 目录的物理资源身份解析或跨实例并发互斥。
+- 业务任务身份：`ContentInstallTarget` 冻结规范化绝对 `gameDirectory`、`instanceId` 与隔离模式；
+  `ModUpdateKey` 为 `(ContentInstallTarget, currentFileName)`。它们只用于前端活动任务去重、提交防重入
+  和页面重建后的观察恢复，不是后端文件资源锁。
+- 实例安装身份：`InstanceInstallLock` 按规范化 `gameDirectory + instanceId` 协调同实例写入，支持同线程
+  重入并以实例锁文件协调；两个 NONE 实例即使共享同一 `mods` 目录也持有不同实例锁。该锁当前不感知
+  下载取消令牌，`token.cancel()` 不能唤醒正在等待实例锁的线程，物理线程中断可以。
+- 共享 Mod 写入资源身份：`ModDirectoryLock` 以规范化绝对 `modsDirectory` 为键，在同一 JVM 内跨
+  Backend 共享；注册表使用引用计数回收，支持同线程重入、超时、物理中断和取消令牌感知等待。Mod 启停、
+  Mod 更新、普通 MOD 下载和 OptiFine NONE 共享发布四条正式写入链路都使用该锁；下载网络阶段释放，
+  提交阶段重新获取并复核；OptiFine FULL、Standalone、Legacy Forge 与 noop 路径不获取根 `mods` 锁。
+- 持久化状态身份：`ModStateKey` 为规范化绝对 `modsDirectory` 与基础文件名的组合，标识配置条目；它不是
+  资源锁，目录锁不能替代独立配置写入互斥。
+- 锁顺序固定为 `InstanceInstallLock` → `ModDirectoryLock` → `SharedLibraryTransaction` 写锁 →
+  `PendingOptiFineMod` 条纹锁；`SettingsStore.writeLock` 是最内层。已持有共享库写锁的 OptiFine 共享
+  发布快速拒绝反向获取目录锁，条纹锁只在目录锁内协调目标状态。
+- `ModUpdateKey` 和单线程 `downloadExecutor` 只串行化前端当前进程的下载工作，不能替代后端目录锁；
+  独立 `settingsExecutor` 与下载执行器仍可能产生更新/启停竞争，最终由 `ModDirectoryLock` 串行化。
+  独立 `SettingsService` 实例不共享 `SettingsStore.writeLock`；正常单 Backend 由 `SingleInstanceLock`
+  限制同一 data directory 的第二实例。该锁不提供跨进程、完整符号链接/挂载点/大小写别名解析或强一致
+  读快照；外部进程仍可在复核与系统调用之间替换文件。
 
 ### 7.6 设置、主题、语言、日志
 
