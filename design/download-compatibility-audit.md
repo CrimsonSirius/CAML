@@ -491,9 +491,11 @@ git status --short
 
 ### 实际调用链与后端等价性
 
-- `DownloadsViewModel.downloadMod` 现在直接委托 `ContentDownloadViewModel.downloadContent(
-  ModContentType.MOD, ...)`；原额外接收 `DownloadTaskSnapshot` 的私有 `downloadMod` 重载已删除。
-  `downloadContent` 顶层入口统一捕获一次快照，再进入 `context.runDownload`。
+- `DownloadsViewModel.downloadMod → ContentDownloadViewModel.downloadMod
+  → ContentDownloadViewModel.downloadContent(ModContentType.MOD) → context.runDownload
+  → downloadContentNow → BackendDownloads.downloadContent → ModService.download`。
+  原额外接收 `DownloadTaskSnapshot` 的私有 `downloadMod` 重载已删除；
+  `ContentDownloadViewModel.downloadContent` 顶层入口统一捕获一次快照后进入 `context.runDownload`。
 - `BackendDownloads.downloadMod(..., snapshot, listener, token)` 与
   `BackendDownloads.downloadContent(ModContentType.MOD, ..., snapshot, listener, token)` 的显式快照重载
   均调用 `ModService.download(file, ModContentType.MOD, gameDirectory, instanceId, isolationMode,
@@ -519,13 +521,28 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 ### 测试覆盖
 
 - 新增 `LegacyContentApiTest` 覆盖 T01–T15：旧 `downloadMod`、`downloadContent(MOD)` 的真实本地 HTTP
-  下载、NONE/FULL 落点、调用方 token 预取消与下载中取消、排队/运行中 handle 取消、错误 SHA-1、
-  null 回调、提交时快照捕获观测、显式安装目标冻结、整合包通知顺序与次数。
+  下载、NONE/FULL 落点、调用方 token 预取消、排队/运行中 handle 取消、错误 SHA-1、null 回调、
+  显式安装目标冻结、整合包通知顺序与次数；T07 通过最大累计下载字节数验证调用方 token 取消后不会再处理
+  第二段响应；T12 验证两个旧 MOD 入口在排队和设置切换后均完成真实 HTTP 与文件写入；T12b 使用两个普通
+  条目的 WORLD ZIP 验证解压限制快照冻结。
 - T16 复用 `DownloadTaskIntegrationTest#legacyStringInstallEntryKeepsNoDirectoryErrorAndAsyncInstanceValidation`
   覆盖 ASCII 空格、制表符、U+3000、U+2003 与绑定设置下 `gameDirectory=null`；
   `LegacyContentApiTest#t16StringCompatibilityNullAndNoDirectoryContract` 补充 `instanceId=null` 的异步失败
   与未绑定设置的同步 `mods.detail.noGameDirectory` 契约。T17 复用 `InstanceInstallRefreshTest` 及现有受管
   下载测试，确认旧/新任务继续共用单线程执行器。
+
+### A04-R1 回归证据补强
+
+- **MOD 排队契约**：T12 用 `ExecutorBlocker` 占用单线程下载通道，分别在阻塞期间提交 `downloadMod` 和
+  `downloadContent(MOD)`；首个句柄未完成且 HTTP 为 0，释放后两次请求各执行一次、两个文件内容正确且无可见
+  `DownloadTask`。该用例只证明旧 MOD 入口的排队与完成契约，不将直接 URL 下载成功解释为并发度策略冻结。
+- **WORLD 解压限制快照冻结**：T12b 在排队前设置解压限制 `maxEntries=2`，提交含 `level.dat`、`extra.dat`
+  两个普通条目的 WORLD ZIP 后、释放阻塞前改为 `maxEntries=1`。首个任务仍按提交时快照成功安装到
+  `game/saves/one`；随后提交的同内容 ZIP 以 `mod.error.worldArchiveInvalid` 失败，`saves` 仅保留 `one`
+  且无解压暂存残留，证明 WORLD 分支实际使用排队前捕获的 `DownloadTaskSnapshot` 解压限制。
+- **下载最大进度取消验证**：T07 使用 8 KiB 首段与 8 KiB 第二段的受控 HTTP，首段产生有效进度后仅取消调用方
+  `DownloadCancellationToken`，不调用 `AsyncTaskHandle.cancel()`。加强断言要求最大累计下载字节数
+  `> 0 && <= 8192`，确保下载层在取消后不继续处理第二段，而不是只依据最终文件缺失推断令牌透传。
 
 ### A04 边界与后续职责
 

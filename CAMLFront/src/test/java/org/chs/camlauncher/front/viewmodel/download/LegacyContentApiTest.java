@@ -6,7 +6,6 @@ import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
-import org.chs.camlauncher.backend.download.DownloadTaskSnapshot;
 import org.chs.camlauncher.backend.download.source.DownloadSourceMode;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.mod.model.ModContentType;
@@ -48,6 +47,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 import java.util.stream.Stream;
@@ -293,6 +293,7 @@ class LegacyContentApiTest {
         CountDownLatch releaseSecond = new CountDownLatch(1);
         CountDownLatch firstProgress = new CountDownLatch(1);
         AtomicInteger progressEvents = new AtomicInteger();
+        AtomicLong maxDownloaded = new AtomicLong();
         Path game = tempDirectory.resolve("t07-game");
         try (TestServer server = new TestServer();
              TestEnv env = openEnv("t07", game)) {
@@ -302,6 +303,7 @@ class LegacyContentApiTest {
             DownloadCancellationToken token = new DownloadCancellationToken();
             CallbackRecorder callbacks = new CallbackRecorder();
             DownloadListener listener = progress -> {
+                maxDownloaded.accumulateAndGet(progress.downloaded(), Math::max);
                 progressEvents.incrementAndGet();
                 if (progress.downloaded() > 0) {
                     firstProgress.countDown();
@@ -323,6 +325,10 @@ class LegacyContentApiTest {
                 assertTrue(token.isCancelled());
                 assertEquals(0, callbacks.success.get());
                 assertEquals(1, callbacks.failure.get());
+                assertTrue(maxDownloaded.get() > 0
+                                && maxDownloaded.get() <= first.length,
+                        "取消后下载层仍处理了第二段响应，实际字节数："
+                                + maxDownloaded.get());
                 assertFalse(Files.exists(target(game, "A", false)));
                 assertEquals(List.of(), entryNames(game.resolve("mods")));
                 assertEquals(1, server.count("/demo.jar"));
@@ -498,7 +504,7 @@ class LegacyContentApiTest {
     }
 
     @Test
-    void t12LegacyDownloadCapturesSnapshotBeforeQueueing() throws Exception {
+    void t12LegacyModDownloadsCompleteAfterQueuedSettingChange() throws Exception {
         byte[] content = "t12-content".getBytes(StandardCharsets.UTF_8);
         Path game = tempDirectory.resolve("t12-game");
         try (TestServer server = new TestServer();
@@ -508,7 +514,6 @@ class LegacyContentApiTest {
             server.start();
             env.backend.downloads().setDownloadConcurrency(2);
             try (ExecutorBlocker blocker = new ExecutorBlocker(env.services, "t12-blocker")) {
-                int snapshotBase = env.services.submissionSnapshots().size();
                 CallbackRecorder first = new CallbackRecorder();
                 ModFile firstFile = modFile(server.base() + "/first.jar", "first.jar", content);
                 AsyncTaskHandle<ModDownloadResult> firstHandle = onFxThread(() ->
@@ -517,17 +522,18 @@ class LegacyContentApiTest {
                                 new DownloadCancellationToken(),
                                 first.onSuccess(), first.onError()));
                 assertNotNull(firstHandle);
-                assertEquals(snapshotBase + 1, env.services.submissionSnapshots().size(),
-                        "兼容入口必须在排队前形成提交时快照观测");
-                assertEquals(2, env.services.submissionSnapshots()
-                        .get(snapshotBase).policy().concurrency());
                 assertFalse(firstHandle.isDone());
+                assertEquals(0, server.count("/first.jar"));
+                assertEquals(0, taskCount(env));
 
                 env.backend.downloads().setDownloadConcurrency(3);
                 blocker.release();
                 blocker.awaitDone();
                 assertTrue(first.done.await(30, TimeUnit.SECONDS));
+                assertTrue(firstHandle.isDone());
+                assertFalse(firstHandle.isCancelled());
                 assertEquals(1, first.success.get());
+                assertEquals(0, first.failure.get());
 
                 CallbackRecorder second = new CallbackRecorder();
                 ModFile secondFile = modFile(server.base() + "/second.jar", "second.jar", content);
@@ -538,9 +544,77 @@ class LegacyContentApiTest {
                                 second.onSuccess(), second.onError()));
                 assertNotNull(secondHandle);
                 assertTrue(second.done.await(30, TimeUnit.SECONDS));
-                assertEquals(snapshotBase + 2, env.services.submissionSnapshots().size());
-                assertEquals(3, env.services.submissionSnapshots()
-                        .get(snapshotBase + 1).policy().concurrency());
+                assertTrue(secondHandle.isDone());
+                assertFalse(secondHandle.isCancelled());
+                assertEquals(1, second.success.get());
+                assertEquals(0, second.failure.get());
+                assertEquals(1, server.count("/first.jar"));
+                assertEquals(1, server.count("/second.jar"));
+                assertArrayEquals(content, Files.readAllBytes(game.resolve("mods/first.jar")));
+                assertArrayEquals(content, Files.readAllBytes(game.resolve("mods/second.jar")));
+                assertEquals(0, taskCount(env));
+            }
+        }
+    }
+
+    @Test
+    void t12bLegacyWorldUsesArchiveLimitsCapturedBeforeQueueing() throws Exception {
+        byte[] level = "t12b-level".getBytes(StandardCharsets.UTF_8);
+        byte[] extra = "t12b-extra".getBytes(StandardCharsets.UTF_8);
+        byte[] archive = worldZip(level, extra);
+        Path game = tempDirectory.resolve("t12b-game");
+        try (TestServer server = new TestServer();
+             TestEnv env = openEnv("t12b", game)) {
+            server.serve("/one.zip", archive);
+            server.serve("/two.zip", archive);
+            server.start();
+            env.backend.downloads().setArchiveExtractionLimits(2, 1, 2);
+            try (ExecutorBlocker blocker = new ExecutorBlocker(env.services, "t12b-blocker")) {
+                CallbackRecorder first = new CallbackRecorder();
+                ModFile one = modFile(server.base() + "/one.zip", "one.zip", archive);
+                AsyncTaskHandle<ModDownloadResult> firstHandle = onFxThread(() ->
+                        env.downloads.downloadContent(
+                                ModContentType.WORLD, one, game, "A", false,
+                                DownloadListener.NONE, new DownloadCancellationToken(),
+                                first.onSuccess(), first.onError()));
+                assertNotNull(firstHandle);
+                assertFalse(firstHandle.isDone());
+                assertEquals(0, server.count("/one.zip"));
+                assertEquals(0, taskCount(env));
+
+                env.backend.downloads().setArchiveExtractionLimits(1, 1, 2);
+                blocker.release();
+                blocker.awaitDone();
+                assertTrue(first.done.await(30, TimeUnit.SECONDS));
+                assertTrue(firstHandle.isDone());
+                assertFalse(firstHandle.isCancelled());
+                assertEquals(1, first.success.get());
+                assertEquals(0, first.failure.get());
+                assertEquals(1, server.count("/one.zip"));
+
+                CallbackRecorder second = new CallbackRecorder();
+                ModFile two = modFile(server.base() + "/two.zip", "two.zip", archive);
+                AsyncTaskHandle<ModDownloadResult> secondHandle = onFxThread(() ->
+                        env.downloads.downloadContent(
+                                ModContentType.WORLD, two, game, "A", false,
+                                DownloadListener.NONE, new DownloadCancellationToken(),
+                                second.onSuccess(), second.onError()));
+                assertNotNull(secondHandle);
+                assertTrue(second.done.await(30, TimeUnit.SECONDS));
+                assertTrue(secondHandle.isDone());
+                assertFalse(secondHandle.isCancelled());
+                assertEquals(0, second.success.get());
+                assertEquals(1, second.failure.get());
+                assertEquals(UiText.tr("mod.error.worldArchiveInvalid", "two.zip"),
+                        second.error.get());
+                assertEquals(1, server.count("/two.zip"));
+
+                Path saves = game.resolve("saves");
+                assertTrue(Files.isDirectory(saves.resolve("one")));
+                assertArrayEquals(level, Files.readAllBytes(saves.resolve("one/level.dat")));
+                assertArrayEquals(extra, Files.readAllBytes(saves.resolve("one/extra.dat")));
+                assertFalse(Files.exists(saves.resolve("two")));
+                assertEquals(List.of("one"), entryNames(saves));
                 assertEquals(0, taskCount(env));
             }
         }
@@ -876,6 +950,19 @@ class LegacyContentApiTest {
         return output.toByteArray();
     }
 
+    private static byte[] worldZip(byte[] level, byte[] extra) throws IOException {
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (ZipOutputStream zip = new ZipOutputStream(output)) {
+            zip.putNextEntry(new ZipEntry("level.dat"));
+            zip.write(level);
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("extra.dat"));
+            zip.write(extra);
+            zip.closeEntry();
+        }
+        return output.toByteArray();
+    }
+
     private static void serveFixture(TestServer server, String prefix, ModpackFixture fixture) {
         server.serve(prefix + MANIFEST_PATH, fixture.manifest());
         server.serve(prefix + "/version.json", fixture.versionJson());
@@ -1015,7 +1102,6 @@ class LegacyContentApiTest {
 
     private static final class RecordingFrontendServices extends FrontendServices {
         private final List<String> operations = new CopyOnWriteArrayList<>();
-        private final List<DownloadTaskSnapshot> submissionSnapshots = new CopyOnWriteArrayList<>();
 
         private RecordingFrontendServices(CAMLBackend backend) {
             super(backend);
@@ -1026,16 +1112,11 @@ class LegacyContentApiTest {
                 String operation, IoSupplier<T> supplier,
                 Consumer<T> onSuccess, Consumer<String> onError) {
             operations.add(operation);
-            submissionSnapshots.add(backend().downloads().captureTaskSnapshot());
             return super.runDownload(operation, supplier, onSuccess, onError);
         }
 
         private List<String> operations() {
             return List.copyOf(operations);
-        }
-
-        private List<DownloadTaskSnapshot> submissionSnapshots() {
-            return List.copyOf(submissionSnapshots);
         }
     }
 
