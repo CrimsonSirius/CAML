@@ -149,9 +149,10 @@ public final class ContentDetailViewModel {
      * 保留 String 实例名形式的受管安装兼容入口。
      *
      * <p>该入口返回 {@link DownloadTask} 并登记可见受管任务；正式内容详情页面应优先使用
-     * {@link #installAtTarget(ModFile, ContentInstallTarget, Consumer, Consumer)}。它使用当前
-     * {@link LaunchSettings} 中的游戏目录、选中实例和版本隔离模式，缺少游戏目录时同步调用失败回调并返回
-     * {@code null}；下载策略快照在提交受管任务时捕获。调用方通过返回任务的
+     * {@link #installAtTarget(ModFile, ContentInstallTarget, Consumer, Consumer)}。实例 ID 来自显式
+     * {@code instanceId} 参数，游戏目录来自当前绑定的 {@link LaunchSettings}；普通内容使用当前设置中的
+     * 版本隔离模式，整合包强制使用 FULL 隔离。缺少游戏目录时同步调用失败回调并返回 {@code null}；
+     * 下载策略快照在提交受管任务时捕获。调用方通过返回任务的
      * {@link DownloadTask#cancel()} 请求取消。</p>
      */
     public DownloadTask install(ModFile file, String instanceId,
