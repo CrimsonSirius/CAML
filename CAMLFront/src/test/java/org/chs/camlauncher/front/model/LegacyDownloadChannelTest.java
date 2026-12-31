@@ -18,11 +18,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
-import java.lang.reflect.Field;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -574,14 +572,7 @@ class LegacyDownloadChannelTest {
         Throwable thrown = assertThrows(Throwable.class, () -> services.runDownload("legacy-submit-failure",
                 () -> null, null, null));
         assertSame(failure, thrown);
-        assertEquals(0, legacyRegistrationCount(services));
-    }
-
-    private static int legacyRegistrationCount(FrontendServices services) throws Exception {
-        Field field = FrontendServices.class.getDeclaredField("legacyDownloadRuns");
-        field.setAccessible(true);
-        Set<?> runs = (Set<?>) field.get(services);
-        return runs.size();
+        assertEquals(0, services.activeLegacyDownloadCount());
     }
 
     private FrontendServices openServices() {
