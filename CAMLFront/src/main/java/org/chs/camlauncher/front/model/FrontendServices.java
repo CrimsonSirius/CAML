@@ -13,7 +13,6 @@ import org.chs.camlauncher.front.text.UiText;
 
 import java.io.IOException;
 import java.nio.file.Path;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
@@ -77,13 +76,9 @@ public class FrontendServices {
     private final Object directoryScanLock = new Object();
     private final Set<AsyncTaskHandle<?>> directoryScanTasks = ConcurrentHashMap.newKeySet();
     private boolean directoryScanShutdown;
-    // 下载通道统一登记锁；锁顺序为 downloadChannelLock -> DownloadTask.lifecycle，
-    // 禁止反向嵌套，锁内只做登记与状态裁决，不调用翻译、回调或外部任务。
-    private final Object downloadChannelLock = new Object();
-    private final Set<ManagedDownload<?>> activeManagedDownloads = new LinkedHashSet<>();
-    private final Set<LegacyDownloadRun> legacyDownloadRuns = new LinkedHashSet<>();
-    private volatile boolean managedDownloadsShutdown;
-    private volatile boolean downloadChannelShutdown;
+    // 下载通道锁顺序为 DownloadChannel.lock -> DownloadTask.lifecycle / LegacyDownloadRun 监视器，
+    // 禁止反向嵌套；锁内只做登记与状态裁决，不调用翻译、回调或外部任务。
+    private final DownloadChannel downloadChannel = new DownloadChannel();
 
     public FrontendServices(CAMLBackend backend) {
         this(backend, newDownloadExecutor());
@@ -242,23 +237,13 @@ public class FrontendServices {
     }
 
     private <T> Submission submitManagedDownload(ManagedDownload<T> download) {
-        Submission blocked = null;
-        synchronized (downloadChannelLock) {
-            if (managedDownloadsShutdown) {
-                blocked = Submission.ALREADY_CANCELLED;
-            } else if (download.state() != DownloadTaskState.QUEUED) {
-                blocked = download.state().isTerminal()
-                        ? Submission.ALREADY_CANCELLED
-                        : Submission.REJECTED;
-            } else {
-                activeManagedDownloads.add(download);
-            }
+        DownloadChannel.Registration registration = downloadChannel.registerManaged(download);
+        if (registration == DownloadChannel.Registration.ALREADY_CANCELLED) {
+            download.cancelBeforeStart();
+            return Submission.ALREADY_CANCELLED;
         }
-        if (blocked != null) {
-            if (blocked == Submission.ALREADY_CANCELLED) {
-                download.cancelBeforeStart();
-            }
-            return blocked;
+        if (registration == DownloadChannel.Registration.REJECTED) {
+            return Submission.REJECTED;
         }
         try {
             downloadExecutor.execute(download.futureTask());
@@ -279,37 +264,28 @@ public class FrontendServices {
     }
 
     public void shutdownManagedDownloads() {
-        List<ManagedDownload<?>> active;
-        synchronized (downloadChannelLock) {
-            managedDownloadsShutdown = true;
-            active = List.copyOf(activeManagedDownloads);
-        }
+        List<ManagedDownload<?>> active = downloadChannel.closeManaged();
         cancelManagedDownloads(active);
     }
 
     boolean tryStartManagedDownload(ManagedDownload<?> download) {
-        synchronized (downloadChannelLock) {
-            if (managedDownloadsShutdown || !activeManagedDownloads.contains(download)) {
-                return false;
-            }
-            return download.tryStartControl();
-        }
+        return downloadChannel.tryStartManaged(download);
     }
 
     void removeActiveManagedDownload(ManagedDownload<?> download) {
-        synchronized (downloadChannelLock) {
-            activeManagedDownloads.remove(download);
-        }
+        downloadChannel.removeManaged(download);
     }
 
     boolean isManagedDownloadsShutdown() {
-        return managedDownloadsShutdown;
+        return downloadChannel.isManagedDownloadsShutdown();
     }
 
     public int activeManagedDownloadCount() {
-        synchronized (downloadChannelLock) {
-            return activeManagedDownloads.size();
-        }
+        return downloadChannel.activeManagedCount();
+    }
+
+    int activeLegacyDownloadCount() {
+        return downloadChannel.activeLegacyCount();
     }
 
     void reportManagedFailure(String operation, Throwable cause) {
@@ -423,11 +399,8 @@ public class FrontendServices {
         CompletableFuture<T> completion = new CompletableFuture<>();
         LegacyDownloadRun run = new LegacyDownloadRun(
                 this, () -> execute(supplier, completion), completion);
-        synchronized (downloadChannelLock) {
-            if (downloadChannelShutdown) {
-                return AsyncTaskHandle.cancelled();
-            }
-            legacyDownloadRuns.add(run);
+        if (!downloadChannel.registerLegacy(run)) {
+            return AsyncTaskHandle.cancelled();
         }
         Future<?> running;
         try {
@@ -459,26 +432,18 @@ public class FrontendServices {
             return null;
         }
         return value -> {
-            if (!downloadChannelShutdown) {
+            if (!downloadChannel.isDownloadChannelShutdown()) {
                 callback.accept(value);
             }
         };
     }
 
     private boolean tryStartLegacyDownload(LegacyDownloadRun run) {
-        synchronized (downloadChannelLock) {
-            if (downloadChannelShutdown || !legacyDownloadRuns.contains(run)) {
-                run.denyStart();
-                return false;
-            }
-            return run.tryStart();
-        }
+        return downloadChannel.tryStartLegacy(run);
     }
 
     private void unregisterLegacyDownload(LegacyDownloadRun run) {
-        synchronized (downloadChannelLock) {
-            legacyDownloadRuns.remove(run);
-        }
+        downloadChannel.removeLegacy(run);
     }
 
     private <T> AsyncTaskHandle<T> submitDirectoryScan(String operation, IoSupplier<T> supplier,
@@ -666,18 +631,10 @@ public class FrontendServices {
     }
 
     private void shutdownDownloadChannel() {
-        List<ManagedDownload<?>> managed;
-        List<LegacyDownloadRun> legacy;
-        synchronized (downloadChannelLock) {
-            downloadChannelShutdown = true;
-            managedDownloadsShutdown = true;
-            managed = List.copyOf(activeManagedDownloads);
-            legacy = List.copyOf(legacyDownloadRuns);
-            legacyDownloadRuns.clear();
-        }
+        DownloadChannel.ShutdownSnapshot snapshot = downloadChannel.closeAll();
         try {
-            cancelManagedDownloads(managed);
-            for (LegacyDownloadRun run : legacy) {
+            cancelManagedDownloads(snapshot.managed());
+            for (LegacyDownloadRun run : snapshot.legacy()) {
                 try {
                     run.cancelFromShutdown();
                 } catch (RuntimeException | Error failure) {
@@ -735,7 +692,7 @@ public class FrontendServices {
         LOG_DEBUG
     }
 
-    private static final class LegacyDownloadRun implements Runnable {
+    static final class LegacyDownloadRun implements Runnable {
         private final FrontendServices services;
         private final Runnable action;
         private final CompletableFuture<?> completion;
@@ -761,7 +718,7 @@ public class FrontendServices {
             action.run();
         }
 
-        private boolean tryStart() {
+        boolean tryStart() {
             synchronized (this) {
                 if (cancelled || startDenied || started) {
                     return false;
@@ -771,7 +728,7 @@ public class FrontendServices {
             }
         }
 
-        private void denyStart() {
+        void denyStart() {
             synchronized (this) {
                 if (!started) {
                     startDenied = true;
