@@ -1615,6 +1615,55 @@ class SharedModDirectoryConcurrencyTest {
         }
     }
 
+    @Test
+    void s36InspectDuringUpdateSeesOnlyOldModAndDoesNotBlockDownload() throws Exception {
+        Fixture fixture = noneFixtureWithMod("s36", "old.jar", OLD_CONTENT);
+        try (ControlledServer server = new ControlledServer(NEW_CONTENT, "/new.jar")) {
+            ModFile latest = latestFile(server, "new.jar", NEW_CONTENT);
+            ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+            ExecutorService inspectWorker = Executors.newSingleThreadExecutor();
+            try (CAMLBackend backend = new CAMLBackend(
+                    new BackendConfig(fixture.data(), fixture.game()))) {
+                Future<ModDownloadResult> updateFuture = updateWorker.submit(() ->
+                        backend.instances().updateInstanceMod(
+                                fixture.game(), "A", "old.jar", latest,
+                                VersionIsolationMode.NONE, DownloadListener.NONE,
+                                new DownloadCancellationToken()));
+                assertTrue(server.requestArrived.await(10, TimeUnit.SECONDS));
+                assertFalse(updateFuture.isDone());
+                assertEquals(1, stagingDirectories(fixture.mods()).size());
+                assertEquals(0, lockReferenceCount(fixture.mods()),
+                        "更新网络阶段不得持有目录锁");
+
+                InstanceDetails details = inspectWorker.submit(() ->
+                        backend.instances().inspectInstance(fixture.game(), "A"))
+                        .get(5, TimeUnit.SECONDS);
+                assertEquals(fixture.mods(), details.modsDirectory());
+                assertEquals(List.of("old.jar"),
+                        details.mods().stream().map(InstanceMod::fileName).toList());
+                assertTrue(details.mods().getFirst().enabled());
+                assertTrue(entryNames(fixture.mods()).stream()
+                        .anyMatch(name -> name.startsWith(".caml-mod-update-")),
+                        "原始目录应可见更新 staging，但扫描结果不得将其当作 Mod");
+
+                server.releaseResponse.countDown();
+                ModDownloadResult result = assertUpdateSuccess(updateFuture);
+                assertEquals(fixture.mods().resolve("new.jar"), result.path());
+                assertTrue(server.awaitCompleted(1, 10, TimeUnit.SECONDS));
+                assertNull(server.handlerFailure.get());
+                assertEquals(List.of("new.jar"), entryNames(fixture.mods()));
+                assertArrayEquals(NEW_CONTENT,
+                        Files.readAllBytes(fixture.mods().resolve("new.jar")));
+                assertNoUpdateStaging(fixture.mods());
+                assertDirectoryLockFree(fixture.mods());
+            } finally {
+                server.releaseResponse.countDown();
+                shutdown(updateWorker);
+                shutdown(inspectWorker);
+            }
+        }
+    }
+
     private void runT15cConflict(String name, boolean retryAfterRejection) throws Exception {
         Fixture fixture = fixture(name);
         try (ControlledServer server = new ControlledServer(NEW_CONTENT, "/new.jar")) {
@@ -1669,6 +1718,7 @@ class SharedModDirectoryConcurrencyTest {
                     assertEquals(1, server.requests.get());
                     assertSharedScans(backend, fixture, "old.jar", true);
                     assertNoUpdateStaging(fixture.mods());
+                    assertDirectoryLockFree(fixture.mods());
 
                     if (retryAfterRejection) {
                         backend.instances().updateInstanceMod(
@@ -1688,6 +1738,7 @@ class SharedModDirectoryConcurrencyTest {
                         assertEquals(2, server.requests.get());
                         assertSharedScans(backend, fixture, "new.jar", true);
                         assertNoUpdateStaging(fixture.mods());
+                        assertDirectoryLockFree(fixture.mods());
                     }
                 }
 
@@ -1744,7 +1795,7 @@ class SharedModDirectoryConcurrencyTest {
                 ControlledServer winnerServer = updateAFirst ? serverA : serverB;
                 ControlledServer loserServer = updateAFirst ? serverB : serverA;
                 winnerServer.releaseResponse.countDown();
-                assertUpdateSuccess(winner);
+                ModDownloadResult winnerResult = assertUpdateSuccess(winner);
                 assertTrue(winnerServer.awaitCompleted(1, 10, TimeUnit.SECONDS));
                 loserServer.releaseResponse.countDown();
                 assertUpdateFailure(loser);
@@ -1755,6 +1806,8 @@ class SharedModDirectoryConcurrencyTest {
                 String winnerName = updateAFirst ? "a-new.jar" : "b-new.jar";
                 String loserName = updateAFirst ? "b-new.jar" : "a-new.jar";
                 byte[] winnerContent = updateAFirst ? contentA : contentB;
+                assertEquals(fixture.mods().resolve(winnerName), winnerResult.path());
+                assertEquals(winnerName, winnerResult.file().fileName());
                 assertEquals(List.of(winnerName), entryNames(fixture.mods()));
                 assertArrayEquals(winnerContent,
                         Files.readAllBytes(fixture.mods().resolve(winnerName)));
@@ -1804,7 +1857,7 @@ class SharedModDirectoryConcurrencyTest {
                 ControlledServer winnerServer = updateAFirst ? serverA : serverB;
                 ControlledServer loserServer = updateAFirst ? serverB : serverA;
                 winnerServer.releaseResponse.countDown();
-                assertUpdateSuccess(winner);
+                ModDownloadResult winnerResult = assertUpdateSuccess(winner);
                 assertTrue(winnerServer.awaitCompleted(1, 10, TimeUnit.SECONDS));
                 loserServer.releaseResponse.countDown();
                 assertUpdateFailure(loser);
@@ -1816,6 +1869,8 @@ class SharedModDirectoryConcurrencyTest {
                 String loserSource = updateAFirst ? "b.jar" : "a.jar";
                 byte[] loserSourceContent = updateAFirst ? OTHER_CONTENT : OLD_CONTENT;
                 byte[] winnerContent = updateAFirst ? contentA : contentB;
+                assertEquals(fixture.mods().resolve("target.jar"), winnerResult.path());
+                assertEquals("target.jar", winnerResult.file().fileName());
                 assertEquals(List.of(loserSource, "target.jar"),
                         entryNames(fixture.mods()));
                 assertArrayEquals(loserSourceContent,

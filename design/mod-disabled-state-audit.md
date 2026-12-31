@@ -804,3 +804,20 @@ afterUpdate.disabledMods=[new.jar]
 
 当前严格持久化基础设施可以生成和校验上述结构，但生产代码没有调用
 `ModStateMigrationCoordinator.migrate` 的自动迁移触发点；不得把 R6b 描述为已完成旧状态自动迁移。
+
+## R7 共享 Mod 目录互斥后的状态边界
+
+> 补充日期：2026-12-31；基线：`e4b8b5bb89ea41b9c64a2083db52082b484a9066`。
+> R6a 历史审计与 R6b 落地结论保持不变，本节只记录 R7 完成后的共享目录写入语义。
+
+- 两个 NONE 实例共享同一实际 `<game>/mods` 目录，因此共享 `modStateSnapshot` 中同一
+  `ModStateKey(modsDirectory, baseFileName)` 的显式状态；但 `ContentInstallTarget` 与
+  `ModUpdateKey` 仍按实例区分，是两个不同的前端业务目标。
+- 同 JVM 内，Mod 启停、Mod 更新、普通 MOD 下载和 OptiFine NONE 共享发布均通过规范化绝对
+  `modsDirectory` 的 `ModDirectoryLock` 协调提交；显式状态在目录锁内通过
+  `SettingsService`/`SettingsStore.writeLock` 读写。更新下载期间释放目录锁，提交前重读有效禁用状态，
+  发现变化时拒绝提交，避免用过期的 `wasDisabled` 覆盖另一实例已经完成的启停结果。
+- 目录锁只覆盖同 JVM、规范化路径维度的共享写入；符号链接/挂载点/大小写别名、不同 JVM 或进程、外部文件
+  系统替换仍不在完整物理互斥保证内。独立 `SettingsService` 实例仍不共享 `SettingsStore.writeLock`；
+  扫描保持无共享读锁，可能观察到异名更新发布与配置提交之间的中间状态。这些边界继续保持，不因 R7 被
+  描述为已解决。

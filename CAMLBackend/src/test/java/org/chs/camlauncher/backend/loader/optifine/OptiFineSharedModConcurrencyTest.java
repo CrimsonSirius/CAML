@@ -4,9 +4,13 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
 import org.chs.camlauncher.backend.api.CAMLBackend;
 import org.chs.camlauncher.backend.config.BackendConfig;
 import org.chs.camlauncher.backend.download.DownloadCancellationToken;
+import org.chs.camlauncher.backend.download.DownloadListener;
+import org.chs.camlauncher.backend.download.hash.HashVerifier;
 import org.chs.camlauncher.backend.instance.install.InstalledVersion;
 import org.chs.camlauncher.backend.instance.install.InstallationCoordinator;
 import org.chs.camlauncher.backend.instance.install.InstallationLockTimeoutException;
@@ -16,17 +20,26 @@ import org.chs.camlauncher.backend.instance.install.SharedLibraryTransaction;
 import org.chs.camlauncher.backend.instance.install.VersionDirectoryStage;
 import org.chs.camlauncher.backend.instance.layout.VersionIsolationMode;
 import org.chs.camlauncher.backend.metadata.model.VersionInfo;
+import org.chs.camlauncher.backend.mod.model.ModDownloadResult;
+import org.chs.camlauncher.backend.mod.model.ModFile;
+import org.chs.camlauncher.backend.mod.model.ModSource;
+import org.chs.camlauncher.backend.settings.SettingsService;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.OutputStream;
 import java.lang.reflect.Method;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -36,8 +49,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -49,6 +65,9 @@ import static org.junit.jupiter.api.Assertions.fail;
 
 class OptiFineSharedModConcurrencyTest {
     private static final String FILE_NAME = "OptiFine-1.20.1_HD_U_I6.jar";
+    private static final byte[] OLD_CONTENT = utf8("old-shared-mod");
+    private static final byte[] NEW_CONTENT = utf8("new-shared-mod");
+    private static final byte[] OTHER_CONTENT = utf8("other-shared-mod");
 
     @TempDir
     Path root;
@@ -990,6 +1009,406 @@ class OptiFineSharedModConcurrencyTest {
         assertEquals(0, lockReferenceCount(mods));
     }
 
+    @Test
+    void c17OptiFineHoldingLockBlocksRealModUpdateBeforeHttp() throws Exception {
+        GameFixture fixture = fixture("c17", Map.of("old.jar", OLD_CONTENT));
+        Path target = fixture.mods.resolve(FILE_NAME);
+        CountDownLatch commitEntered = new CountDownLatch(1);
+        CountDownLatch releaseCommit = new CountDownLatch(1);
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+        Future<InstalledVersion> installFuture = null;
+        Future<ModDownloadResult> updateFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            server.route("/new.jar", NEW_CONTENT, false);
+            ModFile latest = modFile(server.uri("/new.jar"), "new.jar", NEW_CONTENT);
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c17", () -> {
+                        commitEntered.countDown();
+                        awaitLatch(releaseCommit);
+                    });
+            assertTrue(commitEntered.await(10, TimeUnit.SECONDS));
+            assertTrue(Files.isRegularFile(target));
+
+            updateFuture = updateWorker.submit(() -> backend.instances().updateInstanceMod(
+                    fixture.game, "B", "old.jar", latest,
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+            assertTrue(awaitLockReferenceCount(fixture.mods, 2, 5, TimeUnit.SECONDS),
+                    "真实 Mod 更新必须在预检阶段等待 OptiFine 持有的目录锁");
+            assertFalse(updateFuture.isDone());
+            assertEquals(0, server.requests.get(), "等待目录锁时不得进入 HTTP");
+            assertFalse(Files.exists(fixture.mods.resolve("new.jar")));
+
+            releaseCommit.countDown();
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            ModDownloadResult updated = updateFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("new.jar"), updated.path());
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+            assertEquals(1, server.requests.get());
+            assertArrayEquals(NEW_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("new.jar")));
+            assertEquals("optifine-mod-c17",
+                    Files.readString(target, StandardCharsets.UTF_8));
+            assertEquals("ENABLED", explicitState(fixture.data, fixture.mods, "new.jar"));
+            assertNull(explicitState(fixture.data, fixture.mods, "old.jar"));
+            assertEquals(List.of(FILE_NAME, "new.jar"), entryNames(fixture.mods));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            releaseCommit.countDown();
+            settleWorker(installWorker, installFuture);
+            settleWorker(updateWorker, updateFuture);
+        }
+    }
+
+    @Test
+    void c18OptiFineFailedRollbackLetsRealModUpdateContinue() throws Exception {
+        GameFixture fixture = fixture("c18", Map.of("old.jar", OLD_CONTENT));
+        Path target = fixture.mods.resolve(FILE_NAME);
+        RuntimeException expected = new RuntimeException("c18 forced failure");
+        CountDownLatch commitEntered = new CountDownLatch(1);
+        CountDownLatch releaseCommit = new CountDownLatch(1);
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+        Future<InstalledVersion> installFuture = null;
+        Future<ModDownloadResult> updateFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            server.route("/new.jar", NEW_CONTENT, false);
+            ModFile latest = modFile(server.uri("/new.jar"), "new.jar", NEW_CONTENT);
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c18", () -> {
+                        commitEntered.countDown();
+                        awaitLatch(releaseCommit);
+                        throw expected;
+                    });
+            assertTrue(commitEntered.await(10, TimeUnit.SECONDS));
+            assertTrue(Files.isRegularFile(target));
+
+            updateFuture = updateWorker.submit(() -> backend.instances().updateInstanceMod(
+                    fixture.game, "B", "old.jar", latest,
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+            assertTrue(awaitLockReferenceCount(fixture.mods, 2, 5, TimeUnit.SECONDS));
+            assertFalse(updateFuture.isDone());
+            assertEquals(0, server.requests.get());
+
+            releaseCommit.countDown();
+            Future<InstalledVersion> failedInstall = installFuture;
+            ExecutionException installFailure = assertThrows(
+                    ExecutionException.class, () -> failedInstall.get(10, TimeUnit.SECONDS));
+            assertSame(expected, installFailure.getCause());
+            assertFalse(Files.exists(target), "失败安装必须在释放目录锁前回滚共享 Mod");
+            ModDownloadResult updated = updateFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("new.jar"), updated.path());
+            assertEquals(1, server.requests.get());
+            assertArrayEquals(NEW_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("new.jar")));
+            assertEquals("ENABLED", explicitState(fixture.data, fixture.mods, "new.jar"));
+            assertNull(explicitState(fixture.data, fixture.mods, "old.jar"));
+            assertFalse(Files.exists(fixture.game.resolve("versions/A")));
+            assertFalse(hasOptiFineTempFile(fixture.game));
+            assertEquals(List.of("new.jar"), entryNames(fixture.mods));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            releaseCommit.countDown();
+            settleWorker(installWorker, installFuture);
+            settleWorker(updateWorker, updateFuture);
+        }
+    }
+
+    @Test
+    void c19OptiFineHoldingLockBlocksRealOrdinaryModDownloadBeforeHttp() throws Exception {
+        GameFixture fixture = fixture("c19", Map.of());
+        Path target = fixture.mods.resolve(FILE_NAME);
+        CountDownLatch commitEntered = new CountDownLatch(1);
+        CountDownLatch releaseCommit = new CountDownLatch(1);
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        ExecutorService downloadWorker = Executors.newSingleThreadExecutor();
+        Future<InstalledVersion> installFuture = null;
+        Future<ModDownloadResult> downloadFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            server.route("/other.jar", OTHER_CONTENT, false);
+            ModFile file = modFile(server.uri("/other.jar"), "other.jar", OTHER_CONTENT);
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c19", () -> {
+                        commitEntered.countDown();
+                        awaitLatch(releaseCommit);
+                    });
+            assertTrue(commitEntered.await(10, TimeUnit.SECONDS));
+            assertTrue(Files.isRegularFile(target));
+
+            downloadFuture = downloadWorker.submit(() -> backend.downloads().downloadMod(
+                    file, fixture.game, "B", VersionIsolationMode.NONE,
+                    DownloadListener.NONE, new DownloadCancellationToken()));
+            assertTrue(awaitLockReferenceCount(fixture.mods, 2, 5, TimeUnit.SECONDS));
+            assertFalse(downloadFuture.isDone());
+            assertEquals(0, server.requests.get());
+            assertFalse(Files.exists(fixture.mods.resolve("other.jar")));
+
+            releaseCommit.countDown();
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            ModDownloadResult downloaded = downloadFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("other.jar"), downloaded.path());
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+            assertEquals(1, server.requests.get());
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("other.jar")));
+            assertEquals("optifine-mod-c19",
+                    Files.readString(target, StandardCharsets.UTF_8));
+            assertEquals(List.of(FILE_NAME, "other.jar"), entryNames(fixture.mods));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            releaseCommit.countDown();
+            settleWorker(installWorker, installFuture);
+            settleWorker(downloadWorker, downloadFuture);
+        }
+    }
+
+    @Test
+    void c20OptiFineRollbackAndOrdinaryDownloadDoNotCrossDelete() throws Exception {
+        GameFixture fixture = fixture("c20", Map.of());
+        Path target = fixture.mods.resolve(FILE_NAME);
+        RuntimeException expected = new RuntimeException("c20 failure");
+        CountDownLatch commitEntered = new CountDownLatch(1);
+        CountDownLatch releaseCommit = new CountDownLatch(1);
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        ExecutorService downloadWorker = Executors.newSingleThreadExecutor();
+        Future<InstalledVersion> installFuture = null;
+        Future<ModDownloadResult> downloadFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            server.route("/other.jar", OTHER_CONTENT, false);
+            ModFile file = modFile(server.uri("/other.jar"), "other.jar", OTHER_CONTENT);
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c20", () -> {
+                        commitEntered.countDown();
+                        awaitLatch(releaseCommit);
+                        throw expected;
+                    });
+            assertTrue(commitEntered.await(10, TimeUnit.SECONDS));
+            assertTrue(Files.isRegularFile(target));
+
+            downloadFuture = downloadWorker.submit(() -> backend.downloads().downloadMod(
+                    file, fixture.game, "B", VersionIsolationMode.NONE,
+                    DownloadListener.NONE, new DownloadCancellationToken()));
+            assertTrue(awaitLockReferenceCount(fixture.mods, 2, 5, TimeUnit.SECONDS));
+            assertFalse(downloadFuture.isDone());
+            assertEquals(0, server.requests.get());
+
+            releaseCommit.countDown();
+            Future<InstalledVersion> failedInstall = installFuture;
+            ExecutionException installFailure = assertThrows(
+                    ExecutionException.class, () -> failedInstall.get(10, TimeUnit.SECONDS));
+            assertSame(expected, installFailure.getCause());
+            ModDownloadResult downloaded = downloadFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("other.jar"), downloaded.path());
+            assertEquals(1, server.requests.get());
+            assertFalse(Files.exists(target));
+            assertFalse(Files.exists(fixture.game.resolve("versions/A")));
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("other.jar")));
+            assertFalse(hasOptiFineTempFile(fixture.game));
+            assertEquals(List.of("other.jar"), entryNames(fixture.mods));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            releaseCommit.countDown();
+            settleWorker(installWorker, installFuture);
+            settleWorker(downloadWorker, downloadFuture);
+        }
+    }
+
+    @Test
+    void c21OrdinaryDownloadHttpDoesNotBlockOptiFinePublication() throws Exception {
+        GameFixture fixture = fixture("c21", Map.of());
+        Path optiFineTarget = fixture.mods.resolve(FILE_NAME);
+        ExecutorService downloadWorker = Executors.newSingleThreadExecutor();
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        Future<ModDownloadResult> downloadFuture = null;
+        Future<InstalledVersion> installFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            Route route = server.route("/other.jar", OTHER_CONTENT, true);
+            ModFile file = modFile(server.uri("/other.jar"), "other.jar", OTHER_CONTENT);
+            downloadFuture = downloadWorker.submit(() -> backend.downloads().downloadMod(
+                    file, fixture.game, "B", VersionIsolationMode.NONE,
+                    DownloadListener.NONE, new DownloadCancellationToken()));
+            assertTrue(route.arrived.await(10, TimeUnit.SECONDS));
+            assertEquals(0, lockReferenceCount(fixture.mods),
+                    "普通下载 HTTP 阶段不得持有目录锁");
+
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", optiFineTarget, "c21", () -> {
+                    });
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            assertFalse(downloadFuture.isDone(), "OptiFine 发布期间普通下载仍应停留在 HTTP");
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+            assertTrue(Files.isRegularFile(optiFineTarget));
+
+            route.release();
+            ModDownloadResult downloaded = downloadFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("other.jar"), downloaded.path());
+            assertEquals(1, server.requests.get());
+            assertEquals(List.of(FILE_NAME, "other.jar"), entryNames(fixture.mods));
+            assertArrayEquals(OTHER_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("other.jar")));
+            assertEquals("optifine-mod-c21",
+                    Files.readString(optiFineTarget, StandardCharsets.UTF_8));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            settleWorker(downloadWorker, downloadFuture);
+            settleWorker(installWorker, installFuture);
+        }
+    }
+
+    @Test
+    void c22ModUpdateHttpDoesNotBlockOptiFinePublication() throws Exception {
+        GameFixture fixture = fixture("c22", Map.of("old.jar", OLD_CONTENT));
+        Path optiFineTarget = fixture.mods.resolve(FILE_NAME);
+        ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        Future<ModDownloadResult> updateFuture = null;
+        Future<InstalledVersion> installFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            Route route = server.route("/new.jar", NEW_CONTENT, true);
+            ModFile latest = modFile(server.uri("/new.jar"), "new.jar", NEW_CONTENT);
+            updateFuture = updateWorker.submit(() -> backend.instances().updateInstanceMod(
+                    fixture.game, "B", "old.jar", latest,
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+            assertTrue(route.arrived.await(10, TimeUnit.SECONDS));
+            assertEquals(0, lockReferenceCount(fixture.mods),
+                    "Mod 更新 HTTP 阶段不得持有目录锁");
+
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", optiFineTarget, "c22", () -> {
+                    });
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            assertFalse(updateFuture.isDone());
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+
+            route.release();
+            ModDownloadResult updated = updateFuture.get(10, TimeUnit.SECONDS);
+            assertEquals(fixture.mods.resolve("new.jar"), updated.path());
+            assertEquals(1, server.requests.get());
+            assertEquals(List.of(FILE_NAME, "new.jar"), entryNames(fixture.mods));
+            assertArrayEquals(NEW_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("new.jar")));
+            assertEquals("ENABLED", explicitState(fixture.data, fixture.mods, "new.jar"));
+            assertNull(explicitState(fixture.data, fixture.mods, "old.jar"));
+            assertEquals("optifine-mod-c22",
+                    Files.readString(optiFineTarget, StandardCharsets.UTF_8));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            settleWorker(updateWorker, updateFuture);
+            settleWorker(installWorker, installFuture);
+        }
+    }
+
+    @Test
+    void c23OptiFinePublicationDuringDownloadRejectsOrdinaryOverwrite() throws Exception {
+        GameFixture fixture = fixture("c23", Map.of());
+        Path target = fixture.mods.resolve(FILE_NAME);
+        ExecutorService downloadWorker = Executors.newSingleThreadExecutor();
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        Future<ModDownloadResult> downloadFuture = null;
+        Future<InstalledVersion> installFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            Route route = server.route("/new.jar", NEW_CONTENT, true);
+            ModFile file = modFile(server.uri("/new.jar"), FILE_NAME, NEW_CONTENT);
+            downloadFuture = downloadWorker.submit(() -> backend.downloads().downloadMod(
+                    file, fixture.game, "B", VersionIsolationMode.NONE,
+                    DownloadListener.NONE, new DownloadCancellationToken()));
+            assertTrue(route.arrived.await(10, TimeUnit.SECONDS));
+            assertFalse(Files.exists(target));
+
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c23", () -> {
+                    });
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            assertTrue(Files.isRegularFile(target));
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+
+            route.release();
+            Future<ModDownloadResult> failedDownload = downloadFuture;
+            ExecutionException downloadFailure = assertThrows(
+                    ExecutionException.class, () -> failedDownload.get(15, TimeUnit.SECONDS));
+            assertInstanceOf(IOException.class, downloadFailure.getCause());
+            assertEquals(1, server.requests.get());
+            assertEquals("optifine-mod-c23",
+                    Files.readString(target, StandardCharsets.UTF_8));
+            assertEquals(List.of(FILE_NAME), entryNames(fixture.mods));
+            assertTrue(Files.isDirectory(fixture.game.resolve("versions/A")));
+            assertFalse(hasOptiFineTempFile(fixture.game));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            settleWorker(downloadWorker, downloadFuture);
+            settleWorker(installWorker, installFuture);
+        }
+    }
+
+    @Test
+    void c24OptiFinePublicationDuringUpdateRejectsTargetAndKeepsSourceState() throws Exception {
+        GameFixture fixture = fixture("c24", Map.of("old.jar", OLD_CONTENT));
+        Path target = fixture.mods.resolve(FILE_NAME);
+        new SettingsService(fixture.data).setModDisabledForDirectory(
+                fixture.mods, "old.jar", false);
+        ExecutorService updateWorker = Executors.newSingleThreadExecutor();
+        ExecutorService installWorker = Executors.newSingleThreadExecutor();
+        Future<ModDownloadResult> updateFuture = null;
+        Future<InstalledVersion> installFuture = null;
+        try (LocalModServer server = new LocalModServer();
+             CAMLBackend backend = new CAMLBackend(
+                     new BackendConfig(fixture.data, fixture.game))) {
+            Route route = server.route("/new.jar", NEW_CONTENT, true);
+            ModFile latest = modFile(server.uri("/new.jar"), FILE_NAME, NEW_CONTENT);
+            updateFuture = updateWorker.submit(() -> backend.instances().updateInstanceMod(
+                    fixture.game, "B", "old.jar", latest,
+                    VersionIsolationMode.NONE, DownloadListener.NONE,
+                    new DownloadCancellationToken()));
+            assertTrue(route.arrived.await(10, TimeUnit.SECONDS));
+            assertFalse(Files.exists(target));
+
+            installFuture = submitInstallation(
+                    installWorker, fixture.game, "A", target, "c24", () -> {
+                    });
+            InstalledVersion published = installFuture.get(10, TimeUnit.SECONDS);
+            assertTrue(Files.isRegularFile(target));
+            assertTrue(Files.isDirectory(published.versionDirectory()));
+
+            route.release();
+            Future<ModDownloadResult> failedUpdate = updateFuture;
+            ExecutionException updateFailure = assertThrows(
+                    ExecutionException.class, () -> failedUpdate.get(15, TimeUnit.SECONDS));
+            assertInstanceOf(IOException.class, updateFailure.getCause());
+            assertEquals(1, server.requests.get());
+            assertArrayEquals(OLD_CONTENT,
+                    Files.readAllBytes(fixture.mods.resolve("old.jar")));
+            assertEquals("optifine-mod-c24",
+                    Files.readString(target, StandardCharsets.UTF_8));
+            assertEquals("ENABLED", explicitState(fixture.data, fixture.mods, "old.jar"));
+            assertNull(explicitState(fixture.data, fixture.mods, FILE_NAME));
+            assertEquals(List.of(FILE_NAME, "old.jar"), entryNames(fixture.mods));
+            assertTrue(Files.isDirectory(fixture.game.resolve("versions/A")));
+            assertFalse(hasOptiFineTempFile(fixture.game));
+            assertEquals(0, lockReferenceCount(fixture.mods));
+        } finally {
+            settleWorker(updateWorker, updateFuture);
+            settleWorker(installWorker, installFuture);
+        }
+    }
+
     private PendingOptiFineMod pendingMod(String name, Path game, Path target) throws IOException {
         Path source = Files.createDirectories(root.resolve("generated-" + name + "-" + UUID.randomUUID()))
                 .resolve(FILE_NAME);
@@ -1031,6 +1450,46 @@ class OptiFineSharedModConcurrencyTest {
                 {"libraries":[{"name":"optifine:OptiFine:1.20.1_HD_U_I6"}]}
                 """).getAsJsonObject();
         return new OptiFineInstallerRunner.GeneratedOptiFine(staging, profile);
+    }
+
+    private GameFixture fixture(String name, Map<String, byte[]> modFiles) throws IOException {
+        Path base = root.resolve(name);
+        Path data = Files.createDirectories(base.resolve("data"));
+        Path game = Files.createDirectories(base.resolve("game"));
+        Path mods = Files.createDirectories(game.resolve("mods"));
+        for (Map.Entry<String, byte[]> entry : modFiles.entrySet()) {
+            Files.write(mods.resolve(entry.getKey()), entry.getValue());
+        }
+        return new GameFixture(data, game, mods);
+    }
+
+    private static ModFile modFile(String uri, String fileName, byte[] content) {
+        return new ModFile(
+                ModSource.MODRINTH,
+                "project",
+                "version",
+                "Test Mod",
+                "2.0",
+                fileName,
+                List.of(URI.create(uri)),
+                HashVerifier.sha1(content),
+                null,
+                content.length,
+                List.of("1.21.4"),
+                List.of("fabric"),
+                List.of(),
+                "",
+                1L);
+    }
+
+    private static byte[] utf8(String value) {
+        return value.getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static List<String> entryNames(Path directory) throws IOException {
+        try (Stream<Path> entries = Files.list(directory)) {
+            return entries.map(path -> path.getFileName().toString()).sorted().toList();
+        }
     }
 
     private static VersionInfo manifest(String id) {
@@ -1218,5 +1677,80 @@ class OptiFineSharedModConcurrencyTest {
             }
         }
         return null;
+    }
+
+    private record GameFixture(Path data, Path game, Path mods) {
+    }
+
+    private static final class LocalModServer implements AutoCloseable {
+        private final HttpServer server;
+        private final List<Route> routes = new ArrayList<>();
+        private final AtomicInteger requests = new AtomicInteger();
+        private final ExecutorService executor = Executors.newCachedThreadPool(runnable -> {
+            Thread thread = new Thread(runnable, "optifine-shared-mod-http");
+            thread.setDaemon(true);
+            return thread;
+        });
+
+        private LocalModServer() throws IOException {
+            server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+            server.setExecutor(executor);
+            server.start();
+        }
+
+        private Route route(String path, byte[] body, boolean blocked) {
+            Route route = new Route(body, blocked);
+            routes.add(route);
+            server.createContext(path, exchange -> {
+                requests.incrementAndGet();
+                route.handle(exchange);
+            });
+            return route;
+        }
+
+        private String uri(String path) {
+            return "http://127.0.0.1:" + server.getAddress().getPort() + path;
+        }
+
+        @Override
+        public void close() {
+            for (Route route : routes) {
+                route.release();
+            }
+            server.stop(0);
+            executor.shutdownNow();
+        }
+    }
+
+    private static final class Route {
+        private final byte[] body;
+        private final boolean blocked;
+        private final CountDownLatch arrived = new CountDownLatch(1);
+        private final CountDownLatch released = new CountDownLatch(1);
+
+        private Route(byte[] body, boolean blocked) {
+            this.body = body;
+            this.blocked = blocked;
+        }
+
+        private void handle(HttpExchange exchange) throws IOException {
+            arrived.countDown();
+            try {
+                if (blocked && !released.await(15, TimeUnit.SECONDS)) {
+                    throw new IOException("timed out waiting to release HTTP response");
+                }
+                try (OutputStream output = exchange.getResponseBody()) {
+                    exchange.sendResponseHeaders(200, body.length);
+                    output.write(body);
+                }
+            } catch (InterruptedException failure) {
+                Thread.currentThread().interrupt();
+                exchange.close();
+            }
+        }
+
+        private void release() {
+            released.countDown();
+        }
     }
 }

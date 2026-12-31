@@ -3,6 +3,52 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2026-12-31 R7-C 共享 Mod 目录互斥最终验收
+
+基线：`e4b8b5bb89ea41b9c64a2083db52082b484a9066`（PR #403）。
+
+- 本阶段不修改生产 `src/main`；R7-B1 的 `ModDirectoryLock`、R7-B2 的
+  `ModDownloadTransaction` 身份凭据与提交复核、R7-B3 的 OptiFine NONE 共享发布目录锁均已在前置阶段
+  落地。本轮完成 R7-C 验收，确认启停、Mod 更新、普通 MOD 下载、OptiFine NONE 共享发布四条正式写入
+  链路遵守同一同 JVM 规范化实际目录锁协议。
+- 新增/补强测试：`ModResourceLockIntegrationTest#c36...`（独立 `SettingsService`/`SettingsStore`
+  `writeLock` 边界）、`#c41Token...` 与 `#c41PhysicalInterrupt...`（实例锁等待语义）；
+  `SharedModDirectoryConcurrencyTest#s36...`（更新 HTTP 期间扫描只看到旧 Mod、不暴露 staging）；
+  `OptiFineSharedModConcurrencyTest#c17`–`#c24`（OptiFine 与真实 Mod 更新/普通下载的直接竞争、回滚、
+  网络并行与同名目标冲突）；`ManageInstancesModUpdateTest#c27`–`#c33`（真实 JavaFX 双实例页面竞争、
+  页面关闭、排队取消、冲突后重试、FULL 隔离和迟到完成）；同时补强 C01 锁归零与 C04/C05 返回结果身份
+  断言。
+- R7-A 历史 T15–T30 的当前保护、测试证据与关闭状态已追加至
+  `design/mod-resource-lock-audit.md` 的“R7-C 最终验收与问题闭环”；同步修正
+  `architecture.md` 的资源身份分层与并发边界、`version-download-and-launch.md` 的更新/下载/OptiFine
+  资源保护、`roadmap.md` 的 R7 完成状态、`download-compatibility-audit.md` 的当前兼容入口调用统计、
+  `mod-disabled-state-audit.md` 的共享目录状态边界。
+- R7-C 隔离实验（仓库外副本，正式仓库无生产钩子）：C25 在获取目录锁后、立即取消检查前暂停，token
+  取消后不进入 `materialize`（独立计数器保持 0），目标/版本/回调未执行、临时文件清理、锁归零；C26/M5
+  删除该检查后计数器变为 1，测试识别回归。C35 在异名更新 `createOnly` 后/删旧源前与删旧源后/配置提交前
+  执行真实扫描，分别观察 `[old.jar, new.jar.disabled]` 与 `[new.jar.disabled]`，扫描不修改文件或配置，
+  最终 `new.jar.disabled` 与快照 `DISABLED` 一致。
+- 反向变异（仓库外隔离副本，均已恢复）：M1 删除更新提交前配置重读 → `s03` 失败；M2 启停绕过目录锁 →
+  `s16` 失败；M3 普通下载绕过目录锁 → `c19` 失败；M4 OptiFine 仅在发布内短暂持锁 → `c17` 失败；
+  M5 删除获取目录锁后的立即取消检查 → C25 隔离测试失败；M6 移除普通下载目标复核并改为无条件 replace →
+  `c23` 失败。
+
+验证：实际执行 Linux JDK 25 / JavaFX 25 定向与全量测试。定向组：后端核心 11 类（含
+`ModResourceLockIntegrationTest`）464 tests / 0 failures / 0 errors / 65 skipped；OptiFine 8 类 82 tests /
+0 / 0 / 0；状态与持久化 7 类 532 tests / 0 / 0 / 0；前端 8 类 148 tests / 0 / 0 / 0。重复执行：
+`OptiFineSharedModConcurrencyTest` 5 轮均 30 / 0 / 0 / 0，`ManageInstancesModUpdateTest` 5 轮均
+28 / 0 / 0 / 0，`SharedModDirectoryConcurrencyTest` 3 轮均 36 / 0 / 0 / 0、
+`SharedModDownloadConcurrencyTest` 3 轮均 22 / 0 / 0 / 0。全量 `./gradlew test --continue --rerun-tasks`：
+CAMLBackend 2596 / 0 / 0 / 67（195 套件）、CAMLFront 590 / 0 / 0 / 0（74 套件）、CAMLLanguage 4 / 0 / 0 / 0、
+CAMLUI 1 / 0 / 0 / 0；合计 3191 tests / 0 failures / 0 errors / 67 skipped / 3124 passed（272 套件）。
+67 项跳过均为既有平台能力假设：`ModDownloadTransactionTest` 49 项（fileKey 环境 B–E）、
+`ModToggleTransactionTest` 16 项（fileKey 不可用）、`ModStateMigrationCollectorTest` 2 项（大小写不敏感 Path）。
+未运行 Windows 实机或真实客户端 Smoke。
+
+当时未实施：跨进程共享 Mod 文件锁、完整文件系统别名解析、强一致读取快照、实例锁 token 感知等待、
+独立 `SettingsService` 写锁共享、通用下载调度与并行下载、自动历史迁移；CAMLdebt A04 公开兼容下载入口
+收拢与 A05 旧 Runner 清理仍待后续任务，不在本轮开始。
+
 ## 2026-12-29 R6b 目录级 Mod 状态与受管更新收尾
 
 基线：`7a2db310cae424cbe2b6ad467e9921f856c7e02b`（PR #391）。
