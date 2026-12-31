@@ -657,6 +657,118 @@ class ManagedDownloadExecutionTest {
     }
 
     @Test
+    void startManagedDownloadDistinguishesSyncSubmissionFailureFromExecutorRejection()
+            throws Exception {
+        IllegalStateException syncFailure = new IllegalStateException("sync start failure");
+        ExecutorService failingExecutor = new AbstractExecutorService() {
+            @Override
+            public void shutdown() {
+            }
+
+            @Override
+            public List<Runnable> shutdownNow() {
+                return List.of();
+            }
+
+            @Override
+            public boolean isShutdown() {
+                return false;
+            }
+
+            @Override
+            public boolean isTerminated() {
+                return false;
+            }
+
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) {
+                return true;
+            }
+
+            @Override
+            public void execute(Runnable command) {
+                throw syncFailure;
+            }
+        };
+        FrontendServices syncServices = openServices(failingExecutor);
+        DownloadTask.Managed syncManaged = managed("sync-start-failure");
+        DownloadTask syncTask = syncManaged.task();
+        CountDownLatch syncTerminal = new CountDownLatch(1);
+        AtomicInteger syncNotifications = new AtomicInteger();
+        AtomicInteger syncStarted = new AtomicInteger();
+        AtomicInteger syncWork = new AtomicInteger();
+        AtomicInteger syncSuccess = new AtomicInteger();
+        AtomicInteger syncError = new AtomicInteger();
+        syncTask.addListener(() -> {
+            syncNotifications.incrementAndGet();
+            syncTerminal.countDown();
+        });
+
+        IllegalStateException thrown = assertThrows(IllegalStateException.class, () ->
+                syncServices.startManagedDownload(
+                        syncManaged,
+                        "sync-start-failure",
+                        () -> {
+                            syncWork.incrementAndGet();
+                            return "unexpected";
+                        },
+                        value -> syncSuccess.incrementAndGet(),
+                        message -> syncError.incrementAndGet(),
+                        started -> syncStarted.incrementAndGet(),
+                        registered -> {
+                        }));
+
+        assertSame(syncFailure, thrown);
+        assertTrue(syncTerminal.await(5, TimeUnit.SECONDS));
+        assertEquals(DownloadTaskState.FAILED, syncTask.state());
+        assertEquals(0, syncStarted.get());
+        assertEquals(0, syncWork.get());
+        assertEquals(0, syncSuccess.get());
+        assertEquals(0, syncError.get());
+        assertEquals(1, syncNotifications.get());
+        assertEquals(0, syncServices.activeManagedDownloadCount());
+
+        ExecutorService rejectedExecutor = newTestDownloadExecutor();
+        rejectedExecutor.shutdownNow();
+        FrontendServices rejectedServices = openServices(rejectedExecutor);
+        DownloadTask.Managed rejectedManaged = managed("executor-rejection-start");
+        DownloadTask rejectedTask = rejectedManaged.task();
+        CountDownLatch rejectedTerminal = new CountDownLatch(1);
+        CountDownLatch rejectedError = new CountDownLatch(1);
+        AtomicInteger rejectedStarted = new AtomicInteger();
+        AtomicInteger rejectedWork = new AtomicInteger();
+        AtomicInteger rejectedSuccess = new AtomicInteger();
+        AtomicInteger rejectedErrors = new AtomicInteger();
+        rejectedTask.addListener(rejectedTerminal::countDown);
+
+        DownloadTask returned = rejectedServices.startManagedDownload(
+                rejectedManaged,
+                "executor-rejection-start",
+                () -> {
+                    rejectedWork.incrementAndGet();
+                    return "unexpected";
+                },
+                value -> rejectedSuccess.incrementAndGet(),
+                message -> {
+                    rejectedErrors.incrementAndGet();
+                    rejectedError.countDown();
+                },
+                started -> rejectedStarted.incrementAndGet(),
+                registered -> {
+                });
+
+        assertSame(rejectedTask, returned);
+        assertTrue(rejectedTerminal.await(5, TimeUnit.SECONDS));
+        assertTrue(rejectedError.await(5, TimeUnit.SECONDS));
+        assertEquals(DownloadTaskState.FAILED, rejectedTask.state());
+        assertEquals(0, rejectedStarted.get());
+        assertEquals(0, rejectedWork.get());
+        assertEquals(0, rejectedSuccess.get());
+        assertEquals(1, rejectedErrors.get());
+        assertEquals(0, rejectedServices.activeManagedDownloadCount());
+    }
+
+    @Test
     void registrationFailureMarksTaskFailedCleansUpAndPropagates() throws Exception {
         FrontendServices services = openServices();
         DownloadTask.Managed managed = managed("register-failure");
@@ -1729,10 +1841,10 @@ class ManagedDownloadExecutionTest {
             }
             assertSame(primary, thrown);
             onFxThread(() -> null);
+            assertTrue(uncaught.await(5, TimeUnit.SECONDS),
+                    "listener failure was not reported");
             assertEquals(1, listenerCalls.get());
-            if (uncaught.failure() != null) {
-                assertSame(secondary, uncaught.failure());
-            }
+            assertSame(secondary, uncaught.failure());
         }
 
         assertEquals(DownloadTaskState.FAILED, task.state());
