@@ -471,3 +471,65 @@ git status --short
   `HomeViewModel.updateInstanceMod`/`InstanceContentViewModel.updateInstanceMod` 到受管任务和显式
   `ContentInstallTarget`；确认无调用后再由 A05 删除 `DownloadTaskRunner.start` 和 `DownloadTaskRunner.Start`。
   截至本阶段，这些兼容 API 均未删除。
+
+## 12. A04 完成后的兼容入口（2026-12-31）
+
+> A04 实际起点：`abc2c5e39dcfbd7487490166e8f8fe53e8b104fb`（PR #405，分支 `namelessgod2008`）。
+> 本节只记录 A04 兼容入口等价收拢后的结果；A01 第 1–9 节与第 11 节历史审计保留。A04 不迁移受管任务，
+> 不修改执行器、取消协议或后端事务，底层物理提交通道的统一留待 A06。
+
+### 公共签名与可见性
+
+| 方法 | 可见性 | 返回类型 | 是否登记可见 `DownloadTask` | 令牌来源 | 下载策略快照 |
+|---|---|---|---|---|---|
+| `DownloadsViewModel.downloadMod(ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | `AsyncTaskHandle<ModDownloadResult>` | 否 | 调用方 `DownloadCancellationToken`；`AsyncTaskHandle.cancel()` 另行取消句柄/中断工作体 | 在提交时由 `ContentDownloadViewModel.downloadContent` 顶层入口捕获一次 |
+| `DownloadsViewModel.downloadContent(ModContentType, ModFile, Path, String, boolean, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | `AsyncTaskHandle<ModDownloadResult>` | 否 | 调用方令牌；句柄取消不回写调用方令牌 | 在提交时由 `ContentDownloadViewModel.downloadContent` 顶层入口捕获一次 |
+| `DownloadsViewModel.installModpack(ModFile, Path, String, DownloadListener, DownloadCancellationToken, Consumer<ModDownloadResult>, Consumer<String>)` | public | `AsyncTaskHandle<ModDownloadResult>` | 否 | 调用方令牌；句柄取消不回写调用方令牌 | 在提交时由 `ContentDownloadViewModel.installModpack` 捕获一次 |
+| `HomeViewModel.updateInstanceMod(Path, String, String, ModFile, DownloadListener, Consumer<ModDownloadResult>, Consumer<String>)` | public | `AsyncTaskHandle<ModDownloadResult>` | 否 | 无调用方令牌；`BackendInstances.updateInstanceMod` 旧重载在实例锁内创建令牌 | 不捕获 `DownloadTaskSnapshot`；后端旧重载在实例锁内读取 `configuredModIsolation()` |
+| `ContentDetailViewModel.install(ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | public | `DownloadTask` | 是（String 实例名形式的受管兼容入口） | `DownloadTask.createManaged` 创建令牌 | 在 `DownloadsViewModel.startContentInstall` -> `ContentDownloadViewModel.startContentInstallWork` 提交受管任务时捕获 |
+| `ContentDetailViewModel.installAtTarget(ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | public | `DownloadTask` | 是（正式页面入口） | 受管任务控制令牌 | 同上，但使用显式 `ContentInstallTarget` |
+
+### 实际调用链与后端等价性
+
+- `DownloadsViewModel.downloadMod` 现在直接委托 `ContentDownloadViewModel.downloadContent(
+  ModContentType.MOD, ...)`；原额外接收 `DownloadTaskSnapshot` 的私有 `downloadMod` 重载已删除。
+  `downloadContent` 顶层入口统一捕获一次快照，再进入 `context.runDownload`。
+- `BackendDownloads.downloadMod(..., snapshot, listener, token)` 与
+  `BackendDownloads.downloadContent(ModContentType.MOD, ..., snapshot, listener, token)` 的显式快照重载
+  均调用 `ModService.download(file, ModContentType.MOD, gameDirectory, instanceId, isolationMode,
+  snapshot, listener, token)`；参数顺序、快照、监听器、令牌、结果类型、目标目录和异常传播一致。
+- `DownloadsViewModel.installModpack` 仍按通知实例 -> 调用方成功回调的顺序执行，成功包装器未增加
+  自动选择、受管登记或额外页面刷新。
+- `HomeViewModel.updateInstanceMod` 继续转发至 `InstanceContentViewModel.updateInstanceMod`，保持
+  `AsyncTaskHandle` 返回值、旧后端重载和不登记可见任务的行为；正式管理页仍使用 `startModUpdate`。
+- 正式页面调用点保持：`ModDetailView` 使用 `ContentDetailViewModel.installAtTarget`，
+  `ManageInstancesView` 使用 `HomeViewModel.startModUpdate`，无正式页面降级到旧兼容 API。
+
+### `runDownload` 业务调用点收敛
+
+A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
+
+1. `ContentDownloadViewModel.downloadContent`（同时服务 `downloadMod` 与 `downloadContent`）。
+2. `ContentDownloadViewModel.installModpack`。
+3. `InstanceContentViewModel.updateInstanceMod`。
+
+`FrontendServices.runDownload` 的方法声明不计入业务调用。旧任务与正式受管任务仍共用单线程
+`downloadExecutor`；A04 未修改执行器实现、取消协议或线程池。
+
+### 测试覆盖
+
+- 新增 `LegacyContentApiTest` 覆盖 T01–T15：旧 `downloadMod`、`downloadContent(MOD)` 的真实本地 HTTP
+  下载、NONE/FULL 落点、调用方 token 预取消与下载中取消、排队/运行中 handle 取消、错误 SHA-1、
+  null 回调、提交时快照捕获观测、显式安装目标冻结、整合包通知顺序与次数。
+- T16 复用 `DownloadTaskIntegrationTest#legacyStringInstallEntryKeepsNoDirectoryErrorAndAsyncInstanceValidation`
+  覆盖 ASCII 空格、制表符、U+3000、U+2003 与绑定设置下 `gameDirectory=null`；
+  `LegacyContentApiTest#t16StringCompatibilityNullAndNoDirectoryContract` 补充 `instanceId=null` 的异步失败
+  与未绑定设置的同步 `mods.detail.noGameDirectory` 契约。T17 复用 `InstanceInstallRefreshTest` 及现有受管
+  下载测试，确认旧/新任务继续共用单线程执行器。
+
+### A04 边界与后续职责
+
+- A04 只保留兼容调用契约并收拢等价委托，不把旧入口改为受管任务，也不改变后端事务、R7 目录锁、
+  `DownloadTaskRunner.start`/`Start` 或两类关闭语义。
+- A05 负责清理确认无生产调用的 `DownloadTaskRunner.start` 与 `DownloadTaskRunner.Start` 等内部旧适配；
+  A06 才负责统一底层物理提交/下载通道。A04 的兼容入口与现有 `AsyncTaskHandle` 契约保留到 A06 实施前。

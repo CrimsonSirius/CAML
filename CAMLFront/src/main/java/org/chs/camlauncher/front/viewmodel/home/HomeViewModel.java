@@ -1,6 +1,7 @@
 package org.chs.camlauncher.front.viewmodel.home;
 
 import javafx.beans.property.ReadOnlyObjectProperty;
+import org.chs.camlauncher.backend.download.DownloadCancellationToken;
 import org.chs.camlauncher.backend.download.DownloadListener;
 import org.chs.camlauncher.backend.instance.content.InstanceDetails;
 import org.chs.camlauncher.backend.instance.content.InstanceModUpdate;
@@ -345,6 +346,16 @@ public class HomeViewModel {
         return instanceContent.checkInstanceModUpdates(target, onLoaded, onError);
     }
 
+    /**
+     * 保留旧实例 Mod 更新兼容入口。
+     *
+     * <p>该入口返回 {@link AsyncTaskHandle}，不登记可见 {@link DownloadTask}；正式管理页面
+     * 应优先使用 {@link #startModUpdate(ModUpdateRequest)}。此兼容链不接收
+     * {@link DownloadCancellationToken}，后端旧重载会在实例锁内读取当前配置隔离模式并创建内部令牌；
+     * 显式目录、实例、当前文件名、目标文件和监听器参数保持原契约，不捕获
+     * {@link org.chs.camlauncher.backend.download.DownloadTaskSnapshot}。调用方可通过返回句柄的
+     * {@link AsyncTaskHandle#cancel()} 尽力中断执行并抑制后续回调。</p>
+     */
     public AsyncTaskHandle<ModDownloadResult> updateInstanceMod(
             Path gameDirectory, String instanceId, String currentFileName, ModFile latestFile,
             DownloadListener listener,

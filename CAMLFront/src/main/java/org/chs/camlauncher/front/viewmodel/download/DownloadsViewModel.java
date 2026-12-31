@@ -177,6 +177,16 @@ public class DownloadsViewModel {
         return contentDownload.retryModIcon(iconUrl, delayMillis, onLoaded, onError);
     }
 
+    /**
+     * 保留旧 Mod 下载兼容入口。
+     *
+     * <p>该入口返回 {@link AsyncTaskHandle}，走旧下载通道且不登记可见
+     * {@link DownloadTask}；正式内容页面应优先使用
+     * {@link #startContentInstallAtTarget}。下载策略快照在提交时立即捕获，显式传入的游戏目录、
+     * 实例、隔离模式、监听器和令牌保持原契约。调用方可使用传入的
+     * {@link DownloadCancellationToken} 请求取消，或调用返回句柄的
+     * {@link AsyncTaskHandle#cancel()}；后者不会回写调用方令牌。</p>
+     */
     public AsyncTaskHandle<ModDownloadResult> downloadMod(
             ModFile file,
             Path gameDirectory,
@@ -190,6 +200,15 @@ public class DownloadsViewModel {
                 fullVersionIsolation, listener, token, onSuccess, onError);
     }
 
+    /**
+     * 保留旧内容下载兼容入口。
+     *
+     * <p>该入口返回 {@link AsyncTaskHandle}，支持 {@link ModContentType} 指定的内容类型，
+     * 走旧下载通道且不登记可见 {@link DownloadTask}；正式内容页面应优先使用
+     * {@link #startContentInstallAtTarget}。下载策略快照在提交时立即捕获，显式参数、
+     * 监听器与令牌保持原契约。取消可通过传入的 {@link DownloadCancellationToken} 或返回句柄的
+     * {@link AsyncTaskHandle#cancel()} 发起，句柄取消不会回写调用方令牌。</p>
+     */
     public AsyncTaskHandle<ModDownloadResult> downloadContent(
             ModContentType type,
             ModFile file,
@@ -204,6 +223,16 @@ public class DownloadsViewModel {
                 fullVersionIsolation, listener, token, onSuccess, onError);
     }
 
+    /**
+     * 保留旧整合包安装兼容入口。
+     *
+     * <p>该入口返回 {@link AsyncTaskHandle}，使用显式游戏目录和实例名走旧下载通道，
+     * 不登记可见 {@link DownloadTask}；正式内容页面应优先使用
+     * {@link #startContentInstallAtTarget} 并传入 FULL 隔离目标。下载策略快照在提交时立即捕获。
+     * 显式传入的游戏目录、实例名、监听器和令牌保持原契约。
+     * 成功时先通知 {@link #setOnInstanceInstalled} 注册的监听器，再调用调用方成功回调；取消可通过
+     * 传入的 {@link DownloadCancellationToken} 或返回句柄的 {@link AsyncTaskHandle#cancel()} 发起。</p>
+     */
     public AsyncTaskHandle<ModDownloadResult> installModpack(
             ModFile file,
             Path gameDirectory,
