@@ -135,34 +135,14 @@ final class ContentDownloadViewModel {
             DownloadCancellationToken token,
             Consumer<ModDownloadResult> onSuccess,
             Consumer<String> onError) {
-        DownloadTaskSnapshot snapshot = context.downloads().captureTaskSnapshot();
-        return downloadMod(file, gameDirectory, instanceId, fullVersionIsolation,
-                snapshot, listener, token, onSuccess, onError);
-    }
-
-    private AsyncTaskHandle<ModDownloadResult> downloadMod(
-            ModFile file,
-            Path gameDirectory,
-            String instanceId,
-            boolean fullVersionIsolation,
-            DownloadTaskSnapshot snapshot,
-            DownloadListener listener,
-            DownloadCancellationToken token,
-            Consumer<ModDownloadResult> onSuccess,
-            Consumer<String> onError) {
-        VersionIsolationMode isolationMode = fullVersionIsolation
-                ? VersionIsolationMode.FULL
-                : VersionIsolationMode.NONE;
-        return context.runDownload(UiText.tr("operation.downloadMod", file.name()),
-                () -> context.downloads().downloadMod(
-                        file,
-                        gameDirectory,
-                        instanceId,
-                        isolationMode,
-                        snapshot,
-                        listener,
-                        token
-                ),
+        return downloadContent(
+                ModContentType.MOD,
+                file,
+                gameDirectory,
+                instanceId,
+                fullVersionIsolation,
+                listener,
+                token,
                 onSuccess,
                 onError);
     }
