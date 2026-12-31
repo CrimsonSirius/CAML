@@ -23,8 +23,10 @@ import java.util.Map;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -1821,6 +1823,144 @@ class DownloadChannelContractTest {
         assertRegistrationCounts(first.services, 0, 0);
     }
 
+    @Test
+    void c01ProductionDownloadWorkerUsesExpectedThreadName() throws Exception {
+        FrontendServices services = new FrontendServices(backend);
+        AtomicReference<String> workerName = new AtomicReference<>();
+        CountDownLatch done = new CountDownLatch(1);
+        try {
+            services.runDownload("c01-worker-name", () -> {
+                workerName.set(Thread.currentThread().getName());
+                return "ok";
+            }, value -> done.countDown(), message -> done.countDown());
+            await(done, "c01 production download did not complete");
+            onFxThread(() -> null);
+            assertEquals("caml-download-worker", workerName.get());
+            assertRegistrationCounts(services, 0, 0);
+        } finally {
+            services.shutdown();
+        }
+    }
+
+    @Test
+    void c03LegacyAdapterUsesSameFutureTaskForExecutionAndCancellation() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            AtomicReference<FutureTask<Void>> created = new AtomicReference<>();
+            OpenedServices open = openServices(runnable -> {
+                FutureTask<Void> task = new FutureTask<>(runnable, null);
+                created.set(task);
+                return task;
+            });
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch exited = new CountDownLatch(1);
+            AtomicInteger workCalls = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                    "c03-" + entry, () -> {
+                        workCalls.incrementAndGet();
+                        entered.countDown();
+                        try {
+                            new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                            return "unexpected";
+                        } catch (InterruptedException interrupted) {
+                            throw interrupted;
+                        } finally {
+                            exited.countDown();
+                        }
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet());
+
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertEquals(1, open.executor.acceptedCommands.size());
+            assertSame(created.get(), open.executor.acceptedCommands.get(0));
+            assertTrue(handle.cancel());
+            assertTrue(created.get().isCancelled());
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertEquals(1, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertRegistrationCounts(open.services, 0, 0);
+        }
+    }
+
+    @Test
+    void c14LegacyWorkCompletesBeforeSubmitReturnsAndDeliversOnce() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyWorkCompletesBeforeSubmitReturns(entry, false);
+            assertLegacyWorkCompletesBeforeSubmitReturns(entry, true);
+        }
+    }
+
+    private void assertLegacyWorkCompletesBeforeSubmitReturns(Entry entry, boolean fail)
+            throws Exception {
+        OpenedServices open = openServices();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicReference<String> successResult = new AtomicReference<>();
+        AtomicReference<String> errorMessage = new AtomicReference<>();
+        CountDownLatch workDone = new CountDownLatch(1);
+        AtomicReference<AsyncTaskHandle<String>> handleRef = new AtomicReference<>();
+        AtomicReference<Throwable> submitFailure = new AtomicReference<>();
+        open.executor.pauseAfterNextExecute();
+        Thread submitThread = new Thread(() -> {
+            try {
+                handleRef.set(submitLegacy(entry, open.services,
+                        "c14-" + entry + "-" + fail, () -> {
+                            workCalls.incrementAndGet();
+                            workDone.countDown();
+                            if (fail) {
+                                throw new IOException("c14 controlled failure");
+                            }
+                            return "c14-ok";
+                        }, value -> {
+                            successCalls.incrementAndGet();
+                            successResult.set(value);
+                        }, message -> {
+                            errorCalls.incrementAndGet();
+                            errorMessage.set(message);
+                        }));
+            } catch (Throwable failure) {
+                submitFailure.set(failure);
+            }
+        }, "c14-submit-" + entry + "-" + fail);
+        submitThread.start();
+        try {
+            open.executor.awaitAfterPauseEntered();
+            assertTrue(workDone.await(5, TimeUnit.SECONDS));
+            CountDownLatch workerDrained = new CountDownLatch(1);
+            open.executor.execute(workerDrained::countDown);
+            assertTrue(workerDrained.await(5, TimeUnit.SECONDS));
+            assertRegistrationCounts(open.services, 0, 0);
+        } finally {
+            open.executor.releaseAfterPausedExecute();
+            submitThread.join(5_000);
+        }
+        assertFalse(submitThread.isAlive());
+        assertNull(submitFailure.get());
+        AsyncTaskHandle<String> handle = handleRef.get();
+        assertNotNull(handle);
+        onFxThread(() -> null);
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+        assertEquals(1, workCalls.get());
+        if (fail) {
+            assertEquals(0, successCalls.get());
+            assertEquals(1, errorCalls.get());
+            assertNotNull(errorMessage.get());
+            assertFalse(errorMessage.get().isBlank());
+        } else {
+            assertEquals(1, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals("c14-ok", successResult.get());
+        }
+        assertRegistrationCounts(open.services, 0, 0);
+    }
+
     private void assertFifo(List<Entry> entries) throws Exception {
         OpenedServices open = openServices();
         List<String> labels = List.of("A", "B", "C", "D");
@@ -2551,6 +2691,14 @@ class DownloadChannelContractTest {
         return opened;
     }
 
+    private OpenedServices openServices(LegacyDownloadAdapter.FutureTaskFactory factory) {
+        TestDownloadExecutor executor = new TestDownloadExecutor();
+        FrontendServices services = new FrontendServices(backend, executor, factory);
+        OpenedServices opened = new OpenedServices(services, executor);
+        openedServices.add(opened);
+        return opened;
+    }
+
     private static Submitted submitEntry(OpenedServices open, Entry entry, String label,
                                          FrontendServices.IoSupplier<String> supplier,
                                          Consumer<String> onSuccess,
@@ -2709,6 +2857,10 @@ class DownloadChannelContractTest {
         private final AtomicBoolean pauseBeforeNextExecute = new AtomicBoolean();
         private final CountDownLatch pauseEntered = new CountDownLatch(1);
         private final CountDownLatch pauseRelease = new CountDownLatch(1);
+        private final AtomicBoolean pauseAfterNextExecute = new AtomicBoolean();
+        private final CountDownLatch afterPauseEntered = new CountDownLatch(1);
+        private final CountDownLatch afterPauseRelease = new CountDownLatch(1);
+        private final List<Runnable> acceptedCommands = new CopyOnWriteArrayList<>();
 
         private TestDownloadExecutor() {
             super(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), runnable -> {
@@ -2735,6 +2887,24 @@ class DownloadChannelContractTest {
             pauseRelease.countDown();
         }
 
+        private void pauseAfterNextExecute() {
+            pauseAfterNextExecute.set(true);
+        }
+
+        private void awaitAfterPauseEntered() throws InterruptedException {
+            assertTrue(afterPauseEntered.await(5, TimeUnit.SECONDS),
+                    "submission did not reach post-acceptance pause");
+        }
+
+        private void releaseAfterPausedExecute() {
+            afterPauseRelease.countDown();
+        }
+
+        @Override
+        protected <T> RunnableFuture<T> newTaskFor(Runnable runnable, T value) {
+            throw new AssertionError("download channel must use executor.execute");
+        }
+
         @Override
         public void execute(Runnable command) {
             if (pauseBeforeNextExecute.compareAndSet(true, false)) {
@@ -2759,7 +2929,20 @@ class DownloadChannelContractTest {
                 }
                 throw new AssertionError("unexpected injected failure", failure);
             }
+            acceptedCommands.add(command);
             super.execute(command);
+            if (pauseAfterNextExecute.compareAndSet(true, false)) {
+                afterPauseEntered.countDown();
+                try {
+                    if (!afterPauseRelease.await(15, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("post-acceptance pause timeout");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("post-acceptance pause interrupted",
+                            interrupted);
+                }
+            }
         }
     }
 

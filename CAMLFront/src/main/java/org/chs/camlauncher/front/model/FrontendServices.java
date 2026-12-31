@@ -30,6 +30,8 @@ public class FrontendServices {
 
     private final CAMLBackend backend;
     private final ExecutorService downloadExecutor;
+    private final DownloadChannel downloadChannel;
+    private final LegacyDownloadAdapter.FutureTaskFactory legacyFutureTaskFactory;
     private final ExecutorService directoryScanExecutor = Executors.newSingleThreadExecutor(runnable -> {
         Thread thread = new Thread(runnable, "caml-directory-scan-worker");
         thread.setDaemon(true);
@@ -76,17 +78,24 @@ public class FrontendServices {
     private final Object directoryScanLock = new Object();
     private final Set<AsyncTaskHandle<?>> directoryScanTasks = ConcurrentHashMap.newKeySet();
     private boolean directoryScanShutdown;
-    // 下载通道锁顺序为 DownloadChannel.lock -> DownloadTask.lifecycle / LegacyDownloadRun 监视器，
+    // 下载通道锁顺序为 DownloadChannel.lock -> DownloadTask.lifecycle / LegacyDownloadAdapter 监视器，
     // 禁止反向嵌套；锁内只做登记与状态裁决，不调用翻译、回调或外部任务。
-    private final DownloadChannel downloadChannel = new DownloadChannel();
 
     public FrontendServices(CAMLBackend backend) {
         this(backend, newDownloadExecutor());
     }
 
     FrontendServices(CAMLBackend backend, ExecutorService downloadExecutor) {
+        this(backend, downloadExecutor, LegacyDownloadAdapter::newFutureTask);
+    }
+
+    FrontendServices(CAMLBackend backend, ExecutorService downloadExecutor,
+                     LegacyDownloadAdapter.FutureTaskFactory legacyFutureTaskFactory) {
         this.backend = Objects.requireNonNull(backend, "backend");
         this.downloadExecutor = Objects.requireNonNull(downloadExecutor, "downloadExecutor");
+        this.legacyFutureTaskFactory = Objects.requireNonNull(
+                legacyFutureTaskFactory, "legacyFutureTaskFactory");
+        this.downloadChannel = new DownloadChannel(this.downloadExecutor);
     }
 
     private static ExecutorService newDownloadExecutor() {
@@ -110,7 +119,7 @@ public class FrontendServices {
         });
     }
 
-    private static <T> void execute(IoSupplier<T> supplier, CompletableFuture<T> completion) {
+    static <T> void execute(IoSupplier<T> supplier, CompletableFuture<T> completion) {
         try {
             completion.complete(supplier.get());
         } catch (IOException | InterruptedException e) {
@@ -213,7 +222,7 @@ public class FrontendServices {
         try {
             register.accept(task);
         } catch (RuntimeException | Error error) {
-            failBeforeSubmitPreserving(download, error);
+            download.handleSubmitFailure(error);
             throw error;
         }
         if (control.state().isTerminal()) {
@@ -237,43 +246,23 @@ public class FrontendServices {
     }
 
     private <T> Submission submitManagedDownload(ManagedDownload<T> download) {
-        DownloadChannel.Registration registration = downloadChannel.registerManaged(download);
-        if (registration == DownloadChannel.Registration.ALREADY_CANCELLED) {
-            download.cancelBeforeStart();
-            return Submission.ALREADY_CANCELLED;
-        }
-        if (registration == DownloadChannel.Registration.REJECTED) {
-            return Submission.REJECTED;
-        }
-        try {
-            downloadExecutor.execute(download.futureTask());
-            return Submission.ACCEPTED;
-        } catch (RejectedExecutionException rejected) {
-            removeActiveManagedDownload(download);
-            if (isManagedDownloadsShutdown()) {
-                download.cancelBeforeStart();
-                return Submission.ALREADY_CANCELLED;
-            }
-            download.rejectBeforeStart(rejected);
-            return Submission.REJECTED;
-        } catch (RuntimeException | Error error) {
-            removeActiveManagedDownload(download);
-            failBeforeSubmitPreserving(download, error);
-            throw error;
-        }
+        return switch (downloadChannel.submit(download)) {
+            case ACCEPTED -> Submission.ACCEPTED;
+            case REJECTED -> Submission.REJECTED;
+            case ALREADY_CANCELLED -> Submission.ALREADY_CANCELLED;
+        };
     }
 
     public void shutdownManagedDownloads() {
-        List<ManagedDownload<?>> active = downloadChannel.closeManaged();
-        cancelManagedDownloads(active);
+        cancelEntries(downloadChannel.closeManaged());
     }
 
     boolean tryStartManagedDownload(ManagedDownload<?> download) {
-        return downloadChannel.tryStartManaged(download);
+        return downloadChannel.tryStart(download);
     }
 
     void removeActiveManagedDownload(ManagedDownload<?> download) {
-        downloadChannel.removeManaged(download);
+        downloadChannel.remove(download);
     }
 
     boolean isManagedDownloadsShutdown() {
@@ -368,8 +357,11 @@ public class FrontendServices {
     public <T> AsyncTaskHandle<T> run(TaskLane lane, String operation, IoSupplier<T> supplier,
                                       Consumer<T> onSuccess, Consumer<String> onError) {
         Objects.requireNonNull(lane, "lane");
+        if (lane == TaskLane.DOWNLOAD) {
+            return submitLegacyDownload(operation, supplier, onSuccess, onError,
+                    lane.fatal, lane.failureMode);
+        }
         ExecutorService executor = switch (lane) {
-            case DOWNLOAD -> downloadExecutor;
             case DIRECTORY_SCAN -> directoryScanExecutor;
             case CHECK -> checkExecutor;
             case METADATA -> metadataExecutor;
@@ -377,13 +369,11 @@ public class FrontendServices {
             case JAVA -> javaExecutor;
             case SETTINGS -> settingsExecutor;
             case LAUNCH, LAUNCH_CHECK -> launchExecutor;
+            case DOWNLOAD -> throw new AssertionError(
+                    "DOWNLOAD must be routed before executor selection");
         };
         if (lane == TaskLane.DIRECTORY_SCAN) {
             return submitDirectoryScan(operation, supplier, onSuccess, onError);
-        }
-        if (lane == TaskLane.DOWNLOAD) {
-            return submitLegacyDownload(operation, supplier, onSuccess, onError,
-                    lane.fatal, lane.failureMode);
         }
         return submit(operation, executor, supplier, onSuccess, onError,
                 lane.fatal, lane.failureMode);
@@ -396,35 +386,20 @@ public class FrontendServices {
                                                         boolean fatal,
                                                         FailureMode failureMode) {
         Objects.requireNonNull(supplier, "supplier");
-        CompletableFuture<T> completion = new CompletableFuture<>();
-        LegacyDownloadRun run = new LegacyDownloadRun(
-                this, () -> execute(supplier, completion), completion);
-        if (!downloadChannel.registerLegacy(run)) {
+        LegacyDownloadAdapter<T> adapter = new LegacyDownloadAdapter<>(
+                downloadChannel, supplier, legacyFutureTaskFactory);
+        DownloadChannel.SubmissionResult result = downloadChannel.submit(adapter);
+        if (result != DownloadChannel.SubmissionResult.ACCEPTED) {
             return AsyncTaskHandle.cancelled();
         }
-        Future<?> running;
-        try {
-            running = downloadExecutor.submit(run);
-        } catch (RejectedExecutionException e) {
-            unregisterLegacyDownload(run);
-            run.cancelBeforeStart();
-            return AsyncTaskHandle.cancelled();
-        } catch (RuntimeException | Error failure) {
-            unregisterLegacyDownload(run);
-            run.cancelBeforeStart();
-            throw failure;
-        }
-        run.attachFuture(running);
-        AsyncTaskHandle<T> task = newTask(
+        return newTask(
                 operation,
-                completion,
-                running,
+                adapter.completion(),
+                adapter.futureTask(),
                 whileDownloadChannelOpen(onSuccess),
                 whileDownloadChannelOpen(onError),
                 fatal,
                 failureMode);
-        completion.whenComplete((value, failure) -> unregisterLegacyDownload(run));
-        return task;
     }
 
     private <T> Consumer<T> whileDownloadChannelOpen(Consumer<T> callback) {
@@ -436,14 +411,6 @@ public class FrontendServices {
                 callback.accept(value);
             }
         };
-    }
-
-    private boolean tryStartLegacyDownload(LegacyDownloadRun run) {
-        return downloadChannel.tryStartLegacy(run);
-    }
-
-    private void unregisterLegacyDownload(LegacyDownloadRun run) {
-        downloadChannel.removeLegacy(run);
     }
 
     private <T> AsyncTaskHandle<T> submitDirectoryScan(String operation, IoSupplier<T> supplier,
@@ -633,34 +600,20 @@ public class FrontendServices {
     private void shutdownDownloadChannel() {
         DownloadChannel.ShutdownSnapshot snapshot = downloadChannel.closeAll();
         try {
-            cancelManagedDownloads(snapshot.managed());
-            for (LegacyDownloadRun run : snapshot.legacy()) {
-                try {
-                    run.cancelFromShutdown();
-                } catch (RuntimeException | Error failure) {
-                    reportUncaught(failure);
-                }
-            }
+            cancelEntries(snapshot.managed());
+            cancelEntries(snapshot.legacy());
         } finally {
             downloadExecutor.shutdown();
         }
     }
 
-    private static void cancelManagedDownloads(List<ManagedDownload<?>> downloads) {
-        for (ManagedDownload<?> download : downloads) {
+    private static void cancelEntries(List<DownloadChannel.Entry> entries) {
+        for (DownloadChannel.Entry entry : entries) {
             try {
-                download.cancelFromShutdown();
+                entry.cancelForShutdown();
             } catch (RuntimeException | Error failure) {
                 reportUncaught(failure);
             }
-        }
-    }
-
-    private static void failBeforeSubmitPreserving(ManagedDownload<?> download, Throwable primary) {
-        try {
-            download.failBeforeSubmit(primary);
-        } catch (RuntimeException | Error cleanupFailure) {
-            ManagedDownload.suppressDistinct(primary, cleanupFailure);
         }
     }
 
@@ -690,96 +643,6 @@ public class FrontendServices {
         REPORT,
         LOG_WARN,
         LOG_DEBUG
-    }
-
-    static final class LegacyDownloadRun implements Runnable {
-        private final FrontendServices services;
-        private final Runnable action;
-        private final CompletableFuture<?> completion;
-        private boolean cancelled;
-        private boolean startDenied;
-        private boolean started;
-        private boolean futureCancelRequested;
-        private Future<?> future;
-
-        private LegacyDownloadRun(FrontendServices services, Runnable action,
-                                  CompletableFuture<?> completion) {
-            this.services = Objects.requireNonNull(services, "services");
-            this.action = Objects.requireNonNull(action, "action");
-            this.completion = Objects.requireNonNull(completion, "completion");
-        }
-
-        @Override
-        public void run() {
-            if (!services.tryStartLegacyDownload(this)) {
-                cancelFromGate();
-                return;
-            }
-            action.run();
-        }
-
-        boolean tryStart() {
-            synchronized (this) {
-                if (cancelled || startDenied || started) {
-                    return false;
-                }
-                started = true;
-                return true;
-            }
-        }
-
-        void denyStart() {
-            synchronized (this) {
-                if (!started) {
-                    startDenied = true;
-                }
-            }
-        }
-
-        private void cancelFromGate() {
-            synchronized (this) {
-                startDenied = true;
-                cancelled = true;
-            }
-            completion.cancel(false);
-        }
-
-        private void attachFuture(Future<?> future) {
-            Future<?> cancelImmediately = null;
-            synchronized (this) {
-                this.future = future;
-                if (cancelled && !startDenied && !futureCancelRequested) {
-                    futureCancelRequested = true;
-                    cancelImmediately = future;
-                }
-            }
-            if (cancelImmediately != null) {
-                cancelImmediately.cancel(true);
-            }
-        }
-
-        private void cancelFromShutdown() {
-            Future<?> toCancel = null;
-            synchronized (this) {
-                cancelled = true;
-                if (!startDenied && future != null && !futureCancelRequested) {
-                    futureCancelRequested = true;
-                    toCancel = future;
-                }
-            }
-            completion.cancel(false);
-            if (toCancel != null) {
-                toCancel.cancel(true);
-            }
-        }
-
-        private void cancelBeforeStart() {
-            synchronized (this) {
-                startDenied = true;
-                cancelled = true;
-            }
-            completion.cancel(false);
-        }
     }
 
     public enum TaskLane {
