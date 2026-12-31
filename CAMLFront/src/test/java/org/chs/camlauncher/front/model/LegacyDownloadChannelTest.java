@@ -163,7 +163,7 @@ class LegacyDownloadChannelTest {
     }
 
     @Test
-    void shutdownBeforeLegacyFutureBindingCompletesHandle() throws Exception {
+    void shutdownBeforeLegacySubmitReturnsCompletesHandle() throws Exception {
         SubmitPausingExecutor executor = new SubmitPausingExecutor();
         FrontendServices services = openServices(executor);
         CountDownLatch runningEntered = new CountDownLatch(1);
@@ -382,7 +382,7 @@ class LegacyDownloadChannelTest {
 
     private void assertQueuedLegacyTasksCannotStartAfterShutdownGate(int queuedCount) throws Exception {
         PausingCancelExecutor executor = new PausingCancelExecutor();
-        FrontendServices services = openServices(executor);
+        FrontendServices services = openServices(executor, executor::newLegacyFutureTask);
         CountDownLatch runningEntered = new CountDownLatch(1);
         CountDownLatch runningExited = new CountDownLatch(1);
         AtomicInteger runningInterrupts = new AtomicInteger();
@@ -587,6 +587,13 @@ class LegacyDownloadChannelTest {
         return services;
     }
 
+    private FrontendServices openServices(ExecutorService downloadExecutor,
+                                          LegacyDownloadAdapter.FutureTaskFactory factory) {
+        FrontendServices services = new FrontendServices(backend, downloadExecutor, factory);
+        openedServices.add(services);
+        return services;
+    }
+
     private static DownloadTask.Managed managed(String subject) {
         return DownloadTask.createManaged(
                 "download.progress.title", new Object[]{subject}, subject);
@@ -695,9 +702,8 @@ class LegacyDownloadChannelTest {
             });
         }
 
-        @Override
-        protected <T> RunnableFuture<T> newTaskFor(Runnable runnable, T value) {
-            return new FutureTask<>(runnable, value) {
+        private FutureTask<Void> newLegacyFutureTask(Runnable runnable) {
+            return new FutureTask<>(runnable, null) {
                 @Override
                 public boolean cancel(boolean mayInterruptIfRunning) {
                     boolean cancelled = super.cancel(mayInterruptIfRunning);
@@ -715,6 +721,11 @@ class LegacyDownloadChannelTest {
                     return cancelled;
                 }
             };
+        }
+
+        @Override
+        protected <T> RunnableFuture<T> newTaskFor(Runnable runnable, T value) {
+            throw new AssertionError("download channel must not use executor.submit");
         }
     }
 

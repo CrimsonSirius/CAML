@@ -18,7 +18,7 @@ import java.util.function.Consumer;
 /**
  * 一次受管下载提交的执行包装、取消动作和终态交付。
  */
-final class ManagedDownload<T> {
+final class ManagedDownload<T> extends DownloadChannel.Entry {
     private static final String FALLBACK_UNKNOWN_ERROR = "Unknown error";
 
     private final FrontendServices services;
@@ -43,8 +43,24 @@ final class ManagedDownload<T> {
         this.futureTask = new FutureTask<>(this::runWork, null);
     }
 
+    @Override
     FutureTask<Void> futureTask() {
         return futureTask;
+    }
+
+    @Override
+    boolean managed() {
+        return true;
+    }
+
+    @Override
+    DownloadChannel.Registration checkRegistration() {
+        if (state() != DownloadTaskState.QUEUED) {
+            return state().isTerminal()
+                    ? DownloadChannel.Registration.ALREADY_CANCELLED
+                    : DownloadChannel.Registration.REJECTED;
+        }
+        return DownloadChannel.Registration.REGISTERED;
     }
 
     DownloadTaskState state() {
@@ -53,6 +69,11 @@ final class ManagedDownload<T> {
 
     boolean tryStartControl() {
         return control.tryStart();
+    }
+
+    @Override
+    boolean tryStart() {
+        return tryStartControl();
     }
 
     private void cancelQueuedFromGate() {
@@ -86,6 +107,12 @@ final class ManagedDownload<T> {
         cancelForced();
     }
 
+    @Override
+    void cancelForShutdown() {
+        cancelFromShutdown();
+    }
+
+    @Override
     void cancelBeforeStart() {
         cancelForced();
     }
@@ -222,6 +249,26 @@ final class ManagedDownload<T> {
         }
         reportUncaught(projectionFailure);
         reportUncaught(cleanupFailure);
+    }
+
+    @Override
+    DownloadChannel.SubmissionResult handleExecutorRejected(
+            RejectedExecutionException rejected, boolean closed) {
+        if (closed) {
+            cancelBeforeStart();
+            return DownloadChannel.SubmissionResult.ALREADY_CANCELLED;
+        }
+        rejectBeforeStart(rejected);
+        return DownloadChannel.SubmissionResult.REJECTED;
+    }
+
+    @Override
+    void handleSubmitFailure(Throwable primary) {
+        try {
+            failBeforeSubmit(primary);
+        } catch (RuntimeException | Error cleanupFailure) {
+            suppressDistinct(primary, cleanupFailure);
+        }
     }
 
     private Void runWork() {
