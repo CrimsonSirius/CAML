@@ -1,0 +1,1786 @@
+package org.chs.camlauncher.front.model;
+
+import javafx.application.Platform;
+import org.chs.camlauncher.backend.api.CAMLBackend;
+import org.chs.camlauncher.backend.config.BackendConfig;
+import org.chs.camlauncher.front.task.AsyncTaskHandle;
+import org.chs.camlauncher.front.task.DownloadTask;
+import org.chs.camlauncher.front.task.DownloadTaskState;
+import org.chs.camlauncher.front.text.UiTextTestScope;
+import org.chs.camlauncher.front.view.FxTestSupport;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import java.io.IOException;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
+
+import static org.chs.camlauncher.front.view.FxTestSupport.onFxThread;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class DownloadChannelContractTest {
+    @TempDir
+    Path tempDirectory;
+
+    private final List<OpenedServices> openedServices = new ArrayList<>();
+    private CAMLBackend backend;
+    private UiTextTestScope uiText;
+
+    @BeforeAll
+    static void startToolkit() throws Exception {
+        FxTestSupport.ensureStarted();
+    }
+
+    @BeforeEach
+    void setUp() throws Exception {
+        uiText = UiTextTestScope.initialize(tempDirectory.resolve("ui"));
+        backend = new CAMLBackend(new BackendConfig(
+                tempDirectory.resolve("backend-data"), tempDirectory.resolve("backend-game")));
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        for (OpenedServices opened : openedServices) {
+            try {
+                opened.services.shutdown();
+            } catch (RuntimeException | Error ignored) {
+            }
+            opened.executor.shutdownNow();
+            opened.executor.awaitTermination(5, TimeUnit.SECONDS);
+        }
+        openedServices.clear();
+        if (backend != null) {
+            backend.close();
+        }
+        if (uiText != null) {
+            uiText.close();
+        }
+    }
+
+    @Test
+    void t01ManagedFirstKeepsMixedEntriesOnOneFifoQueue() throws Exception {
+        assertFifo(List.of(Entry.MANAGED, Entry.RUN_DOWNLOAD, Entry.MANAGED,
+                Entry.RUN_DOWNLOAD_LANE));
+    }
+
+    @Test
+    void t02RunDownloadFirstKeepsMixedEntriesOnOneFifoQueue() throws Exception {
+        assertFifo(List.of(Entry.RUN_DOWNLOAD, Entry.MANAGED,
+                Entry.RUN_DOWNLOAD_LANE, Entry.MANAGED));
+    }
+
+    @Test
+    void t03GenericDownloadLaneFirstKeepsMixedEntriesOnOneFifoQueue() throws Exception {
+        assertFifo(List.of(Entry.RUN_DOWNLOAD_LANE, Entry.RUN_DOWNLOAD,
+                Entry.MANAGED, Entry.RUN_DOWNLOAD));
+    }
+
+    @Test
+    void t05NextWorkBodyStartsOnlyAfterPreviousWorkBodyExitsCleanup() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertNextWaitsForPreviousExit(entry);
+        }
+    }
+
+    @Test
+    void t06LegacyEntriesDeliverSuccessOnFxAndFinishHandle() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacySuccess(entry);
+        }
+    }
+
+    @Test
+    void t07LegacyEntriesDeliverFailureOnFxWithoutMarkingCancelled() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyFailure(entry);
+        }
+    }
+
+    @Test
+    void t08LegacyQueuedCancellationSkipsWorkAndDoesNotBlockQueue() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyQueuedCancellation(entry);
+        }
+    }
+
+    @Test
+    void t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyRunningCancellation(entry);
+        }
+    }
+
+    @Test
+    void t10LegacyCancelledWorkReturningNormallySuppressesCallbacks() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyCancelledWorkOutcome(entry, false);
+        }
+    }
+
+    @Test
+    void t11LegacyCancelledWorkThrowingIoFailureSuppressesCallbacks() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertLegacyCancelledWorkOutcome(entry, true);
+        }
+    }
+
+    @Test
+    void t12LegacyRepeatedCancelReturnsRecordedValueAndInterruptsWorkerOnce() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertRepeatedCancel(entry);
+        }
+    }
+
+    @Test
+    void t13CancelledAsyncTaskHandleReportsDoneCancelledAndCurrentRepeatCancel() {
+        AsyncTaskHandle<Void> handle = AsyncTaskHandle.cancelled();
+        assertTrue(handle.isDone());
+        assertTrue(handle.isCancelled());
+        assertTrue(handle.cancel(), "当前 JDK 25 下已取消句柄首次逻辑 cancel 返回 true");
+        assertTrue(handle.cancel(), "当前 JDK 25 下已取消句柄再次逻辑 cancel 仍返回 true");
+        assertTrue(handle.isDone());
+        assertTrue(handle.isCancelled());
+    }
+
+    @Test
+    void t14LegacyEntriesAcceptNullCallbacks() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            assertNullCallbacks(entry);
+        }
+    }
+
+    @Test
+    void t15ManagedQueuedCancellationDoesNotRunWorkOrBlockSuccessor() throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        open.services.runDownload("queued-blocker", () -> {
+            blockerEntered.countDown();
+            if (!releaseBlocker.await(30, TimeUnit.SECONDS)) {
+                throw new IOException("timed out waiting to release blocker");
+            }
+            return null;
+        }, null, null);
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        DownloadTask.Managed managed = managed("queued-managed");
+        DownloadTask task = managed.task();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        CountDownLatch terminal = new CountDownLatch(1);
+        task.addListener(() -> {
+            notifications.incrementAndGet();
+            terminal.countDown();
+        });
+        try {
+            FrontendServices.Submission submission = open.services.submitDownloadTask(
+                    "queued-managed", managed.control(), () -> {
+                        workCalls.incrementAndGet();
+                        return "unexpected";
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet());
+            assertEquals(FrontendServices.Submission.ACCEPTED, submission);
+            assertEquals(DownloadTaskState.QUEUED, task.state());
+            assertTrue(task.cancel());
+            assertEquals(DownloadTaskState.CANCELLED, task.state());
+            assertFalse(task.cancel());
+            assertTrue(task.isCancellationRequested());
+            assertTrue(managed.control().executionToken().isCancelled());
+            await(terminal, "queued managed cancellation did not notify");
+            onFxThread(() -> null);
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals(1, notifications.get());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+        } finally {
+            releaseBlocker.countDown();
+        }
+
+        CountDownLatch successorDone = new CountDownLatch(1);
+        AsyncTaskHandle<String> successor = open.services.runDownload("queued-successor",
+                () -> "ok", value -> successorDone.countDown(),
+                message -> successorDone.countDown());
+        await(successorDone, "successor did not run after queued managed cancellation");
+        onFxThread(() -> null);
+        assertTrue(successor.isDone());
+        assertFalse(successor.isCancelled());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit()
+            throws Exception {
+        OpenedServices open = openServices();
+        DownloadTask.Managed managed = managed("running-managed");
+        DownloadTask task = managed.task();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch cleanupEntered = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        CountDownLatch terminal = new CountDownLatch(1);
+        AtomicInteger interrupts = new AtomicInteger();
+        AtomicInteger notifications = new AtomicInteger();
+        AtomicInteger successorWork = new AtomicInteger();
+        AtomicBoolean successorInterrupted = new AtomicBoolean();
+        CountDownLatch successorDone = new CountDownLatch(1);
+        task.addListener(() -> {
+            notifications.incrementAndGet();
+            terminal.countDown();
+        });
+        try {
+            open.services.submitDownloadTask("running-managed", managed.control(), () -> {
+                entered.countDown();
+                try {
+                    new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                    return "unexpected";
+                } catch (InterruptedException first) {
+                    interrupts.incrementAndGet();
+                    interrupted.countDown();
+                    cleanupEntered.countDown();
+                    try {
+                        if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                            throw new IllegalStateException("cleanup timeout");
+                        }
+                    } catch (InterruptedException second) {
+                        throw new IllegalStateException("unexpected cleanup interrupt", second);
+                    }
+                    throw first;
+                }
+            }, value -> { }, message -> { });
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(task.cancel());
+            assertEquals(DownloadTaskState.CANCELLING, task.state());
+            assertTrue(managed.control().executionToken().isCancelled());
+            assertEquals(1, open.services.activeManagedDownloadCount());
+            assertFalse(task.cancel());
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+            assertEquals(DownloadTaskState.CANCELLING, task.state());
+            assertEquals(0, notifications.get());
+            assertEquals(1, open.services.activeManagedDownloadCount());
+
+            AsyncTaskHandle<String> successor = open.services.runDownload(
+                    "running-successor", () -> {
+                        successorWork.incrementAndGet();
+                        successorInterrupted.set(Thread.currentThread().isInterrupted());
+                        return "ok";
+                    }, value -> successorDone.countDown(),
+                    message -> successorDone.countDown());
+            assertEquals(0, successorWork.get());
+            releaseCleanup.countDown();
+            await(terminal, "running managed task did not reach terminal state");
+            await(successorDone, "successor did not complete");
+            onFxThread(() -> null);
+            assertEquals(DownloadTaskState.CANCELLED, task.state());
+            assertEquals(1, notifications.get());
+            assertEquals(1, interrupts.get());
+            assertEquals(1, successorWork.get());
+            assertFalse(successorInterrupted.get());
+            assertTrue(successor.isDone());
+            assertFalse(successor.isCancelled());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+        } finally {
+            releaseCleanup.countDown();
+        }
+    }
+
+    @Test
+    void t19ManagedBusinessCallbackFailureDoesNotBlockFollowingDownload() throws Exception {
+        try (UncaughtCapture uncaught = new UncaughtCapture()) {
+            OpenedServices open = openServices();
+            DownloadTask.Managed managed = managed("business-callback-failure");
+            IllegalStateException callbackFailure = new IllegalStateException("callback failed");
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            CountDownLatch callback = new CountDownLatch(1);
+            open.services.submitDownloadTask("business-callback-failure", managed.control(),
+                    () -> "ok", value -> {
+                        successCalls.incrementAndGet();
+                        callback.countDown();
+                        throw callbackFailure;
+                    }, message -> errorCalls.incrementAndGet());
+            assertTrue(callback.await(5, TimeUnit.SECONDS));
+            assertTrue(uncaught.await(10, TimeUnit.SECONDS),
+                    "business callback failure was not reported");
+            onFxThread(() -> null);
+            assertSame(callbackFailure, uncaught.failure());
+            assertEquals(1, uncaught.count());
+            assertEquals(DownloadTaskState.SUCCEEDED, managed.task().state());
+            assertEquals(1, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+
+            CountDownLatch nextDone = new CountDownLatch(1);
+            AsyncTaskHandle<String> next = open.services.runDownload("after-callback-failure",
+                    () -> "next", value -> nextDone.countDown(),
+                    message -> nextDone.countDown());
+            await(nextDone, "following download did not complete");
+            onFxThread(() -> null);
+            assertTrue(next.isDone());
+            assertFalse(next.isCancelled());
+        }
+    }
+
+    @Test
+    void t22PartialShutdownKeepsQueuedLegacyEntriesRunning() throws Exception {
+        OpenedServices open = openServices();
+        DownloadTask.Managed blocker = managed("partial-blocker");
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        open.services.submitDownloadTask("partial-blocker", blocker.control(), () -> {
+            blockerEntered.countDown();
+            try {
+                new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                return "unexpected";
+            } catch (InterruptedException interrupted) {
+                throw interrupted;
+            }
+        }, value -> { }, message -> { });
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        CountDownLatch legacyDone = new CountDownLatch(2);
+        AsyncTaskHandle<String> runDownload = open.services.runDownload("queued-run-download",
+                () -> {
+                    workCalls.incrementAndGet();
+                    return "run";
+                }, value -> {
+                    successCalls.incrementAndGet();
+                    legacyDone.countDown();
+                }, message -> legacyDone.countDown());
+        AsyncTaskHandle<String> lane = open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "queued-lane", () -> {
+                    workCalls.incrementAndGet();
+                    return "lane";
+                }, value -> {
+                    successCalls.incrementAndGet();
+                    legacyDone.countDown();
+                }, message -> legacyDone.countDown());
+        assertEquals(0, workCalls.get());
+        assertFalse(runDownload.isDone());
+        assertFalse(lane.isDone());
+
+        open.services.shutdownManagedDownloads();
+        await(legacyDone, "queued legacy tasks did not finish after partial shutdown");
+        onFxThread(() -> null);
+        assertEquals(DownloadTaskState.CANCELLED, blocker.task().state());
+        assertEquals(2, workCalls.get());
+        assertEquals(2, successCalls.get());
+        assertTrue(runDownload.isDone());
+        assertFalse(runDownload.isCancelled());
+        assertTrue(lane.isDone());
+        assertFalse(lane.isCancelled());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t23PartialShutdownKeepsLegacyEntriesAcceptingSuccessAndFailure() throws Exception {
+        OpenedServices open = openServices();
+        open.services.shutdownManagedDownloads();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        CountDownLatch callbacks = new CountDownLatch(4);
+        List<AsyncTaskHandle<String>> handles = new ArrayList<>();
+        handles.add(open.services.runDownload("partial-success-run-download", () -> {
+            workCalls.incrementAndGet();
+            return "ok";
+        }, value -> {
+            successCalls.incrementAndGet();
+            callbacks.countDown();
+        }, message -> {
+            errorCalls.incrementAndGet();
+            callbacks.countDown();
+        }));
+        handles.add(open.services.runDownload("partial-failure-run-download", () -> {
+            workCalls.incrementAndGet();
+            throw new IOException("controlled failure");
+        }, value -> {
+            successCalls.incrementAndGet();
+            callbacks.countDown();
+        }, message -> {
+            errorCalls.incrementAndGet();
+            callbacks.countDown();
+        }));
+        handles.add(open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "partial-success-lane", () -> {
+                    workCalls.incrementAndGet();
+                    return "ok";
+                }, value -> {
+                    successCalls.incrementAndGet();
+                    callbacks.countDown();
+                }, message -> {
+                    errorCalls.incrementAndGet();
+                    callbacks.countDown();
+                }));
+        handles.add(open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "partial-failure-lane", () -> {
+                    workCalls.incrementAndGet();
+                    throw new IOException("controlled failure");
+                }, value -> {
+                    successCalls.incrementAndGet();
+                    callbacks.countDown();
+                }, message -> {
+                    errorCalls.incrementAndGet();
+                    callbacks.countDown();
+                }));
+
+        await(callbacks, "partial shutdown legacy callbacks did not complete");
+        onFxThread(() -> null);
+        assertEquals(4, workCalls.get());
+        assertEquals(2, successCalls.get());
+        assertEquals(2, errorCalls.get());
+        for (AsyncTaskHandle<String> handle : handles) {
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+        }
+    }
+
+    @Test
+    void t24PartialShutdownRejectsManagedSubmissions() throws Exception {
+        OpenedServices open = openServices();
+        open.services.shutdownManagedDownloads();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger startedCalls = new AtomicInteger();
+
+        DownloadTask.Managed submitManaged = managed("partial-managed-submit");
+        FrontendServices.Submission submission = open.services.submitDownloadTask(
+                "partial-managed-submit", submitManaged.control(), () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        assertEquals(FrontendServices.Submission.ALREADY_CANCELLED, submission);
+        assertEquals(DownloadTaskState.CANCELLED, submitManaged.task().state());
+
+        DownloadTask.Managed startManaged = managed("partial-managed-start");
+        DownloadTask returned = open.services.startManagedDownload(
+                startManaged, "partial-managed-start", () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet(),
+                task -> startedCalls.incrementAndGet(), task -> { });
+        assertSame(startManaged.task(), returned);
+        assertEquals(DownloadTaskState.CANCELLED, returned.state());
+        onFxThread(() -> null);
+        assertEquals(0, workCalls.get());
+        assertEquals(0, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        assertEquals(0, startedCalls.get());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t25PartialShutdownSuppressesManagedFxDeliveryButKeepsLegacyCallbacks() throws Exception {
+        try (FxBlocker fx = new FxBlocker()) {
+            fx.awaitBlocked();
+            OpenedServices open = openServices();
+            DownloadTask.Managed managed = managed("partial-fx-managed");
+            AtomicInteger managedSuccess = new AtomicInteger();
+            open.services.submitDownloadTask("partial-fx-managed", managed.control(),
+                    () -> "ok", value -> managedSuccess.incrementAndGet(),
+                    message -> { });
+            AtomicInteger legacySuccess = new AtomicInteger();
+            AtomicInteger legacyError = new AtomicInteger();
+            AtomicReference<String> legacyErrorText = new AtomicReference<>();
+            AsyncTaskHandle<String> legacySuccessHandle = open.services.runDownload(
+                    "partial-fx-legacy-success", () -> "ok",
+                    value -> legacySuccess.incrementAndGet(), message -> { });
+            AsyncTaskHandle<String> legacyFailureHandle = open.services.run(
+                    FrontendServices.TaskLane.DOWNLOAD, "partial-fx-legacy-failure", () -> {
+                        throw new IOException("controlled legacy failure");
+                    }, value -> { }, message -> {
+                        legacyError.incrementAndGet();
+                        legacyErrorText.set(message);
+                    });
+            drainExecutor(open);
+            assertEquals(DownloadTaskState.SUCCEEDED, managed.task().state());
+            assertTrue(legacySuccessHandle.isDone());
+            assertFalse(legacySuccessHandle.isCancelled());
+            assertTrue(legacyFailureHandle.isDone());
+            assertFalse(legacyFailureHandle.isCancelled());
+
+            open.services.shutdownManagedDownloads();
+            fx.close();
+            onFxThread(() -> null);
+            assertEquals(0, managedSuccess.get());
+            assertEquals(1, legacySuccess.get());
+            assertEquals(1, legacyError.get());
+            assertNotNull(legacyErrorText.get());
+            assertFalse(legacyErrorText.get().isBlank());
+            assertEquals(DownloadTaskState.SUCCEEDED, managed.task().state());
+            assertTrue(legacySuccessHandle.isDone());
+            assertFalse(legacySuccessHandle.isCancelled());
+            assertTrue(legacyFailureHandle.isDone());
+            assertFalse(legacyFailureHandle.isCancelled());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+        }
+    }
+
+    @Test
+    void t26FullShutdownClosesAllThreeSubmissionEntrances() throws Exception {
+        OpenedServices open = openServices();
+        open.services.shutdown();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+
+        DownloadTask.Managed managed = managed("closed-managed");
+        FrontendServices.Submission submission = open.services.submitDownloadTask(
+                "closed-managed", managed.control(), () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        assertEquals(FrontendServices.Submission.ALREADY_CANCELLED, submission);
+        assertEquals(DownloadTaskState.CANCELLED, managed.task().state());
+
+        AsyncTaskHandle<String> runDownload = open.services.runDownload("closed-run-download",
+                () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        AsyncTaskHandle<String> lane = open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "closed-lane", () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        onFxThread(() -> null);
+        assertTrue(runDownload.isDone());
+        assertTrue(runDownload.isCancelled());
+        assertTrue(lane.isDone());
+        assertTrue(lane.isCancelled());
+        assertEquals(0, workCalls.get());
+        assertEquals(0, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t27AndT28FullShutdownCancelsQueuedManagedAndBothLegacyEntries() throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch blockerInterrupted = new CountDownLatch(1);
+        open.services.runDownload("full-shutdown-blocker", () -> {
+            blockerEntered.countDown();
+            try {
+                new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                return "unexpected";
+            } catch (InterruptedException interrupted) {
+                blockerInterrupted.countDown();
+                throw interrupted;
+            }
+        }, null, null);
+        assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        DownloadTask.Managed managed = managed("full-shutdown-queued-managed");
+        open.services.submitDownloadTask("full-shutdown-queued-managed", managed.control(),
+                () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        AsyncTaskHandle<String> runDownload = open.services.runDownload("full-shutdown-queued-run",
+                () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        AsyncTaskHandle<String> lane = open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "full-shutdown-queued-lane", () -> {
+                    workCalls.incrementAndGet();
+                    return "unexpected";
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+
+        open.services.shutdown();
+        assertTrue(blockerInterrupted.await(5, TimeUnit.SECONDS));
+        assertTrue(open.executor.awaitTermination(10, TimeUnit.SECONDS));
+        onFxThread(() -> null);
+        assertEquals(DownloadTaskState.CANCELLED, managed.task().state());
+        assertTrue(runDownload.isDone());
+        assertTrue(runDownload.isCancelled());
+        assertTrue(lane.isDone());
+        assertTrue(lane.isCancelled());
+        assertEquals(0, workCalls.get());
+        assertEquals(0, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t29FullShutdownInterruptsRunningLegacyCleanupOnceForBothEntries() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            OpenedServices open = openServices();
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch interrupted = new CountDownLatch(1);
+            CountDownLatch cleanupEntered = new CountDownLatch(1);
+            CountDownLatch releaseCleanup = new CountDownLatch(1);
+            CountDownLatch exited = new CountDownLatch(1);
+            AtomicInteger interrupts = new AtomicInteger();
+            AtomicInteger cleanupInterrupts = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                    "full-shutdown-running-" + entry, () -> {
+                        entered.countDown();
+                        try {
+                            new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                            return "unexpected";
+                        } catch (InterruptedException first) {
+                            interrupts.incrementAndGet();
+                            interrupted.countDown();
+                            cleanupEntered.countDown();
+                            try {
+                                if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                                    throw new IllegalStateException("cleanup timeout");
+                                }
+                            } catch (InterruptedException second) {
+                                cleanupInterrupts.incrementAndGet();
+                            }
+                            throw first;
+                        } finally {
+                            exited.countDown();
+                        }
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet());
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            try {
+                open.services.shutdown();
+                assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+                assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+                assertEquals(1, interrupts.get());
+                assertEquals(0, cleanupInterrupts.get());
+                assertTrue(handle.isDone());
+                assertTrue(handle.isCancelled());
+            } finally {
+                releaseCleanup.countDown();
+            }
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertTrue(open.executor.awaitTermination(10, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertEquals(1, interrupts.get());
+            assertEquals(0, cleanupInterrupts.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+        }
+    }
+
+    @Test
+    void t30ToT32FullShutdownSuppressesPendingFxDeliveryAndKeepsTerminalState()
+            throws Exception {
+        try (FxBlocker fx = new FxBlocker()) {
+            fx.awaitBlocked();
+            OpenedServices open = openServices();
+            DownloadTask.Managed managed = managed("full-fx-managed");
+            AtomicInteger managedSuccess = new AtomicInteger();
+            AtomicInteger legacySuccess = new AtomicInteger();
+            AtomicInteger legacyError = new AtomicInteger();
+            open.services.submitDownloadTask("full-fx-managed", managed.control(),
+                    () -> "ok", value -> managedSuccess.incrementAndGet(),
+                    message -> { });
+            AsyncTaskHandle<String> successHandle = open.services.runDownload(
+                    "full-fx-legacy-success", () -> "ok",
+                    value -> legacySuccess.incrementAndGet(), message -> { });
+            AsyncTaskHandle<String> failureHandle = open.services.run(
+                    FrontendServices.TaskLane.DOWNLOAD, "full-fx-legacy-failure", () -> {
+                        throw new IOException("controlled failure");
+                    }, value -> { }, message -> legacyError.incrementAndGet());
+            drainExecutor(open);
+            assertEquals(DownloadTaskState.SUCCEEDED, managed.task().state());
+            assertTrue(successHandle.isDone());
+            assertFalse(successHandle.isCancelled());
+            assertTrue(failureHandle.isDone());
+            assertFalse(failureHandle.isCancelled());
+
+            open.services.shutdown();
+            fx.close();
+            onFxThread(() -> null);
+            assertEquals(0, managedSuccess.get());
+            assertEquals(0, legacySuccess.get());
+            assertEquals(0, legacyError.get());
+            assertEquals(DownloadTaskState.SUCCEEDED, managed.task().state());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+            assertTrue(successHandle.isDone());
+            assertFalse(successHandle.isCancelled());
+            assertTrue(failureHandle.isDone());
+            assertFalse(failureHandle.isCancelled());
+        }
+    }
+
+    @Test
+    void t33RepeatedShutdownIsIdempotentAcrossChannels() throws Exception {
+        OpenedServices open = openServices();
+        open.services.shutdownManagedDownloads();
+        open.services.shutdownManagedDownloads();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        CountDownLatch firstDone = new CountDownLatch(1);
+        AsyncTaskHandle<String> first = open.services.runDownload("after-managed-shutdown",
+                () -> "ok", value -> {
+                    successCalls.incrementAndGet();
+                    firstDone.countDown();
+                }, message -> {
+                    errorCalls.incrementAndGet();
+                    firstDone.countDown();
+                });
+        await(firstDone, "legacy task did not finish after repeated partial shutdown");
+        onFxThread(() -> null);
+        assertTrue(first.isDone());
+        assertFalse(first.isCancelled());
+
+        open.services.shutdown();
+        open.services.shutdown();
+        AtomicInteger lateWork = new AtomicInteger();
+        AsyncTaskHandle<String> lateRun = open.services.runDownload("late-run", () -> {
+            lateWork.incrementAndGet();
+            return null;
+        }, null, null);
+        AsyncTaskHandle<String> lateLane = open.services.run(FrontendServices.TaskLane.DOWNLOAD,
+                "late-lane", () -> {
+                    lateWork.incrementAndGet();
+                    return null;
+                }, null, null);
+        assertTrue(lateRun.isCancelled());
+        assertTrue(lateLane.isCancelled());
+        assertEquals(0, lateWork.get());
+        assertEquals(1, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    @Test
+    void t35UnexpectedExecutorRejectionReturnsCancelledLegacyHandles() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            OpenedServices open = openServices();
+            open.executor.failNext(new RejectedExecutionException("injected rejection"));
+            AtomicInteger workCalls = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AsyncTaskHandle<String> handle = assertDoesNotThrow(() ->
+                    submitLegacy(entry, open.services, "rejected-" + entry, () -> {
+                        workCalls.incrementAndGet();
+                        return "unexpected";
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet()));
+            onFxThread(() -> null);
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+
+            CountDownLatch recovery = new CountDownLatch(1);
+            AsyncTaskHandle<String> recovered = submitLegacy(entry, open.services,
+                    "recovered-" + entry, () -> "ok", value -> recovery.countDown(),
+                    message -> recovery.countDown());
+            await(recovery, "entry did not recover after rejection");
+            onFxThread(() -> null);
+            assertTrue(recovered.isDone());
+            assertFalse(recovered.isCancelled());
+        }
+    }
+
+    @Test
+    void t36AndT37SynchronousSubmissionFailuresPreserveObjectAndAllowRecovery() throws Exception {
+        List<Throwable> failures = List.of(
+                new IllegalStateException("injected sync failure"),
+                new AssertionError("injected sync error"));
+        for (Throwable failure : failures) {
+            assertSynchronousSubmissionFailure(Entry.MANAGED, failure);
+            assertSynchronousSubmissionFailure(Entry.RUN_DOWNLOAD, failure);
+            assertSynchronousSubmissionFailure(Entry.RUN_DOWNLOAD_LANE, failure);
+        }
+    }
+
+    @Test
+    void t40LegacyCancelAndFullShutdownRaceInterruptsOnce() throws Exception {
+        for (Entry entry : legacyEntries()) {
+            OpenedServices open = openServices();
+            CountDownLatch entered = new CountDownLatch(1);
+            CountDownLatch interrupted = new CountDownLatch(1);
+            CountDownLatch exited = new CountDownLatch(1);
+            AtomicInteger interrupts = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AtomicInteger lateWork = new AtomicInteger();
+            AtomicBoolean released = new AtomicBoolean();
+            Object monitor = new Object();
+            AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                    "cancel-shutdown-race-" + entry, () -> {
+                        try {
+                            entered.countDown();
+                            InterruptedException first = null;
+                            synchronized (monitor) {
+                                while (!released.get()) {
+                                    try {
+                                        monitor.wait(1_000);
+                                    } catch (InterruptedException error) {
+                                        interrupts.incrementAndGet();
+                                        interrupted.countDown();
+                                        first = error;
+                                    }
+                                }
+                            }
+                            if (first != null) {
+                                throw first;
+                            }
+                            return "unexpected";
+                        } finally {
+                            exited.countDown();
+                        }
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet());
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS));
+                CyclicBarrier barrier = new CyclicBarrier(2);
+                AtomicReference<Boolean> cancelResult = new AtomicReference<>();
+                AtomicReference<Throwable> threadFailure = new AtomicReference<>();
+                Thread canceller = new Thread(() -> {
+                    try {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        cancelResult.set(handle.cancel());
+                    } catch (Throwable failure) {
+                        threadFailure.compareAndSet(null, failure);
+                    }
+                }, "contract-legacy-cancel");
+                Thread shutter = new Thread(() -> {
+                    try {
+                        barrier.await(5, TimeUnit.SECONDS);
+                        open.services.shutdown();
+                    } catch (Throwable failure) {
+                        threadFailure.compareAndSet(null, failure);
+                    }
+                }, "contract-legacy-shutdown");
+                canceller.start();
+                shutter.start();
+                canceller.join(5_000);
+                shutter.join(5_000);
+                assertFalse(canceller.isAlive());
+                assertFalse(shutter.isAlive());
+                assertNull(threadFailure.get());
+                assertTrue(cancelResult.get());
+                await(interrupted, "worker was not interrupted by cancel/shutdown race");
+                assertEquals(1, interrupts.get());
+                assertTrue(handle.isDone());
+                assertTrue(handle.isCancelled());
+                AsyncTaskHandle<Void> afterShutdown = open.services.runDownload(
+                        "after-cancel-shutdown-race", () -> {
+                            lateWork.incrementAndGet();
+                            return null;
+                        }, null, null);
+                assertTrue(afterShutdown.isDone());
+                assertTrue(afterShutdown.isCancelled());
+            } finally {
+                synchronized (monitor) {
+                    released.set(true);
+                    monitor.notifyAll();
+                }
+            }
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertTrue(open.executor.awaitTermination(10, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertEquals(1, interrupts.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals(0, lateWork.get());
+        }
+    }
+
+    @Test
+    void t41ShutdownWhileLegacySubmissionPausedBeforeExecutorAcceptanceCancelsHandle()
+            throws Exception {
+        for (Entry entry : legacyEntries()) {
+            OpenedServices open = openServices();
+            AtomicInteger workCalls = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AtomicReference<AsyncTaskHandle<String>> handleRef = new AtomicReference<>();
+            AtomicReference<Throwable> submitFailure = new AtomicReference<>();
+            open.executor.pauseBeforeNextExecute();
+            Thread submitThread = new Thread(() -> {
+                try {
+                    handleRef.set(submitLegacy(entry, open.services,
+                            "paused-before-execute-" + entry, () -> {
+                                workCalls.incrementAndGet();
+                                return "unexpected";
+                            }, value -> successCalls.incrementAndGet(),
+                            message -> errorCalls.incrementAndGet()));
+                } catch (Throwable failure) {
+                    submitFailure.set(failure);
+                }
+            }, "contract-paused-submit-" + entry);
+            submitThread.start();
+            try {
+                open.executor.awaitPauseEntered();
+                open.services.shutdown();
+            } finally {
+                open.executor.releasePausedExecute();
+                submitThread.join(5_000);
+            }
+            assertFalse(submitThread.isAlive());
+            assertNull(submitFailure.get());
+            assertNotNull(handleRef.get());
+            assertTrue(open.executor.awaitTermination(10, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertTrue(handleRef.get().isDone());
+            assertTrue(handleRef.get().isCancelled());
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+        }
+    }
+
+    private void assertFifo(List<Entry> entries) throws Exception {
+        OpenedServices open = openServices();
+        List<String> labels = List.of("A", "B", "C", "D");
+        List<String> order = new CopyOnWriteArrayList<>();
+        Map<String, AtomicInteger> workCalls = new HashMap<>();
+        for (String label : labels) {
+            workCalls.put(label, new AtomicInteger());
+        }
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        CountDownLatch callbacks = new CountDownLatch(4);
+        CountDownLatch firstEntered = new CountDownLatch(1);
+        CountDownLatch releaseFirst = new CountDownLatch(1);
+        Submitted[] submitted = new Submitted[4];
+        try {
+            for (int index = 0; index < entries.size(); index++) {
+                String label = labels.get(index);
+                boolean first = index == 0;
+                Submitted item = submitEntry(open, entries.get(index), label,
+                        trackedWork(label, first ? firstEntered : null,
+                                first ? releaseFirst : null, order,
+                                workCalls.get(label), active, maxActive),
+                        value -> {
+                            successCalls.incrementAndGet();
+                            callbacks.countDown();
+                        }, message -> {
+                            errorCalls.incrementAndGet();
+                            callbacks.countDown();
+                        });
+                submitted[index] = item;
+            }
+            assertTrue(firstEntered.await(5, TimeUnit.SECONDS),
+                    "first entry did not enter its work body");
+            if (submitted[0].managed()) {
+                assertEquals(DownloadTaskState.RUNNING, submitted[0].task().state());
+            } else {
+                assertFalse(submitted[0].handle().isDone());
+            }
+            for (int index = 1; index < entries.size(); index++) {
+                String label = labels.get(index);
+                assertEquals(0, workCalls.get(label).get(),
+                        label + " started before the first entry was released");
+                Submitted queued = submitted[index];
+                if (queued.managed()) {
+                    assertEquals(DownloadTaskState.QUEUED, queued.task().state());
+                } else {
+                    assertFalse(queued.handle().isDone());
+                }
+            }
+            assertEquals(List.of("A"), order);
+        } finally {
+            releaseFirst.countDown();
+        }
+        await(callbacks, "FIFO callbacks did not finish");
+        onFxThread(() -> null);
+        assertEquals(labels, order);
+        for (String label : labels) {
+            assertEquals(1, workCalls.get(label).get(), label + " work count");
+        }
+        assertEquals(1, maxActive.get());
+        assertEquals(0, active.get());
+        assertEquals(4, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        for (Submitted submittedItem : submitted) {
+            assertSubmittedSucceeded(submittedItem);
+        }
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    private void assertNextWaitsForPreviousExit(Entry previous) throws Exception {
+        OpenedServices open = openServices();
+        List<String> events = new CopyOnWriteArrayList<>();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        AtomicInteger previousInterrupts = new AtomicInteger();
+        AtomicInteger previousSuccess = new AtomicInteger();
+        AtomicInteger previousError = new AtomicInteger();
+        AtomicInteger nextSuccess = new AtomicInteger();
+        AtomicInteger nextError = new AtomicInteger();
+        CountDownLatch previousEntered = new CountDownLatch(1);
+        CountDownLatch cleanupEntered = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        CountDownLatch nextEntered = new CountDownLatch(1);
+        CountDownLatch nextDone = new CountDownLatch(1);
+        AsyncTaskHandle<String> previousHandle = submitLegacy(previous, open.services,
+                "cleanup-previous", () -> {
+                    events.add("A-enter");
+                    int current = active.incrementAndGet();
+                    maxActive.accumulateAndGet(current, Math::max);
+                    previousEntered.countDown();
+                    try {
+                        new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                        return "unexpected";
+                    } catch (InterruptedException first) {
+                        previousInterrupts.incrementAndGet();
+                        events.add("A-cleanup");
+                        cleanupEntered.countDown();
+                        try {
+                            if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("cleanup timeout");
+                            }
+                        } catch (InterruptedException second) {
+                            throw new IllegalStateException("unexpected cleanup interrupt", second);
+                        }
+                        throw first;
+                    } finally {
+                        events.add("A-exit");
+                        active.decrementAndGet();
+                    }
+                }, value -> previousSuccess.incrementAndGet(),
+                message -> previousError.incrementAndGet());
+        try {
+            assertTrue(previousEntered.await(5, TimeUnit.SECONDS));
+            DownloadTask.Managed next = managed("cleanup-next");
+            open.services.submitDownloadTask("cleanup-next", next.control(), () -> {
+                events.add("B-enter");
+                int current = active.incrementAndGet();
+                maxActive.accumulateAndGet(current, Math::max);
+                nextEntered.countDown();
+                try {
+                    return "ok";
+                } finally {
+                    active.decrementAndGet();
+                }
+            }, value -> {
+                nextSuccess.incrementAndGet();
+                nextDone.countDown();
+            }, message -> {
+                nextError.incrementAndGet();
+                nextDone.countDown();
+            });
+            assertTrue(previousHandle.cancel());
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(previousHandle.isDone());
+            assertTrue(previousHandle.isCancelled());
+            assertEquals(1, nextEntered.getCount());
+            assertFalse(events.contains("A-exit"));
+            assertFalse(events.contains("B-enter"));
+            releaseCleanup.countDown();
+            assertTrue(nextEntered.await(5, TimeUnit.SECONDS));
+            await(nextDone, "next work did not finish");
+            onFxThread(() -> null);
+            assertTrue(events.indexOf("A-exit") >= 0);
+            assertTrue(events.indexOf("B-enter") >= 0);
+            assertTrue(events.indexOf("A-exit") < events.indexOf("B-enter"));
+            assertEquals(1, previousInterrupts.get());
+            assertEquals(1, maxActive.get());
+            assertEquals(0, active.get());
+            assertEquals(0, previousSuccess.get());
+            assertEquals(0, previousError.get());
+            assertEquals(1, nextSuccess.get());
+            assertEquals(0, nextError.get());
+            assertEquals(DownloadTaskState.SUCCEEDED, next.task().state());
+        } finally {
+            releaseCleanup.countDown();
+        }
+    }
+
+    private void assertLegacySuccess(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch success = new CountDownLatch(1);
+        CountDownLatch error = new CountDownLatch(1);
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicBoolean callbackOnFx = new AtomicBoolean();
+        AsyncTaskHandle<String> handle = submitLegacy(entry, open.services, "legacy-success",
+                () -> "value", value -> {
+                    successCalls.incrementAndGet();
+                    callbackOnFx.set(Platform.isFxApplicationThread());
+                    success.countDown();
+                }, message -> {
+                    errorCalls.incrementAndGet();
+                    error.countDown();
+                });
+        assertTrue(success.await(5, TimeUnit.SECONDS));
+        onFxThread(() -> null);
+        assertEquals(1, successCalls.get());
+        assertEquals(0, errorCalls.get());
+        assertTrue(callbackOnFx.get());
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+        assertFalse(handle.cancel());
+    }
+
+    private void assertLegacyFailure(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch success = new CountDownLatch(1);
+        CountDownLatch error = new CountDownLatch(1);
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicBoolean callbackOnFx = new AtomicBoolean();
+        AtomicReference<String> message = new AtomicReference<>();
+        AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                "legacy-failure", () -> {
+                    throw new IOException("controlled legacy failure");
+                }, value -> {
+                    successCalls.incrementAndGet();
+                    success.countDown();
+                }, text -> {
+                    errorCalls.incrementAndGet();
+                    message.set(text);
+                    callbackOnFx.set(Platform.isFxApplicationThread());
+                    error.countDown();
+                });
+        assertTrue(error.await(5, TimeUnit.SECONDS));
+        onFxThread(() -> null);
+        assertEquals(0, successCalls.get());
+        assertEquals(1, errorCalls.get());
+        assertNotNull(message.get());
+        assertFalse(message.get().isBlank());
+        assertTrue(callbackOnFx.get());
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+        assertFalse(handle.cancel());
+    }
+
+    private void assertLegacyQueuedCancellation(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch blockerEntered = new CountDownLatch(1);
+        CountDownLatch releaseBlocker = new CountDownLatch(1);
+        open.services.runDownload("queued-cancel-blocker", () -> {
+            blockerEntered.countDown();
+            if (!releaseBlocker.await(30, TimeUnit.SECONDS)) {
+                throw new IOException("blocker timeout");
+            }
+            return null;
+        }, null, null);
+        try {
+            assertTrue(blockerEntered.await(5, TimeUnit.SECONDS));
+            AtomicInteger workCalls = new AtomicInteger();
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AsyncTaskHandle<String> queued = submitLegacy(entry, open.services,
+                    "queued-cancel-" + entry, () -> {
+                        workCalls.incrementAndGet();
+                        return "unexpected";
+                    }, value -> successCalls.incrementAndGet(),
+                    message -> errorCalls.incrementAndGet());
+            assertTrue(queued.cancel());
+            assertTrue(queued.isDone());
+            assertTrue(queued.isCancelled());
+            releaseBlocker.countDown();
+            CountDownLatch sentinel = new CountDownLatch(1);
+            open.executor.execute(sentinel::countDown);
+            await(sentinel, "queue sentinel did not run");
+            onFxThread(() -> null);
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertTrue(queued.isDone());
+            assertTrue(queued.isCancelled());
+        } finally {
+            releaseBlocker.countDown();
+        }
+    }
+
+    private void assertLegacyRunningCancellation(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch cleanupEntered = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        CountDownLatch exited = new CountDownLatch(1);
+        CountDownLatch successorEntered = new CountDownLatch(1);
+        CountDownLatch successorDone = new CountDownLatch(1);
+        AtomicInteger interrupts = new AtomicInteger();
+        AtomicInteger cleanupInterrupts = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger successorWork = new AtomicInteger();
+        AtomicInteger successorSuccess = new AtomicInteger();
+        AtomicInteger successorError = new AtomicInteger();
+        AtomicBoolean successorInterrupted = new AtomicBoolean();
+        AtomicInteger active = new AtomicInteger();
+        AtomicInteger maxActive = new AtomicInteger();
+        AsyncTaskHandle<String> running = submitLegacy(entry, open.services,
+                "running-cancel-" + entry, () -> {
+                    int current = active.incrementAndGet();
+                    maxActive.accumulateAndGet(current, Math::max);
+                    entered.countDown();
+                    try {
+                        new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                        return "unexpected";
+                    } catch (InterruptedException first) {
+                        interrupts.incrementAndGet();
+                        interrupted.countDown();
+                        cleanupEntered.countDown();
+                        try {
+                            if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("cleanup timeout");
+                            }
+                        } catch (InterruptedException second) {
+                            cleanupInterrupts.incrementAndGet();
+                        }
+                        throw first;
+                    } finally {
+                        active.decrementAndGet();
+                        exited.countDown();
+                    }
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(running.cancel());
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+            assertTrue(running.isDone());
+            assertTrue(running.isCancelled());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+
+            AsyncTaskHandle<String> successor = submitLegacy(entry, open.services,
+                    "running-successor-" + entry, () -> {
+                        successorWork.incrementAndGet();
+                        int current = active.incrementAndGet();
+                        maxActive.accumulateAndGet(current, Math::max);
+                        successorInterrupted.set(Thread.currentThread().isInterrupted());
+                        successorEntered.countDown();
+                        try {
+                            return "ok";
+                        } finally {
+                            active.decrementAndGet();
+                        }
+                    }, value -> {
+                        successorSuccess.incrementAndGet();
+                        successorDone.countDown();
+                    }, message -> {
+                        successorError.incrementAndGet();
+                        successorDone.countDown();
+                    });
+            assertEquals(1, successorEntered.getCount());
+            assertEquals(0, successorWork.get());
+            releaseCleanup.countDown();
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            assertTrue(successorEntered.await(5, TimeUnit.SECONDS));
+            await(successorDone, "successor did not complete after running cancellation");
+            onFxThread(() -> null);
+            assertEquals(1, interrupts.get());
+            assertEquals(0, cleanupInterrupts.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals(1, successorWork.get());
+            assertEquals(1, successorSuccess.get());
+            assertEquals(0, successorError.get());
+            assertFalse(successorInterrupted.get());
+            assertTrue(successor.isDone());
+            assertFalse(successor.isCancelled());
+            assertEquals(1, maxActive.get());
+            assertEquals(0, active.get());
+        } finally {
+            releaseCleanup.countDown();
+        }
+    }
+
+    private void assertLegacyCancelledWorkOutcome(Entry entry, boolean fail) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch interrupted = new CountDownLatch(1);
+        CountDownLatch cleanupEntered = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        CountDownLatch exited = new CountDownLatch(1);
+        AtomicInteger interrupts = new AtomicInteger();
+        AtomicInteger cleanupInterrupts = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                "cancelled-outcome-" + fail + "-" + entry, () -> {
+                    entered.countDown();
+                    try {
+                        new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                        return "unexpected";
+                    } catch (InterruptedException first) {
+                        interrupts.incrementAndGet();
+                        interrupted.countDown();
+                        cleanupEntered.countDown();
+                        try {
+                            if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("cleanup timeout");
+                            }
+                        } catch (InterruptedException second) {
+                            cleanupInterrupts.incrementAndGet();
+                        }
+                        if (fail) {
+                            throw new IOException("independent failure after cancel");
+                        }
+                        return "normal return after cancel";
+                    } finally {
+                        exited.countDown();
+                    }
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            assertTrue(handle.cancel());
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS));
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+            releaseCleanup.countDown();
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals(1, interrupts.get());
+            assertEquals(0, cleanupInterrupts.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+        } finally {
+            releaseCleanup.countDown();
+        }
+    }
+
+    private void assertRepeatedCancel(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch cleanupEntered = new CountDownLatch(1);
+        CountDownLatch releaseCleanup = new CountDownLatch(1);
+        CountDownLatch exited = new CountDownLatch(1);
+        AtomicInteger interrupts = new AtomicInteger();
+        AtomicInteger cleanupInterrupts = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                "repeated-cancel-" + entry, () -> {
+                    entered.countDown();
+                    try {
+                        new CountDownLatch(1).await(30, TimeUnit.SECONDS);
+                        return "unexpected";
+                    } catch (InterruptedException first) {
+                        interrupts.incrementAndGet();
+                        cleanupEntered.countDown();
+                        try {
+                            if (!releaseCleanup.await(30, TimeUnit.SECONDS)) {
+                                throw new IllegalStateException("cleanup timeout");
+                            }
+                        } catch (InterruptedException second) {
+                            cleanupInterrupts.incrementAndGet();
+                        }
+                        throw first;
+                    } finally {
+                        exited.countDown();
+                    }
+                }, value -> successCalls.incrementAndGet(),
+                message -> errorCalls.incrementAndGet());
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS));
+            boolean firstCancel = handle.cancel();
+            assertTrue(firstCancel, "第一次逻辑 cancel 应返回 true");
+            assertTrue(cleanupEntered.await(5, TimeUnit.SECONDS));
+            boolean secondCancel = handle.cancel();
+            assertTrue(secondCancel, "当前 JDK 25 下第二次逻辑 cancel 仍返回 true");
+            assertTrue(handle.isDone());
+            assertTrue(handle.isCancelled());
+            assertEquals(1, interrupts.get());
+            assertEquals(0, cleanupInterrupts.get());
+            releaseCleanup.countDown();
+            assertTrue(exited.await(5, TimeUnit.SECONDS));
+            onFxThread(() -> null);
+            assertEquals(1, interrupts.get());
+            assertEquals(0, cleanupInterrupts.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+        } finally {
+            releaseCleanup.countDown();
+        }
+    }
+
+    private void assertNullCallbacks(Entry entry) throws Exception {
+        OpenedServices open = openServices();
+        List<boolean[]> scenarios = List.of(
+                new boolean[]{false, false, true},
+                new boolean[]{false, true, false},
+                new boolean[]{false, true, true},
+                new boolean[]{true, false, true},
+                new boolean[]{true, true, false},
+                new boolean[]{true, true, true});
+        for (boolean[] scenario : scenarios) {
+            boolean fail = scenario[0];
+            boolean successNull = scenario[1];
+            boolean errorNull = scenario[2];
+            AtomicInteger successCalls = new AtomicInteger();
+            AtomicInteger errorCalls = new AtomicInteger();
+            AtomicReference<String> errorText = new AtomicReference<>();
+            Consumer<String> onSuccess = successNull ? null : value -> {
+                successCalls.incrementAndGet();
+            };
+            Consumer<String> onError = errorNull ? null : text -> {
+                errorCalls.incrementAndGet();
+                errorText.set(text);
+            };
+            AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                    "null-callback-" + fail + "-" + successNull + "-" + errorNull, () -> {
+                        if (fail) {
+                            throw new IOException("controlled null callback failure");
+                        }
+                        return "ok";
+                    }, onSuccess, onError);
+            drainExecutor(open);
+            onFxThread(() -> null);
+            assertTrue(handle.isDone());
+            assertFalse(handle.isCancelled());
+            assertFalse(handle.cancel());
+            if (fail) {
+                assertEquals(0, successCalls.get());
+                assertEquals(errorNull ? 0 : 1, errorCalls.get());
+                if (!errorNull) {
+                    assertNotNull(errorText.get());
+                    assertFalse(errorText.get().isBlank());
+                }
+            } else {
+                assertEquals(successNull ? 0 : 1, successCalls.get());
+                assertEquals(0, errorCalls.get());
+            }
+        }
+        CountDownLatch successor = new CountDownLatch(1);
+        AsyncTaskHandle<String> handle = submitLegacy(entry, open.services,
+                "null-callback-successor-" + entry, () -> "ok",
+                value -> successor.countDown(), message -> successor.countDown());
+        await(successor, "null callback successor did not complete");
+        onFxThread(() -> null);
+        assertTrue(handle.isDone());
+        assertFalse(handle.isCancelled());
+    }
+
+    private void assertSynchronousSubmissionFailure(Entry entry, Throwable failure) throws Exception {
+        OpenedServices open = openServices();
+        AtomicInteger workCalls = new AtomicInteger();
+        AtomicInteger successCalls = new AtomicInteger();
+        AtomicInteger errorCalls = new AtomicInteger();
+        AtomicInteger startedCalls = new AtomicInteger();
+        open.executor.failNext(failure);
+        if (entry == Entry.MANAGED) {
+            DownloadTask.Managed managed = managed("sync-failure-" + failure.getClass().getSimpleName());
+            Throwable thrown = assertThrows(Throwable.class, () ->
+                    open.services.startManagedDownload(managed,
+                            "sync-failure", () -> {
+                                workCalls.incrementAndGet();
+                                return "unexpected";
+                            }, value -> successCalls.incrementAndGet(),
+                            message -> errorCalls.incrementAndGet(),
+                            task -> startedCalls.incrementAndGet(), task -> { }));
+            assertSame(failure, thrown);
+            assertEquals(DownloadTaskState.FAILED, managed.task().state());
+            assertEquals(0, startedCalls.get());
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            assertEquals(0, open.services.activeManagedDownloadCount());
+        } else {
+            Throwable thrown = assertThrows(Throwable.class, () ->
+                    submitLegacy(entry, open.services,
+                            "sync-failure-" + failure.getClass().getSimpleName(), () -> {
+                                workCalls.incrementAndGet();
+                                return "unexpected";
+                            }, value -> successCalls.incrementAndGet(),
+                            message -> errorCalls.incrementAndGet()));
+            assertSame(failure, thrown);
+            assertEquals(0, workCalls.get());
+            assertEquals(0, successCalls.get());
+            assertEquals(0, errorCalls.get());
+            onFxThread(() -> null);
+        }
+
+        CountDownLatch recovery = new CountDownLatch(1);
+        AtomicInteger recoverySuccess = new AtomicInteger();
+        AtomicInteger recoveryError = new AtomicInteger();
+        if (entry == Entry.MANAGED) {
+            DownloadTask.Managed recovered = managed("recovered-managed");
+            open.services.submitDownloadTask("recovered-managed", recovered.control(),
+                    () -> "ok", value -> {
+                        recoverySuccess.incrementAndGet();
+                        recovery.countDown();
+                    }, message -> {
+                        recoveryError.incrementAndGet();
+                        recovery.countDown();
+                    });
+            await(recovery, "managed entry did not recover after submission failure");
+            onFxThread(() -> null);
+            assertEquals(DownloadTaskState.SUCCEEDED, recovered.task().state());
+        } else {
+            AsyncTaskHandle<String> recovered = submitLegacy(entry, open.services,
+                    "recovered-" + failure.getClass().getSimpleName(), () -> "ok",
+                    value -> {
+                        recoverySuccess.incrementAndGet();
+                        recovery.countDown();
+                    }, message -> {
+                        recoveryError.incrementAndGet();
+                        recovery.countDown();
+                    });
+            await(recovery, "legacy entry did not recover after submission failure");
+            onFxThread(() -> null);
+            assertTrue(recovered.isDone());
+            assertFalse(recovered.isCancelled());
+        }
+        assertEquals(1, recoverySuccess.get());
+        assertEquals(0, recoveryError.get());
+        assertEquals(0, open.services.activeManagedDownloadCount());
+    }
+
+    private static List<Entry> legacyEntries() {
+        return List.of(Entry.RUN_DOWNLOAD, Entry.RUN_DOWNLOAD_LANE);
+    }
+
+    private OpenedServices openServices() {
+        TestDownloadExecutor executor = new TestDownloadExecutor();
+        FrontendServices services = new FrontendServices(backend, executor);
+        OpenedServices opened = new OpenedServices(services, executor);
+        openedServices.add(opened);
+        return opened;
+    }
+
+    private static Submitted submitEntry(OpenedServices open, Entry entry, String label,
+                                         FrontendServices.IoSupplier<String> supplier,
+                                         Consumer<String> onSuccess,
+                                         Consumer<String> onError) {
+        if (entry == Entry.MANAGED) {
+            DownloadTask.Managed managed = managed(label);
+            FrontendServices.Submission submission = open.services.submitDownloadTask(
+                    label, managed.control(), supplier, onSuccess, onError);
+            assertEquals(FrontendServices.Submission.ACCEPTED, submission);
+            return new Submitted(managed.task(), null);
+        }
+        return new Submitted(null, submitLegacy(entry, open.services, label, supplier,
+                onSuccess, onError));
+    }
+
+    private static AsyncTaskHandle<String> submitLegacy(Entry entry, FrontendServices services,
+                                                        String label,
+                                                        FrontendServices.IoSupplier<String> supplier,
+                                                        Consumer<String> onSuccess,
+                                                        Consumer<String> onError) {
+        return entry == Entry.RUN_DOWNLOAD
+                ? services.runDownload(label, supplier, onSuccess, onError)
+                : services.run(FrontendServices.TaskLane.DOWNLOAD, label, supplier,
+                onSuccess, onError);
+    }
+
+    private static void assertSubmittedSucceeded(Submitted submitted) {
+        if (submitted.managed()) {
+            assertEquals(DownloadTaskState.SUCCEEDED, submitted.task().state());
+        } else {
+            assertTrue(submitted.handle().isDone());
+            assertFalse(submitted.handle().isCancelled());
+        }
+    }
+
+    private static DownloadTask.Managed managed(String subject) {
+        return DownloadTask.createManaged(
+                "download.progress.title", new Object[]{subject}, subject);
+    }
+
+    private static FrontendServices.IoSupplier<String> trackedWork(
+            String label, CountDownLatch entered, CountDownLatch release,
+            List<String> order, AtomicInteger workCalls, AtomicInteger active,
+            AtomicInteger maxActive) {
+        return () -> {
+            workCalls.incrementAndGet();
+            int current = active.incrementAndGet();
+            maxActive.accumulateAndGet(current, Math::max);
+            try {
+                order.add(label);
+                if (entered != null) {
+                    entered.countDown();
+                }
+                if (release != null && !release.await(15, TimeUnit.SECONDS)) {
+                    throw new IOException("timed out waiting to release " + label);
+                }
+                return label;
+            } finally {
+                active.decrementAndGet();
+            }
+        };
+    }
+
+    private static void drainExecutor(OpenedServices open) throws InterruptedException {
+        CountDownLatch drained = new CountDownLatch(1);
+        open.executor.execute(drained::countDown);
+        await(drained, "download executor did not drain");
+    }
+
+    private static void await(CountDownLatch latch, String message) throws InterruptedException {
+        assertTrue(latch.await(15, TimeUnit.SECONDS), message);
+    }
+
+    private enum Entry {
+        MANAGED,
+        RUN_DOWNLOAD,
+        RUN_DOWNLOAD_LANE
+    }
+
+    private record Submitted(DownloadTask task, AsyncTaskHandle<String> handle) {
+        private boolean managed() {
+            return task != null;
+        }
+    }
+
+    private record OpenedServices(FrontendServices services, TestDownloadExecutor executor) {
+    }
+
+    private static final class TestDownloadExecutor extends ThreadPoolExecutor {
+        private final AtomicReference<Throwable> nextSubmitFailure = new AtomicReference<>();
+        private final AtomicBoolean pauseBeforeNextExecute = new AtomicBoolean();
+        private final CountDownLatch pauseEntered = new CountDownLatch(1);
+        private final CountDownLatch pauseRelease = new CountDownLatch(1);
+
+        private TestDownloadExecutor() {
+            super(1, 1, 0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(), runnable -> {
+                Thread thread = new Thread(runnable, "caml-contract-download-worker");
+                thread.setDaemon(true);
+                return thread;
+            }, new ThreadPoolExecutor.AbortPolicy());
+        }
+
+        private void failNext(Throwable failure) {
+            nextSubmitFailure.set(failure);
+        }
+
+        private void pauseBeforeNextExecute() {
+            pauseBeforeNextExecute.set(true);
+        }
+
+        private void awaitPauseEntered() throws InterruptedException {
+            assertTrue(pauseEntered.await(5, TimeUnit.SECONDS),
+                    "submission did not reach execute pause");
+        }
+
+        private void releasePausedExecute() {
+            pauseRelease.countDown();
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            if (pauseBeforeNextExecute.compareAndSet(true, false)) {
+                pauseEntered.countDown();
+                try {
+                    if (!pauseRelease.await(15, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("paused submission timeout");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException("paused submission interrupted",
+                            interrupted);
+                }
+            }
+            Throwable failure = nextSubmitFailure.getAndSet(null);
+            if (failure != null) {
+                if (failure instanceof RuntimeException runtime) {
+                    throw runtime;
+                }
+                if (failure instanceof Error error) {
+                    throw error;
+                }
+                throw new AssertionError("unexpected injected failure", failure);
+            }
+            super.execute(command);
+        }
+    }
+
+    private static final class FxBlocker implements AutoCloseable {
+        private final CountDownLatch blocked = new CountDownLatch(1);
+        private final CountDownLatch release = new CountDownLatch(1);
+
+        private FxBlocker() {
+            Platform.runLater(() -> {
+                blocked.countDown();
+                try {
+                    if (!release.await(30, TimeUnit.SECONDS)) {
+                        throw new IllegalStateException("timed out waiting to release JavaFX thread");
+                    }
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+        }
+
+        private void awaitBlocked() throws InterruptedException {
+            assertTrue(blocked.await(5, TimeUnit.SECONDS), "JavaFX thread not blocked");
+        }
+
+        @Override
+        public void close() {
+            release.countDown();
+        }
+    }
+
+    private static final class UncaughtCapture implements AutoCloseable {
+        private final Thread.UncaughtExceptionHandler previous =
+                Thread.getDefaultUncaughtExceptionHandler();
+        private final CountDownLatch reported = new CountDownLatch(1);
+        private final AtomicReference<Throwable> failure = new AtomicReference<>();
+        private final AtomicInteger count = new AtomicInteger();
+
+        private UncaughtCapture() {
+            Thread.setDefaultUncaughtExceptionHandler((thread, error) -> {
+                failure.compareAndSet(null, error);
+                count.incrementAndGet();
+                reported.countDown();
+            });
+        }
+
+        private boolean await(long timeout, TimeUnit unit) throws InterruptedException {
+            return reported.await(timeout, unit);
+        }
+
+        private Throwable failure() {
+            return failure.get();
+        }
+
+        private int count() {
+            return count.get();
+        }
+
+        @Override
+        public void close() {
+            Thread.setDefaultUncaughtExceptionHandler(previous);
+        }
+    }
+}

@@ -618,3 +618,106 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
   失败（异步异常等待未命中）。
 - M5：恢复正确实现后，隔离副本 `DownloadTaskRunnerTest`、`ManagedDownloadRunnerTest`、
   `ManagedDownloadExecutionTest` 共 62 项全部通过；正式仓库未保留变异或插桩。
+
+## 14. A06a 下载通道行为基线与双关闭契约（2026-12-31）
+
+> A06a 实际起点：`2ad358bfce52a495dcf33949db3c99c9b94effc3`（PR #408，分支 `namelessgod2008`）。
+> 本轮只新增黑盒测试与审计记录，生产代码零修改；A06b/A06c 尚未实施。A01 第 1–9 节、第 10–11 节、
+> 第 12 节与第 13 节历史内容保留。
+
+### 16.1 三入口契约表
+
+| 契约项 | 受管下载（`submitDownloadTask` / `startManagedDownload`） | `runDownload` | `run(TaskLane.DOWNLOAD, ...)` |
+|---|---|---|---|
+| 任务创建 | `DownloadTask.createManaged` 创建受管任务，`ManagedDownload` 包装 `FutureTask` | `AsyncTaskHandle` + `CompletableFuture` + `LegacyDownloadRun` | 与 `runDownload` 相同，经 `run` 的 `DOWNLOAD` 分支进入 `submitLegacyDownload` |
+| 活动登记 | `activeManagedDownloads`，`activeManagedDownloadCount()` 可读 | `legacyDownloadRuns`，完成/取消时注销 | 与 `runDownload` 共用 `legacyDownloadRuns` |
+| 物理提交 | `downloadExecutor.execute(download.futureTask())` | `downloadExecutor.submit(run)` | 与 `runDownload` 相同 |
+| 开始裁决 | `downloadChannelLock` 内检查 `managedDownloadsShutdown` 与活动登记，再 `control.tryStart()` | `LegacyDownloadRun.run` 经 `tryStartLegacyDownload` 在 `downloadChannelLock` 内检查 `downloadChannelShutdown` 与登记 | 与 `runDownload` 相同 |
+| 取消入口 | `DownloadTask.cancel()` 或 `Control.requestCancel()`，绑定 `ManagedDownload.handleCancelResult` | `AsyncTaskHandle.cancel()`，同时取消 `CompletableFuture` 并取消/中断 `Future` | 与 `runDownload` 相同 |
+| 逻辑完成 | 状态先进入终态，随后 `finishTerminal` 移除活动登记并排队 FX 交付 | `AsyncTaskHandle` 的 `completion` 完成或被取消；取消时逻辑完成早于物理退出 | 与 `runDownload` 相同 |
+| 真实工作退出 | 工作体返回/抛出并完成 `finally` 清理后退出；`ManagedDownload.finally` 仅在取消时清理中断标记 | 工作体返回/抛出后 `LegacyDownloadRun` 退出；清理可能晚于逻辑句柄完成 | 与 `runDownload` 相同 |
+| 取消后正常返回 | 若未抛出取消类异常，最终 `SUCCEEDED`，保留取消请求历史，成功回调执行一次 | 句柄保持 `CANCELLED`，不交付迟到成功回调 | 与 `runDownload` 相同 |
+| 取消后独立失败 | 非取消类独立异常最终 `FAILED`，错误回调执行一次（后端 `CancellationException` 除外） | 句柄保持 `CANCELLED`，不交付迟到失败回调 | 与 `runDownload` 相同 |
+| 执行器拒绝 | 服务未关闭：`Submission.REJECTED`、任务 `FAILED`、错误回调执行；服务已关闭：`ALREADY_CANCELLED`/`CANCELLED` | 返回 `AsyncTaskHandle.cancelled()`，不抛普通业务失败 | 与 `runDownload` 相同 |
+| 同步异常 | 注册后、提交前抛出 `RuntimeException`/`Error` 时保留原对象、任务 `FAILED`、`onStarted` 为 0 并重抛 | 注销登记、取消内部完成并重抛原对象 | 与 `runDownload` 相同 |
+| FX 成功交付 | `ManagedDownload.deliver` 在 FX 线程交付；受管关闭检查先于交付 | `newTask` 经 `Platform.runLater` 交付；外层包装检查 `downloadChannelShutdown` | 与 `runDownload` 相同 |
+| FX 失败交付 | 同受管成功交付，失败文案来自受管失败翻译 | 同旧成功交付，失败回调经 `REPORT` 模式交付 | 与 `runDownload` 相同 |
+| 部分关闭（`shutdownManagedDownloads`） | 拒绝新提交并取消活动/排队受管任务；已排队 FX 交付被抑制 | 不受影响，仍可提交、排队、执行与交付回调 | 与 `runDownload` 相同 |
+| 完整关闭（`shutdown`） | 拒绝新提交；取消活动/排队任务；已完成但未交付的 FX 回调被抑制 | 拒绝新提交；取消活动/排队任务；未开始的 FX 回调被抑制 | 与 `runDownload` 相同 |
+| 重复取消 | 状态进入 `CANCELLING`/终态后再次 `cancel()` 返回 `false` | 当前 JDK 25 下再次 `handle.cancel()` 仍返回 `true`，但 `FutureTask.cancel(true)` 只产生一次有效中断 | 与 `runDownload` 相同 |
+| 返回类型 | `submitDownloadTask` 返回 `Submission`；`startManagedDownload` 返回 `DownloadTask` | `AsyncTaskHandle<T>` | `AsyncTaskHandle<T>` |
+
+### 16.2 两种关闭协议
+
+| 时刻 | `shutdownManagedDownloads()` | `shutdown()` |
+|---|---|---|
+| 排队中 | 受管任务 `QUEUED -> CANCELLED`，工作体 0 次，活动登记清理；旧任务继续排队并仍可执行 | 受管任务 `CANCELLED`，旧任务逻辑句柄立即取消、工作体 0 次，后续队列不再启动 |
+| 工作运行中 | 受管任务 `RUNNING -> CANCELLING`，取消执行令牌并 `FutureTask.cancel(true)` 中断一次；旧任务不受影响 | 受管任务进入 `CANCELLING` 并中断一次；旧任务 `completion.cancel(false)` 后逻辑句柄立即完成取消，物理工作线程被中断一次 |
+| 工作清理中 | 受管任务保持 `CANCELLING`，再次关闭不产生第二次有效中断；旧任务清理不受影响 | 受管任务保持 `CANCELLING` 直到工作体退出，关闭不再产生第二次有效中断；旧任务句柄已完成取消，工作体清理完成后退出 |
+| 已完成但 FX 未消费 | 受管 `deliver` 检测到受管关闭并抑制监听器与业务回调；旧任务回调仍正常交付 | 受管与旧任务未开始的 FX 交付都被抑制，已完成任务的终态与句柄状态不被改写 |
+| 业务回调已经开始执行 | 已进入的受管/旧业务回调不追溯撤销 | 已进入的受管/旧业务回调不追溯撤销；后续未开始交付按关闭规则抑制 |
+
+`shutdown()` 还会关闭 `downloadExecutor`（`shutdown()`，非等待工作体退出）和其他辅助执行器；它不把逻辑完成等同于物理工作退出。
+
+### 16.3 真实取消实验
+
+- 环境：Linux x86_64，Java `25.0.5.1`（Oracle GraalVM `25.6.5.1+4.1`），Gradle `9.8.2`。
+- `runDownload` 与 `run(TaskLane.DOWNLOAD)` 的真实运行中取消（`DownloadChannelContractTest#t12LegacyRepeatedCancelReturnsRecordedValueAndInterruptsWorkerOnce`）：
+  - 第一次 `AsyncTaskHandle.cancel()` 返回 `true`；
+  - 清理阶段第二次 `AsyncTaskHandle.cancel()` 在当前 JDK 25 下仍返回 `true`；
+  - 逻辑句柄在第一次取消后立即 `isDone() == true` 且 `isCancelled() == true`；
+  - 物理有效中断次数为 `1`，清理阶段第二次有效中断为 `0`；
+  - 工作体在 `cleanupGate` 释放后才退出，后继任务在物理退出后才进入且未被遗留中断污染。
+- `AsyncTaskHandle.cancelled()`（`DownloadChannelContractTest#t13CancelledAsyncTaskHandleReportsDoneCancelledAndCurrentRepeatCancel`）：
+  - 初始即 `isDone() == true`、`isCancelled() == true`；
+  - 首次和再次 `cancel()` 均返回 `true`。
+- `AsyncTaskHandle.cancel()` 现行 Javadoc 写明“任务已完成或已取消时返回 `false`”，但当前实现委托 `CompletableFuture.cancel(true)`，已完成取消的 `CompletableFuture` 再次 `cancel(true)` 仍返回 `true`。这是已记录的公共契约差异，本轮不修改实现或 Javadoc；物理中断仍由 `FutureTask` 的一次性取消裁决保证最多一次。
+
+### 16.4 测试迁移风险
+
+- 既有 `LegacyDownloadChannelTest` 仍保留 `PausingCancelExecutor.newTaskFor(...)` 与反射读取 `legacyDownloadRuns` 的夹具：当前旧入口使用 `downloadExecutor.submit(run)`，`newTaskFor` 可观测提交路径；若 A06c 改为 `execute`，该夹具可能失去观测能力，需要迁移到黑盒观测。
+- 新增 `DownloadChannelContractTest` 不读取 `legacyDownloadRuns`、`activeManagedDownloads`、`downloadChannelLock` 或其他私有实现字段，也不依赖 `newTaskFor` 或具体包装类名，仅使用公开只读状态、句柄、`activeManagedDownloadCount()` 与事件屏障。
+- `submit` 与 `execute` 的差异会在 Future 绑定窗口暴露（T42）：旧入口使用 `submit`，受管入口使用 `execute`；A06b/A06c 统一物理通道时必须保留 T41/T42 的提交-关闭竞争语义。
+- 受管与旧任务在取消后的业务交付语义不同：旧任务取消后迟到正常返回/独立失败都保持取消且不交付业务回调（T10/T11）；受管任务取消后正常返回可进入 `SUCCEEDED`、独立失败可进入 `FAILED`（T17/T18）。A06b/A06c 不得把二者机械合并。
+- FX 排队后的关闭检查分属两处：受管在 `ManagedDownload.deliver` 检查 `managedDownloadsShutdown`，旧任务在 `whileDownloadChannelOpen` 回调执行时检查 `downloadChannelShutdown`；统一通道时需保留“逻辑完成不等于物理退出”和“排队 FX 回调仍按关闭规则抑制”。
+- 本轮黑盒测试与既有 `ManagedDownloadExecutionTest`、`LegacyDownloadChannelTest`、`DownloadLifecycleAcceptanceTest`、`DirectoryScanSchedulingTest`、`AsyncTaskHandleTest` 共同覆盖 T01–T44；详细验收编号映射见下表。
+
+| 验收编号 | 测试方法与结果 |
+|---|---|
+| T01–T03 | `DownloadChannelContractTest#t01ManagedFirstKeepsMixedEntriesOnOneFifoQueue`、`#t02RunDownloadFirstKeepsMixedEntriesOnOneFifoQueue`、`#t03GenericDownloadLaneFirstKeepsMixedEntriesOnOneFifoQueue`：三入口共用单线程队列，顺序严格 A→B→C→D，工作体峰值 1 |
+| T04 | 复用 `DirectoryScanSchedulingTest#directoryScanCompletesWhileDownloadQueueIsBlocked`：下载队列阻塞时目录扫描先完成，排队下载未启动 |
+| T05 | `DownloadChannelContractTest#t05NextWorkBodyStartsOnlyAfterPreviousWorkBodyExitsCleanup`：两者旧入口事件顺序验证 A-exit 先于 B-enter |
+| T06–T07 | `DownloadChannelContractTest#t06LegacyEntriesDeliverSuccessOnFxAndFinishHandle`、`#t07LegacyEntriesDeliverFailureOnFxWithoutMarkingCancelled`：两旧入口成功/失败均完成句柄且不标记取消 |
+| T08 | `DownloadChannelContractTest#t08LegacyQueuedCancellationSkipsWorkAndDoesNotBlockQueue`：排队取消工作体 0、回调 0、哨兵正常 |
+| T09 / T44 | `DownloadChannelContractTest#t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits`、`#t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit`；`ManagedDownloadExecutionTest#cancellationKeepsCancellingUntilSupplierExitsAndNextTaskIsClean` |
+| T10–T11 | `DownloadChannelContractTest#t10LegacyCancelledWorkReturningNormallySuppressesCallbacks`、`#t11LegacyCancelledWorkThrowingIoFailureSuppressesCallbacks` |
+| T12–T13 | `DownloadChannelContractTest#t12LegacyRepeatedCancelReturnsRecordedValueAndInterruptsWorkerOnce`、`#t13CancelledAsyncTaskHandleReportsDoneCancelledAndCurrentRepeatCancel` |
+| T14 | `DownloadChannelContractTest#t14LegacyEntriesAcceptNullCallbacks` |
+| T15 | `DownloadChannelContractTest#t15ManagedQueuedCancellationDoesNotRunWorkOrBlockSuccessor`；`ManagedDownloadRunnerTest#queuedCancellationNotifiesListenersWithoutBusinessCallbacks` |
+| T16 | `DownloadChannelContractTest#t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit`；`ManagedDownloadExecutionTest#cancellationKeepsCancellingUntilSupplierExitsAndNextTaskIsClean` |
+| T17–T18 | `ManagedDownloadExecutionTest#cancelledTaskThatReturnsNormallyStillSucceeds`、`#cancelledTaskWithIndependentIoFailureEndsFailed` |
+| T19 | `DownloadChannelContractTest#t19ManagedBusinessCallbackFailureDoesNotBlockFollowingDownload`；`DownloadTaskRunnerTest#businessCallbackFailureDoesNotRewriteSuccessfulState`；`ManagedDownloadRunnerTest#managedSuccessCallbackFailureDoesNotRewriteSuccessfulState` |
+| T20–T21 | `ManagedDownloadExecutionTest#shutdownCancelsRunningAndQueuedTasksWithoutWaitingForWorkerExit` |
+| T22–T25 | `DownloadChannelContractTest#t22PartialShutdownKeepsQueuedLegacyEntriesRunning`、`#t23PartialShutdownKeepsLegacyEntriesAcceptingSuccessAndFailure`、`#t24PartialShutdownRejectsManagedSubmissions`、`#t25PartialShutdownSuppressesManagedFxDeliveryButKeepsLegacyCallbacks` |
+| T26 | `DownloadChannelContractTest#t26FullShutdownClosesAllThreeSubmissionEntrances` |
+| T27–T28 | `DownloadChannelContractTest#t27AndT28FullShutdownCancelsQueuedManagedAndBothLegacyEntries` |
+| T29 | `DownloadChannelContractTest#t29FullShutdownInterruptsRunningLegacyCleanupOnceForBothEntries`；`ManagedDownloadExecutionTest#fullShutdownPreservesLegacyDownloadShutdownSemantics` |
+| T30–T32 | `DownloadChannelContractTest#t30ToT32FullShutdownSuppressesPendingFxDeliveryAndKeepsTerminalState`；`ManagedDownloadExecutionTest#shutdownBeforePendingFxDeliverySuppressesUiButKeepsTerminalState`（部分关闭对照） |
+| T33 | `DownloadChannelContractTest#t33RepeatedShutdownIsIdempotentAcrossChannels` |
+| T34 | `ManagedDownloadExecutionTest#unexpectedExecutorRejectionFailsQueuedTask` |
+| T35 | `DownloadChannelContractTest#t35UnexpectedExecutorRejectionReturnsCancelledLegacyHandles` |
+| T36–T39 | `DownloadChannelContractTest#t36AndT37SynchronousSubmissionFailuresPreserveObjectAndAllowRecovery`；`ManagedDownloadExecutionTest#synchronousSubmissionFailureMarksFailedCleansUpAndPropagates`；`LegacyDownloadChannelTest#legacySubmissionExceptionDoesNotLeakRegistration` |
+| T40 | `DownloadChannelContractTest#t40LegacyCancelAndFullShutdownRaceInterruptsOnce`；`ManagedDownloadExecutionTest#shutdownAndPublicCancellationSendOneEffectiveSignal` |
+| T41 | `DownloadChannelContractTest#t41ShutdownWhileLegacySubmissionPausedBeforeExecutorAcceptanceCancelsHandle` |
+| T42 | 复用 `LegacyDownloadChannelTest#shutdownBeforeLegacyFutureBindingCompletesHandle` |
+| T43 | `ManagedDownloadExecutionTest#shutdownRacingSubmissionCancelsWithoutLeakingRegistration`、`#workerStartAndShutdownHaveSingleLinearizationPoint` |
+| T44 | `DownloadChannelContractTest#t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits`、`#t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit`；`ManagedDownloadExecutionTest#cancellationKeepsCancellingUntilSupplierExitsAndNextTaskIsClean` |
+
+### 反向变异验证
+
+- M1：将 `TaskLane.DOWNLOAD` 临时转入独立 `javaExecutor`，绕过共享下载队列。隔离副本编译通过；`t01`、`t02`、`t03` 均失败（实际顺序不再为 `[A, B, C, D]` 或首任务释放前排队任务已开始）。
+- M2：在 `shutdownManagedDownloads()` 中错误同时设置 `downloadChannelShutdown = true`。隔离副本编译通过；`t22`、`t23`、`t25` 失败（部分关闭后旧排队/旧新提交不再执行，旧 FX 回调被错误抑制）。
+- M3：移除 `whileDownloadChannelOpen` 的执行时关闭检查。隔离副本编译通过；`t30ToT32`、`LegacyDownloadChannelTest#legacySuccessQueuedOnFxIsSuppressedAfterShutdown`、`#legacyFailureQueuedOnFxIsSuppressedAfterShutdown` 失败（关闭后旧 FX 回调被错误交付）。
+- M4：删除 `LegacyDownloadRun.cancelFromShutdown()` 中的 `completion.cancel(false)`。隔离副本编译通过；`t27AndT28`、`LegacyDownloadChannelTest#shutdownCompletesQueuedLegacyHandleAsCancelled` 失败（旧排队句柄未按关闭协议完成取消）。
+- M5：将 `shutdownDownloadChannel` finally 改为 `downloadExecutor.shutdownNow()`，对清理中的运行任务产生第二次真实中断。隔离副本编译通过；`t29`、`ManagedDownloadExecutionTest#fullShutdownDoesNotInterruptRunningCleanupTwice`、`#fullShutdownDoesNotInterruptCancelledWorkerCleanupTwice` 失败（清理阶段中断计数由 0 变为 1）。
+- M6：恢复正确实现后，隔离副本 13 个相关测试类共 210 项全部通过；正式仓库未保留任何变异或插桩。
