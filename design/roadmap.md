@@ -1,6 +1,6 @@
 # CAML 未实现能力清单
 
-> 唯一未来能力清单；最后核对：2026-12-31。
+> 唯一未来能力清单；最后核对：2027-01-01。
 > 执行优先级与验收状态见本地工作文档 `TODO.md`，当前风险见本地工作文档 `DANGER.md`
 > （两者列在 `.gitignore` 中，不随仓库分发，因此这里不提供相对链接）。
 
@@ -60,10 +60,11 @@
 | 请求级下载配置快照 | 完成 | 每个后端一个 `DownloadPolicyStore`；提交/入队时捕获 `DownloadTaskSnapshot`，版本、Loader、整合包、内容与启动全链路显式传递；旧入口只在入口读取兼容默认值，显式路径不访问 Store 或设置服务 |
 | 受管下载任务生命周期与展示 | 完成 | 普通版本安装、整合包安装、内容详情安装和管理页单个 Mod 更新已接入 `DownloadTask` 六态状态机、单一终态与 FX 交付；`DownloadTaskSnapshot` 与 `ContentInstallTarget` 分别冻结下载策略和安装目标，管理页 Mod 更新使用显式 `ModFile` 而不重读下载策略 |
 | 目录级 Mod 状态与启停/更新事务 | 完成 | 显式状态以规范化绝对 `modsDirectory` + 基础文件名持久化；旧 `disabledMods` 兼容保留，`modStateMigrationHistory` 排除已处理记录；正式扫描、启停、更新已接线，跨重启生命周期测试覆盖 T01–T40 |
-| 下载/安装任务调度隔离 | 部分 | 后端支持实例锁；前端目录扫描已独立单线程；受管路径覆盖版本安装、整合包安装、内容详情安装与管理页单个 Mod 更新；`InstanceContentViewModel.updateInstanceMod` 及 `DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 等旧入口仍使用 `runDownload` 和 `AsyncTaskHandle`；受管与旧下载共用同一个单线程 `downloadExecutor`，未实现跨任务并行、持久队列或跨进程恢复 |
+| 下载/安装任务调度隔离 | 部分 | 后端支持实例锁；前端目录扫描已独立单线程；受管路径覆盖版本安装、整合包安装、内容详情安装与管理页单个 Mod 更新；受管与旧 `runDownload`/`TaskLane.DOWNLOAD` 已统一经 `DownloadChannel` 和唯一单线程 `downloadExecutor` 物理提交，但旧入口仍返回 `AsyncTaskHandle`，未实现通用调度器、跨任务并行、持久队列或跨进程恢复 |
 | 共享 NONE 目录物理资源互斥（R7） | 已完成（同 JVM、规范化目录范围） | `ModDirectoryLock` 以规范化绝对 `modsDirectory` 协调启停、Mod 更新、普通 MOD 下载与 OptiFine NONE 共享发布的提交阶段；网络阶段释放目录锁，同 JVM 多 Backend 共享该锁；跨进程、符号链接/挂载点别名与强一致读快照仍不在范围内 |
-| 公开兼容下载入口收拢（CAMLdebt A04） | 未开始 | `DownloadsViewModel` 三个旧入口及 `InstanceContentViewModel.updateInstanceMod` 等兼容入口仍保留；正式管理页已不使用旧 Mod 更新链 |
-| 无用旧 Runner 清理（CAMLdebt A05） | 未开始 | `DownloadTaskRunner.start` 当前无生产调用、仅测试调用；必须在确认生产调用为零且兼容测试迁移后删除 |
+| 公开兼容下载入口收拢（CAMLdebt A04） | 完成（兼容 API 保留） | 正式版本/内容/管理页入口已使用 `DownloadTaskRunner.startManaged` 与 `ContentInstallTarget`；`DownloadsViewModel.downloadMod`/`downloadContent`/`installModpack` 与 `InstanceContentViewModel.updateInstanceMod` 等公共 `AsyncTaskHandle` 兼容入口仍保留，不得描述为全部六态化 |
+| 无用旧 Runner 清理（CAMLdebt A05） | 完成 | `DownloadTaskRunner.start` 与 `Start` 已删除，`startManaged` 保留；旧测试已迁移到 `ManagedDownload`/`DownloadTaskRunner` 受管契约 |
+| 统一下载登记与物理提交（CAMLdebt A06b/A06c/A07） | 完成（兼容路径保留） | `DownloadChannel` 单一登记锁、单一 `Entry` 活动集合、两个独立关闭标志和唯一 `executor.execute`；`LegacyDownloadAdapter` 保留旧入口的 `AsyncTaskHandle`/`afterRemoval` 语义；`LegacyDownloadRun`/`attachFuture`/`futureCancelRequested` 已删除。未实现通用调度、并行下载或持久任务恢复 |
 | 通用下载调度与并行下载 | 未开始 | 当前受管与旧下载共用单线程 `downloadExecutor`；未实现通用调度器、持久队列或跨任务并行 |
 | 自动历史迁移 | 未开始 | 已具备规划、磁盘观察、收集和严格持久化基础设施，但产品策略与自动触发链路未决定；当前没有自动迁移生产调用 |
 | 实例与共享库整体发布恢复 | 完成 | `.caml-install` 记录版本发布边界；启动清理未发布 staging，共享库按 additive 缓存保留 |

@@ -1,6 +1,6 @@
 # CAML 界面设计
 
-> 最后核对：2026-12-21。
+> 最后核对：2027-01-01。
 > 已知 UI 缺口见 [roadmap.md](roadmap.md) 与 `TODO.md`。
 
 ## 1. 设计意图
@@ -132,6 +132,24 @@ CAML 使用 Material 风格的层级、圆角、状态色和焦点反馈，但�
   所有按钮保持禁用，点击入口再次检查活动操作；任务终态只清理自身记录并重新计算当前按钮。
 - 安装目标由规范化游戏目录、实例名和隔离模式组成；整合包改名、切换实例、切换游戏目录或隔离配置时
   重新计算按钮，不把不同目录的同名实例合并。页面销毁停止监听并清理操作映射，不取消真实下载。
+
+### 7.5 下载状态只读与页面生命周期
+
+- View 只读取 `DownloadTask.state()`、`DownloadTask.snapshot()` 和不可变 `DownloadTelemetry.Snapshot`，并通过
+  `DownloadTask.cancel()` 请求取消；监听器只用于观察终态。View 不得调用 `DownloadTask.Control`、终态直写
+  `DownloadTask` 方法、`DownloadTelemetry` 写入/遥测方法，也不得调用精确 owner `DownloadListener` 的
+  `onProgress`、`onSummary`、`onPlanRetry`、`onStage`、`notifyStage`、`notifyPlanRetry` 接口方法。
+- View 不得直接构造 `DownloadTask`、调用 `DownloadTask.createManaged`、通过 `Control.tryStart` 或绑定取消动作
+  获取管理权限，也不得直接访问包内 `DownloadTaskRunner`。下载任务创建、登记、启动裁决和关闭由 ViewModel、
+  `DownloadTaskRunner`、`FrontendServices`、`DownloadChannel` 与 `ManagedDownload` 承担；`ArchitectureBoundaryTest`
+  对这些 View 边界提供静态规则，合法创建 `DownloadListener` Lambda、读取 `DownloadListener.NONE`、读取快照和
+  调用 `cancel()` 允许通过。
+- 页面 `dispose()`/`onHide()` 只清理页面监听器、时间线、观察关系和页面作用域，不取消已提交的真实
+  `DownloadTask`；任务归属 `DownloadTaskList` 与对应 ViewModel，页面重建后从同一任务快照恢复观察。正式应用
+  关闭由 `MainViewModel.shutdown` 进入 `FrontendServices.shutdown`，再经 `DownloadChannel.closeAll()` 关闭下载
+  通道，页面释放不得冒充应用关闭协议。
+- 当前没有持久化下载任务恢复能力：`DownloadTaskList` 和活动登记均为进程内内存状态，应用重启后不会恢复
+  未完成任务或页面操作映射；旧 `AsyncTaskHandle` 兼容入口不生成任务页记录，不得在 UI 文档中描述为可恢复任务。
 
 ## 8. 设置页
 

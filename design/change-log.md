@@ -3,6 +3,84 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2027-01-01 CAMLdebt A07 下载兼容期最终审计与架构防回退
+
+基线：`9c35e1c76a899df8ba00458431d3864b09a9f85d`（PR #413）。本轮在未提交工作区完成，最终提交 SHA 待审核后生成。
+
+- 生产 `src/main` 零修改。补强 `ArchitectureBoundaryTest`：View 访问规则使用精确 owner
+  `org.chs.camlauncher.backend.download.DownloadListener` 的 8 个目标签名；禁止 View 构造 `DownloadTask` 或调用
+  `createManaged`；约束 `DownloadTaskRunner` 保持 package-private final 且无 `start`/`Start`；约束
+  `DownloadChannel`/`LegacyDownloadAdapter` 不依赖 JavaFX Scene/View，受管/旧实现不创建执行器，旧适配器不创建
+  `DownloadTask`，`DownloadChannel` 是前端唯一 `ExecutorService.execute` 下载物理提交源且计数为 1。
+- 新增 T01–T32 隔离夹具：旧规则下 14 个新增违规夹具（8 个接口写入、2 个接口方法引用、2 个任务构造/工厂调用、
+  2 个任务方法引用）全部漏检；扩展后精确捕获目标类型/方法，合法 `DownloadListener.NONE`、Lambda、接口实现、
+  快照读取、`DownloadTask.cancel()`、监听器注册与无关同名方法均零误报。生产导入断言覆盖五个实际 View 以及
+  `DownloadTask`、`Control`、`DownloadTelemetry`、`DownloadListener`、`DownloadChannel`、`ManagedDownload`、
+  `LegacyDownloadAdapter`、`DownloadTaskRunner`。
+- 仓库外隔离生产变异 M1–M8：接口写入、实例/静态方法引用、直接构造、`createManaged`、状态类依赖
+  `DownloadPolicyStore` 均被精确捕获；合法操作零误报；恢复后 `ArchitectureBoundaryTest` 21/21 通过。正式仓库
+  无生产故障注入。
+- 复核 T33–T50 采用既有下载通道、受管/旧生命周期、真实本地 HTTP 与页面/关闭测试；重发布第 15–20 节审计文档、
+  四条证据链和 A01 原清单最终去向；同步 `architecture.md`、`roadmap.md`、`version-download-and-launch.md`、
+  `ui.md`。
+
+验证：`ArchitectureBoundaryTest` 21 tests / 0 failures / 0 errors / 0 skipped；后端关联
+`InstanceModUpdateTest`/`BackendDownloadPolicyTest`/`GameDirectoryInspectionTest` 共 74/74 通过；前端关联 14 类
+241/241 通过；核心七类连续三轮每轮 133/133 通过；最终全量 `./gradlew test --continue --rerun-tasks`：
+CAMLBackend 2596（2529 passed、67 skipped）、CAMLFront 659、CAMLLanguage 4、CAMLUI 1，合计 3260 tests /
+3193 passed / 67 skipped / 0 failures / 0 errors。67 项跳过为既有平台假设：`ModDownloadTransactionTest` 49、
+`ModToggleTransactionTest` 16、`ModStateMigrationCollectorTest` 2。
+
+当时未实施：B01、B02、B03、B04、P0-4.3；通用下载调度、并行下载、持久任务恢复、跨进程文件互斥、Windows/macOS
+原生文件验证均未开始；生产代码零修改。
+
+## 2027-01-01 CAMLdebt A06c-R1 修复旧任务注销顺序与关闭快照迟到中断
+
+基线：`d15698d657c99f7c1f68d44297acf70507bba5a9`（PR #412）；实现提交：
+`422fcacfedc2f64f3517c82c272af3d20f94b653`；合并：`9c35e1c76a899df8ba00458431d3864b09a9f85d`（PR #413）。
+
+- R1：为 `LegacyDownloadAdapter` 建立 `afterRemoval` 依赖阶段，`FrontendServices.newTask` 分离原始逻辑
+  `CompletableFuture` 与业务通知 `CompletionStage`，固定“原 completion 完成 → `DownloadChannel.remove` →
+  错误翻译/日志 → FX 投递”顺序；`AsyncTaskHandle` 继续持有原始 completion。
+- R2：`cancelForShutdown()` 在锁外根据 `completion.cancel(false)` 的实际返回结果决定是否物理调用
+  `futureTask.cancel(true)`，已完成正常/异常任务的关闭快照不再中断其错误翻译。
+- 验证：新增双入口回归覆盖完成窗口与关闭快照窗口；`LegacyDownloadChannelTest` 15 项通过，核心四类每轮 103 项
+  连续三轮通过，13 类关联回归 196 项通过，全量 3252 tests / 3185 passed / 67 skipped / 0 failures / 0 errors。
+  隔离变异 M1–M6 验证了旧实现、单边修复、同时修复、禁用物理取消与恢复结果，正式仓库无变异残留。
+
+当时未实施：A07 架构规则与长期审计更新；未开始 B01、P0-4.3。
+
+## 2027-01-01 CAMLdebt A06c 统一物理下载提交并移除 LegacyDownloadRun
+
+基线：`d33c4903a4f5cbc4744617396bf30855d2b57306`（PR #411）；实现提交：
+`1adf0a3166d37fb3af856e6d422c84bb1bf439c4`；合并：`d15698d657c99f7c1f68d44297acf70507bba5a9`（PR #412）。
+
+- `DownloadChannel` 收敛为单一下载登记锁、单一 `LinkedHashSet<Entry>` 活动集合、两个独立 volatile 关闭标志和
+  唯一物理提交 `executor.execute(entry.futureTask())`；新增 `LegacyDownloadAdapter` 保留旧入口的
+  `CompletableFuture`/`FutureTask`/`AsyncTaskHandle` 语义，删除 `LegacyDownloadRun`、`attachFuture`、
+  `futureCancelRequested` 及旧 `downloadExecutor.submit(run)`。原始单线程 `caml-download-worker` 保持不变。
+- 迁移 `PausingCancelExecutor` 为包内 `FutureTaskFactory` 注入，`newTaskFor` 改为拒绝 `executor.submit` 隐式
+  包装；补充 C01/C03/C14 测试和单一 FutureTask 身份断言。
+- 验证：`DownloadChannelContractTest` 42、`LegacyDownloadChannelTest` 13、`ManagedDownloadExecutionTest` 44、
+  `DownloadLifecycleAcceptanceTest` 2，共 101 项核心通过；13 类关联回归 194 项通过；全量 3250 tests /
+  3183 passed / 67 skipped / 0 failures / 0 errors；隔离变异 M1–M8 完成并恢复。
+
+当时未实施：R1/R2 竞态修复留待审核反馈后的 A06c-R1；A07 与 B01/P0-4.3 未开始。
+
+## 2026-12-31 CAMLdebt A06b 提取统一下载登记与关闭裁决
+
+基线：`5d98aae5fe0338497588ce5d749354d1e546b0f3`（PR #410）；实现提交：
+`9f1693e96c2a7b872053cb160ec017b55d03404c`；合并：`d33c4903a4f5cbc4744617396bf30855d2b57306`（PR #411）。
+
+- 新增包内 `DownloadChannel`，集中受管/旧任务登记与移除、开始裁决、两个独立关闭标志及关闭快照；本阶段保留
+  两个活动集合和两种物理提交（受管 `execute`、旧 `submit`），不提前实现 A06c 的物理通道统一。
+- 部分关闭只处理受管快照，完整关闭一次锁内取得两类快照并在锁外取消，finally 关闭原下载执行器；保持
+  `DownloadTaskRunner.startManaged` 和旧 `LegacyDownloadRun` 的历史阶段边界。
+- 验证：核心四类 98 项通过（39+13+44+2）；B01–B16 与隔离变异 M1–M7 按 A06b 审核记录完成，正式仓库生产代码
+  保持等价重构语义。
+
+当时未实施：A06c 统一下载物理提交与 `LegacyDownloadRun` 删除；A07、B01、P0-4.3 未开始。
+
 ## 2026-12-31 R7-C 共享 Mod 目录互斥最终验收
 
 基线：`e4b8b5bb89ea41b9c64a2083db52082b484a9066`（PR #403）。
