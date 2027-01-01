@@ -218,7 +218,10 @@ BackendDownloads
   `submit(entry)` 在锁内按关闭标志和登记资格裁决并登记，释放锁后再执行唯一物理提交
   `executor.execute(entry.futureTask())`；`DownloadChannel`、`ManagedDownload`、`LegacyDownloadAdapter` 均不创建
   线程或执行器。`FrontendServices.newDownloadExecutor()` 仍是唯一单线程下载执行器，线程名为
-  `caml-download-worker`。
+  `caml-download-worker`。`ArchitectureBoundaryTest` 以字段级访问矩阵约束
+  `FrontendServices.downloadExecutor` 与 `DownloadChannel.executor` 的合法来源：前者只允许构造器初始化/读取
+  并传给通道以及 `shutdownDownloadChannel` 读取关闭，后者只允许构造器初始化与 `submit` 读取；前端只允许
+  `DownloadChannel.submit` 保留一处物理 `ExecutorService.execute`，不得以 `executor.submit` 再次包装 `Entry`。
 - 受管任务与 FX 交付：`VersionInstallViewModel`、`ContentDownloadViewModel` 通过 `DownloadTaskRunner.startManaged`
   调用 `FrontendServices.startManagedDownload`；先登记 `DownloadTaskList`，再经 `DownloadChannel.submit` 登记
   活动入口并物理提交。worker 进入 `ManagedDownload.runWork` 后经 `DownloadChannel.tryStart` /
@@ -406,7 +409,8 @@ ManageInstancesView
 - 正式管理页的 Mod 更新使用 `startModUpdate` 受管路径，不使用上述旧入口。旧入口的收拢与清理属于
   CAMLdebt A04/A05/A06 的已完成审计范围；`DownloadTaskRunner.start` 与 `Start` 已删除，
   `LegacyDownloadRun`/`attachFuture`/`futureCancelRequested` 已删除，但 `AsyncTaskHandle` 公共兼容路径仍保留，
-  不与受管六态任务合并。
+  不与受管六态任务合并；`ArchitectureBoundaryTest` 在 `FrontendServices`、`DownloadChannel`、
+  `LegacyDownloadAdapter` 及其嵌套类型范围内断言上述旧内部机制不得恢复，同时允许无关类型使用同名成员。
 
 #### 目录级 Mod 状态身份
 
@@ -578,11 +582,18 @@ Java、启动线程池，并在 `Platform.runLater` 回 UI。
   FrontendServices、JavaFX、网络、文件系统、文本服务、后端设置服务或 `DownloadPolicyStore`；View
   不得通过普通调用、方法引用或 `DownloadTask.Control` 访问写任务状态/遥测，也不得调用精确 owner
   `DownloadListener` 的接口写入/通知方法，不得构造 `DownloadTask` 或调用 `createManaged`；View 不依赖包内
-  `DownloadTaskRunner`；`DownloadChannel` 是前端唯一的 `ExecutorService.execute` 下载物理提交源，且
-  `DownloadChannel`/`LegacyDownloadAdapter` 不依赖 JavaFX Scene 或 View，受管/旧实现不创建执行器。
-  `DownloadTaskPresentation` 的无状态性质和 `ContentInstallTarget` 的不可变/无服务依赖尚无专门 ArchUnit
-  规则完整验证；ArchUnit 也无法自动判断 `FrontendServices` 内每个 `ExecutorService` 字段归属，具体下载
-  单线程由注入构造器和行为测试验证，不能把这类保证冒充成静态规则已覆盖。
+  `DownloadTaskRunner`；`ArchitectureBoundaryTest` 精确检查 `FrontendServices.downloadExecutor` 与
+  `DownloadChannel.executor` 的字段访问来源，禁止其他方法读取/改写或转交这两个字段，并断言
+  `DownloadChannel` 仅在 `submit` 中调用一次 `ExecutorService.execute`、不使用 `executor.submit` 二次包装、
+  不自行创建执行器。非下载执行器（如 `checkExecutor`、`metadataExecutor`、`directoryScanExecutor`）不受该
+  下载专属规则限制；`DownloadChannel`/`LegacyDownloadAdapter` 也不依赖 JavaFX Scene 或 View，受管/旧实现
+  不创建执行器。`FrontendServices$LegacyDownloadRun` 必须不存在，下载相关实现不得恢复 `attachFuture` 或
+  `futureCancelRequested`，不全局禁止无关类型同名成员。
+  静态规则的能力边界是当前两个受保护字段的直接字段访问来源与 `DownloadChannel` 内显式调用点；它不做全程序
+  别名或任意间接数据流分析，也不能自动证明所有执行器实例归属。FIFO、单线程峰值、取消中断次数和关闭快照
+  时间线继续由注入执行器、`DownloadChannelContractTest`、`LegacyDownloadChannelTest` 与受管执行测试验证。
+  `DownloadTaskPresentation` 的无状态性质和 `ContentInstallTarget` 的不可变/无服务依赖仍无专门 ArchUnit
+  规则完整验证。
 - 已知例外/缺口：启动成功设置写入使用设置线程；
   账号设置页仍有一处 FX 线程读取 `servers.json`，应在后续修复。
 

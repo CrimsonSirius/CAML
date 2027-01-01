@@ -3,6 +3,36 @@
 > 本文件只记录已落地改动。每条固定“日期、基线、改动、验证、当时未实施”。
 > 当前能力见 [Implement.md](Implement.md)；未来能力见 [roadmap.md](roadmap.md)。
 
+## 2027-01-01 CAMLdebt A07-R1 修复执行器架构误报、下载旁路漏检及审计错误
+
+基线：`9f3b2318da25511002c3dce062d7d55288492196`（PR #414）。本轮在未提交工作区完成，最终提交 SHA 待审核后生成。
+
+- 生产 `src/main` 零修改。删除 A07 对全前端 `ExecutorService.execute` 的方法名禁令：隔离复现确认其误报合法
+  `FrontendServices.checkExecutor.execute`，并漏检 `downloadExecutor.submit`、转换 `Executor`/`ExecutorService`
+  别名后提交。改为基于 `JavaFieldAccess` 的精确字段规则：`FrontendServices.downloadExecutor` 仅允许构造器
+  `GET/SET` 与 `shutdownDownloadChannel` `GET`；`DownloadChannel.executor` 仅允许构造器 `SET` 与 `submit` `GET`。
+- 唯一物理提交断言改为检查 `DownloadChannel.submit` 存在、`DownloadChannel` 内 `ExecutorService/Executor.execute`
+  调用来源恰为 `["submit"]`、不存在 `executor.submit` 二次包装且不依赖执行器工厂；`checkExecutor`、
+  `metadataExecutor`、`directoryScanExecutor` 等非下载执行器保持合法。
+- 新增精确防恢复断言：生产类型不含 `FrontendServices$LegacyDownloadRun`；
+  `FrontendServices`/`DownloadChannel`/`LegacyDownloadAdapter` 及其嵌套类型不恢复 `attachFuture` 或
+  `futureCancelRequested`；`DownloadTaskRunner.start`/`$Start` 既有规则保留，无关测试夹具同名成员不误报。
+- 新增 T01–T20 字段访问夹具：覆盖合法构造器读取/初始化、关闭读取、`submit` 读取、非法 `execute`/`submit`、
+  `Executor`/`ExecutorService` 别名、返回/传参/外部类访问、非授权写入、无关类同名字段、合法其他执行器与自定义
+  `execute`。隔离生产变异 M01–M17 均编译成功：M02 合法代码不再误报，M03–M06/M08–M09/M11 被捕获，
+  M10/M16 合法通过，M13–M15 旧机制恢复被拒绝，M12/M17 恢复后 25/25 通过；正式仓库无变异残留。
+- 修正第 18–19 节审计事实：`BackendDownloads.downloadContent` 6/7/8 参数与 8 参显式快照调用；
+  `DownloadsViewModel.startContentInstall` 的 0 正式页面直接/1 兼容转发；`Work<T>` 4 个 lambda 分布在 2 类、
+  `startManaged` 3 调用点；防恢复范围与 T20 分类；T37 改映射到 `t09`/`assertLegacyRunningCancellation`；
+  同步复核其他重载、`submit` 目标链与调用计数，并追加第 21 节。
+- 验证：`ArchitectureBoundaryTest` 25/25；前端关联 11 类 196/196；额外三轮架构测试均 25/25；最终全量
+  `./gradlew test --continue --rerun-tasks`：CAMLBackend 2596（2529 passed、67 skipped）、CAMLFront 663、
+  CAMLLanguage 4、CAMLUI 1，合计 3264 tests / 3197 passed / 67 skipped / 0 failures / 0 errors。67 项均为既有
+  平台条件跳过（`ModDownloadTransactionTest` 49、`ModToggleTransactionTest` 16、
+  `ModStateMigrationCollectorTest` 2）。
+
+当时未实施：B01、B02、B03、B04、P0-4.3；未开始后续下载调度重构，生产代码零修改。
+
 ## 2027-01-01 CAMLdebt A07 下载兼容期最终审计与架构防回退
 
 基线：`9c35e1c76a899df8ba00458431d3864b09a9f85d`（PR #413）。本轮在未提交工作区完成，最终提交 SHA 待审核后生成。

@@ -833,13 +833,13 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 | A `VersionInstallViewModel.startVersionInstallNow` 显式快照 | package-private 同签名 | `DownloadsViewModel` | 1 | 15（经公共入口间接） | `DownloadTaskRunner.startManaged` → `FrontendServices.startManagedDownload` | 受管 `Control.executionToken()` | 是 | 是 | 不适用 | 正式内部路径 | 保持 |
 | B `VersionInstallViewModel.startVersionInstallNow` 无快照 | package-private 同签名 | `DownloadsViewModel` | 1 | 15（经公共入口间接） | 捕获快照后进入受管路径 | 受管 `DownloadTask` 取消协议 | 是 | 是 | 不适用 | 保留公共兼容无快照路径 | 后续与公共重载一起评估 |
 | B `VersionInstallViewModel.startVersionInstall` | package-private 同签名 | `DownloadsViewModel` | 1 | 22 | Java 检查完成后进入受管路径 | 受管 `DownloadTask` 取消协议 | 是 | 是 | 不适用 | 保留兼容检查流程 | 保持 |
-| B `DownloadsViewModel.startContentInstall` String 实例名 | `startContentInstall(ModContentType, ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | 无 | 0 | 19（含内部 String 入口） | `ContentDownloadViewModel.startContentInstall` → 构造 `ContentInstallTarget` → 受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是，由当前设置派生后冻结 | 保留 String 实例名公共兼容入口 | 正式页面继续使用 `ContentInstallTarget` |
+| B `DownloadsViewModel.startContentInstall` String 实例名 | `startContentInstall(ModContentType, ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | `ContentDetailViewModel.install`（兼容转发）；正式页面直接调用 0 | 1（兼容转发）；正式页面直接 0 | 19（含内部 String 入口） | `ContentDownloadViewModel.startContentInstall` → 构造 `ContentInstallTarget` → 受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是，由当前设置派生后冻结 | 保留 String 实例名公共兼容入口 | 正式页面继续使用 `ContentInstallTarget` |
 | A `DownloadsViewModel.startContentInstallAtTarget` | `startContentInstallAtTarget(ModContentType, ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | `ContentDetailViewModel.installAtTarget` | 1 | 3 | `ContentDownloadViewModel.startContentInstallAtTarget` → `DownloadChannel` | 受管 `DownloadTask.cancel()` | 是 | 是 | 是，显式目标 | 正式内容安装路径 | 保持 |
-| B `ContentDetailViewModel.install` String 实例名 | `install(ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | 无 | 0 | 0 直接；经 `DownloadsViewModel` 兼容链间接 | `DownloadsViewModel.startContentInstall` → 受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是（由当前设置派生） | 保留公共 String 兼容入口 | 正式页面已改用 `installAtTarget` |
+| B `ContentDetailViewModel.install` String 实例名 | `install(ModFile, String, Consumer<ModDownloadResult>, Consumer<String>)` | 无（被调用 0；向 `DownloadsViewModel.startContentInstall` 兼容转发） | 0 | 0 直接；经 `DownloadsViewModel` 兼容链间接 | `DownloadsViewModel.startContentInstall` → 受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是（由当前设置派生） | 保留公共 String 兼容入口 | 正式页面已改用 `installAtTarget` |
 | A `ContentDetailViewModel.installAtTarget` | `installAtTarget(ModFile, ContentInstallTarget, Consumer<ModDownloadResult>, Consumer<String>)` | `ModDetailView` | 1 | 3（间接） | `DownloadsViewModel.startContentInstallAtTarget` → 受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是，页面捕获并传入 | 正式内容详情路径 | 保持 |
 | B `ContentDownloadViewModel.startContentInstall` String 实例名 | package-private 同签名 | `DownloadsViewModel` | 1 | 19（含公共入口） | 构造目标后进入受管路径 | 受管 `DownloadTask.cancel()` | 是 | 是 | 是 | 兼容 String 语义 | 保持至兼容入口收拢 |
-| A `ContentDownloadViewModel.startContentInstallAtTarget` | package-private 同签名 | `DownloadsViewModel` | 1 | 3 | `startContentInstallWork` → `DownloadTaskRunner.startManaged` → `DownloadChannel` | 受管 `DownloadTask.cancel()` | 是 | 是 | 是 | 正式受管内容安装 | 保持 |
-| B `ContentDownloadViewModel.downloadMod` | package-private 旧签名 | `DownloadsViewModel.downloadMod` | 1 | 52（同名源码命中） | `runDownload` → `LegacyDownloadAdapter` → `DownloadChannel.execute` | `AsyncTaskHandle.cancel()` 加调用方 `DownloadCancellationToken` | 否 | 是，入口捕获 | 不适用（Path + 布尔隔离） | 保留公共 `AsyncTaskHandle` 兼容路径 | 不六态化，后续整体迁移评估 |
+| A `ContentDownloadViewModel.startContentInstallAtTarget` | package-private 同签名 | `DownloadsViewModel.startContentInstallAtTarget`（正式转发）、类内 `startContentInstall`（兼容转换） | 2（1 正式转发 + 1 类内兼容转换） | 3 | `startContentInstallWork` → `DownloadTaskRunner.startManaged` → `DownloadChannel` | 受管 `DownloadTask.cancel()` | 是 | 是 | 是 | 正式受管内容安装 | 保持 |
+| B `ContentDownloadViewModel.downloadMod` | package-private 旧签名 | `DownloadsViewModel.downloadMod` | 1 | 52（同名源码命中） | `runDownload` → `LegacyDownloadAdapter` → `DownloadChannel.submit` → `executor.execute` | `AsyncTaskHandle.cancel()` 加调用方 `DownloadCancellationToken` | 否 | 是，入口捕获 | 不适用（Path + 布尔隔离） | 保留公共 `AsyncTaskHandle` 兼容路径 | 不六态化，后续整体迁移评估 |
 | B `ContentDownloadViewModel.downloadContent` | package-private 旧签名 | `DownloadsViewModel.downloadContent`、`ContentDownloadViewModel.downloadMod` | 2 | 20（同名源码命中） | 同上 | `AsyncTaskHandle.cancel()` 加调用方令牌 | 否 | 是 | 不适用 | 保留公共兼容路径 | 同上 |
 | B `ContentDownloadViewModel.installModpack` | package-private 旧签名 | `DownloadsViewModel.installModpack` | 1 | 4（同名源码命中） | 同上 | `AsyncTaskHandle.cancel()` 加调用方令牌 | 否 | 是 | 不适用（显式 Path/实例名） | 保留旧整合包兼容路径 | 同上 |
 | B `DownloadsViewModel.downloadMod` | public 旧签名 | 无正式页面；公共兼容 API | 0 | 52（同名源码命中） | `ContentDownloadViewModel.downloadMod` → `runDownload` | `AsyncTaskHandle.cancel()` + 调用方令牌 | 否 | 是 | 不适用 | 保留公共兼容 API；正式内容页已迁移 | 后续按外部调用评估废弃；本轮不删除 |
@@ -858,7 +858,7 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 | B `activeManagedDownloadCount` | `public int activeManagedDownloadCount()` | 无生产调用；诊断/测试 | 0 | 106（同名源码命中） | `DownloadChannel.activeManagedCount()` | 只读观测 | 不适用 | 不适用 | 不适用 | 保留公共只读观测 API | 保持 |
 | B `submitLegacyDownload` | private `FrontendServices.submitLegacyDownload` | `run(TaskLane.DOWNLOAD)` | 1 | 0 直接；经旧入口测试间接 | `LegacyDownloadAdapter` 构造 → `DownloadChannel.submit` → `newTask(completion, afterRemoval, FutureTask)` | `AsyncTaskHandle.cancel()` 与共享 `FutureTask` | 否 | 由调用方决定 | 不适用 | 旧公共入口的内部桥接实现 | 随 `runDownload` 保留；不得恢复旧 `LegacyDownloadRun` |
 | A `DownloadTaskRunner.startManaged` | package-private 原签名 | `ContentDownloadViewModel` 2 处、`VersionInstallViewModel` 1 处 | 3 | 22（`startManaged` 源码命中） | `DownloadTask.createManaged` → `FrontendServices.startManagedDownload` → `DownloadChannel` | `Control.executionToken()` / `DownloadTask.cancel()` | 是 | 调用方提供 | 调用方提供 | 正式受管任务构造入口；`start`/`Start` 已删除 | 保持 |
-| A `DownloadTaskRunner.Work<T>` | package-private 函数式接口 | `ContentDownloadViewModel`、`VersionInstallViewModel` 工作体 lambda | 2（生产 lambda 入口） | 22（经 `startManaged` 测试） | `ManagedDownload` 工作体 | 受管令牌与 `Control` | 是（所属受管任务） | 调用方工作体负责 | 调用方工作体负责 | 正式工作体接口 | 保持 |
+| A `DownloadTaskRunner.Work<T>` | package-private 函数式接口 | `ContentDownloadViewModel`（3 个 lambda：安装 2 分支 + Mod 更新 1）、`VersionInstallViewModel`（1 个 lambda） | 4 个 lambda 表达式（2 个生产类）；`startManaged` 调用点 3 | 22（经 `startManaged` 测试） | `ManagedDownload` 工作体 | 受管令牌与 `Control` | 是（所属受管任务） | 调用方工作体负责 | 调用方工作体负责 | 正式工作体接口 | 保持 |
 | B `DownloadTask` 独立构造与直写 API | `DownloadTask(String, Object[], String, DownloadTelemetry, DownloadCancellationToken)`；`attach`、`complete`、`fail`、`markCancelled` | 无生产调用；独立任务/测试兼容 | 0 公共构造直调；`createManaged` 内部使用私有构造 | 13（`new DownloadTask` 命中）、13（`attach`）、15（`markCancelled`）、34（`.complete()` 名称命中）、19（`.fail(` 名称命中） | 非受管独立任务对象，不经 `DownloadChannel` | `DownloadTask.cancel()` 的 `cancelAction` / `token.cancel()`；受管直写被拒绝 | 是（调用方创建的对象） | 不适用（不捕获策略） | 不适用 | 保留独立任务兼容能力和测试 API；不得删除公共构造器 | 保持兼容，不从 View 构造 |
 | A `DownloadTask.createManaged` | `public static Managed createManaged(String, Object[], String)` | `DownloadTaskRunner.startManaged` | 1 | 59（同名源码命中） | 创建六态任务/Control/Telemetry，随后被 `DownloadChannel` 登记 | `Control.executionToken()` / `bindCancelAction` | 是 | 不适用（快照由安装入口另行捕获） | 不适用 | 正式受管任务创建入口 | 保持 |
 | A `ManagedDownload` 构造、终态与交付 | package-private 构造；private `finishTerminal` / `deliver` | `FrontendServices.createManagedDownload` 及受管执行内部 | 1（每任务构造）；终态内部调用 | 由 `ManagedDownloadExecutionTest` 44 项等覆盖 | 受管任务工作体、终态注销与 FX 交付 | `handleCancelResult` → `FutureTask.cancel`；关闭用 `cancelForShutdown` | 是（承载对象） | 不适用（由上层任务持有） | 不适用 | 正式受管生命周期实现 | 保持；`finishTerminal` 真实工作退出后移除登记 |
@@ -873,10 +873,10 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 
 | 分类 / 原始入口 | 当前签名 | 当前生产调用者 | 生产数 | 测试数 | 当前目标路径 | 当前取消协议 | 可见 DownloadTask | 捕获 DownloadTaskSnapshot | 冻结 ContentInstallTarget | 保留/删除原因 | 后续方向 |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| B `BackendDownloads.downloadMod`（3 重载） | 5/6/7 参数旧签名与显式快照签名 | 无生产调用；公共兼容 API | 0 | 52（`downloadMod` 测试源码命中） | `ModService.download` / `captureTaskSnapshot` 或显式快照 | 5 参内部新建令牌；6/7 参使用调用方令牌 | 否（同步后端返回结果） | 是（5/6 参捕获，7 参显式） | 不适用（显式 `Path`/实例名） | 保留公共后端下载兼容 API | 保持；前端正式内容页走显式目标 |
-| B `BackendDownloads.downloadContent`（3 重载） | 5/6/7 参数旧签名与显式快照签名 | `ContentDownloadViewModel.downloadContentNow` 调用 7 参显式重载 | 1 | 20（`downloadContent` 测试源码命中） | `ModService.download` | 调用方令牌 | 否 | 是（显式快照） | 不适用 | 保留公共重载；新代码需显式快照 | 保持 |
-| B `BackendDownloads.installModpack`（2 重载） | 旧签名与显式快照签名 | `ContentDownloadViewModel.installModpackNow` 调用显式重载 | 1 | 4（`installModpack` 测试源码命中） | `ModpackInstaller.install` | 调用方令牌 | 否 | 是（显式/入口捕获） | 不适用（Path/实例名） | 保留公共整合包 API | 保持 |
-| B/A `BackendDownloads.installInstance`（3 重载） | 2 个旧签名 + `InstallRequest, VersionIsolationMode, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken` | `VersionInstallViewModel` 调用显式快照重载 | 1（显式）；旧 2 个为 0 | 6（`installInstance` 测试源码命中） | `LoaderInstallDispatcher.installNew` | 调用方令牌；旧重载捕获快照后委托显式版 | 否 | 旧重载捕获，显式版传入 | 不适用（`InstallRequest` 已含目录/实例） | 显式版为正式；旧重载保留兼容 | 保持公共签名 |
+| B `BackendDownloads.downloadMod`（3 重载） | 5/6 参数旧签名 + 7 参数显式快照签名 | 无生产调用；公共兼容 API | 0 | 52（`downloadMod` 测试源码命中） | `ModService.download` / `captureTaskSnapshot` 或显式快照 | 5 参内部新建令牌；6/7 参使用调用方令牌 | 否（同步后端返回结果） | 是（5/6 参捕获，7 参显式） | 不适用（显式 `Path`/实例名） | 保留公共后端下载兼容 API | 保持；前端正式内容页走显式目标 |
+| B `BackendDownloads.downloadContent`（3 重载） | 6/7 参数旧签名 + 8 参数显式快照签名 | `ContentDownloadViewModel.downloadContentNow` 调用 8 参显式重载 | 1 | 20（`downloadContent` 测试源码命中） | `ModService.download` | 6 参内部新建令牌；7/8 参使用调用方令牌 | 否 | 是（6/7 参捕获，8 参显式） | 不适用 | 保留公共重载；新代码需显式快照 | 保持 |
+| B `BackendDownloads.installModpack`（2 重载） | 5 参数旧签名 + 6 参数显式快照签名 | `ContentDownloadViewModel.installModpackNow` 调用 6 参显式重载 | 1 | 4（`installModpack` 测试源码命中） | `ModpackInstaller.install` | 调用方令牌 | 否 | 是（5 参捕获，6 参显式） | 不适用（Path/实例名） | 保留公共整合包 API | 保持 |
+| B/A `BackendDownloads.installInstance`（3 重载） | 3/4 参数旧签名 + `InstallRequest, VersionIsolationMode, DownloadTaskSnapshot, DownloadListener, DownloadCancellationToken` | `VersionInstallViewModel` 调用 5 参显式快照重载 | 1（显式）；旧 2 个为 0 | 6（`installInstance` 测试源码命中） | `LoaderInstallDispatcher.installNew` | 调用方令牌；旧重载捕获快照后委托显式版 | 否 | 旧重载捕获，显式版传入 | 不适用（`InstallRequest` 已含目录/实例） | 显式版为正式；旧重载保留兼容 | 保持公共签名 |
 | B `installVersion`（3 个，13 旧重载之一） | 3/4/5 参数旧签名 | 0 生产调用 | 0 | 3（测试源码命中） | `installLegacy` → `installInstance(...snapshot...)` | 5 参调用方令牌；3/4 参内部新建 | 否 | 是（`installLegacy` 捕获） | 不适用 | 保留公共兼容安装重载 | 后续按外部 API 使用评估 |
 | B `installFabricVersion`（2 个，13 旧重载之一） | 6/7 参数旧签名 | 0 生产调用 | 0 | 1 | 同上，Fabric spec，FULL | 7 参调用方令牌；6 参内部新建 | 否 | 是 | 不适用 | 保留公共兼容安装重载 | 同上 |
 | B `installForgeVersion`（2 个，13 旧重载之一） | 5/6 参数旧签名 | 0 生产调用 | 0 | 1 | 同上，Forge spec | 6 参调用方令牌；5 参内部新建 | 否 | 是 | 不适用 | 保留公共兼容安装重载 | 同上 |
@@ -892,7 +892,9 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 
 - 已删除且不得恢复：`DownloadTaskRunner.start`、`DownloadTaskRunner.Start<T>`、`LegacyDownloadRun`、`attachFuture`、
   `futureCancelRequested`、旧 `FrontendServices.tryStartLegacyDownload`/`unregisterLegacyDownload` 及
-  `downloadExecutor.submit(run)` 旧物理提交。
+  `downloadExecutor.submit(run)` 旧物理提交。`LegacyDownloadRun`、`attachFuture`、`futureCancelRequested` 的
+  防恢复检查限定于 `FrontendServices`、`DownloadChannel`、`LegacyDownloadAdapter` 及其嵌套类型，不全局禁止无关
+  业务类型使用同名成员；`DownloadTaskRunner.start`/`Start` 继续由既有精确断言约束。
 - 仍存在且必须按公共兼容 API 对待：`AsyncTaskHandle`、`FrontendServices.runDownload`/`run(TaskLane...)`/
   `submitDownloadTask`/`shutdownManagedDownloads`/`activeManagedDownloadCount`、`DownloadsViewModel.downloadMod`/
   `downloadContent`/`installModpack`、`ContentDownloadViewModel` 对应包内旧方法、`InstanceContentViewModel`/
@@ -957,18 +959,25 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
   `org.chs.camlauncher.front.view..` 不依赖 `DownloadTaskRunner`。
 - `DownloadChannel` 与 `LegacyDownloadAdapter` 不依赖 `javafx.scene..`、`javafx.stage..` 或
   `org.chs.camlauncher.front.view..`；`ManagedDownload` 与 `LegacyDownloadAdapter` 不依赖
-  `Executors`/`ThreadPoolExecutor`/`ScheduledThreadPoolExecutor`/`ForkJoinPool`；`LegacyDownloadAdapter`
-  不访问 `DownloadTask` 构造器或 `createManaged`。
-- 前端 class 中 `ExecutorService.execute` 唯一调用源为 `DownloadChannel` 且计数为 1；`FrontendServices` 其他
-  lane 的合法 `executor.submit` 不被误判为下载旁路。状态三件套对 `DownloadPolicyStore`、`SettingsService`、
-  JavaFX、View/ViewModel 和文件网络的既有精确规则保持有效。
+  `Executors`/`ThreadPoolExecutor`/`ScheduledThreadPoolExecutor`/`ForkJoinPool`；`DownloadChannel` 同样不依赖
+  执行器工厂；`LegacyDownloadAdapter` 不访问 `DownloadTask` 构造器或 `createManaged`。
+- A07-R1 修正后的执行器规则按字段级访问矩阵约束精确目标
+  `FrontendServices.downloadExecutor` 与 `DownloadChannel.executor`：前者只允许构造器初始化/读取并传给通道、
+  `shutdownDownloadChannel` 读取后关闭；后者只允许构造器初始化与 `submit` 读取。`DownloadChannel` 的
+  `ExecutorService.execute` 只能有一处且来源方法必须为 `submit`，不得以 `executor.submit` 再次包装 `Entry`；
+  `checkExecutor`、`metadataExecutor`、`directoryScanExecutor` 等其他执行器不受下载专属规则影响。
+- 防恢复断言明确校验生产类型不包含 `FrontendServices$LegacyDownloadRun`，且
+  `FrontendServices`/`DownloadChannel`/`LegacyDownloadAdapter` 及其嵌套类型不恢复 `attachFuture` 或
+  `futureCancelRequested`；同名成员在无关测试夹具中合法。状态三件套对 `DownloadPolicyStore`、
+  `SettingsService`、JavaFX、View/ViewModel 和文件网络的既有精确规则保持有效。
 - 生产类型导入断言覆盖五个实际 View（`TasksView`、`DownloadProgressView`、`ModDetailView`、
   `ManageInstancesView`、`JavaManagementView`）以及 `DownloadTask`、`DownloadTask.Control`、
   `DownloadTelemetry`、`DownloadListener`、`DownloadChannel`、`ManagedDownload`、`LegacyDownloadAdapter`、
   `DownloadTaskRunner` 和状态三件套，未使用 `allowEmptyShould(true)`。
 
 夹具结果：T01–T14 在旧规则下 14 项全部漏检（8 个接口写入、2 个接口方法引用、2 个任务构造/工厂调用、
-2 个任务方法引用）；扩展精确 owner/方法后全部捕获。T15–T20 复用原有违规夹具并继续捕获。T21–T32 合法夹具
+2 个任务方法引用）；扩展精确 owner/方法后全部捕获。T15–T19 复用原有违规夹具并继续捕获；T20 是无关类同名
+方法合法夹具，保持无违规。T21–T32 合法夹具
 （`DownloadListener.NONE`、传递 `NONE`、Lambda、接口实现、快照/状态/取消/监听器、无关同名方法、持有任务引用、
 只读 `DownloadTelemetry.Snapshot`）全部无违规；每个夹具均确认已导入 `JavaClasses`。
 
@@ -995,7 +1004,7 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
 | T34 | `DownloadChannelContractTest#c03LegacyAdapterUsesSameFutureTaskForExecutionAndCancellation`：执行器接收的 `Runnable`、创建工厂对象与取消目标为同一 `FutureTask` |
 | T35 | `DownloadChannelContractTest.TestDownloadExecutor.newTaskFor` 与 `LegacyDownloadChannelTest.PausingCancelExecutor.newTaskFor` 均以 `AssertionError` 拒绝隐式 `submit` 包装；全量旧/新通道测试通过 |
 | T36 | `DownloadChannelContractTest#t05NextWorkBodyStartsOnlyAfterPreviousWorkBodyExitsCleanup`、`#t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits`、`#t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit` |
-| T37 | `DownloadChannelContractTest#t40LegacyCancelAndFullShutdownRaceInterruptsOnce`：旧运行取消清理屏障期间 `activeLegacyDownloadCount() == 0` |
+| T37 | `DownloadChannelContractTest#t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits` 经 `assertLegacyRunningCancellation`（`DownloadChannelContractTest.java:2279`）：旧运行取消清理屏障期间 `activeLegacyDownloadCount() == 0`；`#t40LegacyCancelAndFullShutdownRaceInterruptsOnce` 另覆盖用户取消与完整关闭竞争仅一次有效中断 |
 | T38 | `DownloadChannelContractTest#t16ManagedRunningCancellationKeepsCancellingAndRegistrationUntilExit`、`#b08FullShutdownKeepsRunningManagedRegistrationAndClearsLegacySet`：`CANCELLING` 期间受管登记保留至工作体退出 |
 | T39 | `DownloadChannelContractTest#t22PartialShutdownKeepsQueuedLegacyEntriesRunning`、`#t23...`、`#t24...`、`#t25...`、`#b07PartialShutdownKeepsRunningManagedRegistrationAndLegacyQueue` |
 | T40 | `DownloadChannelContractTest#t26FullShutdownClosesAllThreeSubmissionEntrances`、`#t27AndT28FullShutdownCancelsQueuedManagedAndBothLegacyEntries`、`#b08...` |
@@ -1033,3 +1042,77 @@ A04 后生产 `runDownload` 业务调用点由 4 处收敛为 3 处：
   也不得声称所有文件替换竞争已解决。B01 风险审计入口：`design/mod-resource-lock-audit.md`、本节、以及
   `ModResourceLockIntegrationTest`、`SharedModDirectoryConcurrencyTest`、`OptiFineSharedModConcurrencyTest`、
   `ManageInstancesModUpdateTest` 的隔离与竞态证据。本轮不启动 B01 生产修复。
+
+## 21. A07-R1 执行器规则与审计修正（2027-01-01）
+
+> 审计基线：`9f3b2318da25511002c3dce062d7d55288492196`（PR #414）。本轮只改测试与设计文档，生产代码零修改；
+> 实现提交 SHA 待审核后生成。
+
+### 21.1 R1：字段级执行器访问规则
+
+- 原 A07 规则禁止 `DownloadChannel` 之外所有前端类调用 `ExecutorService.execute`。隔离变异确认其既误报合法
+  `FrontendServices.checkExecutor.execute`，又漏检 `downloadExecutor.submit`、先赋给 `Executor`/`ExecutorService`
+  再提交等旁路；因此删除该全前端方法名禁令，改为 `JavaFieldAccess` 字段级规则。
+- 受保护字段及合法来源矩阵：
+
+  | 目标字段 | 允许来源 | 访问类型 | 说明 |
+  |---|---|---|---|
+  | `FrontendServices.downloadExecutor` | `FrontendServices.<init>` | `GET` / `SET` | 构造器初始化并传给 `DownloadChannel` |
+  | `FrontendServices.downloadExecutor` | `FrontendServices.shutdownDownloadChannel` | `GET` | 关闭下载执行器（try/finally 产生两次只读访问） |
+  | `DownloadChannel.executor` | `DownloadChannel.<init>` | `SET` | 保存注入的唯一执行器 |
+  | `DownloadChannel.executor` | `DownloadChannel.submit` | `GET` | 唯一物理 `executor.execute(entry.futureTask())` |
+
+  其他方法、其他所属类、非授权写入及返回/转交均被拒绝。生产扫描断言字段真实存在、合法来源集合精确匹配且
+  违规数为 0；实际 JDK 25 字节码为 6 条合法访问（不硬编码总次数）。夹具通过同一规则工厂传入独立测试 owner，
+  覆盖 T01–T18；T19 为生产零违规，T20 为受保护字段存在且合法访问非空。
+- 唯一物理提交：断言 `DownloadChannel.submit` 存在；`DownloadChannel` 内 `ExecutorService/Executor.execute`
+  调用来源集合精确为 `["submit"]`；不调用 `executor.submit` 再次包装；且 `DownloadChannel` 不依赖
+  `Executors`/`ThreadPoolExecutor`/`ScheduledThreadPoolExecutor`/`ForkJoinPool`。`checkExecutor`、
+  `metadataExecutor`、`directoryScanExecutor` 与自定义 `execute` 不受下载专属规则影响。
+- 防恢复：断言生产导入不包含 `FrontendServices$LegacyDownloadRun`；在 `FrontendServices`、`DownloadChannel`、
+  `LegacyDownloadAdapter` 及其嵌套类型范围断言不恢复 `attachFuture` 方法或 `futureCancelRequested` 字段。
+  `DownloadTaskRunner.start`/`$Start` 的既有精确断言保留；无关测试夹具同名成员合法，不全局禁止。
+- 静态能力边界：字段规则限制当前两个受保护字段的直接访问来源和 `DownloadChannel` 的显式提交调用点，不做全程序
+  别名/间接数据流分析；FIFO、单线程峰值、取消与关闭时间线仍由注入执行器与行为测试验证。
+
+### 21.2 R1 隔离变异结果
+
+- 修复前（原 A07 规则，21 项测试）：M01 正常生产通过；M02 `checkExecutor.execute` 误报失败；
+  M03 `downloadExecutor.execute` 失败（命中）；M04 `downloadExecutor.submit`、M05 `Executor` 别名执行、
+  M06 `ExecutorService` 别名提交均错误通过；M07 恢复后通过。
+- 修复后（25 项测试）：M01/M02/M07 通过；M03–M06 均因 `FrontendServices.downloadExecutor` 未授权 `GET`
+  失败并报告来源方法/位置；M08 `DownloadChannel` 非 `submit` 方法 `execute` 同时触发字段访问与唯一提交断言；
+  M09 非 `submit` 方法 `submit` 触发字段访问与禁止二次包装断言；M10 `directoryScanExecutor.execute` 合法通过；
+  M11 在 `DownloadChannel.submit` 增加第二处 `execute` 触发来源集合 `["submit", "submit"]` 断言；M12 恢复通过；
+  M13 恢复 `LegacyDownloadRun`、M14 恢复 `attachFuture`、M15 恢复 `futureCancelRequested` 均被防恢复断言拒绝；
+  M16 无关测试夹具同名成员无违规；M17 恢复干净源码后 25/25 通过。全部变异仅在仓库外副本执行且编译成功。
+
+### 21.3 R2 审计文档事实修正
+
+- D01：`BackendDownloads.downloadContent` 修正为 6/7 参数旧重载（6 参内部新建令牌、7 参调用方令牌并在入口
+  捕获快照）+ 8 参数显式快照重载；`ContentDownloadViewModel.downloadContentNow` 调用 8 参重载。
+- D02：`DownloadsViewModel.startContentInstall`（String 实例名）记录为正式页面直接调用 0、兼容转发调用 1
+  （`ContentDetailViewModel.install -> DownloadsViewModel.startContentInstall`），不再误写为无任何生产调用者。
+- D03：`DownloadTaskRunner.Work<T>` 记录为 4 个生产 lambda 表达式（`ContentDownloadViewModel` 3：
+  安装分支 2 + Mod 更新 1；`VersionInstallViewModel` 1），分布在 2 个生产类；`startManaged` 调用点 3 处。
+- D04：按 A07-R1 实际新增断言更新 `LegacyDownloadRun`/`attachFuture`/`futureCancelRequested` 的防恢复范围，
+  不声称未实现的全局保障。
+- D05：T15–T19 为违规夹具；T20 为无关类同名方法合法夹具；T21–T32 为其余合法夹具。
+- D06：T37 的旧运行取消清理期 `activeLegacyDownloadCount() == 0` 证据改为
+  `DownloadChannelContractTest#t09LegacyRunningCancellationBlocksSuccessorUntilCleanupExits` ->
+  `assertLegacyRunningCancellation`（`DownloadChannelContractTest.java:2279`）；`t40` 保留为取消/关闭竞争
+  单次有效中断证据。
+- D07：复核 `BackendDownloads.downloadMod`（5/6 旧 + 7 显式快照）、`installModpack`（5 旧 + 6 显式快照）、
+  `installInstance`（3/4 旧 + 5 显式快照）、13 个旧安装重载、`BackendInstances.updateInstanceMod` 旧/显式重载、
+  `ContentDownloadViewModel.downloadMod`/`downloadContent` 路径与
+  `ContentDownloadViewModel.startContentInstallAtTarget` 调用数；同步修正 `DownloadChannel.execute` 为
+  `DownloadChannel.submit -> executor.execute` 以及 `ContentDownloadViewModel.startContentInstallAtTarget`
+  的 2 处调用（1 正式转发、1 类内兼容转换）。
+
+### 21.4 A07-R1 验证统计
+
+- `ArchitectureBoundaryTest`：25 tests / 25 passed / 0 skipped；额外连续三轮均 25/25。
+- 前端关联回归 11 类：196 tests / 196 passed / 0 skipped。
+- 最终全量：CAMLBackend 2596（2529 passed、67 skipped）、CAMLFront 663、CAMLLanguage 4、CAMLUI 1；
+  合计 274 suites、3264 tests、3197 passed、0 failures、0 errors、67 skipped。67 项均沿用既有平台假设跳过
+  （`ModDownloadTransactionTest` 49、`ModToggleTransactionTest` 16、`ModStateMigrationCollectorTest` 2）。
