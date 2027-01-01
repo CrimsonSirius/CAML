@@ -1,6 +1,6 @@
 # CAML 版本下载、安装与启动链路
 
-> 最后核对：2026-12-21。
+> 最后核对：2027-01-01。
 > 未实现能力见 [roadmap.md](roadmap.md)。
 
 ## 1. 范围
@@ -134,8 +134,10 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
 ### 5.1 前端受管下载入口与目标快照
 
 - 版本安装入口：`DownloadsView` → `DownloadsViewModel.startVersionInstall`/`startVersionInstallNow` →
-  `VersionInstallViewModel` → `DownloadTaskRunner.startManaged` → `FrontendServices.startManagedDownload`
-  → 单线程 `downloadExecutor` → 工作体 `Control.tryStart()` → `CAMLBackend.downloads().installInstance(...)`。
+  `VersionInstallViewModel` → `DownloadTaskRunner.startManaged` → `DownloadTask.createManaged` →
+  `FrontendServices.startManagedDownload`（登记任务列表后调用 `DownloadChannel.submit`，锁内登记唯一活动集合，
+  锁外执行唯一 `executor.execute(entry.futureTask())`）→ 单线程 `downloadExecutor` → worker
+  `DownloadChannel.tryStart` / `Control.tryStart()` → `CAMLBackend.downloads().installInstance(...)`。
   正式 UI 路径由 `DownloadsView` 在最终确认阶段捕获 `DownloadTaskSnapshot`，通过显式
   `DownloadsViewModel.startVersionInstallNow(request, snapshot, ...)` 传入
   `VersionInstallViewModel.startVersionInstallNow(request, snapshot, ...)`。无显式快照的
@@ -159,6 +161,11 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
   `FutureTask.cancel(true)` 只发送一次信号；在 worker 的 finally/清理退出前保持 `CANCELLING`，不派发终态、
   不恢复内容详情按钮、不启动后继任务。worker 退出后按实际结果唯一裁决：取消类异常或中断为
   `CANCELLED`；独立 HTTP/IO/校验/后端错误为 `FAILED` 并保留错误码与失败文案；已正常返回为 `SUCCEEDED`。
+- 三种完成语义分离：后端返回/抛出业务结果是业务完成；worker 返回/抛出并完成 finally 清理是物理退出；
+  `Platform.runLater` 执行回调才是 FX 交付。受管任务在 `ManagedDownload.finishTerminal` 中先移除活动登记再
+  排队 FX 交付；旧 `AsyncTaskHandle` 逻辑完成可在物理退出前发生，但不能跳过 `afterRemoval` 注销依赖阶段，
+  且完整关闭后尚未执行的旧 FX 回调由 `whileDownloadChannelOpen` 抑制。不得把逻辑句柄完成、工作体退出和
+  FX 回调开始执行合并为同一事件。
 - 已提交成功：后端已完成实际写入并正常返回时，即使清理期间收到取消请求也按 `SUCCEEDED` 处理，成功
   回调与实例刷新各一次，不把已落盘结果改报为取消。普通版本/整合包成功后的实例选择仅在当前游戏目录
   规范化后等于提交目录时更新；`onInstanceInstalled` 也只对当前目录触发界面刷新，切到别的目录不会污染
@@ -200,10 +207,11 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
   2. `buildUpdateRequest` 构造不可变 `ModUpdateRequest`。
   3. `ContentDownloadViewModel.startModUpdate` 检查同 `ModUpdateKey` 的活动任务，复用未终态任务；无活动
      任务时在提交集合保护下创建新任务。
-  4. `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask` 与令牌；`FrontendServices` 登记
-     `activeManagedDownloads` 并提交到单线程 `downloadExecutor`。
-  5. worker 进入 `ManagedDownload.runWork`，通过 `Control.tryStart()` 从 `QUEUED` 进入 `RUNNING` 并取得
-     执行令牌。
+  4. `DownloadTaskRunner.startManaged` 创建受管 `DownloadTask` 与令牌；`FrontendServices.startManagedDownload`
+     先登记任务列表，再经 `DownloadChannel.submit` 锁内加入唯一活动集合，锁外提交到单线程 `downloadExecutor`
+     的唯一 `FutureTask`。
+  5. worker 进入 `ManagedDownload.runWork`，通过 `DownloadChannel.tryStart` / `Control.tryStart()` 从
+     `QUEUED` 进入 `RUNNING` 并取得执行令牌。
   6. 工作体调用 `BackendInstances.updateInstanceMod` 显式重载；后端校验文件名与令牌后获取实例锁。
   7. 后端按隔离模式解析实际 `modsDirectory`（NONE/FULL，整合包强制 FULL），进入
      `ModUpdateTransaction.execute`；预检阶段获取实际目录的 `ModDirectoryLock`，完成预检后释放。
@@ -218,21 +226,26 @@ R4-4 的外部替换窗口同属文件发布/回滚边界，登记为后续独�
       `persist.write` 进入下一步的目录级状态提交。
   12. 通过 `settingsService.replaceModStateForDirectory` 提交目录级 ENABLED/DISABLED 状态；目标已有显式
       状态冲突时拒绝提交。
-  13. 正常返回后，`ManagedDownload` 将任务置为 `SUCCEEDED` 并在 FX 线程派发终态监听；活动任务被清理并
-      递增代次，页面重新扫描并刷新。
+  13. 正常返回且工作体退出后，`ManagedDownload.finishTerminal` 先将任务移出 `DownloadChannel` 活动登记，再将
+      任务置为 `SUCCEEDED` 并在 FX 线程派发终态监听；活动任务被清理并递增代次，页面重新扫描并刷新。
   14. 发布或配置提交失败时，后端在仍持有目录锁时按所有权检查回滚目标与旧源，不完整回滚保留 staging；
       `ManagedDownload` 将取消类处理标记为 `CANCELLED`，其他独立错误标记为 `FAILED`，页面显示失败并
       刷新可重试状态。
 - 取消与终态：`RUNNING` 收到取消请求后进入 `CANCELLING`，只发送一次令牌取消和中断信号；工作体退出前
-  不派发终态。正常返回（包括已经进入提交段后完成写入）按 `SUCCEEDED` 处理，不会因迟到取消回滚已提交
-  结果；取消类异常为 `CANCELLED`，独立 HTTP/IO/校验/后端异常为 `FAILED`。失败后重试会创建新的任务和
-  新的有效令牌，不能复用已取消令牌。`FrontendServices` 关闭后抑制迟到的 FX 回调；页面 `dispose` 移除
-  观察关系并关闭页面作用域，但不取消真实受管更新，关闭后不会收到已失效作用域的更新。
+  不派发终态。`DownloadTask.cancel()` 通过 `Control.cancel()` 领取并执行绑定的取消动作；直接
+  `Control.requestCancel()` 只返回 `CancelResult`，由关闭路径等调用方处理。正常返回（包括已经进入提交段后
+  完成写入）按 `SUCCEEDED` 处理，不会因迟到取消回滚已提交结果；取消类异常为 `CANCELLED`，独立
+  HTTP/IO/校验/后端异常为 `FAILED`。失败后重试会创建新的任务和新的有效令牌，不能复用已取消令牌。
+  `FrontendServices` 完整关闭后抑制迟到的 FX 回调；页面 `dispose` 移除观察关系并关闭页面作用域，但不取消
+  真实受管更新，关闭后不会收到已失效作用域的更新；正式应用退出通过 `MainViewModel.shutdown` 调用
+  `FrontendServices.shutdown`，与页面释放是两套协议。
 - 兼容入口：`DownloadsViewModel.downloadMod`、`downloadContent`、`installModpack` 返回
-  `AsyncTaskHandle` 的旧入口仍保留，入口处捕获 `DownloadTaskSnapshot` 后经同一单线程 `downloadExecutor`
-  执行（不产生受管六态记录）；`InstanceContentViewModel.updateInstanceMod` 及
-  `HomeViewModel.updateInstanceMod` 转发也仍保留，继续走 `runDownload` 并调用后端旧重载（不捕获
-  `DownloadTaskSnapshot`，由后端在锁内创建取消令牌）。正式管理页不调用这些旧入口。目录扫描使用独立
+  `AsyncTaskHandle` 的旧入口仍保留，入口处捕获 `DownloadTaskSnapshot` 后经 `LegacyDownloadAdapter` →
+  `DownloadChannel` 与受管任务共用单一线程 `downloadExecutor` 和唯一物理提交（不产生受管六态记录）；
+  `InstanceContentViewModel.updateInstanceMod` 及 `HomeViewModel.updateInstanceMod` 转发也仍保留，继续走
+  `runDownload` 并调用 `BackendInstances.updateInstanceMod` 旧重载（不捕获 `DownloadTaskSnapshot`，由后端在
+  锁内创建取消令牌）。正式管理页不调用这些旧入口。`DownloadTaskRunner.start`/`Start`、
+  `LegacyDownloadRun`/`attachFuture`/`futureCancelRequested` 已删除；目录扫描使用独立
   `directoryScanExecutor`，不与下载队列共用线程。
 
 ## 6. 下载计划
