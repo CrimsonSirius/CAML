@@ -4,6 +4,7 @@ import com.tngtech.archunit.base.DescribedPredicate;
 import com.tngtech.archunit.core.domain.JavaAccess;
 import com.tngtech.archunit.core.domain.JavaClass;
 import com.tngtech.archunit.core.domain.JavaClasses;
+import com.tngtech.archunit.core.domain.JavaFieldAccess;
 import com.tngtech.archunit.core.domain.JavaModifier;
 import com.tngtech.archunit.core.importer.ClassFileImporter;
 import com.tngtech.archunit.core.importer.ImportOption;
@@ -18,8 +19,13 @@ import org.chs.camlauncher.front.task.DownloadTelemetry;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.function.Consumer;
+import java.util.stream.Collectors;
 
 import static com.tngtech.archunit.lang.syntax.ArchRuleDefinition.noClasses;
 import static org.junit.jupiter.api.Assertions.assertAll;
@@ -45,12 +51,18 @@ class ArchitectureBoundaryTest {
             "org.chs.camlauncher.backend.download.DownloadListener";
     private static final String DOWNLOAD_CHANNEL =
             "org.chs.camlauncher.front.model.DownloadChannel";
+    private static final String FRONTEND_SERVICES =
+            "org.chs.camlauncher.front.model.FrontendServices";
+    private static final String LEGACY_DOWNLOAD_RUN =
+            "org.chs.camlauncher.front.model.FrontendServices$LegacyDownloadRun";
     private static final String MANAGED_DOWNLOAD =
             "org.chs.camlauncher.front.model.ManagedDownload";
     private static final String LEGACY_DOWNLOAD_ADAPTER =
             "org.chs.camlauncher.front.model.LegacyDownloadAdapter";
     private static final String DOWNLOAD_TASK_RUNNER =
             "org.chs.camlauncher.front.viewmodel.download.DownloadTaskRunner";
+    private static final String EXECUTOR_SERVICE = "java.util.concurrent.ExecutorService";
+    private static final String EXECUTOR = "java.util.concurrent.Executor";
 
     private static JavaClasses classes;
 
@@ -303,26 +315,201 @@ class ArchitectureBoundaryTest {
     @Test
     void downloadChannelIsTheOnlyFrontExecutorExecuteSubmissionPoint() {
         assertTrue(classes.contain(DOWNLOAD_CHANNEL), "ArchUnit 未导入 DownloadChannel");
-        DescribedPredicate<JavaAccess<?>> executorExecute = DescribedPredicate.describe(
-                "调用 ExecutorService.execute",
-                access -> "java.util.concurrent.ExecutorService".equals(
-                        access.getTarget().getOwner().getName())
-                        && "execute".equals(access.getTarget().getName()));
-        DescribedPredicate<JavaClass> frontClassesExceptChannel = DescribedPredicate.describe(
-                "除 DownloadChannel 外的前端类",
-                type -> type.getPackageName().startsWith("org.chs.camlauncher.front")
-                        && !DOWNLOAD_CHANNEL.equals(type.getName()));
-        noClasses().that(frontClassesExceptChannel)
-                .should().accessTargetWhere(executorExecute)
-                .because("前端下载物理提交只能由 DownloadChannel 调用 executor.execute")
-                .check(classes);
+        assertTrue(classes.contain(FRONTEND_SERVICES), "ArchUnit 未导入 FrontendServices");
+        assertTrue(classes.contain(MANAGED_DOWNLOAD), "ArchUnit 未导入 ManagedDownload");
+        assertTrue(classes.contain(LEGACY_DOWNLOAD_ADAPTER), "ArchUnit 未导入 LegacyDownloadAdapter");
 
         JavaClass channel = classes.get(DOWNLOAD_CHANNEL);
-        long executeCalls = channel.getMethodCallsFromSelf().stream()
-                .filter(executorExecute::test)
-                .count();
-        assertEquals(1, executeCalls,
-                "DownloadChannel 应仅保留一个物理 executor.execute 提交位置");
+        assertTrue(channel.getMethods().stream()
+                        .anyMatch(method -> "submit".equals(method.getName())),
+                "DownloadChannel 应保留统一 submit 入口");
+
+        List<String> executeOrigins = channel.getMethodCallsFromSelf().stream()
+                .filter(call -> callsExecutorMethod(call, "execute"))
+                .map(call -> call.getOrigin().getName())
+                .toList();
+        assertEquals(List.of("submit"), executeOrigins,
+                "DownloadChannel 应仅在 submit 中保留一个物理 executor.execute 提交位置");
+
+        assertTrue(channel.getMethodCallsFromSelf().stream()
+                        .noneMatch(call -> callsExecutorMethod(call, "submit")),
+                "DownloadChannel 不得通过 executor.submit 再次包装 Entry");
+
+        for (String forbidden : new String[]{
+                "java.util.concurrent.Executors",
+                "java.util.concurrent.ThreadPoolExecutor",
+                "java.util.concurrent.ScheduledThreadPoolExecutor",
+                "java.util.concurrent.ForkJoinPool"}) {
+            noClasses().that().haveFullyQualifiedName(DOWNLOAD_CHANNEL)
+                    .should().dependOnClassesThat().haveFullyQualifiedName(forbidden)
+                    .because("DownloadChannel 不得自行创建下载执行器")
+                    .check(classes);
+        }
+    }
+
+    @Test
+    void downloadExecutorFieldsOnlyAllowAuthorizedProductionAccesses() {
+        assertTrue(classes.contain(FRONTEND_SERVICES), "ArchUnit 未导入 FrontendServices");
+        assertTrue(classes.contain(DOWNLOAD_CHANNEL), "ArchUnit 未导入 DownloadChannel");
+        assertTrue(classes.get(FRONTEND_SERVICES).tryGetField("downloadExecutor").isPresent(),
+                "FrontendServices.downloadExecutor 应真实存在");
+        assertTrue(classes.get(DOWNLOAD_CHANNEL).tryGetField("executor").isPresent(),
+                "DownloadChannel.executor 应真实存在");
+
+        ProtectedFieldAccessScan scan = scanProtectedDownloadExecutorAccesses(
+                classes, FRONTEND_SERVICES, DOWNLOAD_CHANNEL);
+        assertEquals(List.of(), scan.violations(),
+                "生产代码存在未授权的下载执行器字段访问: " + scan.violations());
+
+        Set<String> frontendOrigins = scan.allowedAccesses().stream()
+                .filter(access -> FRONTEND_SERVICES.equals(access.getTarget().getOwner().getName()))
+                .map(access -> access.getOrigin().getName())
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("<init>", "shutdownDownloadChannel"), frontendOrigins,
+                "FrontendServices.downloadExecutor 的合法来源方法集合发生变化");
+        assertTrue(scan.allowedAccesses().stream().anyMatch(access ->
+                        FRONTEND_SERVICES.equals(access.getTarget().getOwner().getName())
+                                && "<init>".equals(access.getOrigin().getName())
+                                && access.getAccessType() == JavaFieldAccess.AccessType.SET),
+                "FrontendServices 构造器应保留合法的 downloadExecutor 初始化写入");
+        assertTrue(scan.allowedAccesses().stream().anyMatch(access ->
+                        FRONTEND_SERVICES.equals(access.getTarget().getOwner().getName())
+                                && "<init>".equals(access.getOrigin().getName())
+                                && access.getAccessType() == JavaFieldAccess.AccessType.GET),
+                "FrontendServices 构造器应保留合法的 downloadExecutor 读取并传入 DownloadChannel");
+        assertTrue(scan.allowedAccesses().stream().anyMatch(access ->
+                        FRONTEND_SERVICES.equals(access.getTarget().getOwner().getName())
+                                && "shutdownDownloadChannel".equals(access.getOrigin().getName())
+                                && access.getAccessType() == JavaFieldAccess.AccessType.GET),
+                "FrontendServices.shutdownDownloadChannel 应保留合法的 downloadExecutor 读取");
+
+        Set<String> channelOrigins = scan.allowedAccesses().stream()
+                .filter(access -> DOWNLOAD_CHANNEL.equals(access.getTarget().getOwner().getName()))
+                .map(access -> access.getOrigin().getName())
+                .collect(Collectors.toSet());
+        assertEquals(Set.of("<init>", "submit"), channelOrigins,
+                "DownloadChannel.executor 的合法来源方法集合发生变化");
+        assertTrue(scan.allowedAccesses().stream().anyMatch(access ->
+                        DOWNLOAD_CHANNEL.equals(access.getTarget().getOwner().getName())
+                                && "<init>".equals(access.getOrigin().getName())
+                                && access.getAccessType() == JavaFieldAccess.AccessType.SET),
+                "DownloadChannel 构造器应保留合法的 executor 初始化写入");
+        assertTrue(scan.allowedAccesses().stream().anyMatch(access ->
+                        DOWNLOAD_CHANNEL.equals(access.getTarget().getOwner().getName())
+                                && "submit".equals(access.getOrigin().getName())
+                                && access.getAccessType() == JavaFieldAccess.AccessType.GET),
+                "DownloadChannel.submit 应保留合法的 executor 读取");
+    }
+
+    @Test
+    void downloadExecutorFieldAccessFixturesCatchUnauthorizedSources() {
+        JavaClasses fixtures = new ClassFileImporter().importClasses(
+                FrontendExecutorFieldFixture.class,
+                ExternalFrontendExecutorFieldAccessFixture.class,
+                ChannelExecutorFieldFixture.class);
+        assertFixturesImported(fixtures,
+                FrontendExecutorFieldFixture.class,
+                ExternalFrontendExecutorFieldAccessFixture.class,
+                ChannelExecutorFieldFixture.class);
+        String frontendFixture = FrontendExecutorFieldFixture.class.getName();
+        String externalFrontendFixture = ExternalFrontendExecutorFieldAccessFixture.class.getName();
+        String channelFixture = ChannelExecutorFieldFixture.class.getName();
+        ProtectedFieldAccessScan scan = scanProtectedDownloadExecutorAccesses(
+                fixtures, frontendFixture, channelFixture);
+
+        JavaClasses unrelatedSameNames = new ClassFileImporter().importClasses(
+                UnrelatedSameNamedExecutorFieldsFixture.class);
+        assertFixturesImported(unrelatedSameNames, UnrelatedSameNamedExecutorFieldsFixture.class);
+        ProtectedFieldAccessScan unrelatedScan = scanProtectedDownloadExecutorAccesses(
+                unrelatedSameNames, FRONTEND_SERVICES, DOWNLOAD_CHANNEL);
+
+        JavaClasses nonDownloadExecutors = new ClassFileImporter().importClasses(
+                AllowedNonDownloadExecutorsFixture.class,
+                AllowedNonDownloadExecutorsFixture.CustomExecutor.class);
+        assertFixturesImported(nonDownloadExecutors,
+                AllowedNonDownloadExecutorsFixture.class,
+                AllowedNonDownloadExecutorsFixture.CustomExecutor.class);
+        ProtectedFieldAccessScan nonDownloadScan = scanProtectedDownloadExecutorAccesses(
+                nonDownloadExecutors, frontendFixture, channelFixture);
+
+        assertAll("受保护下载执行器字段访问夹具",
+                () -> assertEquals(List.of(), violationsForOrigin(scan, frontendFixture, "<init>"),
+                        "T01/T02 合法构造器初始化与读取不得误报"),
+                () -> assertEquals(List.of(),
+                        violationsForOrigin(scan, frontendFixture, "shutdownDownloadChannel"),
+                        "T03 合法关闭方法读取不得误报"),
+                () -> assertEquals(List.of(), violationsForOrigin(scan, channelFixture, "<init>"),
+                        "T04 DownloadChannel 构造器初始化不得误报"),
+                () -> assertEquals(List.of(), violationsForOrigin(scan, channelFixture, "submit"),
+                        "T05 DownloadChannel.submit 读取不得误报"),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "execute",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "submit",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "asExecutor",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "asExecutorService",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "returnField",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "passToOther",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", frontendFixture, "replaceDownloadExecutor",
+                        JavaFieldAccess.AccessType.SET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        frontendFixture, "downloadExecutor", externalFrontendFixture, "read",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        channelFixture, "executor", channelFixture, "run",
+                        JavaFieldAccess.AccessType.GET),
+                () -> assertSingleFieldAccessViolation(scan,
+                        channelFixture, "executor", channelFixture, "replaceExecutor",
+                        JavaFieldAccess.AccessType.SET),
+                () -> assertEquals(List.of(), unrelatedScan.violations(),
+                        "T13/T14 无关类同名字段不得被精确 owner 规则误报"),
+                () -> assertEquals(List.of(), nonDownloadScan.violations(),
+                        "T15–T18 非下载执行器与自定义 execute 调用不得误报"));
+    }
+
+    @Test
+    void legacyDownloadInternalMechanismsStayDeleted() {
+        assertTrue(classes.contain(FRONTEND_SERVICES), "ArchUnit 未导入 FrontendServices");
+        assertTrue(classes.contain(DOWNLOAD_CHANNEL), "ArchUnit 未导入 DownloadChannel");
+        assertTrue(classes.contain(LEGACY_DOWNLOAD_ADAPTER), "ArchUnit 未导入 LegacyDownloadAdapter");
+        assertFalse(classes.contain(LEGACY_DOWNLOAD_RUN),
+                "FrontendServices.LegacyDownloadRun 不得恢复");
+        assertEquals(List.of(), legacyDownloadMechanismViolations(
+                        classes, Set.of(FRONTEND_SERVICES, DOWNLOAD_CHANNEL, LEGACY_DOWNLOAD_ADAPTER)),
+                "下载相关实现不得恢复旧 attachFuture 方法或 futureCancelRequested 字段");
+    }
+
+    @Test
+    void legacyMechanismRuleStaysScopedToDownloadImplementations() {
+        JavaClasses related = new ClassFileImporter().importClasses(
+                DownloadRelatedLegacyMechanismFixture.class);
+        assertFixturesImported(related, DownloadRelatedLegacyMechanismFixture.class);
+        List<String> detected = legacyDownloadMechanismViolations(
+                related, Set.of(DownloadRelatedLegacyMechanismFixture.class.getName()));
+        assertEquals(2, detected.size(),
+                "下载相关夹具应同时命中 attachFuture 与 futureCancelRequested: " + detected);
+        assertTrue(detected.stream().anyMatch(item -> item.contains("attachFuture")),
+                "应检测 attachFuture: " + detected);
+        assertTrue(detected.stream().anyMatch(item -> item.contains("futureCancelRequested")),
+                "应检测 futureCancelRequested: " + detected);
+
+        JavaClasses unrelated = new ClassFileImporter().importClasses(
+                UnrelatedLegacyMechanismNamesFixture.class);
+        assertFixturesImported(unrelated, UnrelatedLegacyMechanismNamesFixture.class);
+        assertEquals(List.of(), legacyDownloadMechanismViolations(
+                        unrelated, Set.of(FRONTEND_SERVICES, DOWNLOAD_CHANNEL, LEGACY_DOWNLOAD_ADAPTER)),
+                "无关类型使用同名方法或字段不得被下载专属防恢复规则误报");
     }
 
     @Test
@@ -556,6 +743,160 @@ class ArchitectureBoundaryTest {
                 "构造 DownloadTask 或通过 createManaged 获取受管控制权限",
                 access -> DOWNLOAD_TASK.equals(access.getTarget().getOwner().getName())
                         && Set.of("<init>", "createManaged").contains(access.getTarget().getName()));
+    }
+
+    private static boolean callsExecutorMethod(JavaAccess<?> access, String methodName) {
+        String owner = access.getTarget().getOwner().getName();
+        return (EXECUTOR_SERVICE.equals(owner) || EXECUTOR.equals(owner))
+                && methodName.equals(access.getTarget().getName());
+    }
+
+    private record FieldAccessKey(
+            String originOwner,
+            String originMethod,
+            JavaFieldAccess.AccessType accessType) {
+    }
+
+    private record ProtectedFieldRule(
+            String targetOwner,
+            String fieldName,
+            Set<FieldAccessKey> allowedAccesses) {
+    }
+
+    private record ProtectedFieldAccessViolation(
+            String targetOwner,
+            String fieldName,
+            String originOwner,
+            String originMethod,
+            JavaFieldAccess.AccessType accessType,
+            String sourceLocation) {
+        @Override
+        public String toString() {
+            return "target=" + targetOwner + "." + fieldName
+                    + ", origin=" + originOwner + "." + originMethod
+                    + ", access=" + accessType
+                    + ", location=" + sourceLocation;
+        }
+    }
+
+    private record ProtectedFieldAccessScan(
+            List<ProtectedFieldAccessViolation> violations,
+            List<JavaFieldAccess> allowedAccesses) {
+    }
+
+    private static ProtectedFieldRule frontendDownloadExecutorRule(String owner) {
+        return new ProtectedFieldRule(owner, "downloadExecutor", Set.of(
+                new FieldAccessKey(owner, "<init>", JavaFieldAccess.AccessType.GET),
+                new FieldAccessKey(owner, "<init>", JavaFieldAccess.AccessType.SET),
+                new FieldAccessKey(owner, "shutdownDownloadChannel",
+                        JavaFieldAccess.AccessType.GET)));
+    }
+
+    private static ProtectedFieldRule downloadChannelExecutorRule(String owner) {
+        return new ProtectedFieldRule(owner, "executor", Set.of(
+                new FieldAccessKey(owner, "<init>", JavaFieldAccess.AccessType.SET),
+                new FieldAccessKey(owner, "submit", JavaFieldAccess.AccessType.GET)));
+    }
+
+    private static ProtectedFieldAccessScan scanProtectedDownloadExecutorAccesses(
+            JavaClasses javaClasses, String frontendServicesOwner, String downloadChannelOwner) {
+        return scanProtectedFieldAccesses(javaClasses, List.of(
+                frontendDownloadExecutorRule(frontendServicesOwner),
+                downloadChannelExecutorRule(downloadChannelOwner)));
+    }
+
+    private static ProtectedFieldAccessScan scanProtectedFieldAccesses(
+            JavaClasses javaClasses, List<ProtectedFieldRule> rules) {
+        List<ProtectedFieldAccessViolation> violations = new ArrayList<>();
+        List<JavaFieldAccess> allowedAccesses = new ArrayList<>();
+        for (JavaClass javaClass : javaClasses) {
+            for (JavaFieldAccess access : javaClass.getFieldAccessesFromSelf()) {
+                ProtectedFieldRule rule = matchingProtectedFieldRule(access, rules);
+                if (rule == null) {
+                    continue;
+                }
+                FieldAccessKey key = new FieldAccessKey(
+                        access.getOriginOwner().getName(),
+                        access.getOrigin().getName(),
+                        access.getAccessType());
+                if (rule.allowedAccesses().contains(key)) {
+                    allowedAccesses.add(access);
+                } else {
+                    violations.add(new ProtectedFieldAccessViolation(
+                            access.getTarget().getOwner().getName(),
+                            access.getTarget().getName(),
+                            access.getOriginOwner().getName(),
+                            access.getOrigin().getName(),
+                            access.getAccessType(),
+                            access.getSourceCodeLocation().toString()));
+                }
+            }
+        }
+        return new ProtectedFieldAccessScan(
+                List.copyOf(violations), List.copyOf(allowedAccesses));
+    }
+
+    private static ProtectedFieldRule matchingProtectedFieldRule(
+            JavaFieldAccess access, List<ProtectedFieldRule> rules) {
+        String targetOwner = access.getTarget().getOwner().getName();
+        String fieldName = access.getTarget().getName();
+        for (ProtectedFieldRule rule : rules) {
+            if (rule.targetOwner().equals(targetOwner) && rule.fieldName().equals(fieldName)) {
+                return rule;
+            }
+        }
+        return null;
+    }
+
+    private static List<ProtectedFieldAccessViolation> violationsForOrigin(
+            ProtectedFieldAccessScan scan, String originOwner, String originMethod) {
+        return scan.violations().stream()
+                .filter(violation -> originOwner.equals(violation.originOwner())
+                        && originMethod.equals(violation.originMethod()))
+                .toList();
+    }
+
+    private static void assertSingleFieldAccessViolation(
+            ProtectedFieldAccessScan scan, String targetOwner, String targetField,
+            String originOwner, String originMethod, JavaFieldAccess.AccessType accessType) {
+        List<ProtectedFieldAccessViolation> matches = scan.violations().stream()
+                .filter(violation -> targetOwner.equals(violation.targetOwner())
+                        && targetField.equals(violation.fieldName())
+                        && originOwner.equals(violation.originOwner())
+                        && originMethod.equals(violation.originMethod())
+                        && accessType == violation.accessType())
+                .toList();
+        assertEquals(1, matches.size(),
+                "应且仅应记录一个违规: target=" + targetOwner + "." + targetField
+                        + ", origin=" + originOwner + "." + originMethod
+                        + ", access=" + accessType
+                        + "; actual=" + scan.violations());
+        assertTrue(matches.get(0).sourceLocation().contains("ArchitectureBoundaryTest.java"),
+                "违规报告应包含源文件位置: " + matches.get(0));
+    }
+
+    private static List<String> legacyDownloadMechanismViolations(
+            JavaClasses javaClasses, Set<String> rootTypes) {
+        List<String> violations = new ArrayList<>();
+        for (JavaClass javaClass : javaClasses) {
+            if (rootTypes.stream()
+                    .noneMatch(rootType -> isTypeOrNested(javaClass.getName(), rootType))) {
+                continue;
+            }
+            if (javaClass.getMethods().stream()
+                    .anyMatch(method -> "attachFuture".equals(method.getName()))) {
+                violations.add(javaClass.getName() + "#attachFuture()");
+            }
+            if (javaClass.getFields().stream()
+                    .anyMatch(field -> "futureCancelRequested".equals(field.getName()))) {
+                violations.add(javaClass.getName() + "#futureCancelRequested");
+            }
+        }
+        return List.copyOf(violations);
+    }
+
+    private static boolean isTypeOrNested(String typeName, String rootType) {
+        return typeName.equals(rootType) || typeName.startsWith(rootType + "$");
     }
 
     private static void assertViolation(JavaClasses fixtures, Class<?> fixture,
@@ -817,6 +1158,124 @@ class ArchitectureBoundaryTest {
             onProgress();
             notifyStage(null, "probe");
             notifyPlanRetry(null);
+        }
+    }
+
+    static final class FrontendExecutorFieldFixture {
+        ExecutorService downloadExecutor;
+
+        FrontendExecutorFieldFixture(ExecutorService downloadExecutor) {
+            this.downloadExecutor = downloadExecutor;
+            consume(this.downloadExecutor);
+        }
+
+        void shutdownDownloadChannel() {
+            downloadExecutor.shutdown();
+        }
+
+        void execute(Runnable job) {
+            downloadExecutor.execute(job);
+        }
+
+        void submit(Runnable job) {
+            downloadExecutor.submit(job);
+        }
+
+        Executor asExecutor() {
+            Executor executor = downloadExecutor;
+            return executor;
+        }
+
+        ExecutorService asExecutorService(Runnable job) {
+            ExecutorService alias = downloadExecutor;
+            alias.submit(job);
+            return alias;
+        }
+
+        ExecutorService returnField() {
+            return downloadExecutor;
+        }
+
+        void passToOther() {
+            consume(downloadExecutor);
+        }
+
+        void replaceDownloadExecutor(ExecutorService replacement) {
+            this.downloadExecutor = replacement;
+        }
+
+        private static void consume(ExecutorService executor) {
+        }
+    }
+
+    static final class ExternalFrontendExecutorFieldAccessFixture {
+        ExecutorService read(FrontendExecutorFieldFixture fixture) {
+            return fixture.downloadExecutor;
+        }
+    }
+
+    static final class ChannelExecutorFieldFixture {
+        ExecutorService executor;
+
+        ChannelExecutorFieldFixture(ExecutorService executor) {
+            this.executor = executor;
+        }
+
+        void submit(Runnable job) {
+            executor.execute(job);
+        }
+
+        void run(Runnable job) {
+            executor.execute(job);
+        }
+
+        void replaceExecutor(ExecutorService replacement) {
+            this.executor = replacement;
+        }
+    }
+
+    static final class UnrelatedSameNamedExecutorFieldsFixture {
+        ExecutorService downloadExecutor;
+        ExecutorService executor;
+
+        void run(Runnable job) {
+            downloadExecutor.execute(job);
+            executor.submit(job);
+        }
+    }
+
+    static final class AllowedNonDownloadExecutorsFixture {
+        ExecutorService checkExecutor;
+        ExecutorService metadataExecutor;
+        ExecutorService directoryScanExecutor;
+        CustomExecutor customExecutor;
+
+        void run(Runnable job) {
+            checkExecutor.execute(job);
+            metadataExecutor.submit(job);
+            directoryScanExecutor.execute(job);
+            customExecutor.execute(job);
+        }
+
+        static final class CustomExecutor {
+            void execute(Runnable job) {
+            }
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static final class DownloadRelatedLegacyMechanismFixture {
+        private boolean futureCancelRequested;
+
+        void attachFuture() {
+        }
+    }
+
+    @SuppressWarnings("unused")
+    static final class UnrelatedLegacyMechanismNamesFixture {
+        private boolean futureCancelRequested;
+
+        void attachFuture() {
         }
     }
 
