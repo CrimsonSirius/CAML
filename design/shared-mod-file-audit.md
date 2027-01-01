@@ -2,6 +2,8 @@
 
 > 审计日期：2027-01-01
 > 审计基线：`0cff1fb2b39ca90a1660881668c7f94ebb0c19f7`（PR #415）
+> B01-R1 修订日期：2027-01-01
+> B01-R1 基线：`5b04ac27829ed867eace98e60fb7828e9e69417a`（PR #416）
 > 范围：只读源码审计、仓库外隔离实验与设计建议。正式仓库生产代码零修改；不启动 B02a、B02b、B03、B04 或 P0-4.3。
 > 风险分类：`[已实测复现]`、`[已有测试证明]`、`[源码静态推断]`、`[尚未验证]`、`[拟议行为]`。
 
@@ -16,6 +18,10 @@
 - 隔离副本：`/tmp/caml-b01.abDEXU`；实验报告证据：`/tmp/b01-evidence/`（含 E01/E02/E03 文本与 XML）。
   实验结束后临时副本已清理，证据摘要保留在 `/tmp/b01-evidence/`；临时测试代码不进入正式仓库。
 - 本审计不修改锁、线程、执行器、配置格式、生产 API 或正式测试；所有“建议/目标行为”均标为 `[拟议行为]`。
+- B01-R1 修订：以 `5b04ac27829ed867eace98e60fb7828e9e69417a` 为基线，重新核对
+  `ProfileLoaderInstaller`、`VersionDirectoryStage`、`SharedLibraryTransaction` 与 `AtomicFiles`；在仓库外独立副本
+  `/tmp/caml-b01r1.eFtY2C` 增加临时观测与符号链接实验（副本已删除），证据保留在 `/tmp/b01r1-evidence/`；
+  正式仓库仅修改本文件。B01-R1 实验编号 T01–T10 与第 15 节 OptiFine 决策矩阵 T01–T20 相互独立。
 
 ## 2. 全仓共享 Mod 写入者清单
 
@@ -35,8 +41,8 @@
 | OptiFine Legacy Forge `[正式生产]` | `OptiFineInstaller.install` → `installWithExecution`（`OptiFineInstaller.java:182`）→ `installWithForge`（`:390`）→ `modernForge=false`（`:466`）→ `OptiFineForgeIntegration.installLegacyLibraries`（`OptiFineForgeIntegration.java:36`） | 共享 `libraries` 与 `versions/<instance>`；不写 `mods`（`PendingOptiFineMod.noop()`，`OptiFineInstaller.java:494-498`） | 暂存库/版本 staging；Legacy Forge 只合并库与 manifest `[源码静态推断]` | 通过共享库事务和版本 staging 检查；不检查也不创建共享 Mod | 不替换共享 Mod；实例锁 + 共享库事务；无根 `mods` 目录锁 | 取消检查由 `completeInstallation` 统一处理；失败回滚由共享库事务与版本 staging 负责 | 共享库与版本目录并非跨资源原子事务 `[已有测试证明]`（`OptiFineInstallerCommitTest`） |
 | OptiFine Modern Forge FULL `[正式生产]` | `OptiFineInstaller.installWithForge`（`OptiFineInstaller.java:390-501`）→ `OptiFineForgeIntegration.prepareModernForgeMod`（`OptiFineForgeIntegration.java:53`）→ `effectiveIsolation == FULL`（`:68-70`） | `versions/<staging>/mods/<OptiFine jar>`，随后随版本 staging 提交到 `versions/<instance>/mods`；不写根 `mods` | 正式目标位于唯一版本 staging 的 `mods`；`AtomicFiles.copyReplacing`（`:73-74`）写入 staging | `VersionDirectoryStage` staging 是新建临时目录；`copyReplacing` 会替换 staging 内同名文件，但正常情况下 staging 为空；无根 mods 检查 | 可以替换 staging 内已有同名文件（若外部篡改 staging）`[源码静态推断]`；不获取根 `ModDirectoryLock`（`OptiFineSharedModConcurrencyTest#o05`） | 取消/共享库/版本提交由 `executeInstallation` 与 `completeInstallation` 统一处理；失败清理由版本 staging/共享库事务负责 | staging 受外部攻击或安装器异常输出时的替换窗口 `[尚未验证]`；无跨资源原子性 `[源码静态推断]` |
 | OptiFine Modern Forge NONE `[正式生产]` | 同 Modern Forge；`effectiveIsolation == NONE` → `PendingOptiFineMod.prepare`（`OptiFineForgeIntegration.java:77-79`） | 根 `gameDirectory/mods/<OptiFine jar>`；临时文件在 `gameDirectory/.caml-optifine-mod-*.tmp`（`PendingOptiFineMod.java:43-44`、`:112-123`） | 临时文件在游戏根；正式目标根 `mods`；`publishIfNeeded` 用 `AtomicFiles.createOnly`（`:204-212`） | `publishUnderLock` 检查 `mods` 目录类型、其他 OptiFine 文件冲突、目标普通文件、同 SHA-256 复用（`:177-203`）；发布后检查普通文件、身份、SHA 和临时身份（`:214-253`）；`joinExistingTarget` 只复用字节一致目标（`:256-277`） | 不覆盖已有不同内容；已有同内容可复用；失败回滚只删除本任务创建且仍匹配的目标（`:315-330`）；实例锁 + `ModDirectoryLock`（`:154-160`、`OptiFineInstaller.java:361`）+ 共享库写锁 + Pending 条纹锁（`:138`/`:304`） | `completeInstallation` 在 `:355`、`:362`、`:365` 检查取消，最后 `:366` 发布；finally `pending.close`（`:381`）负责回滚/临时清理，之后释放目录锁；发布后库 commit 之前失败会回滚已发布 Mod，stage `isCommitted` 后失败会 `markCommitted` 保留 Mod（见第 5、7 节） | `matchesCreatedFile` 与 `fileDeleter.deleteIfExists` 之间最终窗口可删除外来替换对象 `[已实测复现]`（E01-B/C/D/E/F）；fileKey 不可用/硬链接缺失降级路径 `[尚未验证]` |
-| Fabric API `[正式生产；公共兼容入口]` | `FabricInstaller.install`（`FabricInstaller.java:67-147`）→ `ProfileLoaderInstaller.install`（`ProfileLoaderInstaller.java:187-293`）→ `installLocked`（`:303`）；版本设置页 `LoaderSelectionMapper` 可传非空 API（`LoaderSelectionMapper.java:35-36`），公共兼容 `BackendDownloads.installFabricVersion`（`:455-470`）也可传 API | 根 `gameDirectory/mods/<api file>`（`ProfileLoaderInstaller.java:412-419`）；实例 `versions/<instance>/mods/<api file>`（`:393-398`）；两者是独立文件，不是硬链接（E02 `sameFile=false`） | 暂存版本目录 `.caml-version-install-*` 内 `mods/<api file>`；正式根目标由 `copyIfDifferent` 写入 | `downloadApi`（`:430-459`）校验文件名越界并交由下载层校验 SHA-1/大小；`copyIfDifferent`（`:157-164`）只检查普通文件、大小和 `Files.mismatch`，不捕获 fileKey，不拒绝符号链接，不区分为同内容的硬链接/别名；目标为目录时抛出 `FileSystemException` | 根目标已有不同内容时 `AtomicFiles.copyReplacing` 覆盖（`ProfileLoaderInstaller.java:163`、`AtomicFiles.java:86-97`）`[已实测复现]`（E02-C/D）；同字节复用（E02-B）；目录失败但共享库已提交（E02-E）；符号链接被替换为普通文件、外部目标不修改（E02-F）；悬空符号链接被替换（E02-G）。无 `ModDirectoryLock`；直接安装由 `withInstallLocks` 持有实例锁和共享库事务（`:210`/`:244`），共享库写锁在 commit 后保持到事务关闭，间接覆盖 API 复制；不构成根 Mod 目录锁 | API 下载在 `:393-398`，库 commit 在 `:401-408`，版本 stage commit 在 `:409`，根 API 复制在 `:412-419`（复制在 stage commit 之后）；失败时若 `versionCommitted` 为真，`catch` 递归删除版本目录（`:422-426`），但不回滚已提交共享库，也不回滚根 API；共享库事务失败回滚责任在事务/调用方 | 覆盖已有用户文件 `[已实测复现]`（E02-C/D）；非普通目标/符号链接处理不满足 B03 目标 `[已实测复现]`（E02-E/F/G）；无直接 API 并发锁测试 `[尚未验证]`；根 API 不参与事务回滚 `[已实测复现]`（隔离 `LoaderSnapshotTest` 探针） |
-| Quilt API `[正式生产；公共兼容入口]` | `QuiltInstaller.install`（`QuiltInstaller.java:67-147`）→ `ProfileLoaderInstaller`（同上）；`LoaderSelectionMapper.java:38-39` 可传非空 API，公共兼容 `BackendDownloads.installQuiltVersion`（`:567-582`）可传 API | 根 `gameDirectory/mods/quilted-fabric-api.jar`；实例 `versions/<instance>/mods/quilted-fabric-api.jar`；独立文件 | 同 Fabric：暂存版本 `mods/quilted-fabric-api.jar`，根目标由 `copyIfDifferent` 写入 | 与 Fabric 共用 `ProfileLoaderInstaller` 检查逻辑；Quilt 自己的 API 文件名/下载端点由 `QuiltInstaller`/`QuiltApiVersion` 提供（`QuiltInstaller.java:92-147`） | 与 Fabric 相同：覆盖不同内容、复用同内容、目录失败、符号链接替换；无 `ModDirectoryLock`；锁和事务路径与 Fabric 相同 | 与 Fabric 相同（`:393-426`）；不能仅凭共用父类推断 Quilt 已验证，E03 单独实测 | E03-C/D 覆盖 `[已实测复现]`；E03-E/F/G 行为与 Fabric 相同 `[已实测复现]`；Quilt 根 API 无事务回滚 `[源码静态推断]`；无专门 Quilt API 并发测试 `[尚未验证]` |
+| Fabric API `[正式生产；公共兼容入口]` | `FabricInstaller.install`（`FabricInstaller.java:67-147`）→ `ProfileLoaderInstaller.install`（`ProfileLoaderInstaller.java:187-293`）→ `installLocked`（`:303`）；版本设置页 `LoaderSelectionMapper` 可传非空 API（`LoaderSelectionMapper.java:35-36`），公共兼容 `BackendDownloads.installFabricVersion`（`:455-470`）也可传 API | 根 `gameDirectory/mods/<api file>`（`ProfileLoaderInstaller.java:412-419`）；实例 `versions/<instance>/mods/<api file>`（`:393-398`）；普通无链接场景是两份独立普通文件、非硬链接（E02 sameFile=false）；根为外部同内容有效链接时复用链接并依赖外部文件（E02-I）；根为预置指向实例 API 的悬空链接时，版本提交后链接生效且 root/instance `sameFile=true`（E02-J） | 暂存版本目录 `.caml-version-install-*` 内 `mods/<api file>`；正式根目标由 `copyIfDifferent` 写入 | `downloadApi`（`:430-459`）校验文件名越界并交由下载层校验 SHA-1/大小；`copyIfDifferent`（`:157-164`）只检查 `Files.isRegularFile`（默认跟随链接）、大小和 `Files.mismatch`，不捕获 fileKey，不拒绝符号链接，不区分为同内容的硬链接/别名；目标为目录时抛出 `FileSystemException` | 根目标已有不同内容时 `AtomicFiles.copyReplacing` 覆盖（`ProfileLoaderInstaller.java:163`、`AtomicFiles.java:86-97`）`[已实测复现]`（E02-C/D）；普通同字节复用（E02-B）；外部同内容有效符号链接复用且不替换条目（E02-I）；有效/悬空符号链接内容不同或始终悬空时被替换为普通文件、外部目标不修改（E02-F/G）；预置悬空链接在版本提交后指向实例 API 并保留（E02-J）；目录失败时版本目录先提交再补偿删除（E02-E/T01）。无 `ModDirectoryLock`；直接安装由 `withInstallLocks` 持有实例锁和共享库事务（`:210`/`:244`），共享库写锁在 commit 后保持到事务关闭，间接覆盖 API 复制；不构成根 Mod 目录锁 | API 下载在 `:393-398`，库 commit 在 `:401-408`，`stage.commit` 在 `:409-410` 正式提交版本目录并把 `versionCommitted` 置 true，根 API 复制在 `:412-419`；复制失败时 `catch`（`:422-426`）调用 `deleteRecursively` 补偿删除版本目录（尽力而为，部分 IOException 被忽略），共享库已提交且不回滚，根 API 不发布且不回滚；共享库事务失败回滚责任在事务/调用方 | 覆盖已有用户文件 `[已实测复现]`（E02-C/D）；根目录失败后版本目录已提交并被补偿删除、共享库保留 `[已实测复现]`（E02-E/T01）；符号链接复用/替换/悬空转有效不满足 B03 非普通拒绝与独立文件身份目标 `[已实测复现]`（E02-F/G/I/J）；无直接 API 并发锁测试 `[尚未验证]`；根 API 不参与事务回滚 `[已实测复现]`（隔离 `LoaderSnapshotTest` 探针） |
+| Quilt API `[正式生产；公共兼容入口]` | `QuiltInstaller.install`（`QuiltInstaller.java:67-147`）→ `ProfileLoaderInstaller`（同上）；`LoaderSelectionMapper.java:38-39` 可传非空 API，公共兼容 `BackendDownloads.installQuiltVersion`（`:567-582`）可传 API | 根 `gameDirectory/mods/quilted-fabric-api.jar`；实例 `versions/<instance>/mods/quilted-fabric-api.jar`；普通无链接场景为独立普通文件，非硬链接；外部同内容有效链接复用（E03-I）；预置悬空链接指向实例 API 时版本提交后 root/instance `sameFile=true`（E03-J） | 同 Fabric：暂存版本 `mods/quilted-fabric-api.jar`，根目标由 `copyIfDifferent` 写入 | 与 Fabric 共用 `ProfileLoaderInstaller` 检查逻辑；Quilt 自己的 API 文件名/下载端点由 `QuiltInstaller`/`QuiltApiVersion` 提供（`QuiltInstaller.java:92-147`） | 与 Fabric 相同：覆盖不同内容、复用普通或外部同内容链接、目录失败、链接替换、悬空链接转有效；无 `ModDirectoryLock`；锁和事务路径与 Fabric 相同 | 与 Fabric 相同（`:393-426`）：版本目录先提交，根复制失败后尽力补偿删除，共享库已提交且保留；不能仅凭共用父类推断 Quilt 已验证，E03 与 T02 单独实测 | E03-C/D 覆盖 `[已实测复现]`；E03-E/F/G 与 E03-I/J 单独实测 `[已实测复现]`；版本提交/补偿顺序由 T02 插桩确认 `[已实测复现]`；Quilt 根 API 无事务回滚 `[源码静态推断]`；无专门 Quilt API 并发测试 `[尚未验证]` |
 | Modrinth 整合包 `[正式生产]` | `BackendDownloads.installModpack`（`BackendDownloads.java:339-354`）→ `ModpackInstaller.installInternal`（`ModpackInstaller.java:189-247`）→ `ModpackInstallRequestMapper.map`（`ModpackInstallRequestMapper.java:24-60`）→ `LoaderInstallDispatcher.installStaged`（`LoaderInstallDispatcher.java:75-102`）→ `ProfileLoaderInstaller`/`ExternalLoaderInstaller` | 暂存实例 `versions/.caml-modpack-stage-<uuid>`（`ModpackInstaller.java:207-208`），成功后由外层 `VersionDirectoryStage.commitDirectory`（`:240`）发布到 `versions/<instance>`；内容 `mods` 位于该暂存版本目录，最终随版本目录发布；不写根 `mods`（官方映射） | 临时 `.caml-modpack-*.mrpack`（`:206`，finally 删除 `:244-246`）；overrides/文件直接写入暂存版本目录；`finalizeStagedVersion` 在暂存目录内 `AtomicFiles.createOnly` 最终 JSON/jar（`:82-117`） | 外层实例名新建检查（`:210`）、`VersionDirectoryStage.adopt` 目标不存在（`VersionDirectoryStage.java:57`、`:186-196`）；`downloadResolvedFiles` 拒绝重复路径和已存在目标（`ModpackInstaller.java:501-504`）；overrides 由 `SafeArchiveExtractor.extractPrefixes` 做路径/重复/限额/取消检查（`SafeArchiveExtractor.java:36-50`、`:90-104`），但对 staging 已存在同名条目使用 `TRUNCATE_EXISTING`（`:99-104`）`[源码静态推断]` | `LoaderInstallDispatcher.installStaged` 要求调用方已持有实例锁和外层事务（`:88-101`），而非自行获取；`ModpackInstaller` 用 `InstallationCoordinator.withInstallLocks(gameDirectory, [instance, minecraft, stagedInstance])`（`:219-221`）持有实例锁和共享库事务；无 `ModDirectoryLock`。整合包目录为新建 staging，通常不替换既有实例 | 取消检查在 `:202`、`:211`、`:218`、`:230`、`:232`、`:237`、`:239`、`:259-276` 及 `SafeArchiveExtractor` 每项 `:79`；提交边界为 `libraryTransaction.commit`（`:238`）后 `stage.commitDirectory`（`:240`）；失败由外层 stage 清理与共享库事务回滚负责（`:243`、`VersionDirectoryStage.java:215-228`） | 官方 mapper 对 Fabric/Quilt 使用 `Optional.empty()`（`ModpackInstallRequestMapper.java:47-48`），正式整合包不会创建根 API；overrides 与下载目标冲突已有测试 `[已有测试证明]`（`ModpackInstallerTest#rejectsModpackFileThatConflictsWithOverride`、`#rejectsDuplicateOverridePaths`）；外部 installer 输出任意 `mods` 未在真实平台验证 `[尚未验证]` |
 | CurseForge 整合包 `[正式生产]` | 同 Modrinth 的 `ModpackInstaller.installInternal`；`readArchive` 识别 `manifest.json`（`ModpackInstaller.java:305-327`），`downloadCurseForgeFiles`（`:418-490`） | 同 Modrinth：暂存版本 `versions/.caml-modpack-stage-*` 下 `mods`；不写根 `mods`（官方 API 空） | 临时 `.caml-modpack-*.mrpack`；overrides 解压到暂存目录；下载文件写入暂存目录 | 同 Modrinth；CurseForge 目录映射仅允许 `mods`/`shaders`/`resourcepacks`（`:119-127`），`SafePaths.resolveUnder` 防越界（`:476-483`）；下载完整性要求 SHA-1/MD5（`:472-474`） | 同 Modrinth；不获取 `ModDirectoryLock`；外层实例锁 + 共享库事务；不替换既有实例 | 同 Modrinth；`downloadResolvedFiles` 检查重复/已存在（`:501-504`）；失败清理同 `installInternal` 外层 stage/事务 | 同 Modrinth；官方 API 空；外部 installer 输出/非普通文件平台行为 `[尚未验证]` |
 | 整合包 overrides `[正式生产]` | `ModpackInstaller.extractOverrides`（`ModpackInstaller.java:330-359`）→ `SafeArchiveExtractor.extractPrefixes`（`SafeArchiveExtractor.java:36-50`） | 解压到整合包暂存版本目录，潜在写入 `mods/`；不触碰根 `mods` | 直接写暂存目录条目，非正式目标；暂存目录属于新建实例 | 路径越界、重复 ZIP 条目、限额和取消检查；`extractedFiles` 只记录当前档案，未检查 staging 已有文件，写入使用 `CREATE/TRUNCATE_EXISTING`（`:99-104`）`[源码静态推断]`；后续下载目标若已存在会拒绝（`ModpackInstaller.java:501-504`） | 不会替换既有正式实例文件；只可能覆盖同一 staging 内先前生成的同名文件 `[源码静态推断]`；无 `ModDirectoryLock`（staging 唯一） | 取消检查在 `SafeArchiveExtractor.java:79`；失败由外层 `VersionDirectoryStage.close` 删除 staging；无单独回滚条目 | staging 被异常写入者预置同名文件时覆盖风险 `[尚未验证]`；下载冲突有测试 `[已有测试证明]` |
@@ -84,7 +90,7 @@
 | `ModDownloadTransaction` | `TargetSnapshot(fileKey,size,sha256,identityLink)`（`:59-90`）；`StagedFileIdentity`（`:99-106`）；硬链接 `target-identity`、`target-identity-aux-*`、`download-identity-*`（`:42-44`、`:704-757`） | `inspectTarget` / `verifySnapshotUnchanged` / `verifyFinalTargetIdentity`（`:342-458`、`:480-501`、`:536-553`）；staged 校验（`:503-534`） | 目标存在用 `AtomicFiles.replace`，不存在用 `createOnly`（`:224-228`）；发布前重复检查（`:212-228`） | 没有最终系统调用前的不可分割原子验证；fileKey 不可用时依赖硬链接及辅助凭据，平台硬链接不可用时能力受限 `[尚未验证]` |
 | `ModUpdateTransaction` | `ModUpdateSource(fileKey,size,sha256,disabled)`（`:40-55`）；备份；`PublishedModFile(fileKey,size,sha256,identityLink)`（`:57-64`）；无 fileKey 时 `download.identity`（`:333-365`） | 源/备份/发布身份与 SHA-256；`verifyUpdateSourceUnchanged`（`:301-315`）；`requirePublishedFileOwnership`（`:412-434`） | 发布时 `AtomicFiles.replace`/`createOnly`（`:130`/`:134`），删除旧源（`:137`），失败回滚（`:436-497`） | 硬链接不可用走保守身份；最终 `AtomicFiles` 系统调用前仍可能外部替换 `[源码静态推断]`；回滚冲突保留 staging `[已有测试证明]` |
 | `ModToggleTransaction` | `ModFileIdentity(fileKey,size,sha256,sourceChannel,identityLink,auxiliaryLink)`（`:146-158`）；无 fileKey 时 `.caml-mod-toggle-*` 双硬链接（`:367-402`） | 打开只读 `FileChannel`、SHA-256、移动前后属性/凭据复核（`:310-365`、`:485-547`、`:581-610`） | `AtomicFiles.createOnly` 无覆盖移动（`:118`），失败 `rollbackMove` 仅 `createOnly` 回旧源（`:549-570`） | 清理失败保守保留凭据；fileKey/硬链接不可用平台有既有条件跳过与隔离验证 `[尚未验证]` |
-| `ProfileLoaderInstaller` API | 无 fileKey/身份凭据；`apiFile` 仅由下载层校验后作为普通路径传递（`:393-398`、`:430-459`） | `copyIfDifferent` 仅比较 `Files.isRegularFile`（跟随链接）、大小与 `Files.mismatch`（`:157-164`） | 根目标由 `AtomicFiles.copyReplacing` 替换（`:163`、`AtomicFiles.java:86-97`） | 不捕获根/实例文件身份；符号链接判断跟随；不同内容覆盖已有文件 `[已实测复现]`（E02/E03 C/D）；非普通目标/符号链接替换 `[已实测复现]` |
+| `ProfileLoaderInstaller` API | 无 fileKey/身份凭据；`apiFile` 仅由下载层校验后作为普通路径传递（`:393-398`、`:430-459`） | `copyIfDifferent` 仅比较 `Files.isRegularFile`（默认跟随链接）、大小与 `Files.mismatch`（`:157-164`） | 根目标同内容普通文件直接返回；不同内容或 `isRegularFile` 为假时由 `AtomicFiles.copyReplacing` 替换（`:163`、`AtomicFiles.java:86-97`） | 不捕获根/实例文件身份；不同内容普通文件被覆盖 `[已实测复现]`（E02/E03 C/D）；外部同内容有效链接被跟随并保留复用，根依赖外部文件（E02-I/E03-I）；预置指向实例 API 的悬空链接在版本提交后生效并保留，root/instance `sameFile=true`（E02-J/E03-J）；不同内容有效链接与始终悬空链接被替换（E02-F/G/E03-F/G）`[已实测复现]` |
 
 ## 4. R7 已有保护范围
 
@@ -303,28 +309,37 @@ E01 说明：原发布文件均被保存且内容保持 `created-content`；B/C/
   后执行 `versionInstaller.installProfileInto`（`:371-392`）；若 `apiVersion != null`，`downloadApi` 下载到
   `stage.directory()/mods/<filename>`（`:393-398`、`:430-459`），下载时校验文件名规范化、大小和哈希。
 - `commitLibraryTransaction` 为 true 时（直接 `FabricInstaller` 路径），先 `materialize`、验证库、`token.throwIfCancelled`、
-  `libraryTransaction.commit`（`:401-408`）；随后 `stage.commit` 发布版本目录（`:409-410`）；最后从
-  `installed.versionDirectory()/mods/<file>` 复制到 `gameDirectory/mods/<file>`（`:412-419`）。复制由
-  `copyIfDifferent`（`:157-164`）和 `AtomicFiles.copyReplacing`（`:86-97`）完成，不获取 `ModDirectoryLock`。
-- 失败清理：若 `versionCommitted` 后任何步骤抛 IOException/RuntimeException，`catch` 调用
-  `deleteRecursively(targetVersionDirectory)`（`:422-426`）；`deleteRecursively` 吞掉清理异常（`:166-181`），因此版本目录
-  删除是尽力而为。库 commit 已经发生时不回滚共享库；根 API 文件不是共享库事务成员，回滚不由该 catch 负责。
-- 发布顺序的安全问题：`copyIfDifferent` 对“已有普通文件同大小且 `Files.mismatch == -1`”直接返回；否则无条件替换。
-  它没有 fileKey/身份凭据，也没有 `ModDirectoryLock`，不拒绝目标为符号链接或目录以外旧对象。
-- 上述结论与 E02 结果一致；`FabricInstallerTest` 的 4 项正式测试覆盖正常安装、API 下载失败回滚、显式快照和兼容重载，
-  但没有覆盖已有外部根 API 文件的保护 `[源码静态推断]`。
+  `libraryTransaction.commit`（`:401-408`）；随后 `stage.commit` 正式发布版本目录（`:409-410`，内部将 `committed`
+  置真），`versionCommitted` 在提交返回后置 true；最后从 `installed.versionDirectory()/mods/<file>` 复制到
+  `gameDirectory/mods/<file>`（`:412-419`）。复制由 `copyIfDifferent`（`:157-164`）和 `AtomicFiles.copyReplacing`
+  （`:86-97`）完成，不获取 `ModDirectoryLock`。
+- 失败清理与提交状态须分开记录：根 API 复制失败时，版本目录已经提交（`stage.isCommitted()==true`、
+  `versionCommitted==true`），`catch` 调用 `deleteRecursively(targetVersionDirectory)`（`:422-426`）执行补偿删除；
+  该删除是尽力而为，`ProfileLoaderInstaller.deleteRecursively`（`:166-181`）忽略逐路径及遍历 IOException，
+  本机正常权限下版本目录被删除，但不能承诺所有平台上一定删除成功。共享库在根复制前已经 `commit`，不回滚且保留；
+  根 API 文件不是共享库事务成员，回滚不由该 catch 负责。T01 插桩观测和最终断言见 11.5、19.5。
+- 发布顺序的安全问题：`copyIfDifferent` 对“`Files.isRegularFile(target)` 为真、同大小且 `Files.mismatch == -1`”
+  直接返回；否则调用 `AtomicFiles.copyReplacing`。`Files.isRegularFile(target)` 未传 `NOFOLLOW_LINKS`，默认跟随
+  符号链接：根为外部同内容有效链接时直接返回并保留链接，根依赖外部文件（E02-I）；根预置指向实例 API 的悬空链接时，
+  版本提交后链接生效，检查通过并保留链接，root/instance `sameFile=true`（E02-J）；不同内容有效链接和始终悬空链接
+  则被替换为普通文件，外部目标不变（E02-F/G）。实现没有 fileKey/身份凭据，也没有 `ModDirectoryLock`，不拒绝目录
+  以外的非普通对象或同内容符号链接。
+- 上述结论与 E02/E02-I/E02-J/T01 结果一致；`FabricInstallerTest` 的 4 项正式测试覆盖正常安装、API 下载失败回滚、
+  显式快照和兼容重载，但没有覆盖已有外部根 API 文件、符号链接或根复制失败后的补偿删除语义 `[源码静态推断]`。
 
 ## 10. Quilt API 发布链路
 
 - `QuiltInstaller.install`（`QuiltInstaller.java:67-147`）与 Fabric 一样委托 `ProfileLoaderInstaller`；`QuiltService`
   提供 loader profile，`QuiltApiVersion` 提供 API 文件名/URL/SHA-1/大小（`QuiltInstaller.java:92-147`）。
 - 目标与 Fabric 同构：`stage.directory()/mods/quilted-fabric-api.jar` 下载（`ProfileLoaderInstaller.java:393-398`），
-  `stage.commit` 后复制到 `gameDirectory/mods/quilted-fabric-api.jar`（`:412-419`）；`copyIfDifferent` 和
-  `AtomicFiles.copyReplacing` 使用完全相同的无身份/无目录锁实现（`:157-164`）。
+  `stage.commit` 提交版本目录后复制到 `gameDirectory/mods/quilted-fabric-api.jar`（`:412-419`）；`copyIfDifferent` 和
+  `AtomicFiles.copyReplacing` 使用完全相同的无身份/无目录锁实现（`:157-164`）。版本提交后的补偿删除与 Fabric
+  同构；T02 单独插桩确认 Quilt 的顺序，不沿用 Fabric 推断。
 - `LoaderSelectionMapper` 的 Quilt 分支明确保留 `Optional.ofNullable(quiltApi)`（`LoaderSelectionMapper.java:38-39`），
   `BackendDownloads.installQuiltVersion`（`:567-582`）是公共兼容入口，因此 Quilt API 是正式生产路径而非仅测试路径。
 - 不能以“Fabric 与 Quilt 共用父类”代替实测：E03 单独运行 Quilt 路径并单独记录结果；E03-C/D 覆盖已有不同内容文件
-  `[已实测复现]`，E03-E/F/G 的目录/符号链接行为与 Fabric 一致 `[已实测复现]`。
+  `[已实测复现]`，E03-E 的目录失败由 T02 确认“版本已提交后补偿删除”，E03-F/G 与 E03-I/J 分别覆盖不同内容链接、
+  始终悬空链接、外部同内容有效链接和“安装前悬空、版本提交后生效”的链接 `[已实测复现]`。
 
 ## 11. E02/E03 实验记录
 
@@ -343,41 +358,151 @@ E01 说明：原发布文件均被保存且内容保持 `created-content`；B/C/
   XML 为 `/tmp/b01-evidence/e02-protection.xml`、`/tmp/b01-evidence/e03-protection.xml`。
 - 报告文本：`/tmp/b01-evidence/e02-normal.txt`、`e02-protection.txt`、`e03-normal.txt`、`e03-protection.txt`。
 
-### 11.2 E02-A 至 E02-H 结果
+### 11.2 E02-A 至 E02-J 结果
 
-| 场景 | 安装结果/异常 | 根目标原始 → 最终 | 根身份变化 | 实例文件 | 根与实例 sameFile | 外部符号链接目标 | 版本/共享库提交 | 临时残留/HTTP |
-|---|---|---|---|---|---|---|---|---|
-| E02-A 根不存在 | 成功，无异常 | `ABSENT` → `regular`，内容 `fabric-api-A`（hex `6661627269632d6170692d41`） | 不存在 → `(dev=2e,ino=764987)` | `fabric-api-A`，`(dev=2e,ino=764975)` | false | 不适用 | true / true | `[]` / 3 |
-| E02-B 同字节 | 成功，无异常 | `regular` `fabric-api-B` → 同字节同身份 | `(dev=2e,ino=764994)` 不变 | `fabric-api-B` | false | 不适用 | true / true | `[]` / 3 |
-| E02-C 同大小异内容 | 成功，无异常 | `regular` `fabric-api-C`（hex `6661627269632d6170692d43`）；外来原内容为 `xabric-api-C`（hex `7861627269632d6170692d43`）→ 被覆盖为 API 内容 | `(dev=2e,ino=764703)` → `(dev=2e,ino=764730)` | `fabric-api-C` | false | 不适用 | true / true | `[]` / 3；预期保护失败 `[已实测复现]` |
-| E02-D 内容与大小不同 | 成功，无异常 | `regular` `fabric-api-D-longer`（hex `6661627269632d6170692d442d6c6f6e676572`）→ 被覆盖为 `fabric-api-D`（hex `6661627269632d6170692d44`） | `(dev=2e,ino=764737)` → `(dev=2e,ino=764764)` | `fabric-api-D` | false | 不适用 | true / true | `[]` / 3；预期保护失败 `[已实测复现]` |
-| E02-E 根为目录 | 失败：`FileSystemException: ...fabric-api.jar: Is a directory` | `directory` → 原目录保留 | `(dev=2e,ino=765026)` 不变 | `ABSENT` | false | 不适用 | false / true | `[]` / 3；库已提交、版本未提交 `[已实测复现]` |
-| E02-F 根为有效符号链接 | 成功，无异常 | `symlink-valid`（外部内容 `external-fabric-target-content`，hex `65787465726e616c2d6661627269632d7461726765742d636f6e74656e74`）→ `regular` `fabric-api-F` | 链接 `(dev=2e,ino=765061)` → `(dev=2e,ino=765088)` | `fabric-api-F` | false | 外部 `regular` 内容与 `(dev=2e,ino=765060)` 均不变 | true / true | `[]` / 3；替换链接而非外部目标 `[已实测复现]` |
-| E02-G 根为悬空符号链接 | 成功，无异常 | `symlink-dangling` → `regular` `fabric-api-G`（`6661627269632d6170692d47`） | `(dev=2e,ino=765095)` → `(dev=2e,ino=765122)` | `fabric-api-G` | false | 外部路径仍不存在 | true / true | `[]` / 3；悬空链接被替换 `[已实测复现]` |
-| E02-H API 为 null | 成功，无异常 | `ABSENT` → `ABSENT` | 不适用 | `ABSENT` | false | 不适用 | true / true | `[]` / 2（无 API 请求） |
+> `版本目录提交（事件）` 与 `最终版本目录存在` 分开记录；E02-E 的最终目录不存在来自提交后的补偿删除，不是“版本从未提交”。
+> E02-I/E02-J 为 B01-R1 补充实验，编号与第 15 节 OptiFine 决策矩阵无关。
+> 根 API 是否成功发布：A/B/C/D/F/G/H/I/J 成功；E 失败（根仍为原目录，根 API 未发布）。
 
-### 11.3 E03-A 至 E03-H 结果
+| 场景 | 安装结果/异常 | 根目标原始 → 最终 | 根身份变化 | 实例文件 | 根与实例 sameFile | 外部符号链接目标 | 版本目录提交（事件） | 补偿删除尝试 | 最终版本目录存在 | 共享库提交 | 临时残留/HTTP |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| E02-A 根不存在 | 成功，无异常 | `ABSENT` → `regular`，内容 `fabric-api-A`（hex `6661627269632d6170692d41`） | 不存在 → `(dev=2e,ino=764987)` | `fabric-api-A`，`(dev=2e,ino=764975)` | false | 不适用 | true | false | true | true | `[]` / 3 |
+| E02-B 同字节 | 成功，无异常 | `regular` `fabric-api-B` → 同字节同身份 | `(dev=2e,ino=764994)` 不变 | `fabric-api-B` | false | 不适用 | true | false | true | true | `[]` / 3 |
+| E02-C 同大小异内容 | 成功，无异常 | `regular` `fabric-api-C`（hex `6661627269632d6170692d43`）；外来原内容为 `xabric-api-C`（hex `7861627269632d6170692d43`）→ 被覆盖为 API 内容 | `(dev=2e,ino=764703)` → `(dev=2e,ino=764730)` | `fabric-api-C` | false | 不适用 | true | false | true | true | `[]` / 3；预期保护失败 `[已实测复现]` |
+| E02-D 内容与大小不同 | 成功，无异常 | `regular` `fabric-api-D-longer`（hex `6661627269632d6170692d442d6c6f6e676572`）→ 被覆盖为 `fabric-api-D`（hex `6661627269632d6170692d44`） | `(dev=2e,ino=764737)` → `(dev=2e,ino=764764)` | `fabric-api-D` | false | 不适用 | true | false | true | true | `[]` / 3；预期保护失败 `[已实测复现]` |
+| E02-E 根为目录 | 失败：`FileSystemException: ...fabric-api.jar: Is a directory` | `directory` → 原目录保留 | `(dev=2e,ino=765026)` 不变 | `ABSENT` | false | 不适用 | true（T01 插桩确认） | true | false（本机权限下清理成功） | true | `[]` / 3；版本先后提交再补偿删除，共享库仍保留 `[已实测复现]` |
+| E02-F 根为有效符号链接（不同内容） | 成功，无异常 | `symlink-valid`（外部内容 `external-fabric-target-content`，hex `65787465726e616c2d6661627269632d7461726765742d636f6e74656e74`）→ `regular` `fabric-api-F` | 链接 `(dev=2e,ino=765061)` → `(dev=2e,ino=765088)` | `fabric-api-F` | false | 外部 `regular` 内容与 `(dev=2e,ino=765060)` 均不变 | true | false | true | true | `[]` / 3；替换链接而非外部目标 `[已实测复现]` |
+| E02-G 根为始终悬空符号链接 | 成功，无异常 | `symlink-dangling` → `regular` `fabric-api-G`（`6661627269632d6170692d47`） | `(dev=2e,ino=765095)` → `(dev=2e,ino=765122)` | `fabric-api-G` | false | 外部路径仍不存在 | true | false | true | true | `[]` / 3；悬空链接被替换 `[已实测复现]` |
+| E02-H API 为 null | 成功，无异常 | `ABSENT` → `ABSENT` | 不适用 | `ABSENT` | false | 不适用 | true | false | true | true | `[]` / 2（无 API 请求） |
+| E02-I 外部同内容有效链接 | 成功，无异常 | `symlink-valid` → 仍为 `symlink-valid`，链接条目保留 | 链接 NOFOLLOW `(dev=2e,ino=803456)` 不变；跟随 fileKey `(dev=2e,ino=803453)` 等于外部文件 | `regular` `fabric-api`，`(dev=2e,ino=803476)`，hex `6661627269632d617069` | false（root-instance）；root-external `true` | 外部 `regular` 内容 `fabric-api`、fileKey `(dev=2e,ino=803453)` 均不变 | true | false | true | true | `[]` / 3；同内容链接被跟随复用，根依赖外部文件 `[已实测复现]` |
+| E02-J 悬空链接在版本提交后生效 | 成功，无异常 | `symlink-dangling` → `symlink-valid`，链接条目保留 | 链接 NOFOLLOW `(dev=2e,ino=803418)` 不变；跟随 fileKey `(dev=2e,ino=803438)` 等于实例文件 | `regular` `fabric-api`，`(dev=2e,ino=803438)`，hex `6661627269632d617069` | true | 链接目标为实例 API（链接目标未改写；无外部独立文件） | true | false | true | true | `[]` / 3；版本提交后链接生效，root/instance 同一文件 `[已实测复现]` |
 
-| 场景 | 安装结果/异常 | 根目标原始 → 最终 | 根身份变化 | 实例文件 | 根与实例 sameFile | 外部符号链接目标 | 版本/共享库提交 | 临时残留/HTTP |
-|---|---|---|---|---|---|---|---|---|
-| E03-A 根不存在 | 成功，无异常 | `ABSENT` → `regular` `quilt-api-A`（`7175696c742d6170692d41`） | 不存在 → `(dev=2e,ino=765239)` | `quilt-api-A`，`(dev=2e,ino=765227)` | false | 不适用 | true / true | `[]` / 3 |
-| E03-B 同字节 | 成功，无异常 | `regular` `quilt-api-B` → 同字节同身份 | `(dev=2e,ino=765246)` 不变 | `quilt-api-B` | false | 不适用 | true / true | `[]` / 3 |
-| E03-C 同大小异内容 | 成功，无异常 | `regular` 外来 `xuilt-api-C`（`7875696c742d6170692d43`）→ 被覆盖为 `quilt-api-C`（`7175696c742d6170692d43`） | `(dev=2e,ino=764773)` → `(dev=2e,ino=764800)` | `quilt-api-C` | false | 不适用 | true / true | `[]` / 3；预期保护失败 `[已实测复现]` |
-| E03-D 内容与大小不同 | 成功，无异常 | `regular` `quilt-api-D-longer`（`7175696c742d6170692d442d6c6f6e676572`）→ 被覆盖为 `quilt-api-D`（`7175696c742d6170692d44`） | `(dev=2e,ino=764807)` → `(dev=2e,ino=764834)` | `quilt-api-D` | false | 不适用 | true / true | `[]` / 3；预期保护失败 `[已实测复现]` |
-| E03-E 根为目录 | 失败：`FileSystemException: ...quilted-fabric-api.jar: Is a directory` | `directory` → 原目录保留 | `(dev=2e,ino=765278)` 不变 | `ABSENT` | false | 不适用 | false / true | `[]` / 3；库已提交、版本未提交 `[已实测复现]` |
-| E03-F 根为有效符号链接 | 成功，无异常 | `symlink-valid`（外部 `external-quilt-target-content`，hex `65787465726e616c2d7175696c742d7461726765742d636f6e74656e74`）→ `regular` `quilt-api-F` | 链接 `(dev=2e,ino=765313)` → `(dev=2e,ino=765340)` | `quilt-api-F` | false | 外部 `regular` 内容与 `(dev=2e,ino=765312)` 均不变 | true / true | `[]` / 3；替换链接而非外部目标 `[已实测复现]` |
-| E03-G 根为悬空符号链接 | 成功，无异常 | `symlink-dangling` → `regular` `quilt-api-G`（`7175696c742d6170692d47`） | `(dev=2e,ino=765347)` → `(dev=2e,ino=765374)` | `quilt-api-G` | false | 外部路径仍不存在 | true / true | `[]` / 3；悬空链接被替换 `[已实测复现]` |
-| E03-H API 为 null | 成功，无异常 | `ABSENT` → `ABSENT` | 不适用 | `ABSENT` | false | 不适用 | true / true | `[]` / 2（无 API 请求） |
+### 11.3 E03-A 至 E03-J 结果
+
+> E03-E 的版本目录同样先提交后被补偿删除；E03-I/E03-J 为 B01-R1 对 Quilt 的独立实测，不能由 Fabric 结果代替。
+> 根 API 是否成功发布：A/B/C/D/F/G/H/I/J 成功；E 失败（根仍为原目录，根 API 未发布）。
+
+| 场景 | 安装结果/异常 | 根目标原始 → 最终 | 根身份变化 | 实例文件 | 根与实例 sameFile | 外部符号链接目标 | 版本目录提交（事件） | 补偿删除尝试 | 最终版本目录存在 | 共享库提交 | 临时残留/HTTP |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| E03-A 根不存在 | 成功，无异常 | `ABSENT` → `regular` `quilt-api-A`（`7175696c742d6170692d41`） | 不存在 → `(dev=2e,ino=765239)` | `quilt-api-A`，`(dev=2e,ino=765227)` | false | 不适用 | true | false | true | true | `[]` / 3 |
+| E03-B 同字节 | 成功，无异常 | `regular` `quilt-api-B` → 同字节同身份 | `(dev=2e,ino=765246)` 不变 | `quilt-api-B` | false | 不适用 | true | false | true | true | `[]` / 3 |
+| E03-C 同大小异内容 | 成功，无异常 | `regular` 外来 `xuilt-api-C`（`7875696c742d6170692d43`）→ 被覆盖为 `quilt-api-C`（`7175696c742d6170692d43`） | `(dev=2e,ino=764773)` → `(dev=2e,ino=764800)` | `quilt-api-C` | false | 不适用 | true | false | true | true | `[]` / 3；预期保护失败 `[已实测复现]` |
+| E03-D 内容与大小不同 | 成功，无异常 | `regular` `quilt-api-D-longer`（`7175696c742d6170692d442d6c6f6e676572`）→ 被覆盖为 `quilt-api-D`（`7175696c742d6170692d44`） | `(dev=2e,ino=764807)` → `(dev=2e,ino=764834)` | `quilt-api-D` | false | 不适用 | true | false | true | true | `[]` / 3；预期保护失败 `[已实测复现]` |
+| E03-E 根为目录 | 失败：`FileSystemException: ...quilted-fabric-api.jar: Is a directory` | `directory` → 原目录保留 | `(dev=2e,ino=765278)` 不变 | `ABSENT` | false | 不适用 | true（T02 插桩确认） | true | false（本机权限下清理成功） | true | `[]` / 3；版本先提交后补偿删除，共享库仍保留 `[已实测复现]` |
+| E03-F 根为有效符号链接（不同内容） | 成功，无异常 | `symlink-valid`（外部 `external-quilt-target-content`，hex `65787465726e616c2d7175696c742d7461726765742d636f6e74656e74`）→ `regular` `quilt-api-F` | 链接 `(dev=2e,ino=765313)` → `(dev=2e,ino=765340)` | `quilt-api-F` | false | 外部 `regular` 内容与 `(dev=2e,ino=765312)` 均不变 | true | false | true | true | `[]` / 3；替换链接而非外部目标 `[已实测复现]` |
+| E03-G 根为始终悬空符号链接 | 成功，无异常 | `symlink-dangling` → `regular` `quilt-api-G`（`7175696c742d6170692d47`） | `(dev=2e,ino=765347)` → `(dev=2e,ino=765374)` | `quilt-api-G` | false | 外部路径仍不存在 | true | false | true | true | `[]` / 3；悬空链接被替换 `[已实测复现]` |
+| E03-H API 为 null | 成功，无异常 | `ABSENT` → `ABSENT` | 不适用 | `ABSENT` | false | 不适用 | true | false | true | true | `[]` / 2（无 API 请求） |
+| E03-I 外部同内容有效链接 | 成功，无异常 | `symlink-valid` → 仍为 `symlink-valid`，链接条目保留 | 链接 NOFOLLOW `(dev=2e,ino=803529)` 不变；跟随 fileKey `(dev=2e,ino=803526)` 等于外部文件 | `regular` `quilted-fabric-api`，`(dev=2e,ino=803549)`，hex `7175696c7465642d6661627269632d617069` | false（root-instance）；root-external `true` | 外部 `regular` 内容 `quilted-fabric-api`、fileKey `(dev=2e,ino=803526)` 均不变 | true | false | true | true | `[]` / 3；同内容链接被跟随复用，根依赖外部文件 `[已实测复现]` |
+| E03-J 悬空链接在版本提交后生效 | 成功，无异常 | `symlink-dangling` → `symlink-valid`，链接条目保留 | 链接 NOFOLLOW `(dev=2e,ino=803600)` 不变；跟随 fileKey `(dev=2e,ino=803620)` 等于实例文件 | `regular` `quilted-fabric-api`，`(dev=2e,ino=803620)`，hex `7175696c7465642d6661627269632d617069` | true | 链接目标为实例 API（链接目标未改写；无外部独立文件） | true | false | true | true | `[]` / 3；版本提交后链接生效，root/instance 同一文件 `[已实测复现]` |
 
 ### 11.4 E02/E03 关键判断
 
 - 已有根目标且内容不同（C/D）时，当前实现静默覆盖用户文件、改变 fileKey，且安装仍返回成功；这是正式版本设置页可到达
   的 API 注册场景，不只是公共兼容入口 `[已实测复现]`。
-- 根目标与实例目标始终是两份独立文件（所有案例 `sameFile=false`）；实现没有把实例 jar 硬链接到根目录。
-- 根目标为普通文件同字节时复用是安全的；根目标为目录时失败发生在库提交之后，结果留下已提交共享库但版本目录未提交，
-  共享库回滚没有覆盖该跨资源失败 `[已实测复现]`。
-- 根符号链接的有效目标没有被改写（E02-F/E03-F）；但符号链接条目被替换成普通 API 文件，悬空链接也被替换为普通文件，
-  不满足“非普通目标拒绝”的 B03 候选策略 `[已实测复现]`。
+- 根目标与实例目标并非所有场景都是两份独立普通文件：无链接普通文件场景 `sameFile=false`（E02-A/B/C/D）；
+  E02-I/E03-I 外部同内容有效链接被跟随并保留复用，`sameFile(root,external)=true`、`sameFile(root,instance)=false`，
+  根 API 依赖外部文件；E02-J/E03-J 安装前悬空、版本提交后生效的链接指向实例 API 并被保留，
+  `sameFile(root,instance)=true`。实现没有主动把实例 jar 硬链接到根目录，但预置链接可使根路径与外部或实例文件
+  成为同一物理文件 `[已实测复现]`。
+- 根目标为普通文件同字节时复用是安全的；根目标为目录时共享库在版本提交前已 commit，`stage.commit` 随后已正式提交
+  版本目录（`stage.isCommitted()==true`、`versionCommitted==true`），根复制失败后 `catch` 才执行尽力补偿删除，
+  本机权限下最终版本目录不存在。最终目录不存在是补偿删除结果，不是“版本目录从未提交”；清理失败时目录可能保留，
+  且共享库已提交不回滚 `[已实测复现]/[源码静态推断]`（T01/T02/T03）。
+- 符号链接行为按目标状态拆分：E02-F/E03-F 不同内容有效链接被替换为普通文件，外部目标不变；E02-G/E03-G 始终悬空
+  链接被替换为普通文件；E02-I/E03-I 外部同内容有效链接被保留复用；E02-J/E03-J 悬空链接在版本提交后生效并被保留。
+  四类均不符合 B03 “非普通目标拒绝、同内容符号链接不复用、悬空链接不得按不存在处理、根/实例独立身份”的候选策略
+  `[已实测复现]`。不能把 E02-F/G、E03-F/G 的结果推广到所有符号链接。
+
+### 11.5 B01-R1 版本目录提交观测与符号链接补充实验
+
+#### 11.5.1 环境与证据
+
+- 隔离副本以 `5b04ac27829ed867eace98e60fb7828e9e69417a` 通过 `git archive HEAD` 创建于
+  `/tmp/caml-b01r1.eFtY2C`，JDK 25.0.5.1、Linux x86_64/tmpfs；正式仓库未加入任何探针或测试开关。
+- 仅在隔离副本向 `FabricInstallerTest` 与 `QuiltInstallerTest` 添加临时实验方法，并在临时辅助类与生产
+  `ProfileLoaderInstaller` 中加入观测日志；观测日志不改变业务分支、捕获范围或提交行为。插桩运行完成后已恢复
+  `ProfileLoaderInstaller.java` 与正式仓库逐字节一致，再运行未经插桩的生产实现。
+- 证据路径：`/tmp/b01r1-evidence/instrumented-observations.txt`、`instrumented-t01-t02-final.txt`、
+  `t01-t02-final.txt`、`e02-links.txt`、`e03-links.txt`、`instrumented-xml/`、`uninstrumented-xml/`。
+  临时副本最终已删除；正式仓库保留本文件为唯一修改。
+
+#### 11.5.2 B01-R1 T01/T02：版本目录提交与补偿删除
+
+在隔离副本预先创建 `gameDirectory/mods/fabric-api.jar/`（T01）和
+`gameDirectory/mods/quilted-fabric-api.jar/`（T02）制造根 API 文件与目录冲突，使用真实本地回环 HTTP 与合法哈希
+执行安装。观测点按执行顺序如下（“存在”表示 `Files.exists` 为真，“共享库”列指出该点共享库目录中仍存在的 loader
+库文件）：
+
+| 场景/观测点 | `stage.isCommitted()` | `versionCommitted` | 实例 API | 版本目录 | 共享库 | 根目标 | 原始异常 |
+|---|---|---|---|---|---|---|---|
+| T01 after-stage-commit | true | true | 存在（regular） | 存在 | 存在（`fabric-lib-1.0.jar`） | directory | none |
+| T01 before-copy-if-different | true | true | 存在（regular） | 存在 | 存在（`fabric-lib-1.0.jar`） | directory | none |
+| T01 after-copy-failure | true | true | 存在（regular） | 存在 | 存在（`fabric-lib-1.0.jar`） | directory | `FileSystemException: ... Is a directory` |
+| T01 after-compensating-delete | true | true | 不存在 | 不存在 | 存在（`fabric-lib-1.0.jar`） | directory | 同上（原异常未替换） |
+| T02 after-stage-commit | true | true | 存在（regular） | 存在 | 存在（`quilt-lib-1.0.jar`） | directory | none |
+| T02 before-copy-if-different | true | true | 存在（regular） | 存在 | 存在（`quilt-lib-1.0.jar`） | directory | none |
+| T02 after-copy-failure | true | true | 存在（regular） | 存在 | 存在（`quilt-lib-1.0.jar`） | directory | `FileSystemException: ... Is a directory` |
+| T02 after-compensating-delete | true | true | 不存在 | 不存在 | 存在（`quilt-lib-1.0.jar`） | directory | 同上（原异常未替换） |
+
+- 观测确认：`stage.commit` 成功返回时版本目录已正式提交；根 API 复制失败进入 catch 后才执行补偿删除。
+  `stage.isCommitted()` 与局部 `versionCommitted` 在删除后仍为 true，只反映“曾提交”事件，不代表最终目录存在。
+- 最终断言（`t01-t02-final.txt`）：T01/T02 均 `versionDirExists=false`（本机权限下清理成功）、根目录保持原 fileKey
+  （T01 `(dev=2e,ino=803320)`、T02 `(dev=2e,ino=803355)`）、共享库文件保留且内容分别为 `fabric-library`（14 字节）
+  和 `quilt-library`（13 字节）、版本 staging 残留 `[]`、HTTP 请求各 3 次；Fabric 与 Quilt 结果均独立实测。
+
+#### 11.5.3 B01-R1 T03：清理失败语义
+
+- `ProfileLoaderInstaller.installLocked`（`ProfileLoaderInstaller.java:409-426`）：`stage.commit` 成功后将
+  `versionCommitted` 置 true；根 API 复制抛出 IOException/RuntimeException/InterruptedException 后，`catch` 在
+  `versionCommitted` 为 true 时调用私有 `deleteRecursively(targetVersionDirectory)`。
+- `ProfileLoaderInstaller.deleteRecursively`（`:166-181`）：逐路径 `Files.deleteIfExists` 的 IOException 被忽略，
+  `Files.walk` 的外层 IOException 也被忽略，方法返回 void 且不报告失败。因此版本目录补偿删除是尽力而为，现有部分
+  IOException 被忽略，不能承诺所有平台/权限下最终版本目录一定删除。
+- 本项为只读源码静态推断 `[源码静态推断]`；本轮未制造真实权限故障，也未进行删除失败故障注入。
+
+#### 11.5.4 B01-R1 T05–T08：同内容链接与悬空链接转生效
+
+- E02-I（Fabric 外部同内容有效链接）：`external.jar` 与 API 字节均为 `fabric-api`（hex `6661627269632d617069`），
+  根 `mods/fabric-api.jar` 为指向外部文件的符号链接。安装成功；根仍为 symlink-valid，链接 NOFOLLOW fileKey
+  `(dev=2e,ino=803456)` 不变，跟随 fileKey `(dev=2e,ino=803453)` 与外部文件相同；外部文件内容与 fileKey 不变；
+  实例 API 为独立普通文件 `(dev=2e,ino=803476)`；`sameFile(root,external)=true`、`sameFile(root,instance)=false`；
+  版本目录与共享库已提交、staging 残留 `[]`、HTTP 3 次。
+- E02-J（Fabric 悬空链接在版本提交后生效）：安装前 `rootApi -> versions/fabric-test/mods/fabric-api.jar`，
+  验证 `isSymbolicLink=true`、`exists(follow)=false`、`exists(NOFOLLOW)=true`、`exists(versionApi)=false`。
+  安装成功后根仍为符号链接（链接 NOFOLLOW fileKey `(dev=2e,ino=803418)` 不变），跟随目标成为 regular file，
+  fileKey `(dev=2e,ino=803438)` 与实例文件相同；`isRegularFile(root)=true`、`isRegularFile(version)=true`、
+  `sameFile(root,version)=true`、两侧字节均为 `fabric-api`。链接自身属性（NOFOLLOW）与跟随后的实际文件属性分别记录，
+  未混用两者的 fileKey。
+- E03-I（Quilt 外部同内容有效链接）：外部文件与 API 均为 `quilted-fabric-api`（hex
+  `7175696c7465642d6661627269632d617069`）；根链接 NOFOLLOW fileKey `(dev=2e,ino=803529)` 不变，跟随与外部
+  fileKey `(dev=2e,ino=803526)` 相同；实例 `(dev=2e,ino=803549)`；`sameFile(root,external)=true`、
+  `sameFile(root,instance)=false`；外部文件不变；版本目录与共享库已提交、残留 `[]`、HTTP 3 次。
+- E03-J（Quilt 悬空链接在版本提交后生效）：安装前悬空状态四项断言全部通过；安装后链接 NOFOLLOW fileKey
+  `(dev=2e,ino=803600)` 不变，跟随与实例 fileKey `(dev=2e,ino=803620)` 相同，`sameFile(root,version)=true`、
+  两侧字节均为 `quilted-fabric-api`（hex `7175696c7465642d6661627269632d617069`）；版本目录与共享库已提交、
+  残留 `[]`、HTTP 3 次。
+- 原生产实现（未插桩）重新运行新增的同内容链接与悬空链接转有效测试：Fabric 3 项、Quilt 3 项共 6 tests 全部通过
+  （未插桩 T01/T02 最终状态亦重新确认），0 skipped / 0 failures / 0 errors；证据在
+  `/tmp/b01r1-evidence/uninstrumented-xml/`。插桩版 T01/T02 为 2 tests 通过，证据在 `instrumented-xml/`。
+
+#### 11.5.5 B01-R1 T09：六类文件状态矩阵
+
+| 类别 | 实验来源 | 是否跟随链接 | 是否复用原条目 | 是否替换原条目 | 是否改写外部目标 | 根路径与实例路径同一文件 | 满足 B03 候选策略 |
+|---|---|---|---|---|---|---|---|
+| A 外部有效链接，内容相同 | E02-I、E03-I | 是（`Files.isRegularFile` 跟随目标） | 是（保留链接条目并直接返回） | 否 | 否（外部文件内容与身份不变） | 否（root-external=true） | 否（同内容符号链接被复用，根依赖外部文件） |
+| B 外部有效链接，内容不同 | E02-F、E03-F | 是（先跟随读取目标判定） | 否 | 是（链接条目替换为普通文件） | 否（外部目标不变） | 否 | 否（非普通对象应拒绝，不应替换） |
+| C 始终悬空链接 | E02-G、E03-G | 否（跟随不存在；`isRegularFile=false`） | 否 | 是（悬空链接条目替换为普通文件） | 不适用（无真实外部目标） | 否 | 否（不得按不存在处理） |
+| D 安装前悬空、版本提交后生效 | E02-J、E03-J | 是（提交后目标存在且 regular） | 是（保留链接条目） | 否 | 否（链接目标为实例 API，未改写） | 是（root/instance 同一物理文件） | 否（根与实例未保持独立身份） |
+| E 已有独立普通文件，内容相同 | E02-B、E03-B | 不适用（普通文件） | 是（同字节同身份直接返回） | 否 | 不适用 | 否 | 是（符合“同内容普通文件复用”候选） |
+| F 已有独立普通文件，内容不同 | E02-C/D、E03-C/D | 不适用（普通文件） | 否 | 是（覆盖为 API 内容，身份改变） | 不适用 | 否 | 否（B03 候选拒绝同名异内容；D02 待人工批准） |
+
+#### 11.5.6 B01-R1 T10：平台能力探测
+
+- 探针目录与目标文件的准备在能力异常捕获之外完成；仅将 `Files.createSymbolicLink` 放入能力判定捕获范围。
+  仅 `UnsupportedOperationException`、`SecurityException`、`AccessDeniedException`，以及 `FileSystemException`
+  中原因明确为操作不支持/权限拒绝的情况允许跳过；未知 IOException、路径冲突、夹具初始化错误均直接失败。
+- 探针成功后，正式安装前创建链接的代码不在跳过捕获内，任何失败都会使测试真实失败，不会转为跳过。本机 tmpfs
+  探针成功，E02-I/J、E03-I/J 全部实际执行，XML 均为 `skipped=0` `[已实测复现]`。
 
 ## 12. 整合包与外层事务
 
@@ -408,7 +533,7 @@ E01 说明：原发布文件均被保存且内容保持 `created-content`；B/C/
 
 | 组合 | API 下载位置 | 共享库提交/写锁 | `stage.commit` | 根 `mods` 写入与锁 | 外层/失败回滚 | 实际依据与风险 |
 |---|---|---|---|---|---|---|
-| A：`commitLibraryTransaction=true`，API 非空 | 下载到 `stage.directory()/mods`（`:396`） | `ProfileLoaderInstaller` 在 `:401-408` 执行 `materialize`、验证、`commit`；写锁保持到 `withInstallLocks` 事务关闭 | `:409` 在库 commit 后 | `:412-419` 在库 commit 后复制到根 `gameDirectory/mods`；共享库写锁此时仍被持有，但无 `ModDirectoryLock` | 无外层事务由调用方回滚；根复制失败时 `catch` 删除版本目录（`:422-426`），已提交共享库不回滚；库 commit 前失败可回滚库 | E02/E03 已实测正常/覆盖/目录/符号链接行为；失败时“库已 commit、版本未 commit” `[已实测复现]`；跨资源回滚不完整 `[源码静态推断]` |
+| A：`commitLibraryTransaction=true`，API 非空 | 下载到 `stage.directory()/mods`（`:396`） | `ProfileLoaderInstaller` 在 `:401-408` 执行 `materialize`、验证、`commit`；写锁保持到 `withInstallLocks` 事务关闭 | `:409-410` 在库 commit 后正式提交版本目录 | `:412-419` 在库 commit 后复制到根 `gameDirectory/mods`；共享库写锁此时仍被持有，但无 `ModDirectoryLock` | 无外层事务由调用方回滚；根复制失败时版本目录已先提交，`catch`（`:422-426`）尝试尽力补偿删除，最终目录是否保留取决于清理结果；已提交共享库不回滚；库 commit 前失败可回滚库 | E02/E03 已实测正常/覆盖/目录/符号链接行为；T01/T02 确认目录失败先提交版本目录再补偿删除、共享库保留 `[已实测复现]`；跨资源回滚不完整 `[源码静态推断]` |
 | B：`commitLibraryTransaction=true`，API 为空 | 不下载 API；不写 stage `mods/API` | 同上，库事务由 Profile 提交；写锁持有至事务关闭 | `:409` | 不写根 `mods` API；无下层 API 冲突 | 无根 API 残留；库 commit 后版本提交失败时库仍保留 | 正式 Fabric/Quilt 不带 API 的子路径；`FabricInstallerTest`/`QuiltInstallerTest` 的 `apiVersion` 为空时可验证基础安装 `[已有测试证明]` |
 | C：`commitLibraryTransaction=false`，API 非空 | 下载到 stage `mods`（`:396`） | 不材料化/不提交调用方事务；Profile 不持有共享库写锁（`:401` 条件为 false） | `:409` 仍执行并发布版本目录/stagedInstance | `:412-419` 在 stage commit 后写入根 `mods`；此时没有 `ModDirectoryLock`，也没有本次调用取得的共享库写锁 | 调用方事务回滚只回滚其库变更；根 API 不由 `SharedLibraryTransaction` 跟踪；外层 `ModpackInstaller` 若失败会删除 outer stage，但不会删除已写根 API | 隔离 `LoaderSnapshotTest` 探针（非正式测试改动）实测外层事务回滚后 `versions/fabric-staged` 与 `mods/fabric-api.jar` 都存在 `[已实测复现]`；正式 Modpack mapper API 为空因此该残留不在正式整合包触发 `[源码静态推断]` |
 | D：`commitLibraryTransaction=false`，API 为空 | 不下载 API | 不提交调用方事务；调用方负责 | `:409` 仍执行并发布版本目录/stagedInstance | 不写根 `mods` API | 外层成功时由调用方提交库并提交版本（`ModpackInstaller.java:233-240`）；外层失败时库回滚、outer stage 清理；直接 `LoaderInstallDispatcher.installStaged` 调用方需自行清理已提交版本目录 | `ModpackInstaller` 外层失败回归 `[已有测试证明]`（`ModpackInstallerTest#rollsBackLoaderLibrariesWhenModpackContentFails` 等）；直接 staged 调用无外层版本清理保证 `[源码静态推断]` |
@@ -438,6 +563,8 @@ E01 说明：原发布文件均被保存且内容保持 `created-content`；B/C/
 `PendingOptiFineMod.java:45-47`、`:368-372`、`OptiFineInstaller.java:356-360`、`InstallationCoordinator.java:104-155`。
 `ModDirectoryLock` 和 `PendingOptiFineMod` 条纹锁都没有跨进程文件锁；`InstanceInstallLock` 按实例文件锁，不能覆盖两个
 NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
+API 根发布当前不在 `ModDirectoryLock` 内；后续协调必须保持既有顺序，禁止将 `ModDirectoryLock` 反向嵌套到共享库写锁
+内部，也不得用共享库写锁替代 Mod 目录锁 `[拟议行为]`。
 
 ### 13.2 组合表
 
@@ -458,7 +585,8 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 | NONE 与 FULL | NONE 根；FULL 版本目录；API 例外（Fabric/Quilt 总写根） | 普通 Mod/OptiFine 不共享；API 可能共享根 | 普通路径按实际目录锁分离；API 无目录锁 | FULL/NONE 各自安装事务可共享同一 libraries 锁 | 有：`SharedModDirectoryConcurrencyTest#s12`（NONE vs 强制 FULL 整合包） | 普通路径分离有测试 `[已有测试证明]`；API 的根写入仍是例外 `[已实测复现]` |
 | 同一游戏目录、不同实例 | NONE 实例共享根 `mods`；FULL 实例各自版本 mods | NONE 是；FULL 否；API 根可交叉 | 同一 NONE 共享 `ModDirectoryLock`；FULL 不同实例目录不同、实例锁按实例身份不同；API 无目录锁 | NONE/FULL 普通路径共享库根/实例锁；API 例外 | 有：`SharedModDirectoryConcurrencyTest#s11`、`#s13`、`#s14`、`#s15`、`#s34`、`#s35`、`OptiFineSharedModConcurrencyTest#o02`、`#o03` | 普通 NONE/FULL 范围有 R7 证据；API 仍需 B03 `[已有测试证明]`/`[源码静态推断]` |
 | 不同游戏目录 | 否 | 否（除非外部文件系统别名） | 否；不同根锁 | 不同 `libraries` 根，事务独立 | 有：`ModDirectoryLockTest#l02`、`OptiFineSharedModConcurrencyTest#o04` | 不同游戏目录不互相阻塞 `[已有测试证明]`；符号链接/挂载点别名未验证 `[尚未验证]` |
-| 整合包外层事务 | 暂存版本目录唯一；官方 API 空不写根 | 同暂存实例内可受 overrides/下载冲突检查；非空 API 可共享根 | 实例锁覆盖 [instance, minecraft, stagedInstance]；无 `ModDirectoryLock`；不同实例锁不同 | 外层 `SharedLibraryTransaction` 覆盖库；API 根不在事务 | 有：`ModpackInstallerTest#publishes...`、`#rollsBackLoaderLibraries...`、`#rejectsModpackFileThatConflictsWithOverride`，以及隔离 `LoaderSnapshotTest` 探针 | 官方 API 空时无根 API；非空公共 staged API 会留下根文件/版本目录，需 B03/B02b 设计决策 `[已实测复现]`/`[源码静态推断]` |
+| 整合包外层事务 | 暂存版本目录唯一；官方 API 空不写根 | 同暂存实例内可受 overrides/下载冲突检查；非空 API 可共享根 | 实例锁覆盖 [instance, minecraft, stagedInstance]；无 `ModDirectoryLock`；不同实例锁不同 | 外层 `SharedLibraryTransaction` 覆盖库；API 根不在事务 | 有：`ModpackInstallerTest#publishes...`、`#rollsBackLoaderLibraries...`、`#rejectsModpackFileThatConflictsWithOverride`，以及隔离 `LoaderSnapshotTest` 探针 | 官方 API 空时无根 API；非空公共 staged API 会留下根文件/版本目录，需 B03/独立后续跨资源事务设计决策 `[已实测复现]`/`[源码静态推断]` |
+| API 根符号链接/悬空链接别名 | 根路径可能跟随到外部文件（E02-I/E03-I）或实例 API 文件（E02-J/E03-J），物理上共享同一文件 | 是（与外部文件或实例文件共享） | 否：API 根复制不取 `ModDirectoryLock`；实例锁不覆盖外部文件 | 直接安装仅有共享库写锁间接覆盖；staged 无写锁 | 有：E02-I/J、E03-I/J 行为实测 | 根 API 别名不在 R7 锁模型内；B03 必须在版本提交前及正式发布前分别执行 `NOFOLLOW_LINKS` 检查，禁止复用符号链接且保持锁顺序 `[已实测复现]`/`[源码静态推断]` |
 
 ## 14. 回滚责任与取消边界
 
@@ -479,9 +607,10 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 - **实例 MOD 启停**：移动失败 `rollbackMove` 只在新源位置空时 `createOnly` 回原路径，不覆盖已占用外来文件
   （`ModToggleTransaction.java:549-570`）；失败后凭据清理失败保守保留身份链接（`:629-780`）。配置写入失败也进入
   `rollbackMove`；没有下载取消令牌，不能通过 `token.cancel()` 退出等待。
-- **Fabric/Quilt API**：API 下载完成后由共享库事务管理 loader 库，根 API 复制在任何回滚捕获之外；`versionCommitted`
-  为 true 时 `catch` 删除版本目录但不回滚共享库/根 API（`ProfileLoaderInstaller.java:422-426`）。`copyIfDifferent` 无取消
-  令牌参数，stage commit 之后复制根 API 不检查取消（`:412-419`）。
+- **Fabric/Quilt API**：API 下载完成后由共享库事务管理 loader 库；`stage.commit` 先正式提交版本目录（`:409-410`），
+  根 API 复制失败时 `catch` 才尝试补偿删除版本目录（`:422-426`，尽力而为，部分 IOException 被忽略），不覆盖主异常，
+  不回滚已提交共享库，也不回滚根 API。`copyIfDifferent` 无取消令牌参数，stage commit 之后复制根 API 不检查取消
+  （`:412-419`）；根为同内容符号链接或版本提交后生效的悬空链接时直接复用并保留链接（E02-I/J、E03-I/J）。
 - **整合包/外部事务**：`ModpackInstaller` 删除临时归档（`:244-246`）；未提交 outer stage 由
   `VersionDirectoryStage.close` 递归删除（`:215-228`）；共享库回滚由外层事务负责；正式 API 为空不写根 API，非空公共
   staged 调用根 API 不受回滚保护（见第 12 节）。
@@ -494,13 +623,14 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 | 实例 MOD 更新 | `ModUpdateTransaction.java:98`、`:105`、`:107`、`:117`、`:120`、`:124` | 发布/配置提交后不再回滚已提交结果 | 目录锁支持 token；实例锁不支持 token；网络阶段释放目录锁 |
 | 实例 MOD 启停 | 无 `DownloadCancellationToken` 参数；仅依赖外层实例锁及目录锁中断 | 无取消回滚协议（调用者只能中断） | `ModDirectoryLock.acquire` 默认等待/物理中断；无 token |
 | OptiFine 完整安装 | `OptiFineInstaller.java:278`、`:355`、`:362`、`:365`；installer/runner 内部也有检查 | `libraryTransaction.commit` 之后不再响应普通取消；已有测试 `ignoresCancellationAfterSharedLibrariesAreCommitted`、`publishesPendingModAndKeepsItAfterLateCancellation` | 目录锁支持 token；共享库写锁无 token，仅 `InterruptedException` 转 IOException（`SharedLibraryTransaction.java:351-357`） |
-| Fabric/Quilt API | `ProfileLoaderInstaller.java:317`、`:355`、`:406`、下载层 token；stage commit 后根复制无取消检查 | 版本/库提交后不再因迟到取消回滚；根复制未完成时仍可能在完成前完成 | 实例锁不支持 token；目录锁未使用（无 `ModDirectoryLock`） |
+| Fabric/Quilt API | `ProfileLoaderInstaller.java:317`、`:355`、`:406`、下载层 token；stage commit 后根复制无取消检查 | 版本/库提交后不再因迟到取消回滚；根复制失败仅触发版本目录尽力补偿删除，共享库和已选路径不回滚 | 实例锁不支持 token；目录锁未使用（无 `ModDirectoryLock`） |
 | 整合包外层 | `ModpackInstaller.java:202`、`:211`、`:218`、`:230`、`:232`、`:237`、`:239`、`:259`、`:263`、`:271`、`:276`、`:352`、`:380`、`:425`、`:497`；`SafeArchiveExtractor` 每项 | `libraryTransaction.commit`/`stage.commitDirectory` 后不再取消回滚；最终目录已发布 | 实例锁不支持 token；外层事务写锁使用等待中断；内容下载 token 在读取阶段检查 |
 
 ## 15. T01–T20 OptiFine 回滚决策矩阵
 
 > 本表把当前实际行为、现有测试、实验观察、目标行为和修复建议分开；B02a/B02b 是本审计建议分工，尚未批准。
-> B02a 建议聚焦“最终回滚删除的隔离移位、复核与恢复资料”；B02b 建议聚焦“多参与者、提交失败、跨资源与外层事务状态收口”。
+> B02a 限于独立文件隔离/复核辅助与独立临时目录测试；B02b 限于接入 `PendingOptiFineMod` 并保持既有参与者、锁、
+> 按键移除活动状态与异常语义。跨启动持久化、扫描器、后台回收、跨资源全局事务、跨进程互斥与共享库提交框架属独立后续候选。
 
 | 编号 | 场景 | 当前实际行为 | 现有测试 | 实验观察 | 目标行为 `[拟议行为]` | 建议 B02a/B02b | 未解决风险 |
 |---|---|---|---|---|---|---|---|
@@ -508,62 +638,70 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 | T02 | 原目标存在且内容一致 | `joinExistingTarget` 加入非创建者状态，不取得删除权，close 保留原文件 | `#reusesByteIdenticalExistingTargetWithoutDeletionOwnership`；`[已有测试证明]` | E02-B/E03-B 对 API 路径显示同字节复用（非 OptiFine 目标） | 复用不取得删除权 | 否 | 若同字节对象被替换成同内容不同身份，文件身份/外部语义 `[源码静态推断]` |
 | T03 | 原目标存在且内容不同 | `publishUnderLock` 抛 `optifineModConflict`，保留原目标 | `#rejectsDifferentExistingTargetAndPreservesOriginal`、`#rejectsOtherOptiFineVersionInSharedMods`；`[已有测试证明]` | E02-C/D/E03-C/D 证明 API 路径相反，会覆盖用户不同内容 | 拒绝覆盖并保留原文件 | B02a（若统一冲突回滚）可选；B03 覆盖 API 路径 | API 路径已覆盖 `[已实测复现]`；OptiFine 拒绝本身 [已有测试证明] |
 | T04 | 当前任务创建且成功提交 | `completed=true`/`retained=true`，所有参与者 close 不删除 | `#creatorCommitAfterReuserFailure...`、`#reuserCommitPrevents...`、`#publishesPendingModAndKeepsItAfterLateCancellation`；`[已有测试证明]` | E01-A 未提交失败删除；成功提交与保留逻辑由测试证明 | 实现一次提交后不可回滚目标 | 否 | 库 commit 后版本失败时目标保留的边界见 T19 `[源码静态推断]` |
-| T05 | 当前任务创建但安装失败 | `completeInstallation` 失败在 stage commit 前时，`pending.close` 删除自建目标；库已 commit不回滚 | `#closeWithoutCommitRollsBackCreatedTarget`、`OptiFineInstallerCommitTest#versionDirectoryFailureBeforePublish...`；`[已有测试证明]` | E01-A 证明正常删除；E01-B–F 证明最终窗口不安全 | 只删除仍属于当前事务的对象；跨资源失败状态可追踪 | B02a 建议统一隔离移位；B02b 建议明确库/版本不一致的恢复策略 | 版本/库部分提交与最终窗口 `[已有测试证明]`/`[已实测复现]` |
+| T05 | 当前任务创建但安装失败 | `completeInstallation` 失败在 stage commit 前时，`pending.close` 删除自建目标；库已 commit不回滚 | `#closeWithoutCommitRollsBackCreatedTarget`、`OptiFineInstallerCommitTest#versionDirectoryFailureBeforePublish...`；`[已有测试证明]` | E01-A 证明正常删除；E01-B–F 证明最终窗口不安全 | 只删除仍属于当前事务的对象；跨资源失败状态可追踪 | B02a 建议统一隔离移位；库/版本不一致恢复策略属独立后续或 B03，不纳入 B02b 必做 | 版本/库部分提交与最终窗口 `[已有测试证明]`/`[已实测复现]` |
 | T06 | 创建者失败，复用者成功 | 复用者 `markCommitted` 设置 retained；创建者 close 不删除 | `#concurrentReuserCommitAndCreatorRollbackKeepSharedTarget`、`#reuserCommitPrevents...`；`[已有测试证明]` | 未额外重复实验；状态测试覆盖 | 任一提交保留目标 | 否 | 多参与者崩溃/状态持久化未覆盖 `[尚未验证]` |
 | T07 | 创建者成功，复用者失败 | 创建者 retained，复用者 close 不删除 | `#creatorCommitAfterReuserFailureKeepsSharedTarget`；`[已有测试证明]` | 状态测试覆盖 | 提交保留目标 | 否 | 同上 |
-| T08 | 所有参与者失败 | 最后一个 close 在 matchesCreatedFile 为真时删除；final check 后替换会误删 | `#concurrentBothFailuresRemoveSharedTarget`、`#bothFailuresRemoveTargetAfterCreatorClosesFirst`、`#bothFailuresRemoveTargetAfterReuserClosesFirst`；`[已有测试证明]` | E01-B–F 在最终检查后替换对象确认删除含外来对象/目录/链接 `[已实测复现]` | 只有隔离位置复核确认属于事务的对象才删除；外来对象保留 | B02a 必须；B02b 建议保留未决恢复状态 | 当前最终窗口 `[已实测复现]` |
-| T09 | 已有旧代次状态 | `TARGET_STATES.get(target)==state` 与身份/SHA 复核阻止旧代删除新文件 | `#oldTaskCommitDoesNotProtect...`、`#oldTaskCloseDoesNotRemove...`；`[已有测试证明]` | 旧代次测试覆盖 | 新代次身份永远不被旧代删除 | B02a 可复用隔离；B02b 建议持久化代次/恢复信息 | fileKey 不可用及时间戳碰撞降低代识别 `[尚未验证]` |
-| T10 | fileKey 不可用 | `FileIdentity` 退化为 size/mtime/creationTime；下载/更新/启停另走硬链接凭据；不能把两个 null 当同一身份 | `PendingOptiFineModTest#identityWithoutFileKeyIgnoresTunneledCreationTime`；`ModDownloadTransactionTest`/`ModToggleTransactionTest` 相关硬链接用例（部分平台跳过）；`[已有测试证明]/[尚未验证]` | 本次 Linux 提供真实 fileKey；无 fileKey 场景仅由既有测试和条件跳过分析 | 无法可靠确认身份时保留恢复资料并报告未知，不用弱身份删除 | B02b 建议明确未知身份恢复模型；B02a 保留未确认对象 | 无 fileKey 平台实际验证 `[尚未验证]` |
-| T11 | 身份读取失败 | 发布后身份捕获失败 → `markPublishedOwnershipUnknown` 无删除权；close 身份检查 IOException → 保留目标；但 `TARGET_STATES` 仍移除 | `#preservesExternalReplacementWhenPublishedIdentityCannotBeRead`；`[已有测试证明]`；回滚阶段读取失败为 `[源码静态推断]` | E01 未注入身份读取失败；已有测试覆盖发布捕获失败 | 无法确认身份时保留目标及可诊断恢复资料 | B02a/B02b 建议不要丢弃未决状态；清理失败需可观测 | close 仅日志、不传播清理错误；恢复状态丢失 `[源码静态推断]` |
+| T08 | 所有参与者失败 | 最后一个 close 在 matchesCreatedFile 为真时删除；final check 后替换会误删 | `#concurrentBothFailuresRemoveSharedTarget`、`#bothFailuresRemoveTargetAfterCreatorClosesFirst`、`#bothFailuresRemoveTargetAfterReuserClosesFirst`；`[已有测试证明]` | E01-B–F 在最终检查后替换对象确认删除含外来对象/目录/链接 `[已实测复现]` | 只有隔离位置复核确认属于事务的对象才删除；外来对象保留 | B02a 必须；B02b 保留隔离恢复文件与位置诊断，活动状态仍按键移除 | 当前最终窗口 `[已实测复现]` |
+| T09 | 已有旧代次状态 | `TARGET_STATES.get(target)==state` 与身份/SHA 复核阻止旧代删除新文件 | `#oldTaskCommitDoesNotProtect...`、`#oldTaskCloseDoesNotRemove...`；`[已有测试证明]` | 旧代次测试覆盖 | 新代次身份永远不被旧代删除 | B02a 可复用隔离；代次持久化属独立后续候选，不纳入 B02b 必做 | fileKey 不可用及时间戳碰撞降低代识别 `[尚未验证]` |
+| T10 | fileKey 不可用 | `FileIdentity` 退化为 size/mtime/creationTime；下载/更新/启停另走硬链接凭据；不能把两个 null 当同一身份 | `PendingOptiFineModTest#identityWithoutFileKeyIgnoresTunneledCreationTime`；`ModDownloadTransactionTest`/`ModToggleTransactionTest` 相关硬链接用例（部分平台跳过）；`[已有测试证明]/[尚未验证]` | 本次 Linux 提供真实 fileKey；无 fileKey 场景仅由既有测试和条件跳过分析 | 无法可靠确认身份时保留恢复资料并报告未知，不用弱身份删除 | B02a 保留未确认对象；B02b 保留位置诊断且不覆盖主异常；平台能力合同可选后续 | 无 fileKey 平台实际验证 `[尚未验证]` |
+| T11 | 身份读取失败 | 发布后身份捕获失败 → `markPublishedOwnershipUnknown` 无删除权；close 身份检查 IOException → 保留目标；但 `TARGET_STATES` 仍移除 | `#preservesExternalReplacementWhenPublishedIdentityCannotBeRead`；`[已有测试证明]`；回滚阶段读取失败为 `[源码静态推断]` | E01 未注入身份读取失败；已有测试覆盖发布捕获失败 | 无法确认身份时保留隔离对象及可诊断恢复资料 | B02a 保留未确认对象；B02b 报告位置诊断并保持按键移除已结束活动状态语义 | close 仅日志、不传播清理错误；恢复状态丢失 `[源码静态推断]` |
 | T12 | 外来同内容替换 | close 前替换测试会因身份不匹配保留；最终身份检查后替换时 E01-C 删除同内容外来文件 | `#closePreservesExternallyReplacedFileWithIdenticalBytes`；`[已有测试证明]`（close 前）；E01-C `[已实测复现]`（最终窗口） | E01-C 目标被删除，保存原文件存在 | 同内容但不同身份也必须保留 | B02a 必须 | 不能以内容相同替代对象身份 `[已实测复现]` |
 | T13 | 外来不同内容替换 | close 前保留；最终检查后 E01-B 删除外来文件 | `#closePreservesExternallyReplacedFile`；`[已有测试证明]`（close 前）；E01-B `[已实测复现]` | E01-B 外来文件消失 | 外来不同内容必须保留 | B02a 必须 | 最终窗口 `[已实测复现]` |
-| T14 | 最终身份检查后替换 | 当前 `fileDeleter.deleteIfExists(target)` 无条件按路径删除；E01-B/C/D/E/F 全部误删 | 无正式测试覆盖该窗口；`[已实测复现]` | E01-B/C/D/E/F：外来普通文件/目录/链接均被删除（外部真实文件未改） | 先移动至私有隔离位置，复核隔离对象身份/内容后才删除；原路径占用时不覆盖 | B02a 必须；B02b 建议恢复记录/失败报告 | 仅增加一次检查仍有 TOCTOU `[源码静态推断]` |
-| T15 | 回滚删除失败 | `close` 捕获 IOException 后记录日志，仍 `removeState`；目标保留但状态消失；`failedRollback...` 证明后续复用不误删 | `#failedRollbackRemovesStateSoFutureReuseCannotDeleteFile`；`[已有测试证明]` | E01 使用真实删除成功；无删除失败实测（既有测试覆盖） | 删除失败保留可追踪恢复状态/隔离文件，区分主异常与清理异常 | B02a/B02b 建议；不得静默丢失恢复资料 | 当前清理失败不可从返回值观察，恢复责任不清 `[源码静态推断]` |
-| T16 | 恢复路径已被外来文件占用 | `ModToggleTransaction.rollbackMove`/`ModUpdateTransaction.rollbackModUpdate` 拒绝覆盖占用路径，保留旧目标/staging，追加 suppressed | `ModUpdateTransactionTest#t20`、`#t22`、`#t23`、`#t127`...；`ModToggleTransactionTest#t106`–`#t108`；`[已有测试证明]` | 未额外重复实验；源码确认 `existsNoFollow` 与 `requireAbsent` | 拒绝覆盖外来文件，保留 restore/quarantine 资料并报告冲突 | B02b 建议统一恢复资料/报告；B02a 可复用隔离目录 | 恢复资料可能长期残留，无统一人工恢复 UI `[源码静态推断]` |
+| T14 | 最终身份检查后替换 | 当前 `fileDeleter.deleteIfExists(target)` 无条件按路径删除；E01-B/C/D/E/F 全部误删 | 无正式测试覆盖该窗口；`[已实测复现]` | E01-B/C/D/E/F：外来普通文件/目录/链接均被删除（外部真实文件未改） | 先移动至私有隔离位置，复核隔离对象身份/内容后才删除；原路径占用时不覆盖 | B02a 必须；B02b 保留隔离文件与位置诊断、不覆盖主异常 | 仅增加一次检查仍有 TOCTOU `[源码静态推断]` |
+| T15 | 回滚删除失败 | `close` 捕获 IOException 后记录日志，仍 `removeState`；目标保留但状态消失；`failedRollback...` 证明后续复用不误删 | `#failedRollbackRemovesStateSoFutureReuseCannotDeleteFile`；`[已有测试证明]` | E01 使用真实删除成功；无删除失败实测（既有测试覆盖） | 删除失败保留隔离文件与位置诊断，区分主异常与清理异常；不无限期保留已结束活动状态 | B02a 返回清理结果/信息；B02b 保留诊断并用 suppressed，不破坏按键移除 | 当前清理失败不可从返回值观察 `[源码静态推断]` |
+| T16 | 恢复路径已被外来文件占用 | `ModToggleTransaction.rollbackMove`/`ModUpdateTransaction.rollbackModUpdate` 拒绝覆盖占用路径，保留旧目标/staging，追加 suppressed | `ModUpdateTransactionTest#t20`、`#t22`、`#t23`、`#t127`...；`ModToggleTransactionTest#t106`–`#t108`；`[已有测试证明]` | 未额外重复实验；源码确认 `existsNoFollow` 与 `requireAbsent` | 拒绝覆盖外来文件，保留 restore/quarantine 资料并报告冲突 | B02a 可复用隔离目录；统一恢复资料/UI 属独立后续候选，不纳入 B02b 必做 | 恢复资料可能长期残留，无统一人工恢复 UI `[源码静态推断]` |
 | T17 | 取消发生于发布前 | `completeInstallation` 在 `:355`/`:362`/`:365` 抛取消，`pending.close` 清理临时文件，不发布共享 Mod | `OptiFineInstallerCommitTest#cancelledBeforePublishDoesNotCreateSharedMod`、`#stillCancelsBeforeSharedLibraryCommit`；`[已有测试证明]` | 未额外重复实验 | 取消不创建共享目标 | 否 | 取消等待实例锁不可唤醒仅在物理中断时响应 `[已有测试证明]` |
-| T18 | 取消发生于发布后 | `completeInstallation` 在发布后没有 token 检查，继续库 commit/stage commit；迟到取消保留目标 | `#publishesPendingModAndKeepsItAfterLateCancellation`、`#ignoresCancellationAfterSharedLibrariesAreCommitted`；`[已有测试证明]` | 未额外重复实验 | 明确“库 commit 后不可取消回滚”，与当前结果一致；跨资源失败另定义 | B02b 建议明确事务状态与失败报告；B02a 不用于取消回滚 | 取消发生在 publish 与 stage commit 之间仍继续发布，需文档/消费者合同 `[已有测试证明]` |
-| T19 | 版本提交失败 | stage commit 前抛 IOException → 回滚共享 Mod；`stage.isCommitted()==true` 后 `relocate` 异常 → `markCommitted` 保留共享 Mod；共享库已 commit 不回滚 | `#versionDirectoryFailureBeforePublish...`、`#versionDirectoryFailureAfterPublish...`；`[已有测试证明]` | 未额外重复实验；源码确认两条分支 | 以版本目录是否已提交为裁决边界，保留/回滚共享 Mod 与版本一致；库不一致需显式恢复/告警 | B02b 建议处理跨资源恢复；B02a 仅在回滚窗口采用隔离删除 | 库已 commit、版本未 commit 的部分成功状态 `[已有测试证明]` |
-| T20 | 外层共享库事务回滚 | OptiFine dispatcher 拒绝外层事务；Fabric/Quilt staged 非空 API 的根文件不在外层事务，回滚后根文件（及直接 staged 的版本目录）保留 | 正式 `LoaderSnapshotTest#stagedFabric...` 未断言根 API；隔离附加断言 `[已实测复现]`；正式 Modpack mapper API 空 `[源码静态推断]` | 隔离 `LoaderSnapshotTest` 探针：外层事务关闭后 `mods/fabric-api.jar` 存在、`versions/fabric-staged` 存在（`[已实测复现]`） | 根 API 与版本目录要么纳入外层事务并可回滚，要么在 API 非空时明确拒绝 staged/外层组合；不能静默残留 | B02b 与 B03 联合设计；B02a 不解决 API 根发布 | 正式整合包 mapper 空 API 暂不触发，公共 `installStaged` 非空 API 风险 `[源码静态推断]` |
+| T18 | 取消发生于发布后 | `completeInstallation` 在发布后没有 token 检查，继续库 commit/stage commit；迟到取消保留目标 | `#publishesPendingModAndKeepsItAfterLateCancellation`、`#ignoresCancellationAfterSharedLibrariesAreCommitted`；`[已有测试证明]` | 未额外重复实验 | 明确“库 commit 后不可取消回滚”，与当前结果一致；跨资源失败另定义 | 跨资源事务状态属独立后续候选；B02a 不用于取消回滚，B02b 不扩展取消协议 | 取消发生在 publish 与 stage commit 之间仍继续发布，需文档/消费者合同 `[已有测试证明]` |
+| T19 | 版本提交失败 | stage commit 前抛 IOException → 回滚共享 Mod；`stage.isCommitted()==true` 后 `relocate` 异常 → `markCommitted` 保留共享 Mod；共享库已 commit 不回滚 | `#versionDirectoryFailureBeforePublish...`、`#versionDirectoryFailureAfterPublish...`；`[已有测试证明]` | 未额外重复实验；源码确认两条分支 | 以版本目录是否已提交为裁决边界，保留/回滚共享 Mod 与版本一致；库不一致需显式恢复/告警 | 跨资源恢复属独立后续候选；B02a 仅在回滚窗口采用隔离删除，B02b 不改跨资源策略 | 库已 commit、版本未 commit 的部分成功状态 `[已有测试证明]` |
+| T20 | 外层共享库事务回滚 | OptiFine dispatcher 拒绝外层事务；Fabric/Quilt staged 非空 API 的根文件不在外层事务，回滚后根文件（及直接 staged 的版本目录）保留 | 正式 `LoaderSnapshotTest#stagedFabric...` 未断言根 API；隔离附加断言 `[已实测复现]`；正式 Modpack mapper API 空 `[源码静态推断]` | 隔离 `LoaderSnapshotTest` 探针：外层事务关闭后 `mods/fabric-api.jar` 存在、`versions/fabric-staged` 存在（`[已实测复现]`） | 根 API 与版本目录要么纳入外层事务并可回滚，要么在 API 非空时明确拒绝 staged/外层组合；不能静默残留 | B03/独立后续跨资源事务；B02a 不解决 API 根发布，B02b 不承担外层 API 合同 | 正式整合包 mapper 空 API 暂不触发，公共 `installStaged` 非空 API 风险 `[源码静态推断]` |
 
 ## 16. B02a/B02b 设计建议
 
-> 本节均为 `[拟议行为]`，不是已批准决定，不包含生产代码修改。建议分工：B02a 处理 OptiFine 最终回滚的隔离移动与复核删除；
-> B02b 处理多参与者/提交失败/外层事务/恢复资料与异常语义收口（审核者可调整分工）。
+> 本节均为 `[拟议行为]`，不是已批准决定，不包含生产代码修改。B01-R1 收紧范围：B02a 只做独立文件隔离回滚辅助能力；
+> B02b 只做将该能力接入 `PendingOptiFineMod` 并保持既有参与者、锁与异常语义。跨启动持久化、自动恢复扫描器、
+> 后台回收器、跨资源全局事务、跨进程互斥与共享库提交框架修改均不属于 B02a/B02b 必做范围，列为独立后续候选。
 
-### 16.1 B02a：先移动到私有隔离位置，再复核并删除
+### 16.1 B02a：独立文件隔离与恢复辅助类
 
-建议流程（保持 `ModDirectoryLock` 外层顺序）：
+B02a 限于以下范围：
 
-1. 在 `PendingOptiFineMod.close` 的最后参与者、未 retained、creator 条件下，`ModDirectoryLock`（若目标需要）与条纹锁内
-   完成现状身份/SHA 复核。
-2. 不为最终删除直接调用 `Files.deleteIfExists(target)`；先在目标父目录内创建唯一、私有、同文件系统的隔离目录/文件名
-   （例如 `.caml-optifine-recovery-<uuid>/`，由当前事务独占），用不覆盖移动把目标移动到隔离路径。
-3. 在隔离路径上重新读取属性、fileKey/身份凭据和 SHA-256；只有确认移动下来的对象仍是 `createdIdentity`/`createdSha256`
-   对应文件时才删除隔离对象。若移动下来的对象身份不符（窗口内被外部替换），绝不能删除它。
-4. 若原路径恢复时被发现已被其他文件占用，禁止覆盖占用者；将已隔离对象、原路径占用者信息、身份/SHA、参与者和时间写入
-   恢复记录，向调用者报告冲突/清理失败（保留原始异常并用 suppressed 记录清理异常）。
-5. 身份不可确认（fileKey 不可用、读取失败、硬链接凭据不完整、内容/属性不一致）时保留隔离对象与恢复资料，不以
-   “两个 null 相同”或仅 size/mtime 相等删除。
-6. 清理失败/程序终止后，回收器扫描私有隔离目录与恢复记录，按记录重新确认后再删除；无法确认的永久保留并报告。
-   恢复目录和文件本身也必须有所有权标记，不能清理其他任务的目录。
-7. 不在共享库写锁下反向获取 `ModDirectoryLock`；隔离移动只在既有目录锁/条纹锁内，不扩大跨进程承诺。
+1. 独立文件隔离与恢复辅助类：在目标同文件系统创建私有隔离位置，支持单个已发布文件的隔离移动/恢复。
+2. 单个已发布文件的回滚保护：只针对已发布文件对象的最终回滚删除提供辅助，不扩展为多文件事务框架。
+3. 文件身份与内容复核：在隔离位置复核 fileKey/身份凭据、大小、内容/哈希；身份不符不得删除；fileKey 不可用、
+   硬链接不可用或读取失败时保守保留并报告，不得把两个 null 或仅 size/mtime 相等当作同一身份。
+4. 恢复冲突时保留隔离文件：若原路径已被占用，不覆盖占用者，保留隔离对象及其位置信息。
+5. 结果与异常信息：返回隔离/复核/删除结果和清理失败信息，保留可诊断的路径、原因与 suppressed 信息。
+6. 独立临时目录测试：使用真实临时目录验证隔离移动、身份不符、恢复冲突、删除成功/失败与异常信息，不依赖真实游戏目录。
 
-必须承认的边界：移动使原路径短暂空缺（需人工决策 D01）；外部进程仍可在移动到隔离位置前后替换原路径，若隔离对象不是
-本事务文件必须保留并报告；纯 Java NIO 无法提供跨进程的“检查即绑定”原子删除保证 `[拟议行为]`/`[尚未验证]`。
-同内容不同身份文件必须以身份而非字节判定；硬链接不可用/fileKey 不可用时改为保留恢复资料而不是弱化验证 `[拟议行为]`。
+B02a 不包含：跨启动恢复记录持久化、自动恢复扫描器、后台文件回收器、跨资源全局事务、跨进程绝对互斥、修改共享库
+提交框架。隔离移动方案仍依赖人工决策 D01（是否允许原路径短暂空缺），未获批准前不得实施 `[拟议行为]`。
 
-### 16.2 B02b：状态、多参与者与跨资源收口
+### 16.2 B02b：接入 `PendingOptiFineMod` 回滚
 
-- 建议把 `TargetState` 的 participants、creator/retained、隔离恢复路径、清理结果做成可恢复状态；最后一个参与者关闭后
-  若清理/隔离未确认，不能无条件丢弃 `TARGET_STATES`（当前 `:335-345` 在失败时仍移除）。
-- 明确多参与者规则：creator/reuser 的提交、失败、取消和崩溃恢复；提交后 `retained` 不可被任何旧代/新代移除；新代加入
-  发现身份不匹配时保留旧状态恢复记录而不是静默覆盖。
-- 明确共享库 commit、版本目录 commit、根 Mod/API 文件之间的部分成功策略：成功库但版本失败、成功版本但根 API 失败、
-  外层事务回滚等必须可观测并记录责任方；不得将“库 commit 后不再取消”误解为跨资源原子回滚。
-- 对公共 `LoaderInstallDispatcher.installStaged` 的非空 API 组合给出显式合同：要么把根 API 纳入外层事务/回滚，
-  要么拒绝该组合并说明需要 B03；正式 Modpack mapper 当前空 API 的行为保持不变。
-- `PendingOptiFineMod.close` 的清理异常不能只记录日志后静默丢状态；需保留主异常与 suppressed，并通过返回状态/恢复记录
-  让调用者/后续启动知道存在未决清理。
+B02b 限于以下范围：
+
+- 接入 `PendingOptiFineMod` 回滚：仅在既有最终参与者回滚条件满足时调用 B02a 隔离辅助，不改变参与者的创建/复用流程。
+- 保留现有参与者和代次语义：保留 participants、creator/reuser、旧代次与新代次的身份/状态判断，不扩展为跨启动
+  状态机。
+- 保留 `completed`、`retained`、`createdByTask` 判断：成功提交、复用者提交、创建者/复用者失败等判定不变。
+- 保留当前目录锁和条纹锁顺序：`ModDirectoryLock` 与 `PendingOptiFineMod.DIRECTORY_LOCKS` 的外层顺序不变，不在共享库
+  写锁下反向获取目录锁。
+- 保留 `finally` 中按键值移除已结束状态的语义：继续遵守 `failedRollbackRemovesStateSoFutureReuseCannotDeleteFile` 所保护的
+  行为，清理失败后仍按键移除已结束的活动 `TARGET_STATES`，不得因清理失败而无限期保留已结束的活动状态。
+- 保留恢复文件及其位置诊断：发生身份不符、恢复冲突或清理失败时保留隔离文件并报告其位置，不静默删除未知对象。
+- 不覆盖安装主异常：清理/隔离失败不得替换原始安装异常，只能以 suppressed/结果信息附加报告。
+
+### 16.3 独立后续候选（不属于 B02a/B02b 必做范围）
+
+- 跨启动恢复记录持久化。
+- 自动恢复扫描器。
+- 后台文件回收器。
+- 跨资源全局事务（共享库、版本目录、根 API/Mod 统一回滚）。
+- 跨进程绝对互斥（文件锁/目录锁/别名与网络文件系统）。
+- 修改共享库提交框架。
+
+上述候选需另行立项与审核，不得在 B02a/B02b 中顺手实现；正式整合包非空 API 的外层事务合同仍按第 12 节与 B03
+单独决策。
 
 ## 17. B03 设计建议
 
@@ -571,19 +709,26 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 
 以下均为 `[拟议行为]`，不修改生产：
 
-1. 已有同名普通文件且内容相同：只复用，不取得删除权。
-2. 已有同名普通文件但内容不同：拒绝覆盖，保留已有用户文件。
+1. 已有同名普通文件且内容相同：只复用，不取得删除权（E02-B/E03-B 当前行为可保留）。
+2. 已有同名普通文件但内容不同：拒绝覆盖，保留已有用户文件（D02 待人工批准）。
 3. 目标为目录、符号链接、悬空链接或其他非普通对象：拒绝发布，不跟随、不替换非普通对象。
-4. 发布前进行一次只读冲突检查（目标类型、fileKey/身份、内容摘要、父目录类型）。
-5. 正式发布时再次检查目标，不能只依赖预检结果。
-6. 目标不存在时使用“只创建、不覆盖”的原子发布；目标出现竞态时转冲突而不是覆盖。
-7. 根 `gameDirectory/mods` 与实例 `versions/<instance>/mods` 保持两份独立文件，不将实例 jar 硬链接到根目录。
-8. 无法在当前平台/文件系统保证不覆盖发布时明确失败，给出可读错误，不静默降级为 `REPLACE_EXISTING`。
-9. `apiVersion == null` 时不下载 API、不创建根 `mods` 目录/文件。
-10. API 发布与 R7 的 `ModDirectoryLock` 协调：同一规范化根 `mods` 的 API 发布、普通下载、更新、启停和 OptiFine 共享发布
+4. 版本提交前对根目标执行 `NOFOLLOW_LINKS` 检查（目标类型、fileKey/身份、内容摘要、父目录类型），同时作为只读冲突预检。
+5. 根 API 正式发布前再次执行 `NOFOLLOW_LINKS` 检查，不能只依赖版本提交前的预检结果。
+6. 不能用跟随链接的 `Files.exists` 判断目标缺失；目标为悬空符号链接时必须按非普通对象拒绝，不得按“不存在”处理。
+7. 同内容符号链接也不得作为普通文件复用；当前 E02-I/E03-I 保留链接并依赖外部文件，不符合候选策略。
+8. 根 API 与实例 API 应保持独立文件身份，不将实例 jar 硬链接到根目录，也不得因预置悬空链接生效而使根路径指向实例
+   文件（当前 E02-J/E03-J 为 `sameFile=true`，不符合候选策略）。
+9. 目标不存在时使用“只创建、不覆盖”的原子发布；目标出现竞态时转冲突而不是覆盖。
+10. 预检无法消除提交期间发生的路径替换；正式发布前仍需再次检查并采用不覆盖协议。
+11. 无法在当前平台/文件系统保证不覆盖发布时明确失败，给出可读错误，不静默降级为 `REPLACE_EXISTING`。
+12. `apiVersion == null` 时不下载 API、不创建根 `mods` 目录/文件。
+13. API 发布与 R7 的 `ModDirectoryLock` 协调：同一规范化根 `mods` 的 API 发布、普通下载、更新、启停和 OptiFine 共享发布
     使用同一目录锁或明确的无覆盖原子创建协议；共享库写锁不能替代 Mod 目录锁。
-11. 外层事务负责哪些文件：版本目录、共享库、根 API 分别列出责任方；外层失败时根 API 要么回滚、要么在发布前拒绝该组合。
-12. API 下载/复制前后保持完整性验证与失败清理；复制失败清理临时文件失败必须保留诊断，不能掩盖主异常。
+14. 共享库写锁与 `ModDirectoryLock` 必须遵循既有获取顺序（`InstanceInstallLock` → `ModDirectoryLock` →
+    `SharedLibraryTransaction` 写锁 → `PendingOptiFineMod` 条纹锁），禁止直接反向嵌套。
+15. 根 API 复制失败后的版本目录补偿删除必须明确为尽力而为并报告失败；不得把“最终目录不存在”解释为版本目录从未提交。
+16. 外层事务负责哪些文件：版本目录、共享库、根 API 分别列出责任方；外层失败时根 API 要么回滚、要么在发布前拒绝该组合。
+17. API 下载/复制前后保持完整性验证与失败清理；复制失败清理临时文件失败必须保留诊断，不能掩盖主异常。
 
 ### 17.2 平台评估（全部待真实平台验证）
 
@@ -611,7 +756,8 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 - R7 已治理同 JVM 下普通 MOD 下载、实例更新、启停与 OptiFine NONE 共享发布的目录提交阶段，具备真实竞争测试和
   `OptiFineSharedModConcurrencyTest`/`SharedModDirectoryConcurrencyTest` 证据；不能描述成“完全未治理” `[已有测试证明]`。
 - R7 不等于全仓共享文件事务：Fabric/Quilt API 根发布、外层 staged API、OptiFine 最终删除窗口、外部进程/平台别名、
-  根 API 事务回滚仍是后续阶段职责 `[已实测复现]/[源码静态推断]`。
+  根 API 事务回滚仍是后续阶段职责；API 根同内容符号链接复用或悬空链接生效可使根路径与外部/实例文件成为同一身份
+  （E02-I/J、E03-I/J）`[已实测复现]/[源码静态推断]`。
 - `ModDirectoryLock` 只保证同 JVM 规范化路径互斥；跨进程、符号链接/挂载点/大小写别名、SMB/NFS 与 Windows
   原生语义仍未验证 `[尚未验证]`。
 
@@ -621,14 +767,15 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 |---|---|---|---|
 | OptiFine 最终身份检查后替换窗口误删外来文件/目录/符号链接 | E01-B/C/D/E/F `[已实测复现]` | 用户文件/外来对象被删除，保存的原文件需人工恢复 | B02a（先隔离再复核删除） |
 | Fabric/Quilt API 同名异内容静默覆盖 | E02-C/D、E03-C/D `[已实测复现]` | 用户已有 `fabric-api.jar`/`quilted-fabric-api.jar` 被覆盖 | B03（拒绝或人工决策 D02） |
-| API 根目录、符号链接、悬空链接处理 | E02-E/F/G、E03-E/F/G `[已实测复现]` | 目录失败后库已 commit；链接被替换，外部目标未改但语义不符合“非普通拒绝” | B03（非普通拒绝、失败回滚合同） |
+| API 根目录、符号链接、悬空链接处理 | E02-E/F/G/I/J、E03-E/F/G/I/J、T01/T02 `[已实测复现]` | 目录失败时版本目录先提交再尽力补偿删除、共享库已 commit；不同内容/始终悬空链接被替换，外部目标未改；同内容外部链接被复用依赖外部文件；悬空链接提交后生效使 root/instance `sameFile=true`，均不符合“非普通拒绝/独立身份” | B03（NOFOLLOW 双检、非普通拒绝、同内容链接不复用、失败回滚合同） |
+| API 根符号链接复用导致根/实例或外部文件同一身份 | E02-I/J、E03-I/J `[已实测复现]` | 根路径不是独立文件，外部文件变更可影响根 API；悬空链接使根与实例为同一物理文件 | B03（版本提交前及正式发布前 `NOFOLLOW_LINKS` 检查、独立文件身份） |
 | 根 API 不在 `ModDirectoryLock` 内 | `ProfileLoaderInstaller.java:412-419` 无目录锁 `[源码静态推断]`；E02/E03 行为 `[已实测复现]` | 与普通下载/更新/启停/OptiFine/另一 API 并发时可交叉替换或覆盖 | B03（目录锁协调/安全发布） |
-| staged 非空 API 外层事务回滚后根 API/直接版本目录残留 | 隔离 `LoaderSnapshotTest` 探针 `[已实测复现]`；正式 Modpack mapper API 空 `[源码静态推断]` | 外层失败后留下版本目录/root API，资源不一致 | B02b/B03 联合设计；正式 mapper 保持空 API 约束 |
-| 库 commit 后版本目录失败/根复制失败导致共享库已提交但版本/根 API 未提交 | `OptiFineInstallerCommitTest`、E02-E/E03-E `[已有测试证明]/[已实测复现]` | 部分成功状态需要手工修复或幂等重试；共享库不是可回滚整体 | B02b 明确恢复/报告策略 |
-| fileKey 不可用、硬链接不可用、创建/修改时间碰撞 | `FileIdentity.matchesAfterMove`（`PendingOptiFineMod.java:446-456`）、相关条件跳过 `[尚未验证]` | 身份识别可能退化或保守失败，无法证明对象唯一性 | B02b/B03 平台能力合同与恢复资料 |
+| staged 非空 API 外层事务回滚后根 API/直接版本目录残留 | 隔离 `LoaderSnapshotTest` 探针 `[已实测复现]`；正式 Modpack mapper API 空 `[源码静态推断]` | 外层失败后留下版本目录/root API，资源不一致 | B03/独立后续跨资源事务；B02b 不承担 API 根发布；正式 mapper 保持空 API 约束 |
+| 共享库 commit 后根 API 复制失败：版本目录曾提交但补偿删除后最终可能不存在；共享库保留、根 API 未发布 | `OptiFineInstallerCommitTest`、E02-E/E03-E、T01/T02/T03 `[已有测试证明]/[已实测复现]/[源码静态推断]` | 部分成功状态需要手工修复或幂等重试；补偿删除是尽力而为，共享库不是可回滚整体 | B03 明确恢复/报告策略；跨资源全局事务属独立后续候选 |
+| fileKey 不可用、硬链接不可用、创建/修改时间碰撞 | `FileIdentity.matchesAfterMove`（`PendingOptiFineMod.java:446-456`）、相关条件跳过 `[尚未验证]` | 身份识别可能退化或保守失败，无法证明对象唯一性 | B02a/B03 平台能力合同与恢复资料 |
 | 跨进程、符号链接/挂载点/大小写别名与 SMB/NFS/Windows | R7 审计与本次仅 Linux 实验 `[尚未验证]` | 不能保证外部进程或别名路径下互斥 | 后续平台验证/人工决策，不在 B01 修改 |
 | ExternalLoaderInstaller 间接复制 installer 输出中的版本 `mods` | `ExternalLoaderInstaller.java:463-588`、`LoaderInstallFiles.java:54` `[源码静态推断]` | 外部 installer 若输出 `mods`，可绕过根目录锁进入最终版本目录 | 后续验证真实 Forge/NeoForge 输出并纳入版本 staging 审计 |
-| 失败清理异常被 `PendingOptiFineMod.close` 日志化并移除 `TARGET_STATES` | `failedRollbackRemovesState...`、`PendingOptiFineMod.java:335-352` `[已有测试证明]` | 清理失败不可从返回值观察，状态丢失后无法自动追踪 | B02a/B02b 状态保留与恢复报告 |
+| 失败清理异常被 `PendingOptiFineMod.close` 日志化并移除 `TARGET_STATES` | `failedRollbackRemovesState...`、`PendingOptiFineMod.java:335-352` `[已有测试证明]` | 清理失败不可从返回值观察，恢复文件缺少统一报告 | B02b 保留隔离恢复文件与位置诊断；活动状态仍按键移除，不无限期保留 |
 | 无真实 Windows/macOS/平台安装器 smoke | 未运行 `[尚未验证]` | FAT/exFAT/SMB/NFS/符号链接/文件锁语义未知 | 后续平台验证；不在本轮声称已覆盖 |
 
 ## 19. 测试结果与平台限制
@@ -694,11 +841,82 @@ NONE 实例共享根 `mods` 的跨进程互斥 `[源码静态推断]`。
 
 ### 19.4 静态与平台检查
 
-- 新增文档 UTF-8、无 BOM、无 NUL、无尾随空白、末尾换行；正式仓库 `git diff --check` 通过。
-- 正式仓库 `git status --short --untracked-files=all` 仅显示新增 `design/shared-mod-file-audit.md`；`src/main`、`src/test`、
+- B01 初始审计时新增文档 UTF-8、无 BOM、无 NUL、无尾随空白、末尾换行；正式仓库 `git diff --check` 通过。
+- B01 初始审计时正式仓库 `git status --short --untracked-files=all` 仅显示新增 `design/shared-mod-file-audit.md`；`src/main`、`src/test`、
   Gradle、CI、语言资源及其他设计文档 diff 为空。
 - 本机验证平台：Linux x86_64，JDK 25.0.5.1；符号链接、真实 fileKey 和硬链接能力可用。未验证 Windows/macOS、
   FAT32/exFAT、SMB/NFS、无硬链接权限、跨进程共享根 `mods`、真实 Minecraft 客户端/游戏目录、真实 Forge/NeoForge
   installer 输出和远端 CI。所有未验证项在上文均已用 `[尚未验证]` 标注。
 - 仓库外临时实验副本 `/tmp/caml-b01.abDEXU` 已删除；仅保留 `/tmp/b01-evidence/` 的隔离实验文本与 XML 摘要，
   正式仓库无临时测试代码或生产故障注入残留。
+
+### 19.5 B01-R1 复核结果
+
+#### 19.5.1 正式仓库定向回归
+
+命令（`--rerun`，不把缓存计入执行）：
+
+```text
+./gradlew --configure-on-demand :CAMLBackend:test --rerun \
+  --tests '*PendingOptiFineModTest' \
+  --tests '*OptiFineInstallerCommitTest' \
+  --tests '*FabricInstallerTest' \
+  --tests '*QuiltInstallerTest' \
+  --tests '*LoaderSnapshotTest' \
+  --tests '*ModpackInstallerTest'
+```
+
+结果（XML 保存 `/tmp/b01r1-evidence/formal-directed-xml/`）：
+
+| 测试类 | tests | passed | skipped | failures | errors |
+|---|---:|---:|---:|---:|---:|
+| `PendingOptiFineModTest` | 28 | 28 | 0 | 0 | 0 |
+| `OptiFineInstallerCommitTest` | 7 | 7 | 0 | 0 | 0 |
+| `FabricInstallerTest` | 4 | 4 | 0 | 0 | 0 |
+| `QuiltInstallerTest` | 4 | 4 | 0 | 0 | 0 |
+| `LoaderSnapshotTest` | 7 | 7 | 0 | 0 | 0 |
+| `ModpackInstallerTest` | 28 | 28 | 0 | 0 | 0 |
+| **合计** | **78** | **78** | **0** | **0** | **0** |
+
+#### 19.5.2 正式仓库全量回归与缓存状态
+
+执行 `./gradlew test --continue`（输出保存 `/tmp/b01r1-evidence/formal-full-output.txt`，
+XML 保存 `/tmp/b01r1-evidence/formal-full-xml/`）。Gradle 输出为 `34 actionable tasks: 4 executed, 30 up-to-date`：
+本轮实际执行测试任务的只有 `CAMLBackend:test`；`CAMLFront:test`、`CAMLLanguage:test`、`CAMLUI:test` 为
+`UP-TO-DATE`（缓存命中，不计入本轮实际执行数量，仅列其现有 XML 统计以供核对）。没有任何测试任务为
+`FROM-CACHE`。
+
+| 模块 | 本轮执行状态 | suites | tests | passed | skipped | failures | errors |
+|---|---|---:|---:|---:|---:|---:|---:|
+| `CAMLBackend` | 实际执行 | 195 | 2596 | 2529 | 67 | 0 | 0 |
+| `CAMLFront` | UP-TO-DATE（不计实际执行） | 76 | 663 | 663 | 0 | 0 | 0 |
+| `CAMLLanguage` | UP-TO-DATE（不计实际执行） | 2 | 4 | 4 | 0 | 0 | 0 |
+| `CAMLUI` | UP-TO-DATE（不计实际执行） | 1 | 1 | 1 | 0 | 0 | 0 |
+| **XML 合计** | 仅后端实际执行 | **274** | **3264** | **3197** | **67** | **0** | **0** |
+
+- 本轮实际执行（后端）：2596 tests / 2529 passed / 67 skipped / 0 failures / 0 errors；skipped 不计入 passed。
+- 67 项跳过原因逐项核对自 XML：`ModDownloadTransactionTest` 49 项（40 项要求目标/暂存目录/暂存文件 fileKey 均不可用
+  的环境 E；6 项因平台提供 fileKey、缺失路径需故障注入；2 项要求目标 fileKey 缺失且身份链接 fileKey 可用；1 项要求
+  暂存文件 fileKey 不可用）；`ModToggleTransactionTest` 16 项（平台提供文件标识，fileKey 不可用路径需故障注入）；
+  `ModStateMigrationCollectorTest` 2 项（平台不具备大小写不敏感 `Path` 相等语义）。均为既有平台条件跳过，无新增跳过。
+- 本阶段只有本文件文档修改；正式仓库生产/测试源码、Gradle、CI、语言资源和其他设计文档均未修改。
+
+#### 19.5.3 隔离实验统计
+
+| 实验 | 测试数 | 结果 | 证据 |
+|---|---:|---|---|
+| B01-R1 T01/T02 插桩观测（Fabric/Quilt 各 1） | 2 | 2 passed / 0 skipped / 0 failures / 0 errors | `/tmp/b01r1-evidence/instrumented-xml/`、`instrumented-observations.txt`、`instrumented-t01-t02-final.txt` |
+| B01-R1 未插桩重跑 T01/T02/T05/T06/T07/T08（Fabric 3、Quilt 3） | 6 | 6 passed / 0 skipped / 0 failures / 0 errors | `/tmp/b01r1-evidence/uninstrumented-xml/`、`t01-t02-final.txt`、`e02-links.txt`、`e03-links.txt` |
+| B01-R1 T03 清理失败语义 | 0（只读源码检查） | 未做权限故障注入；`[源码静态推断]` | `ProfileLoaderInstaller.java:166-181`、`:409-426` |
+| B01-R1 T10 符号链接能力探针 | 4 个链接实验 | 探针成功，全部实际执行，0 skipped | 同 `uninstrumented-xml/` |
+
+隔离副本为 `/tmp/caml-b01r1.eFtY2C`，实验完成后已删除；仅保留 `/tmp/b01r1-evidence/` 证据。正式仓库没有临时
+测试代码、生产插桩或故障注入残留。
+
+#### 19.5.4 B01-R1 静态与工作区检查
+
+- `git status --short --untracked-files=all` 仅显示 `M design/shared-mod-file-audit.md`；没有新增文件、未跟踪测试或
+  其他文档修改。
+- `git diff -- CAMLFront/src/main CAMLBackend/src/main CAMLUI/src/main CAMLLanguage/src/main` 为空，生产代码零修改。
+- `git diff --check` 通过；本文件 UTF-8、无 BOM、无 NUL、无尾随空白、末尾有换行。
+- 仓库外隔离副本 `/tmp/caml-b01r1.eFtY2C` 已删除；保留 `/tmp/b01r1-evidence/` 的实验文本、XML 与插桩观测文件。
